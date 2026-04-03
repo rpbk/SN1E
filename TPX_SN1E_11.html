@@ -1148,11 +1148,11 @@ function drawOverlay(){
     const pt=g.lc.point, col=g.color;
     const dirRad=pt.dir*Math.PI/180;
     const sprRad=pt.spread*Math.PI/180;
+    const ox=(pt.x*SIZE/WORLD_SIZE)|0, oy=(pt.y*SIZE/WORLD_SIZE)|0;
 
     octx.strokeStyle=col+'55';
     octx.lineWidth=1;
     octx.beginPath();
-    const ox=(pt.x*SIZE/WORLD_SIZE)|0, oy=(pt.y*SIZE/WORLD_SIZE)|0;
     octx.moveTo(ox,oy);
     octx.arc(ox,oy,28,dirRad-sprRad/2,dirRad+sprRad/2);
     octx.closePath();
@@ -1167,8 +1167,7 @@ function drawOverlay(){
       const t=(k+0.5)/count;
       const a=dirRad+sprRad*(t-0.5);
       octx.beginPath();
-      const ox=(pt.x*SIZE/WORLD_SIZE)|0, oy=(pt.y*SIZE/WORLD_SIZE)|0;
-    octx.moveTo(ox,oy);
+      octx.moveTo(ox,oy);
       octx.lineTo(ox+Math.cos(a)*26,oy+Math.sin(a)*26);
       octx.stroke();
     }
@@ -1179,9 +1178,8 @@ function drawOverlay(){
     octx.arc(ox,oy,6,0,Math.PI*2);
     octx.stroke();
     octx.beginPath();
-    const ox=(pt.x*SIZE/WORLD_SIZE)|0, oy=(pt.y*SIZE/WORLD_SIZE)|0;
     octx.moveTo(ox,oy);
-    octx.lineTo(pt.x+Math.cos(dirRad)*18,pt.y+Math.sin(dirRad)*18);
+    octx.lineTo(ox+Math.cos(dirRad)*18,oy+Math.sin(dirRad)*18);
     octx.stroke();
   }
 }
