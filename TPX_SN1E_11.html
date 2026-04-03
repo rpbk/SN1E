@@ -391,7 +391,31 @@ function renderVoltMap(gi){
   ctx.putImageData(id,0,0);
 }
 function renderAllVoltMaps(){for(let i=0;i<3;i++)renderVoltMap(i);}
-renderAllVoltMaps();
+// renderAllVoltMaps() — wywołane po inicjalizacji _gasLUT (niżej)
+
+// CommonMap preview canvas — 128×128, renderowany z _cmLUT
+const _cmCanvas = document.createElement('canvas');
+_cmCanvas.width=128; _cmCanvas.height=128;
+
+function renderCommonMapCanvas(){
+  if(!simState.commonMap) return;
+  const ctx = _cmCanvas.getContext('2d');
+  const id  = ctx.createImageData(128,128);
+  const d   = new Uint32Array(id.data.buffer);
+  // _cmLUT jest 128×128 (CM_W×CM_H), wartości znormalizowane (suma spinów/bits)
+  // szukamy max dla normalizacji lokalnej
+  let maxV=0;
+  for(let i=0;i<_cmLUT.length;i++){const v=Math.abs(_cmLUT[i]);if(v>maxV)maxV=v;}
+  if(maxV===0) maxV=1;
+  for(let i=0;i<128*128;i++){
+    const v=_cmLUT[i]/maxV;  // [-1, +1]
+    let r,g,b;
+    if(v>0){r=(v*255)|0; g=(v*180)|0; b=(v*40)|0;}   // ciepły złoty = suma pozytywna
+    else    {r=0; g=((-v)*30)|0; b=((-v)*120)|0;}     // chłodny niebieski = suma negatywna
+    d[i]=(0xFF<<24)|(b<<16)|(g<<8)|r;
+  }
+  ctx.putImageData(id,0,0);
+}
 
 // ======================================================
 // 5. REGISTRY
@@ -503,6 +527,7 @@ function buildList() {
       pRow('sim.decay'),
       pRow('sim.fps'),
       pRow('sim.commonMap'),
+      ...(simState.commonMap ? [{type:'commonmap'}] : []),
     ]);
     push([
       {type:'action',label:'RESET SCENY',key:'r',act:'reset'},
@@ -604,6 +629,14 @@ function renderUI(){
 
       if(row.type==='head'){
         html+='<div class="row row--head"><span class="kb kb--void"> </span><span class="row__lbl">'+row.label+'</span></div>';
+        continue;
+      }
+      if(row.type==='commonmap'){
+        const dataUrl=_cmCanvas.toDataURL();
+        html+='<div style="padding:6px 10px 4px;">'
+            +'<div style="font-size:0.55rem;color:#333340;letter-spacing:1px;margin-bottom:3px;">COMMONMAP · SUMA GAZÓW · 128×128</div>'
+            +'<img src="'+dataUrl+'" width="258" height="258" style="image-rendering:pixelated;border:1px solid #1a1a28;border-radius:2px;display:block;" alt="">'
+            +'</div>';
         continue;
       }
       if(row.type==='voltmap'){
@@ -824,6 +857,7 @@ function syncGas(gi){
   gc.hasRelSensors = p.s.some(s => s.r);
 }
 for(let i=0;i<3;i++) syncGas(i);
+renderAllVoltMaps();   // teraz _gasLUT już istnieje
 
 // ======================================================
 // 10. DRZEWO LUCYFERA
@@ -909,6 +943,7 @@ function rebuildCommonLUT(){
     }
   }
   _cmDirty = false;
+  renderCommonMapCanvas();
 }
 
 // Odczyt z LUT (nearest-neighbour)
