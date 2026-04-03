@@ -622,7 +622,7 @@ function doActivate(row){
   if(row.type==='action'){
     if(row.act==='back'){if(uiStack.length>1){uiStack.pop();uiCursor=0;}}
     if(row.act==='reset') resetAll();
-    if(row.act==='iso')   toggleIso();
+    if(row.act==='iso')   {cycleView();}
     renderUI();return;
   }
   if(row.type==='color'){
@@ -667,7 +667,7 @@ document.addEventListener('keydown',(e)=>{
   if(e.key==='Enter')     {e.preventDefault();doActivate(row);return;}
   if(e.key==='Escape'){e.preventDefault();if(uiStack.length>1){uiStack.pop();uiCursor=0;renderUI();}return;}
   const k=e.key.toLowerCase();
-  if(k==='t'){toggleIso();return;}
+  if(k==='t'){cycleView();renderUI();return;}
   if(ctx.type==='root'){
     if(k==='1'){uiStack.push({type:'gas',gi:0});uiCursor=0;renderUI();return;}
     if(k==='2'){uiStack.push({type:'gas',gi:1});uiCursor=0;renderUI();return;}
@@ -687,6 +687,12 @@ document.getElementById('ui-rows').addEventListener('click',(e)=>{
 // ======================================================
 // 9. LIVE CACHE (hot-path engine)
 // ======================================================
+// VIEW STATE - musi być przed syncGas które go używa
+let viewMode = 'sim';   // 'sim' | 'vol2d' | 'iso'
+let isoGi    = 0;       // który gaz (lub 3 = mixture)
+let isoZoom  = 1.0;
+let isoNeedsRender = false;
+
 const _gc = simState.gases.map(()=>({
   color:0, alphaF:1,
   mask:6, bits:10,
@@ -712,9 +718,10 @@ function syncGas(gi){
   gc.wTrail = g.sampler.wTrail/100;
   gc.rel    = [...g.sampler.rel];
   gc.behavior = g.dec.behavior;
-  // Kompiluj preset do tablicy {d, aRad, r}
   const p = SENSOR_PRESETS.find(p=>p.id===g.sampler.preset) || SENSOR_PRESETS[0];
   gc.presetSensors = p.s.map(s=>({d:s.d, aRad:s.a*Math.PI/180, r:s.r}));
+  // Gdy zmienił się gaz pokazywany w ISO — przelicz teren
+  if(viewMode!=='sim' && gi===isoGi) isoNeedsRender=true;
 }
 for(let i=0;i<3;i++) syncGas(i);
 
@@ -940,7 +947,9 @@ function updateAndDraw(now){
   }
 
   ctx2d.putImageData(screenImg,0,0);
-  drawOverlay();
+  if(viewMode==='sim')    drawOverlay();
+  if(viewMode==='vol2d')  renderVol2D();
+  if(viewMode==='iso')    renderIso();
 
   frames++;
   const ts=performance.now();
@@ -1000,148 +1009,184 @@ function drawOverlay(){
 }
 
 // ======================================================
-// ISO VIEW — rzut izometryczny pola DNA jako teren 3D
+// VIEW SYSTEM — vol2d, iso, mixture
 // ======================================================
 const isoCanvas = document.getElementById('isoCanvas');
 const ictx      = isoCanvas.getContext('2d');
 
-let isoMode  = false;
-let isoGi    = 0;        // który gaz pokazujemy
-let isoZoom  = 1.0;
-let isoNeedsRender = false;
-
-const ISO_STEP = 8;           // px świata na tile (128×128 tilesów)
+const ISO_STEP = 8;
 const ISO_GW   = SIZE / ISO_STEP;
 const ISO_GH   = SIZE / ISO_STEP;
 
-// Prekomputacja wysokości (liczy raz przy zmianie)
 const _isoZ = new Float32Array(ISO_GW * ISO_GH);
 
+// Oblicz pole napięć dla widoku
+// isoGi: 0/1/2 = pojedynczy gaz, 3 = mixture wszystkich
 function isoComputeHeights(){
-  const g    = simState.gases[isoGi];
-  const mask = g.field.dna, bits = g.field.bits;
-  for(let gy=0;gy<ISO_GH;gy++){
-    for(let gx=0;gx<ISO_GW;gx++){
+  if(isoGi < 3){
+    const g = simState.gases[isoGi];
+    const mask = g.field.dna, bits = g.field.bits;
+    for(let gy=0;gy<ISO_GH;gy++) for(let gx=0;gx<ISO_GW;gx++){
       _isoZ[gy*ISO_GW+gx] = getSpinW(gx*ISO_STEP+ISO_STEP/2, gy*ISO_STEP+ISO_STEP/2, mask, bits);
     }
+  } else {
+    // MIXTURE — suma znormalizowanych napięć wszystkich gazów
+    for(let gy=0;gy<ISO_GH;gy++) for(let gx=0;gx<ISO_GW;gx++){
+      const wx = gx*ISO_STEP+ISO_STEP/2, wy = gy*ISO_STEP+ISO_STEP/2;
+      let sum = 0;
+      for(let gi=0;gi<3;gi++){
+        const g = simState.gases[gi];
+        sum += getSpinW(wx, wy, g.field.dna, g.field.bits) / g.field.bits;
+      }
+      _isoZ[gy*ISO_GW+gx] = sum;   // range: ~[-3, +3]
+    }
+  }
+  isoNeedsRender = false;
+}
+
+// ── Kolor tila z napięcia ─────────────────────────────
+// t: 0..1 (znormalizowane napięcie)
+// Zwraca [r,g,b]
+function voltageColor(t, gi){
+  if(gi < 3){
+    const g   = simState.gases[gi];
+    const hr  = parseInt(g.color.slice(1,3),16);
+    const hgc = parseInt(g.color.slice(3,5),16);
+    const hb  = parseInt(g.color.slice(5,7),16);
+    const br  = 0.12 + t * 0.88;
+    let r=hr*br|0, g2=hgc*br|0, b=hb*br|0;
+    if(t>0.85){const s=(t-0.85)/0.15;r=r+(255-r)*s|0;g2=g2+(255-g2)*s|0;b=b+(255-b)*s|0;}
+    if(t<0.18){const d=(0.18-t)/0.18;b=b+(140-b)*d|0;}
+    return [r,g2,b];
+  } else {
+    // Mixture: heatmap biel→żółty→czerwony→fiolet→czerń
+    const r = t>0.5 ? 255 : (t*2*255|0);
+    const g2 = t>0.75 ? 0 : t<0.5 ? (t*2*255|0) : ((1-(t-0.5)*4)*255|0);
+    const b  = t>0.5 ? (((t-0.5)*2)*180|0) : 0;
+    return [r,g2,b];
   }
 }
 
+// ── TOP-DOWN VOLTAGE HEATMAP (2D, fast) ──────────────
+function renderVol2D(){
+  const W=isoCanvas.width, H=isoCanvas.height;
+  const id = ictx.createImageData(W, H);
+  const d  = new Uint32Array(id.data.buffer);
+
+  // Znajdź min/max do normalizacji
+  let mn=Infinity, mx=-Infinity;
+  for(let i=0;i<_isoZ.length;i++){if(_isoZ[i]<mn)mn=_isoZ[i];if(_isoZ[i]>mx)mx=_isoZ[i];}
+  const range = mx-mn || 1;
+
+  const scX = W / ISO_GW, scY = H / ISO_GH;
+  for(let gy=0;gy<ISO_GH;gy++){
+    for(let gx=0;gx<ISO_GW;gx++){
+      const t = (_isoZ[gy*ISO_GW+gx]-mn)/range;
+      const [r,g,b] = voltageColor(t, isoGi);
+      // Rysuj blok scX×scY
+      const px0=gx*scX|0, py0=gy*scY|0;
+      const px1=(gx+1)*scX|0, py1=(gy+1)*scY|0;
+      for(let py=py0;py<py1;py++) for(let px=px0;px<px1;px++)
+        d[py*W+px] = (0xFF<<24)|(b<<16)|(g<<8)|r;
+    }
+  }
+  ictx.putImageData(id,0,0);
+  _drawViewLabel();
+}
+
+// ── ISOMETRIC VIEW ────────────────────────────────────
 function renderIso(){
-  const W = isoCanvas.width, H = isoCanvas.height;
+  if(isoNeedsRender){ isoComputeHeights(); }
+  const W=isoCanvas.width, H=isoCanvas.height;
   ictx.fillStyle='#030308';
   ictx.fillRect(0,0,W,H);
 
-  const g   = simState.gases[isoGi];
-  const col = g.color;
-  const hr  = parseInt(col.slice(1,3),16);
-  const hgc = parseInt(col.slice(3,5),16);
-  const hb  = parseInt(col.slice(5,7),16);
-  const bits = g.field.bits;
+  let mn=Infinity, mx=-Infinity;
+  for(let i=0;i<_isoZ.length;i++){if(_isoZ[i]<mn)mn=_isoZ[i];if(_isoZ[i]>mx)mx=_isoZ[i];}
+  const range=mx-mn||1;
 
-  const TW = 10 * isoZoom;   // szerokość tile (diament)
-  const TH = 5  * isoZoom;   // wysokość tile (głębokość)
-  const HS = 7  * isoZoom;   // skala wysokości (voltage→px)
+  const TW=10*isoZoom, TH=5*isoZoom, HS=8*isoZoom;
+  const OX=W/2, OY=H*0.42+(mx-mn)*HS*0.5;
 
-  // Środek sceny: środek siatki izometrycznej
-  const OX = W/2;
-  const OY = H * 0.45 + bits * HS;   // offset pionowy z uwzględnieniem max wysokości
-
-  // Painter's algorithm: gy rosnąco (tył→przód), gx rosnąco
   for(let gy=0;gy<ISO_GH;gy++){
     for(let gx=0;gx<ISO_GW;gx++){
       const z  = _isoZ[gy*ISO_GW+gx];
-      const zE = (gx+1<ISO_GW) ? _isoZ[gy*ISO_GW+gx+1] : z;
-      const zS = (gy+1<ISO_GH) ? _isoZ[(gy+1)*ISO_GW+gx] : z;
+      const zE = (gx+1<ISO_GW)?_isoZ[gy*ISO_GW+gx+1]:z;
+      const zS = (gy+1<ISO_GH)?_isoZ[(gy+1)*ISO_GW+gx]:z;
+      const t  = (z-mn)/range;
+      const cx = OX+(gx-gy)*TW/2;
+      const cy = OY+(gx+gy)*TH/2-z*HS;
 
-      // Centrum tile na ekranie (przy z=0)
-      const cx = OX + (gx-gy)*TW/2;
-      const cy = OY + (gx+gy)*TH/2 - z*HS;
+      const [tr,tg,tb] = voltageColor(t, isoGi);
 
-      // Jasność: voltage → brightness (doliny ciemne, szczyty jasne)
-      // Normalizuj do [-bits, +bits]
-      const t = (z + bits) / (bits*2);           // 0..1
-      const bright = 0.15 + t * 0.85;
+      // Prawa ściana (ciemniejsza)
+      const shE=Math.max(0,(z-zE)*HS)+TH*0.8;
+      ictx.fillStyle=`rgb(${tr*0.6|0},${tg*0.6|0},${tb*0.6|0})`;
+      ictx.beginPath();
+      ictx.moveTo(cx+TW/2,cy);ictx.lineTo(cx,cy+TH/2);
+      ictx.lineTo(cx,cy+TH/2+shE);ictx.lineTo(cx+TW/2,cy+shE);
+      ictx.closePath();ictx.fill();
 
-      // ── PRAWA ŚCIANA (SE face, między tym a (gx+1,gy)) ──
-      const shE = Math.max(0, (z-zE)*HS) + TH*0.6;
-      {
-        const dim = bright * 0.45;
-        ictx.fillStyle=`rgb(${hr*dim|0},${hgc*dim|0},${hb*dim|0})`;
-        ictx.beginPath();
-        ictx.moveTo(cx+TW/2, cy);
-        ictx.lineTo(cx,      cy+TH/2);
-        ictx.lineTo(cx,      cy+TH/2+shE);
-        ictx.lineTo(cx+TW/2, cy+shE);
-        ictx.closePath();
-        ictx.fill();
-      }
+      // Lewa ściana (najciemniejsza)
+      const shS=Math.max(0,(z-zS)*HS)+TH*0.8;
+      ictx.fillStyle=`rgb(${tr*0.38|0},${tg*0.38|0},${tb*0.38|0})`;
+      ictx.beginPath();
+      ictx.moveTo(cx-TW/2,cy);ictx.lineTo(cx,cy+TH/2);
+      ictx.lineTo(cx,cy+TH/2+shS);ictx.lineTo(cx-TW/2,cy+shS);
+      ictx.closePath();ictx.fill();
 
-      // ── LEWA ŚCIANA (SW face, między tym a (gx,gy+1)) ──
-      const shS = Math.max(0, (z-zS)*HS) + TH*0.6;
-      {
-        const dim = bright * 0.30;
-        ictx.fillStyle=`rgb(${hr*dim|0},${hgc*dim|0},${hb*dim|0})`;
-        ictx.beginPath();
-        ictx.moveTo(cx-TW/2, cy);
-        ictx.lineTo(cx,      cy+TH/2);
-        ictx.lineTo(cx,      cy+TH/2+shS);
-        ictx.lineTo(cx-TW/2, cy+shS);
-        ictx.closePath();
-        ictx.fill();
-      }
-
-      // ── GÓRNA POWIERZCHNIA (top diamond) ──
-      // Gradient: ciemny fiolet w dolinach → jasny kolor gazu na szczytach
-      // Delikatna "śniegowa czapa" przy maxZ
-      let tr=hr*bright|0, tg=hgc*bright|0, tb=hb*bright|0;
-      if(t>0.9){
-        // Śnieg
-        const snow=(t-0.9)/0.1;
-        tr=tr+(255-tr)*snow|0;
-        tg=tg+(255-tg)*snow|0;
-        tb=tb+(255-tb)*snow|0;
-      }
+      // Górna powierzchnia (pełny kolor)
       ictx.fillStyle=`rgb(${tr},${tg},${tb})`;
       ictx.beginPath();
-      ictx.moveTo(cx,      cy-TH/2);   // N
-      ictx.lineTo(cx+TW/2, cy);         // E
-      ictx.lineTo(cx,      cy+TH/2);    // S
-      ictx.lineTo(cx-TW/2, cy);         // W
-      ictx.closePath();
-      ictx.fill();
+      ictx.moveTo(cx,cy-TH/2);ictx.lineTo(cx+TW/2,cy);
+      ictx.lineTo(cx,cy+TH/2);ictx.lineTo(cx-TW/2,cy);
+      ictx.closePath();ictx.fill();
     }
   }
-
-  // Label który gaz
-  ictx.fillStyle='#fbbf2466';
-  ictx.font='11px Courier New';
-  ictx.fillText(`GAS ${['R','G','B'][isoGi]} · DNA ${g.field.dna} · bits ${g.field.bits} · scroll=zoom · 1/2/3=gaz`, 12, H-12);
+  _drawViewLabel();
 }
 
-function toggleIso(){
-  isoMode = !isoMode;
-  isoCanvas.style.display = isoMode ? 'block' : 'none';
-  document.getElementById('hudIso').style.display = isoMode ? '' : 'none';
-  if(isoMode){ isoComputeHeights(); renderIso(); }
+function _drawViewLabel(){
+  const W=isoCanvas.width, H=isoCanvas.height;
+  const names=['R','G','B','MIX'];
+  const gaslbl = isoGi<3
+    ? `GAS ${names[isoGi]} · DNA ${simState.gases[isoGi].field.dna} · bits ${simState.gases[isoGi].field.bits}`
+    : 'COMMONWEALTH · mixture R+G+B';
+  const viewlbl = viewMode==='vol2d' ? 'VOLTAGE 2D' : 'ISO';
+  ictx.fillStyle='#fbbf2455';
+  ictx.font='10px Courier New';
+  ictx.fillText(`${viewlbl} · ${gaslbl} · scroll=zoom · 1/2/3/4=gaz · T=tryb`, 10, H-10);
 }
 
-// Zoom dla ISO
+// ── TOGGLE VIEW ───────────────────────────────────────
+const VIEW_MODES = ['sim','vol2d','iso'];
+const VIEW_LABELS = ['SIM','VOL 2D','ISO'];
+
+function cycleView(){
+  const idx = VIEW_MODES.indexOf(viewMode);
+  viewMode  = VIEW_MODES[(idx+1) % VIEW_MODES.length];
+  const showIso = viewMode !== 'sim';
+  isoCanvas.style.display = showIso ? 'block' : 'none';
+  document.getElementById('hudIso').style.display = showIso ? '' : 'none';
+  document.getElementById('hudIso').innerText =
+    VIEW_LABELS[VIEW_MODES.indexOf(viewMode)] + ' · T zmiana';
+  if(showIso){ isoComputeHeights(); }
+}
+
+// Zoom w widokach vol2d/iso
 document.getElementById('cv-wrap').addEventListener('wheel',(e)=>{
-  if(!isoMode) return;  // normalne zachowanie kamera obsługuje resztę
+  if(viewMode==='sim') return;
   e.preventDefault();
-  isoZoom = Math.max(0.3, Math.min(6, isoZoom + (e.deltaY<0?0.1:-0.1)));
-  renderIso();
+  isoZoom = Math.max(0.3, Math.min(8, isoZoom + (e.deltaY<0?0.15:-0.15)));
 }, {passive:false, capture:true});
 
-// Klawisze 1/2/3 w trybie ISO — zmiana gazu
+// 1/2/3/4 — zmiana gazu w vol2d/iso
 document.addEventListener('keydown',(e)=>{
-  if(!isoMode) return;
+  if(viewMode==='sim') return;
   const k=e.key;
-  if(k==='1'||k==='2'||k==='3'){
-    isoGi=parseInt(k)-1;
+  if(k==='1'||k==='2'||k==='3'||k==='4'){
+    isoGi = parseInt(k)-1;
     isoComputeHeights();
-    renderIso();
   }
 },{capture:false});
 
@@ -1202,7 +1247,7 @@ window.addEventListener('mousemove',(e)=>{
   }
 });
 cvWrap.addEventListener('wheel',(e)=>{
-  if(isoMode) return;  // ISO obsługuje swój własny scroll
+  if(viewMode!=='sim') return;
   e.preventDefault();
   const old=scale;
   scale=Math.max(0.2,Math.min(10,scale+(e.deltaY<0?0.1:-0.1)));
