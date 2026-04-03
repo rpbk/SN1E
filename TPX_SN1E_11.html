@@ -650,7 +650,6 @@ function frame(ts) {
   });
 
   pass.setPipeline(fadePipeline);
-  pass.setBindGroup(0, renderBindGroup);
   pass.draw(3);
 
   pass.setPipeline(pointPipeline);
