@@ -691,6 +691,27 @@ document.getElementById('ui-rows').addEventListener('click',(e)=>{
 // 9. LIVE CACHE (hot-path engine)
 // ======================================================
 
+// PER-GAZ DNA LUT — musi być przed syncGas bo syncGas woła markGasLUTDirty
+// Rozmiar: 1024×1024 — dokładnie jeden float per piksel world-space.
+// Precyzyjne dla każdego bit depth (2–28), przebudowywane TYLKO przy zmianie DNA/bits.
+const _gasLUT      = [0,1,2].map(()=> new Float32Array(SIZE * SIZE));  // 4MB × 3 = 12MB
+const _gasLUTDirty = [true, true, true];
+function markGasLUTDirty(gi){ _gasLUTDirty[gi] = true; }
+function rebuildGasLUT(gi){
+  const g    = simState.gases[gi];
+  const lut  = _gasLUT[gi];
+  const mask = g.field.dna, bits = g.field.bits;
+  for(let y=0; y<SIZE; y++){
+    for(let x=0; x<SIZE; x++){
+      lut[y*SIZE+x] = getSpinW(x, y, mask, bits);
+    }
+  }
+  _gasLUTDirty[gi] = false;
+}
+function getGasLUT(gi, x, y){
+  return _gasLUT[gi][y*SIZE+x];   // direct lookup, bez dzielenia
+}
+
 const _gc = simState.gases.map((_,gi)=>({
   gi,                  // indeks gazu — potrzebny w scoreAt do LUT lookup
   color:0, alphaF:1,
@@ -836,34 +857,6 @@ function getCommonLUT(x, y){
 
 // Oznacz LUT jako do przeliczenia gdy zmieni się DNA/bits/active
 function markCommonDirty(){ _cmDirty = true; }
-
-// ======================================================
-// PER-GAZ DNA LUT — replaces getSpinW w scoreAt
-// Ten sam grid co CommonMap (128×128, CM_STEP=8).
-// Przebudowywany TYLKO gdy zmieni się DNA/bits — nie co klatkę.
-// ======================================================
-const _gasLUT      = [0,1,2].map(()=> new Float32Array(CM_W * CM_H));
-const _gasLUTDirty = [true, true, true];
-
-function markGasLUTDirty(gi){ _gasLUTDirty[gi] = true; }
-
-function rebuildGasLUT(gi){
-  const g   = simState.gases[gi];
-  const lut = _gasLUT[gi];
-  const mask = g.field.dna, bits = g.field.bits;
-  for(let cy=0; cy<CM_H; cy++){
-    for(let cx=0; cx<CM_W; cx++){
-      const wx = cx*CM_STEP + (CM_STEP>>1);
-      const wy = cy*CM_STEP + (CM_STEP>>1);
-      lut[cy*CM_W+cx] = getSpinW(wx, wy, mask, bits);
-    }
-  }
-  _gasLUTDirty[gi] = false;
-}
-
-function getGasLUT(gi, x, y){
-  return _gasLUT[gi][((y/CM_STEP)|0)*CM_W + ((x/CM_STEP)|0)];
-}
 
 // Suma śladów wszystkich gazów w danym pikselu
 function otherTrailAt(x, y){
