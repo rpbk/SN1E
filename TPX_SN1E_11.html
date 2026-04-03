@@ -691,13 +691,15 @@ document.getElementById('ui-rows').addEventListener('click',(e)=>{
 // 9. LIVE CACHE (hot-path engine)
 // ======================================================
 
-const _gc = simState.gases.map(()=>({
+const _gc = simState.gases.map((_,gi)=>({
+  gi,                  // indeks gazu — potrzebny w scoreAt do LUT lookup
   color:0, alphaF:1,
   mask:6, bits:10,
   wDna:1, wTrail:0,
   rel:[1,0,0],
-  presetSensors:[],   // skompilowane punkty sensora [{d,aRad,r}] z SENSOR_PRESETS
+  presetSensors:[],
   behavior:0,
+  hasRelSensors:false,
 }));
 
 function syncGas(gi){
@@ -717,6 +719,7 @@ function syncGas(gi){
   gc.rel    = [...g.sampler.rel];
   gc.behavior = g.dec.behavior;
   if(simState.commonMap) markCommonDirty();
+  markGasLUTDirty(gi);   // DNA lub bits mogły się zmienić → przebuduj per-gaz LUT
   const p = SENSOR_PRESETS.find(p=>p.id===g.sampler.preset) || SENSOR_PRESETS[0];
   // Precompute cos/sin raz, żeby hot-loop nie musiał
   gc.presetSensors = p.s.map(s=>{
@@ -834,6 +837,34 @@ function getCommonLUT(x, y){
 // Oznacz LUT jako do przeliczenia gdy zmieni się DNA/bits/active
 function markCommonDirty(){ _cmDirty = true; }
 
+// ======================================================
+// PER-GAZ DNA LUT — replaces getSpinW w scoreAt
+// Ten sam grid co CommonMap (128×128, CM_STEP=8).
+// Przebudowywany TYLKO gdy zmieni się DNA/bits — nie co klatkę.
+// ======================================================
+const _gasLUT      = [0,1,2].map(()=> new Float32Array(CM_W * CM_H));
+const _gasLUTDirty = [true, true, true];
+
+function markGasLUTDirty(gi){ _gasLUTDirty[gi] = true; }
+
+function rebuildGasLUT(gi){
+  const g   = simState.gases[gi];
+  const lut = _gasLUT[gi];
+  const mask = g.field.dna, bits = g.field.bits;
+  for(let cy=0; cy<CM_H; cy++){
+    for(let cx=0; cx<CM_W; cx++){
+      const wx = cx*CM_STEP + (CM_STEP>>1);
+      const wy = cy*CM_STEP + (CM_STEP>>1);
+      lut[cy*CM_W+cx] = getSpinW(wx, wy, mask, bits);
+    }
+  }
+  _gasLUTDirty[gi] = false;
+}
+
+function getGasLUT(gi, x, y){
+  return _gasLUT[gi][((y/CM_STEP)|0)*CM_W + ((x/CM_STEP)|0)];
+}
+
 // Suma śladów wszystkich gazów w danym pikselu
 function otherTrailAt(x, y){
   const px = screenBuf[y*SIZE+x];
@@ -926,16 +957,16 @@ function getSpinCommon(x, y){
   return sum;
 }
 
-// Unified scorer: DNA (LUT lub własne) + ślady
+// Unified scorer: DNA (per-gaz LUT lub CommonMap LUT) + ślady
 function scoreAt(nx, ny, gc){
   let s = 0;
   if(gc.wDna !== 0){
     const v = simState.commonMap
-      ? getCommonLUT(nx, ny)         // O(1) lookup zamiast 3× getSpinW
-      : getSpinW(nx, ny, gc.mask, gc.bits);
+      ? getCommonLUT(nx, ny)      // CommonMap: zsumowane LUT
+      : getGasLUT(gc.gi, nx, ny); // per-gaz LUT — O(1), bez getSpinW co klatkę
     s += gc.wDna * v;
   }
-  if(gc.wTrail !== 0){
+  if(gc.wTrail !== 0){            // early exit gdy trail wyłączony
     const px = screenBuf[ny*SIZE+nx];
     s += gc.wTrail*(gc.rel[0]*(px&0xFF)+gc.rel[1]*((px>>8)&0xFF)+gc.rel[2]*((px>>16)&0xFF))/255;
   }
@@ -952,6 +983,9 @@ function updateAndDraw(now){
 
   // CommonMap LUT — rebuild raz na klatkę gdy potrzeba
   if(simState.commonMap && _cmDirty) rebuildCommonLUT();
+
+  // Per-gaz LUT — rebuild gdy zmieniono DNA/bits (nie co klatkę — tylko po zmianie)
+  for(let gi=0;gi<3;gi++) if(_gasLUTDirty[gi]) rebuildGasLUT(gi);
 
   // DECAY — skip-black: czarny piksel nie wymaga operacji
   const dec = simState.blurDecay;
