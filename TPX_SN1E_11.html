@@ -375,14 +375,20 @@ function renderVoltMap(gi){
       const wy = (y*step + (step>>1)) | 0;
       const v  = lut[wy*SIZE+wx];
       let r,g2,b;
-      if(v>0){                        // dodatnie → niebieski (+ kolor gazu jako tint)
-        const t = (v/maxV*255)|0;
-        r=(255-t+((cr*t)>>8))|0; g2=(255-t+((cg*t)>>8))|0; b=255;
-      } else if(v<0){                 // ujemne → czerwony
-        const t = ((-v)/maxV*255)|0;
-        r=255; g2=(255-t)|0; b=(255-t)|0;
+      if(v>0){
+        // biały → kolor gazu (lerp)
+        const t = v/maxV;
+        r = (255 + (cr-255)*t)|0;
+        g2= (255 + (cg-255)*t)|0;
+        b = (255 + (cb-255)*t)|0;
+      } else if(v<0){
+        // biały → czerwony (lerp)
+        const t = (-v)/maxV;
+        r = 255;
+        g2= (255*(1-t))|0;
+        b = (255*(1-t))|0;
       } else {
-        r=255; g2=255; b=255;         // zero → biały
+        r=255; g2=255; b=255;
       }
       d[y*128+x] = (0xFF<<24)|(b<<16)|(g2<<8)|r;
     }
@@ -451,10 +457,10 @@ for (let gi=0;gi<3;gi++) {
 
   regParam({id:'g'+gi+'.f.dna',label:'DNA regula',type:'list',opts:DNA_OPTIONS.map(o=>o.lbl),
     get:()=>g().field.dna,
-    set:(v)=>{g().field.dna=v;renderMini(gi);syncGas(gi);renderVoltMap(gi);}});
+    set:(v)=>{g().field.dna=v;renderMini(gi);syncGas(gi);rebuildGasLUT(gi);renderVoltMap(gi);}});
   regParam({id:'g'+gi+'.f.bits',label:'glębia [bits]',type:'number',min:1,max:28,step:1,
     get:()=>g().field.bits,
-    set:(v)=>{g().field.bits=v;renderMini(gi);syncGas(gi);renderVoltMap(gi);}});
+    set:(v)=>{g().field.bits=v;renderMini(gi);syncGas(gi);rebuildGasLUT(gi);renderVoltMap(gi);}});
 
   // SAMPLER
   regParam({id:'g'+gi+'.s.preset', label:'sensor preset', type:'list',
