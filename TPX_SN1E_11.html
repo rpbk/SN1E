@@ -183,6 +183,31 @@ const BEH_OPTIONS = [
   {v:3, lbl:'Dr M Levin - grad. napięć'},
 ];
 
+// r:true → kąt względem heading, r:false → kąt absolutny
+const SENSOR_PRESETS = [
+  { id:'ortho',   lbl:'ortho · 4×d1 · krzyż',
+    s:[{d:1,a:0,r:false},{d:1,a:90,r:false},{d:1,a:180,r:false},{d:1,a:270,r:false}] },
+  { id:'diag',    lbl:'diagonal · 4×d1 · skos',
+    s:[{d:1,a:45,r:false},{d:1,a:135,r:false},{d:1,a:225,r:false},{d:1,a:315,r:false}] },
+  { id:'blob8',   lbl:'blob · 8×d1 · kula',
+    s:Array.from({length:8},(_,k)=>({d:1,a:k*45,r:false})) },
+  { id:'fwd1',    lbl:'fwd·solo · 1×d1 · ślepy',
+    s:[{d:1,a:0,r:true}] },
+  { id:'v_nrw',   lbl:'v·wąski · 3×d3 · 30°',
+    s:[{d:3,a:-15,r:true},{d:3,a:0,r:true},{d:3,a:15,r:true}] },
+  { id:'v_wide',  lbl:'v·szeroki · 3×d3 · 120°',
+    s:[{d:3,a:-60,r:true},{d:3,a:0,r:true},{d:3,a:60,r:true}] },
+  { id:'loong',   lbl:'loooong · 3×d24 · 20°',
+    s:[{d:24,a:-10,r:true},{d:24,a:0,r:true},{d:24,a:10,r:true}] },
+  { id:'radar',   lbl:'radar · 7×d10 · 180°',
+    s:[-90,-60,-30,0,30,60,90].map(a=>({d:10,a,r:true})) },
+  { id:'wasy',    lbl:'wąsy · 2×d8 · boki',
+    s:[{d:8,a:-90,r:true},{d:8,a:90,r:true}] },
+  { id:'pelne',   lbl:'pełne · ortho+v·wąski',
+    s:[{d:1,a:0,r:false},{d:1,a:90,r:false},{d:1,a:180,r:false},{d:1,a:270,r:false},
+       {d:8,a:-15,r:true},{d:8,a:0,r:true},{d:8,a:15,r:true}] },
+];
+
 const SPAWN_OPTIONS = [
   {v:'chaos', lbl:'Chaos - wszędzie'},
   {v:'point', lbl:'Punkt - emiter'},
@@ -200,11 +225,7 @@ const simState = {
     {
       color:'#ef4444', alpha:100, active:true, visible:true,
       field:   {dna:6,  bits:10},
-      sampler: {
-        rel:[1,0,0],
-        bodyDist:1, bodyWDna:100, bodyWTrail:0,
-        sensN:0, sensDist:9, sensSpread:90, sensWDna:0, sensWTrail:0,
-      },
+      sampler: { preset:'ortho', wDna:100, wTrail:0, rel:[1,0,0] },
       dec:     {behavior:0},
       lc:      {mode:'chaos', pps:300, maxLife:300,
                 point:{x:512,y:512,dir:0,spread:180,dna:6,bits:3}},
@@ -212,11 +233,7 @@ const simState = {
     {
       color:'#10b981', alpha:70, active:true, visible:true,
       field:   {dna:8,  bits:12},
-      sampler: {
-        rel:[0,1,0],
-        bodyDist:1, bodyWDna:100, bodyWTrail:0,
-        sensN:0, sensDist:9, sensSpread:90, sensWDna:0, sensWTrail:0,
-      },
+      sampler: { preset:'ortho', wDna:100, wTrail:0, rel:[0,1,0] },
       dec:     {behavior:0},
       lc:      {mode:'chaos', pps:300, maxLife:300,
                 point:{x:300,y:300,dir:45,spread:180,dna:8,bits:3}},
@@ -224,11 +241,7 @@ const simState = {
     {
       color:'#3b82f6', alpha:100, active:true, visible:true,
       field:   {dna:14, bits:10},
-      sampler: {
-        rel:[0,0,1],
-        bodyDist:1, bodyWDna:100, bodyWTrail:0,
-        sensN:0, sensDist:9, sensSpread:90, sensWDna:0, sensWTrail:0,
-      },
+      sampler: { preset:'v_nrw', wDna:100, wTrail:0, rel:[0,0,1] },
       dec:     {behavior:1},
       lc:      {mode:'chaos', pps:300, maxLife:300,
                 point:{x:700,y:700,dir:225,spread:180,dna:14,bits:3}},
@@ -260,6 +273,79 @@ function renderAllMinis(){for(let i=0;i<3;i++)renderMini(i);}
 renderAllMinis();
 function miniDataURL(gi){return document.getElementById('mini'+gi).toDataURL();}
 
+// Sensor viz — mały canvas 65×65, pokazuje geometrię presetu
+// Czerwony = DNA, Niebieski = Trail, Mix = oba
+const _svCanvases = [0,1,2].map(()=>{
+  const c=document.createElement('canvas'); c.width=65; c.height=65; return c;
+});
+
+function renderSensorViz(gi){
+  const g   = simState.gases[gi];
+  const c   = _svCanvases[gi];
+  const ctx = c.getContext('2d');
+  const CX  = 32, CY = 32, R = 30;
+  const wD  = g.sampler.wDna/100, wT = g.sampler.wTrail/100;
+  const preset = SENSOR_PRESETS.find(p=>p.id===g.sampler.preset) || SENSOR_PRESETS[0];
+
+  ctx.fillStyle='#05050a';
+  ctx.fillRect(0,0,65,65);
+
+  // Siatka pomocnicza
+  ctx.strokeStyle='#111118';
+  ctx.lineWidth=0.5;
+  for(let x=0;x<=64;x+=8){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,64);ctx.stroke();}
+  for(let y=0;y<=64;y+=8){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(64,y);ctx.stroke();}
+
+  // Skala: największy dist w presecie
+  const maxD = Math.max(...preset.s.map(s=>s.d), 1);
+  const scale = R / maxD;
+
+  // Linie od centrum do każdego sensora
+  ctx.lineWidth=0.7;
+  for(const s of preset.s){
+    const aRad = s.a * Math.PI/180;  // heading=0 dla wizki
+    const sx = CX + Math.cos(aRad)*s.d*scale;
+    const sy = CY + Math.sin(aRad)*s.d*scale;
+    // Kolor linii: mix DNA(czerwony) i Trail(niebieski)
+    const tot = wD+wT || 1;
+    const rC  = Math.round(wD/tot*200);
+    const bC  = Math.round(wT/tot*200);
+    ctx.strokeStyle=`rgb(${rC},40,${bC})`;
+    ctx.beginPath(); ctx.moveTo(CX,CY); ctx.lineTo(sx,sy); ctx.stroke();
+  }
+
+  // Punkty sensorów
+  for(const s of preset.s){
+    const aRad = s.a * Math.PI/180;
+    const sx = CX + Math.cos(aRad)*s.d*scale;
+    const sy = CY + Math.sin(aRad)*s.d*scale;
+    const tot = wD+wT || 1;
+    const rC  = Math.round(wD/tot*255);
+    const bC  = Math.round(wT/tot*255);
+    // Kółko zewnętrzne (glow)
+    ctx.fillStyle=`rgba(${rC},30,${bC},0.3)`;
+    ctx.beginPath(); ctx.arc(sx,sy,4,0,Math.PI*2); ctx.fill();
+    // Kółko środkowe (jasne)
+    ctx.fillStyle=`rgb(${rC},60,${bC})`;
+    ctx.beginPath(); ctx.arc(sx,sy,2,0,Math.PI*2); ctx.fill();
+    // Znacznik heading-relative
+    if(s.r){
+      ctx.strokeStyle='rgba(255,255,100,0.4)';
+      ctx.lineWidth=0.5;
+      ctx.beginPath(); ctx.arc(sx,sy,3.5,0,Math.PI*2); ctx.stroke();
+    }
+  }
+
+  // Centrum — cząstka
+  ctx.fillStyle='rgba(255,255,255,0.9)';
+  ctx.beginPath(); ctx.arc(CX,CY,2.5,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,0.2)';
+  ctx.beginPath(); ctx.arc(CX,CY,5,0,Math.PI*2); ctx.fill();
+}
+
+function renderAllSensorViz(){for(let i=0;i<3;i++)renderSensorViz(i);}
+renderAllSensorViz();
+
 // ======================================================
 // 5. REGISTRY
 // ======================================================
@@ -290,36 +376,26 @@ for (let gi=0;gi<3;gi++) {
     get:()=>g().field.bits,
     set:(v)=>{g().field.bits=v;renderMini(gi);syncGas(gi);}});
 
-  // SAMPLER - relacje (wspolne)
-  regParam({id:'g'+gi+'.s.relR',label:'relacja -> R',type:'number',min:-10,max:10,step:1,
+  // SAMPLER
+  regParam({id:'g'+gi+'.s.preset', label:'sensor preset', type:'list',
+    opts:SENSOR_PRESETS.map(p=>p.lbl),
+    get:()=>SENSOR_PRESETS.findIndex(p=>p.id===g().sampler.preset),
+    set:(v)=>{g().sampler.preset=SENSOR_PRESETS[v].id; syncGas(gi); renderSensorViz(gi); renderUI();}});
+  regParam({id:'g'+gi+'.s.wDna',   label:'waga DNA [%]',    type:'number',min:0,max:100,step:5,
+    get:()=>g().sampler.wDna,
+    set:(v)=>{g().sampler.wDna=v; syncGas(gi); renderSensorViz(gi);}});
+  regParam({id:'g'+gi+'.s.wTrail', label:'waga sladow [%]', type:'number',min:0,max:100,step:5,
+    get:()=>g().sampler.wTrail,
+    set:(v)=>{g().sampler.wTrail=v; syncGas(gi); renderSensorViz(gi);}});
+  regParam({id:'g'+gi+'.s.relR',   label:'relacja -> R',    type:'number',min:-10,max:10,step:1,
     fmt:v=>(v/10).toFixed(1),
-    get:()=>g().sampler.rel[0]*10, set:(v)=>{g().sampler.rel[0]=v/10;syncGas(gi);}});
-  regParam({id:'g'+gi+'.s.relG',label:'relacja -> G',type:'number',min:-10,max:10,step:1,
+    get:()=>g().sampler.rel[0]*10, set:(v)=>{g().sampler.rel[0]=v/10; syncGas(gi);}});
+  regParam({id:'g'+gi+'.s.relG',   label:'relacja -> G',    type:'number',min:-10,max:10,step:1,
     fmt:v=>(v/10).toFixed(1),
-    get:()=>g().sampler.rel[1]*10, set:(v)=>{g().sampler.rel[1]=v/10;syncGas(gi);}});
-  regParam({id:'g'+gi+'.s.relB',label:'relacja -> B',type:'number',min:-10,max:10,step:1,
+    get:()=>g().sampler.rel[1]*10, set:(v)=>{g().sampler.rel[1]=v/10; syncGas(gi);}});
+  regParam({id:'g'+gi+'.s.relB',   label:'relacja -> B',    type:'number',min:-10,max:10,step:1,
     fmt:v=>(v/10).toFixed(1),
-    get:()=>g().sampler.rel[2]*10, set:(v)=>{g().sampler.rel[2]=v/10;syncGas(gi);}});
-
-  // CIALO - ruch, 4 kierunki ortogonalne
-  regParam({id:'g'+gi+'.s.bodyDist', label:'cialo zasieg [px]',type:'number',min:1,max:16,step:1,
-    get:()=>g().sampler.bodyDist, set:(v)=>{g().sampler.bodyDist=v;syncGas(gi);}});
-  regParam({id:'g'+gi+'.s.bodyWDna',  label:'cialo waga DNA [%]',type:'number',min:0,max:100,step:5,
-    get:()=>g().sampler.bodyWDna, set:(v)=>{g().sampler.bodyWDna=v;syncGas(gi);}});
-  regParam({id:'g'+gi+'.s.bodyWTrail',label:'cialo waga sladow [%]',type:'number',min:0,max:100,step:5,
-    get:()=>g().sampler.bodyWTrail, set:(v)=>{g().sampler.bodyWTrail=v;syncGas(gi);}});
-
-  // CZULKI - dalszy wzrok, bias kata
-  regParam({id:'g'+gi+'.s.sensN',     label:'czulki ilosc',type:'number',min:0,max:16,step:1,
-    get:()=>g().sampler.sensN, set:(v)=>{g().sampler.sensN=v;syncGas(gi);}});
-  regParam({id:'g'+gi+'.s.sensDist',  label:'czulki zasieg [px]',type:'number',min:1,max:128,step:1,
-    get:()=>g().sampler.sensDist, set:(v)=>{g().sampler.sensDist=v;}});
-  regParam({id:'g'+gi+'.s.sensSpread',label:'czulki rozp. [deg]',type:'number',min:1,max:360,step:5,
-    get:()=>g().sampler.sensSpread, set:(v)=>{g().sampler.sensSpread=v;}});
-  regParam({id:'g'+gi+'.s.sensWDna',  label:'czulki waga DNA [%]',type:'number',min:0,max:100,step:5,
-    get:()=>g().sampler.sensWDna, set:(v)=>{g().sampler.sensWDna=v;syncGas(gi);}});
-  regParam({id:'g'+gi+'.s.sensWTrail',label:'czulki waga sladow [%]',type:'number',min:0,max:100,step:5,
-    get:()=>g().sampler.sensWTrail, set:(v)=>{g().sampler.sensWTrail=v;syncGas(gi);}});
+    get:()=>g().sampler.rel[2]*10, set:(v)=>{g().sampler.rel[2]=v/10; syncGas(gi);}});
 
   regParam({id:'g'+gi+'.d.beh',label:'zachowanie',type:'list',opts:BEH_OPTIONS.map(o=>o.lbl),
     get:()=>g().dec.behavior, set:(v)=>{g().dec.behavior=v;syncGas(gi);}});
@@ -404,24 +480,14 @@ function buildList() {
       pRow('g'+gi+'.f.bits'),
     ]);
     push([
-      {type:'head',label:'sampler - relacje sladow (wspolne)'},
+      {type:'head',label:'sampler · preset geometrii'},
+      {type:'sensorviz', gi:gi},
+      pRow('g'+gi+'.s.preset'),
+      pRow('g'+gi+'.s.wDna'),
+      pRow('g'+gi+'.s.wTrail'),
       pRow('g'+gi+'.s.relR'),
       pRow('g'+gi+'.s.relG'),
       pRow('g'+gi+'.s.relB'),
-    ]);
-    push([
-      {type:'head',label:'cialo - ruch (4 kierunki ortogonalne)'},
-      pRow('g'+gi+'.s.bodyDist'),
-      pRow('g'+gi+'.s.bodyWDna'),
-      pRow('g'+gi+'.s.bodyWTrail'),
-    ]);
-    push([
-      {type:'head',label:'czulki - dalszy wzrok + bias kata'},
-      pRow('g'+gi+'.s.sensN'),
-      pRow('g'+gi+'.s.sensDist'),
-      pRow('g'+gi+'.s.sensSpread'),
-      pRow('g'+gi+'.s.sensWDna'),
-      pRow('g'+gi+'.s.sensWTrail'),
     ]);
     push([
       {type:'head',label:'decyzja - moralny kompas'},
@@ -477,6 +543,18 @@ function renderUI(){
 
       if(row.type==='head'){
         html+='<div class="row row--head"><span class="kb kb--void"> </span><span class="row__lbl">'+row.label+'</span></div>';
+        continue;
+      }
+      if(row.type==='sensorviz'){
+        // Sensor viz canvas — szeroki wiersz
+        const dataUrl=_svCanvases[row.gi].toDataURL();
+        html+='<div style="padding:4px 10px;display:flex;align-items:center;gap:8px;">'
+            +'<img src="'+dataUrl+'" width="65" height="65" style="image-rendering:pixelated;border:1px solid #1a1a28;border-radius:3px;" alt="">'
+            +'<div style="font-size:0.58rem;color:#333340;line-height:1.6;">'
+            +'<span style="color:#ff4444aa">&#9632;</span> DNA<br>'
+            +'<span style="color:#4488ffaa">&#9632;</span> ślady<br>'
+            +'<span style="color:#ffff44aa">○</span> rel. heading'
+            +'</div></div>';
         continue;
       }
       if(row.type==='title'){
@@ -601,9 +679,9 @@ document.getElementById('ui-rows').addEventListener('click',(e)=>{
 const _gc = simState.gases.map(()=>({
   color:0, alphaF:1,
   mask:6, bits:10,
+  wDna:1, wTrail:0,
   rel:[1,0,0],
-  bodyDist:1, bodyWDna:1, bodyWTrail:0,
-  sensN:0, sensDist:9, sensSpreadRad:Math.PI/2, sensWDna:0, sensWTrail:0,
+  presetSensors:[],   // skompilowane punkty sensora [{d,aRad,r}] z SENSOR_PRESETS
   behavior:0,
 }));
 
@@ -619,16 +697,13 @@ function syncGas(gi){
   gc.alphaF = af;
   gc.mask   = g.field.dna;
   gc.bits   = g.field.bits;
+  gc.wDna   = g.sampler.wDna/100;
+  gc.wTrail = g.sampler.wTrail/100;
   gc.rel    = [...g.sampler.rel];
-  gc.bodyDist    = g.sampler.bodyDist;
-  gc.bodyWDna    = g.sampler.bodyWDna/100;
-  gc.bodyWTrail  = g.sampler.bodyWTrail/100;
-  gc.sensN       = g.sampler.sensN;
-  gc.sensDist    = g.sampler.sensDist;
-  gc.sensSpreadRad = g.sampler.sensSpread*Math.PI/180;
-  gc.sensWDna    = g.sampler.sensWDna/100;
-  gc.sensWTrail  = g.sampler.sensWTrail/100;
-  gc.behavior    = g.dec.behavior;
+  gc.behavior = g.dec.behavior;
+  // Kompiluj preset do tablicy {d, aRad, r}
+  const p = SENSOR_PRESETS.find(p=>p.id===g.sampler.preset) || SENSOR_PRESETS[0];
+  gc.presetSensors = p.s.map(s=>({d:s.d, aRad:s.a*Math.PI/180, r:s.r}));
 }
 for(let i=0;i<3;i++) syncGas(i);
 
@@ -736,24 +811,13 @@ function updateAliveCount(){
   }
 }
 
-// scorer dla ciala: bodyWDna * spinW + bodyWTrail * trail
-function scoreBody(nx,ny,gc){
+// Unified scorer: wDna * spinW + wTrail * trail
+function scoreAt(nx,ny,gc){
   let s=0;
-  if(gc.bodyWDna!==0)   s+=gc.bodyWDna  * getSpinW(nx,ny,gc.mask,gc.bits);
-  if(gc.bodyWTrail!==0){
+  if(gc.wDna!==0)   s+=gc.wDna  * getSpinW(nx,ny,gc.mask,gc.bits);
+  if(gc.wTrail!==0){
     const px=screenBuf[ny*SIZE+nx];
-    s+=gc.bodyWTrail*(gc.rel[0]*(px&0xFF)+gc.rel[1]*((px>>8)&0xFF)+gc.rel[2]*((px>>16)&0xFF))/255;
-  }
-  return s;
-}
-
-// scorer dla czulkow: sensWDna * spinW + sensWTrail * trail
-function scoreSens(sx,sy,gc){
-  let s=0;
-  if(gc.sensWDna!==0)   s+=gc.sensWDna  * getSpinW(sx,sy,gc.mask,gc.bits);
-  if(gc.sensWTrail!==0){
-    const px=screenBuf[sy*SIZE+sx];
-    s+=gc.sensWTrail*(gc.rel[0]*(px&0xFF)+gc.rel[1]*((px>>8)&0xFF)+gc.rel[2]*((px>>16)&0xFF))/255;
+    s+=gc.wTrail*(gc.rel[0]*(px&0xFF)+gc.rel[1]*((px>>8)&0xFF)+gc.rel[2]*((px>>16)&0xFF))/255;
   }
   return s;
 }
@@ -783,108 +847,65 @@ function updateAndDraw(now){
     const g=simState.gases[gi];
     if(!g.active) continue;
     const gc=_gc[gi];
+    const sensors=gc.presetSensors;
+    const nS=sensors.length;
     const start=gi*MAX_POOL, end=start+MAX_POOL;
-    const bd=gc.bodyDist;  // zasieg ciala
+    const beh=gc.behavior;
 
     for(let i=start;i<end;i++){
       if(pLife[i]<=0) continue;
       const cx=pX[i], cy=pY[i];
+      const heading=pAngle[i];
 
-      // 4 kandydaci ruchu - ortogonalne, skalowane bodyDist
-      const n0x= cx        &(SIZE-1), n0y=(cy-bd)&(SIZE-1);
-      const n1x= cx        &(SIZE-1), n1y=(cy+bd)&(SIZE-1);
-      const n2x=(cx-bd)    &(SIZE-1), n2y= cy    &(SIZE-1);
-      const n3x=(cx+bd)    &(SIZE-1), n3y= cy    &(SIZE-1);
+      // Zbierz score wszystkich sensorów
+      // Każdy sensor ma pozycję (wx,wy) i kierunek (dx,dy) do centrum
+      let bestScore=-Infinity, bestDx=0, bestDy=0, hasAny=false;
+      const own = beh===3 ? scoreAt(cx,cy,gc) : 0;
 
-      const s0=scoreBody(n0x,n0y,gc);
-      const s1=scoreBody(n1x,n1y,gc);
-      const s2=scoreBody(n2x,n2y,gc);
-      const s3=scoreBody(n3x,n3y,gc);
+      for(let si=0;si<nS;si++){
+        const s=sensors[si];
+        const aRad = s.r ? (s.aRad+heading) : s.aRad;
+        const wx = (cx + Math.round(Math.cos(aRad)*s.d)) & (SIZE-1);
+        const wy = (cy + Math.round(Math.sin(aRad)*s.d)) & (SIZE-1);
+        const sc = scoreAt(wx,wy,gc);
+        const dx = wx-cx, dy = wy-cy;
 
-      const ss=[s0,s1,s2,s3];
-      const xx=[n0x,n1x,n2x,n3x];
-      const yy=[n0y,n1y,n2y,n3y];
-      let bx=cx, by=cy;
-      const beh=gc.behavior;
+        let effectiveScore;
+        if(beh===0){
+          // Doliniarz: min score, tylko ujemne/zero
+          if(sc>0) continue;
+          effectiveScore = -sc;  // większy = lepszy (głębsza dolina)
+        } else if(beh===1){
+          // Krawędziarz: najbliżej 0 od dołu
+          if(sc>0) continue;
+          effectiveScore = sc+1000;  // bliżej 0 = lepszy
+        } else if(beh===2){
+          // Kwantowy: jak doliniarz + 20% tunel
+          const eff = (sc>0&&Math.random()>0.8) ? -0.01 : sc;
+          if(eff>0) continue;
+          effectiveScore = -eff;
+        } else {
+          // Dr M Levin: największy spadek gradientu (own - sc = ile spada)
+          effectiveScore = own - sc;
+        }
 
-      if(beh===0){
-        let mn=Infinity,opts=0;
-        for(let d=0;d<4;d++){
-          if(ss[d]<=0){
-            if(ss[d]<mn){mn=ss[d];bx=xx[d];by=yy[d];opts=1;}
-            else if(ss[d]===mn){opts++;if(Math.random()<1/opts){bx=xx[d];by=yy[d];}}
-          }
+        if(effectiveScore>bestScore || (effectiveScore===bestScore&&Math.random()>0.5)){
+          bestScore=effectiveScore; bestDx=dx; bestDy=dy; hasAny=true;
         }
-        if(opts===0&&Math.random()>0.7){
-          bx=(cx+(Math.random()>0.5?bd:-bd))&(SIZE-1);
-          by=(cy+(Math.random()>0.5?bd:-bd))&(SIZE-1);
-        }
-      } else if(beh===1){
-        let best=-Infinity,opts=0;
-        for(let d=0;d<4;d++){
-          if(ss[d]<=0){
-            if(ss[d]>best){best=ss[d];bx=xx[d];by=yy[d];opts=1;}
-            else if(ss[d]===best){opts++;if(Math.random()<1/opts){bx=xx[d];by=yy[d];}}
-          }
-        }
-        if(opts===0&&Math.random()>0.7){
-          bx=(cx+(Math.random()>0.5?bd:-bd))&(SIZE-1);
-          by=(cy+(Math.random()>0.5?bd:-bd))&(SIZE-1);
-        }
-      } else if(beh===2){
-        let mn=Infinity,opts=0;
-        for(let d=0;d<4;d++){
-          const eff=(ss[d]>0&&Math.random()>0.8)?-1:ss[d];
-          if(eff<=0){
-            if(eff<mn){mn=eff;bx=xx[d];by=yy[d];opts=1;}
-            else if(eff===mn){opts++;if(Math.random()<1/opts){bx=xx[d];by=yy[d];}}
-          }
-        }
-        if(opts===0&&Math.random()>0.7){
-          bx=(cx+(Math.random()>0.5?bd:-bd))&(SIZE-1);
-          by=(cy+(Math.random()>0.5?bd:-bd))&(SIZE-1);
-        }
-      } else {
-        // Dr M Levin: gradient napiec - dziala nawet gdy tylko wTrail
-        const own=scoreBody(cx,cy,gc);
-        let mn=Infinity,opts=0;
-        for(let d=0;d<4;d++){
-          const diff=ss[d]-own;
-          if(diff<mn){mn=diff;bx=xx[d];by=yy[d];opts=1;}
-          else if(diff===mn){opts++;if(Math.random()<1/opts){bx=xx[d];by=yy[d];}}
-        }
-        // rownowaga elektryczna — losowy krok zamiast stania w miejscu
-        if(mn===0&&Math.random()>0.5){bx=xx[(Math.random()*4)|0];by=yy[(Math.random()*4)|0];}
       }
 
-      pX[i]=bx; pY[i]=by;
-      const dx=bx-cx, dy=by-cy;
-      if(dx!==0||dy!==0) pAngle[i]=Math.atan2(dy,dx);
-
-      // CZULKI - dalszy wzrok, bias kata
-      // Teraz: niezalezne wagi sensWDna i sensWTrail
-      const sn=gc.sensN;
-      if(sn>0 && (gc.sensWDna!==0 || gc.sensWTrail!==0)){
-        const dist=gc.sensDist, spread=gc.sensSpreadRad, base=pAngle[i];
-        let maxSig=-Infinity, bestA=base;
-        for(let k=0;k<sn;k++){
-          const t=sn===1?0:(k/(sn-1)-0.5);
-          const a=base+spread*t;
-          const sx=(cx+Math.round(Math.cos(a)*dist))&(SIZE-1);
-          const sy=(cy+Math.round(Math.sin(a)*dist))&(SIZE-1);
-          const sig=scoreSens(sx,sy,gc);
-          if(sig>maxSig){maxSig=sig;bestA=a;}
-        }
-        // Czułki korygują kąt i o jeden krok pchają w kierunku sygnału
-        if(maxSig>0){
-          pAngle[i]=bestA;
-          // Siła korekty: srednia sensWDna+sensWTrail jako prawdopodobieństwo override
-          const sensStr=(gc.sensWDna+gc.sensWTrail)*0.5;
-          if(Math.random()<sensStr){
-            pX[i]=(cx+Math.round(Math.cos(bestA)))&(SIZE-1);
-            pY[i]=(cy+Math.round(Math.sin(bestA)))&(SIZE-1);
-          }
-        }
+      if(hasAny && (bestDx!==0||bestDy!==0)){
+        // Ruch 1 krok w kierunku najlepszego sensora
+        const len=Math.hypot(bestDx,bestDy);
+        const stepX=Math.round(bestDx/len);
+        const stepY=Math.round(bestDy/len);
+        pX[i]=(cx+stepX)&(SIZE-1);
+        pY[i]=(cy+stepY)&(SIZE-1);
+        pAngle[i]=Math.atan2(bestDy,bestDx);
+      } else if(!hasAny&&Math.random()>0.7){
+        // Entropia — losowy krok gdy wszystkie sensorów zablokowane
+        pX[i]=(cx+(Math.random()>0.5?1:-1))&(SIZE-1);
+        pY[i]=(cy+(Math.random()>0.5?1:-1))&(SIZE-1);
       }
 
       // ZAPIS z alpha blend
@@ -903,7 +924,6 @@ function updateAndDraw(now){
           |(((sg*sa+dg*ia)|0)<<8)
           |((sr*sa+dr*ia)|0);
       }
-      // alpha < 5%: cząstka zyje ale niewidoczna (oszczednosc CPU)
       pLife[i]--;
     }
   }
@@ -915,11 +935,9 @@ function updateAndDraw(now){
   const ts=performance.now();
   if(ts-lastFrameTime>=1000){
     document.getElementById('hudFPS').innerText=frames;
-    // Licznik zywych (bug 3 fix) - odswiezamy raz na sekunde
     updateAliveCount();
     document.getElementById('foot-fps').innerText=
-      frames+' fps | '+
-      _aliveCount.map((n,i)=>'RGB'[i]+':'+n).join(' ');
+      frames+' fps | '+_aliveCount.map((n,i)=>'RGB'[i]+':'+n).join(' ');
     frames=0;lastFrameTime=ts;
   }
 }
