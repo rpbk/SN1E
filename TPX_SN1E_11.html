@@ -105,8 +105,8 @@ canvas.mini-off { display: none; }
 </div>
 
 <div id="cv-wrap">
-  <canvas id="simCanvas" width="1024" height="1024"></canvas>
-  <canvas id="overlay"   width="1024" height="1024"></canvas>
+  <canvas id="simCanvas"></canvas>
+  <canvas id="overlay"></canvas>
   <div class="hud">
     <span id="hudZoom">1.0x</span><br>
     <span id="hudFPS">0</span> fps
@@ -122,7 +122,14 @@ canvas.mini-off { display: none; }
 // ======================================================
 // 1. RDZEN MATEMATYCZNY
 // ======================================================
-const SIZE = 1024;
+// SIZE z sessionStorage — zmiana przez UI → reload
+const SIZE = parseInt(sessionStorage.getItem('tlx_size') || '1024');
+
+// WORLD_SIZE — rozdzielczość symulacji (przestrzeń cząstek)
+// Niezależna od SIZE (canvas). Cząstki żyją w [0..WORLD_SIZE-1].
+// Rendering = projekcja world→pixel. Zoom ujawnia piksele = doziarnienie.
+const WORLD_SIZE = parseInt(sessionStorage.getItem('tlx_world') || '4096');
+const WORLD_MASK = WORLD_SIZE - 1;
 
 const popcnt32 = (n) => {
   n = n - ((n >> 1) & 0x55555555);
@@ -147,8 +154,8 @@ function getSpin(x, y, mask, bits) {
 // World-space: wzor zawsze rozpinal na caly SIZE x SIZE
 function getSpinW(x, y, mask, bits) {
   const p  = 1 << bits;
-  const wx = (x * p / SIZE) | 0;
-  const wy = (y * p / SIZE) | 0;
+  const wx = (x * p / WORLD_SIZE) | 0;
+  const wy = (y * p / WORLD_SIZE) | 0;
   const res = applyLogicTurbo(wx, wy, mask, bits);
   const pc  = popcnt32(res);   // fix: bez maskowania
   return pc - (bits - pc);
@@ -221,7 +228,10 @@ const GAS_NAMES = ['R','G','B'];
 const simState = {
   blurDecay: 16,
   simFps: 60,
-  commonMap: false,   // ON: wszystkie gazy nawigują po tej samej zsumowanej mapie napięć
+  commonMap: false,
+  gpuDecay:  0,     // dodatkowe ciemnienie przez GPU po putImageData (0=off, 1-64)
+  bloomRadius: 3,   // rozmycie bloom [px]
+  bloomStr:  0,     // siła bloom [%] (0=off)
   gases: [
     {
       color:'#ef4444', alpha:100, active:true, visible:true,
@@ -353,13 +363,33 @@ renderAllSensorViz();
 const REG = {params:{}};
 function regParam(def){REG.params[def.id]=def;}
 
-regParam({id:'sim.decay',label:'zanikanie sladu [kl]',type:'number',min:1,max:255,step:1,
+regParam({id:'sim.decay',   label:'trail decay [CPU]', type:'number',min:0,max:255,step:1,
   get:()=>simState.blurDecay, set:(v)=>{simState.blurDecay=v;}});
-regParam({id:'sim.fps',label:'fps symulacji',type:'number',min:1,max:120,step:1,
+regParam({id:'sim.gpuDecay',label:'visual decay [GPU]', type:'number',min:0,max:64,step:1,
+  get:()=>simState.gpuDecay, set:(v)=>{simState.gpuDecay=v;}});
+regParam({id:'sim.bloomR',  label:'bloom radius [px]',  type:'number',min:1,max:12,step:1,
+  get:()=>simState.bloomRadius, set:(v)=>{simState.bloomRadius=v;}});
+regParam({id:'sim.bloomS',  label:'bloom [%]',          type:'number',min:0,max:100,step:5,
+  get:()=>simState.bloomStr, set:(v)=>{simState.bloomStr=v;}});
+regParam({id:'sim.fps',     label:'fps symulacji',       type:'number',min:1,max:120,step:1,
   get:()=>simState.simFps, set:(v)=>{simState.simFps=v;}});
-regParam({id:'sim.commonMap',label:'THE COMMONMAP',type:'toggle',
+regParam({id:'sim.commonMap',label:'THE COMMONMAP',      type:'toggle',
   get:()=>simState.commonMap,
   set:(v)=>{simState.commonMap=v; renderUI();}});
+regParam({id:'sim.size', label:'canvas [px]', type:'list',
+  opts:['1024 × 1024','1440 × 1440','2048 × 2048'],
+  get:()=>({'1024':0,'1440':1,'2048':2}[String(SIZE)] ?? 0),
+  set:(v)=>{
+    sessionStorage.setItem('tlx_size',['1024','1440','2048'][v]);
+    location.reload();
+  }});
+regParam({id:'sim.world', label:'świat [głębia]', type:'list',
+  opts:['1024 (10bit)','2048 (11bit)','4096 (12bit)','8192 (13bit)','16384 (14bit)'],
+  get:()=>({'1024':0,'2048':1,'4096':2,'8192':3,'16384':4}[String(WORLD_SIZE)] ?? 2),
+  set:(v)=>{
+    sessionStorage.setItem('tlx_world',['1024','2048','4096','8192','16384'][v]);
+    location.reload();
+  }});
 
 for (let gi=0;gi<3;gi++) {
   const g = ()=>simState.gases[gi];
@@ -415,9 +445,9 @@ for (let gi=0;gi<3;gi++) {
     get:()=>g().lc.spawnAvoid,
     set:(v)=>{g().lc.spawnAvoid=v;}});
 
-  regParam({id:'g'+gi+'.p.x',label:'emiter X',type:'number',min:0,max:1023,step:1,
+  regParam({id:'g'+gi+'.p.x',label:'emiter X',type:'number',min:0,max:8191,step:1,
     get:()=>g().lc.point.x, set:(v)=>{g().lc.point.x=v;}});
-  regParam({id:'g'+gi+'.p.y',label:'emiter Y',type:'number',min:0,max:1023,step:1,
+  regParam({id:'g'+gi+'.p.y',label:'emiter Y',type:'number',min:0,max:8191,step:1,
     get:()=>g().lc.point.y, set:(v)=>{g().lc.point.y=v;}});
   regParam({id:'g'+gi+'.p.dir',label:'kierunek [deg]',type:'number',min:0,max:359,step:5,
     get:()=>g().lc.point.dir, set:(v)=>{g().lc.point.dir=v;}});
@@ -455,8 +485,13 @@ function buildList() {
     push([{type:'title',label:'LATENT SPACE ULTIMATE'}]);
     push([
       pRow('sim.decay'),
+      pRow('sim.gpuDecay'),
+      pRow('sim.bloomR'),
+      pRow('sim.bloomS'),
       pRow('sim.fps'),
       pRow('sim.commonMap'),
+      pRow('sim.size'),
+      pRow('sim.world'),
     ]);
     push([
       {type:'action',label:'RESET SCENY',key:'r',act:'reset'},
@@ -789,8 +824,9 @@ let   _cmDirty = true;  // wymuszamy przeliczenie przy pierwszej klatce
 function rebuildCommonLUT(){
   for(let cy=0;cy<CM_H;cy++){
     for(let cx=0;cx<CM_W;cx++){
-      const wx = cx*CM_STEP + (CM_STEP>>1);
-      const wy = cy*CM_STEP + (CM_STEP>>1);
+      // CM coords map to WORLD_SIZE
+      const wx = (cx * WORLD_SIZE / CM_W) | 0;
+      const wy = (cy * WORLD_SIZE / CM_H) | 0;
       let sum = 0;
       for(let gi=0;gi<3;gi++){
         const g = simState.gases[gi];
@@ -805,8 +841,8 @@ function rebuildCommonLUT(){
 
 // Odczyt z LUT (nearest-neighbour)
 function getCommonLUT(x, y){
-  const cx = (x / CM_STEP)|0;
-  const cy = (y / CM_STEP)|0;
+  const cx = (x * CM_W / WORLD_SIZE)|0;
+  const cy = (y * CM_H / WORLD_SIZE)|0;
   return _cmLUT[cy*CM_W + cx];
 }
 
@@ -815,7 +851,9 @@ function markCommonDirty(){ _cmDirty = true; }
 
 // Suma śladów wszystkich gazów w danym pikselu
 function otherTrailAt(x, y){
-  const px = screenBuf[y*SIZE+x];
+  const tx = (x * TRAIL_SIZE / WORLD_SIZE) | 0;
+  const ty = (y * TRAIL_SIZE / WORLD_SIZE) | 0;
+  const px = trailBuf[ty * TRAIL_SIZE + tx];
   return (px&0xFF) + ((px>>8)&0xFF) + ((px>>16)&0xFF);
 }
 
@@ -828,23 +866,23 @@ function respawnParticle(i, gi){
 
   if(lc.mode==='point'){
     const pt = lc.point;
-    pX[i]     = Math.max(0, Math.min(SIZE-1, pt.x));
-    pY[i]     = Math.max(0, Math.min(SIZE-1, pt.y));
+    pX[i]     = Math.max(0, Math.min(WORLD_SIZE-1, pt.x));
+    pY[i]     = Math.max(0, Math.min(WORLD_SIZE-1, pt.y));
     pAngle[i] = luciferAngle(gi);
   } else {
     if(lc.spawnAvoid){
-      let bestX = (Math.random()*SIZE)|0, bestY = (Math.random()*SIZE)|0;
+      let bestX = (Math.random()*WORLD_SIZE)|0, bestY = (Math.random()*WORLD_SIZE)|0;
       let bestScore = otherTrailAt(bestX, bestY);
       for(let t=1; t<AVOID_TRIES; t++){
-        const tx=(Math.random()*SIZE)|0, ty=(Math.random()*SIZE)|0;
+        const tx=(Math.random()*WORLD_SIZE)|0, ty=(Math.random()*WORLD_SIZE)|0;
         const sc = otherTrailAt(tx, ty);
         if(sc < bestScore){ bestScore=sc; bestX=tx; bestY=ty; }
         if(bestScore === 0) break;
       }
       pX[i]=bestX; pY[i]=bestY;
     } else {
-      pX[i]=(Math.random()*SIZE)|0;
-      pY[i]=(Math.random()*SIZE)|0;
+      pX[i]=(Math.random()*WORLD_SIZE)|0;
+      pY[i]=(Math.random()*WORLD_SIZE)|0;
     }
     pAngle[i]=Math.random()*Math.PI*2;
   }
@@ -853,12 +891,31 @@ function respawnParticle(i, gi){
 for(let i=0;i<MAX_P;i++) pLife[i]=0;
 
 const canvas  = document.getElementById('simCanvas');
-const ctx2d   = canvas.getContext('2d',{alpha:false});
+canvas.width  = SIZE; canvas.height = SIZE;
+const ctx2d   = canvas.getContext('2d', {alpha: false});  // alpha:false = GPU decay działa poprawnie
+
 const overlay = document.getElementById('overlay');
+overlay.width  = SIZE; overlay.height = SIZE;
 const octx    = overlay.getContext('2d');
 
-const screenImg = ctx2d.createImageData(SIZE,SIZE);
-const screenBuf = new Uint32Array(screenImg.data.buffer);
+// partCanvas — offscreen, trzyma TYLKO bieżące piksele cząstek (transparent bg)
+// putImageData tutaj, potem drawImage na simCanvas
+const partCanvas = document.createElement('canvas');
+partCanvas.width  = SIZE; partCanvas.height = SIZE;
+const partCtx = partCanvas.getContext('2d', {alpha: true});
+const partImg = partCtx.createImageData(SIZE, SIZE);
+const partBuf = new Uint32Array(partImg.data.buffer);  // domyślnie 0x00000000 (transparent)
+
+// trailBuf — fizyka śladów, 256×256 (stały rozmiar niezależnie od SIZE)
+// CPU decay tu: 65k ops zamiast 1M+ ops
+const TRAIL_SIZE = 256;
+const trailBuf   = new Uint32Array(TRAIL_SIZE * TRAIL_SIZE);
+trailBuf.fill(0xFF000000);  // czarne opaque
+
+// bloomCanvas — offscreen do efektu bloom
+const bloomCanvas = document.createElement('canvas');
+bloomCanvas.width  = SIZE; bloomCanvas.height = SIZE;
+const bloomCtx = bloomCanvas.getContext('2d');
 
 function resetAll(){
   for(let gi=0;gi<3;gi++){
@@ -869,7 +926,9 @@ function resetAll(){
       f.buf[f.top++]=start+i;
     }
   }
-  screenBuf.fill(0xFF000000);
+  trailBuf.fill(0xFF000000);
+  ctx2d.fillStyle='#000';
+  ctx2d.fillRect(0,0,SIZE,SIZE);   // wyczyść accumulated canvas
 }
 
 function spawnStep(gi){
@@ -918,7 +977,9 @@ function scoreAt(nx, ny, gc){
     s += gc.wDna * v;
   }
   if(gc.wTrail !== 0){
-    const px = screenBuf[ny*SIZE+nx];
+    const tx = (nx * TRAIL_SIZE / WORLD_SIZE) | 0;
+    const ty = (ny * TRAIL_SIZE / WORLD_SIZE) | 0;
+    const px = trailBuf[ty * TRAIL_SIZE + tx];
     s += gc.wTrail*(gc.rel[0]*(px&0xFF)+gc.rel[1]*((px>>8)&0xFF)+gc.rel[2]*((px>>16)&0xFF))/255;
   }
   return s;
@@ -935,15 +996,28 @@ function updateAndDraw(now){
   // CommonMap LUT — rebuild raz na klatkę gdy potrzeba
   if(simState.commonMap && _cmDirty) rebuildCommonLUT();
 
-  // DECAY — branch-free (czarny piksel: 0-dec<0 → clamp → 0, = 0xFF000000, bez zmiany wizualnej)
+  // ── CPU TRAIL DECAY — tylko trailBuf 256×256 = 65k ops zamiast 1M ──
   const dec = simState.blurDecay;
-  for(let i=0;i<screenBuf.length;i++){
-    const c = screenBuf[i];
-    let r = (c&0xFF)       - dec; if(r<0) r=0;
-    let g = ((c>>8)&0xFF)  - dec; if(g<0) g=0;
-    let b = ((c>>16)&0xFF) - dec; if(b<0) b=0;
-    screenBuf[i] = (0xFF<<24)|(b<<16)|(g<<8)|r;
+  if(dec > 0){
+    const TN = TRAIL_SIZE * TRAIL_SIZE;
+    for(let i=0;i<TN;i++){
+      const c = trailBuf[i];
+      let r = (c&0xFF)       - dec; if(r<0) r=0;
+      let g = ((c>>8)&0xFF)  - dec; if(g<0) g=0;
+      let b = ((c>>16)&0xFF) - dec; if(b<0) b=0;
+      trailBuf[i] = (0xFF<<24)|(b<<16)|(g<<8)|r;
+    }
   }
+
+  // ── GPU VISUAL DECAY — ciemni accumulated canvas przed nową klatką ──
+  const gpuD = simState.gpuDecay;
+  if(gpuD > 0){
+    ctx2d.fillStyle = `rgba(0,0,0,${(gpuD/255).toFixed(4)})`;
+    ctx2d.fillRect(0, 0, SIZE, SIZE);
+  }
+
+  // ── Wyczyść partBuf (transparent) — fast memset ──
+  partBuf.fill(0x00000000);
 
   for(let gi=0;gi<3;gi++) spawnStep(gi);
 
@@ -969,8 +1043,8 @@ function updateAndDraw(now){
       for(let si=0;si<nS;si++){
         const s=sensors[si];
         const aRad = s.r ? (s.aRad+heading) : s.aRad;
-        const wx = (cx + Math.round(Math.cos(aRad)*s.d)) & (SIZE-1);
-        const wy = (cy + Math.round(Math.sin(aRad)*s.d)) & (SIZE-1);
+        const wx = (cx + Math.round(Math.cos(aRad)*s.d)) & WORLD_MASK;
+        const wy = (cy + Math.round(Math.sin(aRad)*s.d)) & WORLD_MASK;
         const sc = scoreAt(wx,wy,gc);
         const dx = wx-cx, dy = wy-cy;
 
@@ -1012,28 +1086,44 @@ function updateAndDraw(now){
         pY[i]=(cy+(Math.random()>0.5?1:-1))&(SIZE-1);
       }
 
-      // ZAPIS z alpha blend
+      // ZAPIS — projekcja world→canvas i world→trail
       if(!g.visible){pLife[i]--;continue;}
-      const tx=pX[i], ty=pY[i];
-      const sa=gc.alphaF;
-      if(sa>=0.999){
-        screenBuf[ty*SIZE+tx]=gc.color;
-      } else if(sa>0.04){
-        const src=gc.color, dst=screenBuf[ty*SIZE+tx];
-        const sr=src&0xFF,       sg=(src>>8)&0xFF,  sb=(src>>16)&0xFF;
-        const dr=dst&0xFF,       dg=(dst>>8)&0xFF,  db=(dst>>16)&0xFF;
-        const ia=1-sa;
-        screenBuf[ty*SIZE+tx]=(0xFF<<24)
-          |(((sb*sa+db*ia)|0)<<16)
-          |(((sg*sa+dg*ia)|0)<<8)
-          |((sr*sa+dr*ia)|0);
-      }
+      const wx=pX[i], wy=pY[i];
+      // world → canvas pixel
+      const cpx = (wx * SIZE / WORLD_SIZE) | 0;
+      const cpy = (wy * SIZE / WORLD_SIZE) | 0;
+      partBuf[cpy*SIZE+cpx] = gc.color;
+      // world → trail cell
+      const ttx=(wx*TRAIL_SIZE/WORLD_SIZE)|0, tty=(wy*TRAIL_SIZE/WORLD_SIZE)|0;
+      trailBuf[tty*TRAIL_SIZE+ttx] = gc.color;
+
       pLife[i]--;
-      if(pLife[i] <= 0) flPush(gi, i);  // wróć do free-list
+      if(pLife[i] <= 0) flPush(gi, i);
     }
   }
 
-  ctx2d.putImageData(screenImg,0,0);
+  // ── GPU OUTPUT ────────────────────────────────────────
+  // 1. Upload bieżących cząstek do partCanvas
+  partCtx.putImageData(partImg, 0, 0);
+  // 2. Composite cząstki na accumulated simCanvas (source-over, GPU alpha blend)
+  ctx2d.globalCompositeOperation = 'source-over';
+  ctx2d.globalAlpha = 1;
+  ctx2d.drawImage(partCanvas, 0, 0);
+
+  // ── BLOOM ─────────────────────────────────────────────
+  const bloomS = simState.bloomStr;
+  if(bloomS > 0){
+    bloomCtx.clearRect(0, 0, SIZE, SIZE);
+    bloomCtx.filter = `blur(${simState.bloomRadius}px)`;
+    bloomCtx.drawImage(canvas, 0, 0);
+    bloomCtx.filter = 'none';
+    ctx2d.globalCompositeOperation = 'screen';
+    ctx2d.globalAlpha = bloomS / 100;
+    ctx2d.drawImage(bloomCanvas, 0, 0);
+    ctx2d.globalCompositeOperation = 'source-over';
+    ctx2d.globalAlpha = 1;
+  }
+
   drawOverlay();
 
   frames++;
@@ -1062,8 +1152,9 @@ function drawOverlay(){
     octx.strokeStyle=col+'55';
     octx.lineWidth=1;
     octx.beginPath();
-    octx.moveTo(pt.x,pt.y);
-    octx.arc(pt.x,pt.y,28,dirRad-sprRad/2,dirRad+sprRad/2);
+    const ox=(pt.x*SIZE/WORLD_SIZE)|0, oy=(pt.y*SIZE/WORLD_SIZE)|0;
+    octx.moveTo(ox,oy);
+    octx.arc(ox,oy,28,dirRad-sprRad/2,dirRad+sprRad/2);
     octx.closePath();
     octx.stroke();
 
@@ -1076,18 +1167,20 @@ function drawOverlay(){
       const t=(k+0.5)/count;
       const a=dirRad+sprRad*(t-0.5);
       octx.beginPath();
-      octx.moveTo(pt.x,pt.y);
-      octx.lineTo(pt.x+Math.cos(a)*26,pt.y+Math.sin(a)*26);
+      const ox=(pt.x*SIZE/WORLD_SIZE)|0, oy=(pt.y*SIZE/WORLD_SIZE)|0;
+    octx.moveTo(ox,oy);
+      octx.lineTo(ox+Math.cos(a)*26,oy+Math.sin(a)*26);
       octx.stroke();
     }
 
     octx.strokeStyle=col;
     octx.lineWidth=1.5;
     octx.beginPath();
-    octx.arc(pt.x,pt.y,6,0,Math.PI*2);
+    octx.arc(ox,oy,6,0,Math.PI*2);
     octx.stroke();
     octx.beginPath();
-    octx.moveTo(pt.x,pt.y);
+    const ox=(pt.x*SIZE/WORLD_SIZE)|0, oy=(pt.y*SIZE/WORLD_SIZE)|0;
+    octx.moveTo(ox,oy);
     octx.lineTo(pt.x+Math.cos(dirRad)*18,pt.y+Math.sin(dirRad)*18);
     octx.stroke();
   }
