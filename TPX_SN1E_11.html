@@ -715,6 +715,7 @@ function syncGas(gi){
   gc.wTrail = g.sampler.wTrail/100;
   gc.rel    = [...g.sampler.rel];
   gc.behavior = g.dec.behavior;
+  if(simState.commonMap) markCommonDirty();
   const p = SENSOR_PRESETS.find(p=>p.id===g.sampler.preset) || SENSOR_PRESETS[0];
   gc.presetSensors = p.s.map(s=>({d:s.d, aRad:s.a*Math.PI/180, r:s.r}));
 }
@@ -757,28 +758,68 @@ function luciferAngle(gi){
 // ======================================================
 // 11. SILNIK (DMA + per-gas pule)
 // ======================================================
-const MAX_POOL=80000;
-const MAX_P=3*MAX_POOL;
+const MAX_POOL = 80000;
+const MAX_P    = 3 * MAX_POOL;
 
-const pX    = new Int32Array(MAX_P);
-const pY    = new Int32Array(MAX_P);
-const pAngle= new Float32Array(MAX_P);
-const pLife = new Int32Array(MAX_P);   // 0=martwa >0=zywa
+const pX     = new Int32Array(MAX_P);
+const pY     = new Int32Array(MAX_P);
+const pAngle = new Float32Array(MAX_P);
+const pLife  = new Int32Array(MAX_P);   // 0=martwa >0=zywa
 
-const spawnCursors = new Int32Array(3);
+// FREE-LIST per gaz — stos indeksów martwych slotów, O(1) spawn
+// _fl[gi] = { buf: Int32Array, top: int }
+const _fl = [0,1,2].map(gi => {
+  const buf = new Int32Array(MAX_POOL);
+  const start = gi * MAX_POOL;
+  for(let i=0;i<MAX_POOL;i++) buf[i] = start + i;  // wszystko martwe na starcie
+  return { buf, top: MAX_POOL };
+});
 
-// Suma śladów wszystkich gazów POZA gi w danym pikselu
-function otherTrailAt(x, y, gi){
-  const px = screenBuf[y*SIZE+x];
-  const r  = px&0xFF, g=(px>>8)&0xFF, b=(px>>16)&0xFF;
-  // Prosty trick: każdy gaz ma swój dominujący kanał (R=0,G=1,B=2)
-  // Ale żeby być ogólnie poprawnym - liczymy luminancję całego piksela
-  // minus wkład własnego koloru gazu
-  // Uproszczenie: po prostu liczymy sumę RGB jako miarę "zagęszczenia obcych"
-  return r + g + b;
+function flPop(gi){ const f=_fl[gi]; return f.top>0 ? f.buf[--f.top] : -1; }
+function flPush(gi, idx){ const f=_fl[gi]; f.buf[f.top++]=idx; }
+
+// CommonMap LUT — przeliczana raz na klatkę gdy commonMap ON
+// Rozmiar: ISO_GW × ISO_GH = 128 × 128
+const CM_STEP = 8;           // ile pikseli świata na 1 komórkę LUT
+const CM_W    = SIZE / CM_STEP;  // 128
+const CM_H    = SIZE / CM_STEP;
+const _cmLUT  = new Float32Array(CM_W * CM_H);
+let   _cmDirty = true;  // wymuszamy przeliczenie przy pierwszej klatce
+
+function rebuildCommonLUT(){
+  for(let cy=0;cy<CM_H;cy++){
+    for(let cx=0;cx<CM_W;cx++){
+      const wx = cx*CM_STEP + (CM_STEP>>1);
+      const wy = cy*CM_STEP + (CM_STEP>>1);
+      let sum = 0;
+      for(let gi=0;gi<3;gi++){
+        const g = simState.gases[gi];
+        if(!g.active) continue;
+        sum += getSpinW(wx, wy, g.field.dna, g.field.bits) / g.field.bits;
+      }
+      _cmLUT[cy*CM_W+cx] = sum;
+    }
+  }
+  _cmDirty = false;
 }
 
-const AVOID_TRIES = 8;  // ile pozycji sprawdzamy przy spawnAvoid
+// Odczyt z LUT (nearest-neighbour)
+function getCommonLUT(x, y){
+  const cx = (x / CM_STEP)|0;
+  const cy = (y / CM_STEP)|0;
+  return _cmLUT[cy*CM_W + cx];
+}
+
+// Oznacz LUT jako do przeliczenia gdy zmieni się DNA/bits/active
+function markCommonDirty(){ _cmDirty = true; }
+
+// Suma śladów wszystkich gazów w danym pikselu
+function otherTrailAt(x, y){
+  const px = screenBuf[y*SIZE+x];
+  return (px&0xFF) + ((px>>8)&0xFF) + ((px>>16)&0xFF);
+}
+
+const AVOID_TRIES = 8;
 
 function respawnParticle(i, gi){
   const g  = simState.gases[gi];
@@ -791,25 +832,21 @@ function respawnParticle(i, gi){
     pY[i]     = Math.max(0, Math.min(SIZE-1, pt.y));
     pAngle[i] = luciferAngle(gi);
   } else {
-    // Chaos spawn
     if(lc.spawnAvoid){
-      // Próbkuj AVOID_TRIES losowych pozycji, wybierz najmniej "zamieszkałą przez innych"
-      let bestX = (Math.random()*SIZE)|0;
-      let bestY = (Math.random()*SIZE)|0;
-      let bestScore = otherTrailAt(bestX, bestY, gi);
+      let bestX = (Math.random()*SIZE)|0, bestY = (Math.random()*SIZE)|0;
+      let bestScore = otherTrailAt(bestX, bestY);
       for(let t=1; t<AVOID_TRIES; t++){
-        const tx = (Math.random()*SIZE)|0;
-        const ty = (Math.random()*SIZE)|0;
-        const sc = otherTrailAt(tx, ty, gi);
+        const tx=(Math.random()*SIZE)|0, ty=(Math.random()*SIZE)|0;
+        const sc = otherTrailAt(tx, ty);
         if(sc < bestScore){ bestScore=sc; bestX=tx; bestY=ty; }
-        if(bestScore === 0) break;  // znaleźliśmy czysty piksel, stop
+        if(bestScore === 0) break;
       }
-      pX[i] = bestX; pY[i] = bestY;
+      pX[i]=bestX; pY[i]=bestY;
     } else {
-      pX[i] = (Math.random()*SIZE)|0;
-      pY[i] = (Math.random()*SIZE)|0;
+      pX[i]=(Math.random()*SIZE)|0;
+      pY[i]=(Math.random()*SIZE)|0;
     }
-    pAngle[i] = Math.random()*Math.PI*2;
+    pAngle[i]=Math.random()*Math.PI*2;
   }
 }
 
@@ -824,22 +861,26 @@ const screenImg = ctx2d.createImageData(SIZE,SIZE);
 const screenBuf = new Uint32Array(screenImg.data.buffer);
 
 function resetAll(){
-  for(let i=0;i<MAX_P;i++) pLife[i]=0;
+  for(let gi=0;gi<3;gi++){
+    const start=gi*MAX_POOL;
+    const f=_fl[gi]; f.top=0;
+    for(let i=0;i<MAX_POOL;i++){
+      pLife[start+i]=0;
+      f.buf[f.top++]=start+i;
+    }
+  }
   screenBuf.fill(0xFF000000);
 }
 
 function spawnStep(gi){
-  const g=simState.gases[gi];
+  const g = simState.gases[gi];
   if(!g.active) return;
-  const start=gi*MAX_POOL;
-  let pps=g.lc.pps, cur=spawnCursors[gi];
-  // Skanuj max MAX_POOL slotow, ale zatrzymaj sie gdy pps wyczerpane
-  // Bug 3 fix: nie szukamy dluzej niz MAX_POOL zeby nie blokować przy przepelnieniu
-  for(let sc=0;sc<MAX_POOL&&pps>0;sc++){
-    if(pLife[start+cur]<=0){respawnParticle(start+cur,gi);pps--;}
-    cur=(cur+1)%MAX_POOL;
+  let pps = g.lc.pps;
+  while(pps-- > 0){
+    const idx = flPop(gi);
+    if(idx < 0) break;   // pula pełna — free-list pusta
+    respawnParticle(idx, gi);
   }
-  spawnCursors[gi]=cur;
 }
 
 // Licznik zywych per gaz - aktualizowany co sekunde
@@ -855,8 +896,8 @@ function updateAliveCount(){
   }
 }
 
-// Commonwealth: suma znormalizowanych napięć wszystkich aktywnych gazów
-// Każdy gaz dzieli przez własne bits żeby unormować do [-1..+1]
+// Commonwealth: suma znormalizowanych napięć — teraz tylko dla LUT rebuild
+// (scoreAt używa LUT zamiast tej funkcji)
 function getSpinCommon(x, y){
   let sum = 0;
   for(let gi=0;gi<3;gi++){
@@ -867,12 +908,12 @@ function getSpinCommon(x, y){
   return sum;
 }
 
-// Unified scorer: DNA (własne lub common) + ślady
+// Unified scorer: DNA (LUT lub własne) + ślady
 function scoreAt(nx, ny, gc){
   let s = 0;
   if(gc.wDna !== 0){
     const v = simState.commonMap
-      ? getSpinCommon(nx, ny)
+      ? getCommonLUT(nx, ny)         // O(1) lookup zamiast 3× getSpinW
       : getSpinW(nx, ny, gc.mask, gc.bits);
     s += gc.wDna * v;
   }
@@ -891,15 +932,17 @@ function updateAndDraw(now){
   if(now-lastSimStep<interval-0.5) return;
   lastSimStep=now;
 
-  // DECAY
-  const dec=simState.blurDecay;
+  // CommonMap LUT — rebuild raz na klatkę gdy potrzeba
+  if(simState.commonMap && _cmDirty) rebuildCommonLUT();
+
+  // DECAY — branch-free (czarny piksel: 0-dec<0 → clamp → 0, = 0xFF000000, bez zmiany wizualnej)
+  const dec = simState.blurDecay;
   for(let i=0;i<screenBuf.length;i++){
-    const c=screenBuf[i];
-    if(c!==0xFF000000){
-      let r=c&0xFF,g=(c>>8)&0xFF,b=(c>>16)&0xFF;
-      r=r>dec?r-dec:0; g=g>dec?g-dec:0; b=b>dec?b-dec:0;
-      screenBuf[i]=(0xFF<<24)|(b<<16)|(g<<8)|r;
-    }
+    const c = screenBuf[i];
+    let r = (c&0xFF)       - dec; if(r<0) r=0;
+    let g = ((c>>8)&0xFF)  - dec; if(g<0) g=0;
+    let b = ((c>>16)&0xFF) - dec; if(b<0) b=0;
+    screenBuf[i] = (0xFF<<24)|(b<<16)|(g<<8)|r;
   }
 
   for(let gi=0;gi<3;gi++) spawnStep(gi);
@@ -986,6 +1029,7 @@ function updateAndDraw(now){
           |((sr*sa+dr*ia)|0);
       }
       pLife[i]--;
+      if(pLife[i] <= 0) flPush(gi, i);  // wróć do free-list
     }
   }
 
