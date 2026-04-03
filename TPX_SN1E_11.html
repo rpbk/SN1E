@@ -244,7 +244,7 @@ function buildParticleSeedData(count, layers) {
   return arr;
 }
 
-const shader = /* wgsl */`
+const computeShader = /* wgsl */`
 struct SimParams {
   canvasSize : vec2f,
   dt : f32,
@@ -282,7 +282,7 @@ struct Particle {
 
 @group(0) @binding(0) var<storage, read_write> particles : array<Particle>;
 @group(0) @binding(1) var<uniform> sim : SimParams;
-@group(0) @binding(2) var<storage, read_write> layers : array<LayerParams>;
+@group(0) @binding(2) var<storage, read> layers : array<LayerParams>;
 
 fn hash11(n : f32) -> f32 {
   return fract(sin(n * 123.4567) * 43758.5453123);
@@ -302,7 +302,7 @@ fn sampleField(pos : vec2f, layerIndex : u32) -> f32 {
   return ring * 0.65 + ang * 0.35;
 }
 
-@compute @workgroup_size(${workgroupSize})
+@compute @workgroup_size(256)
 fn updateParticles(@builtin(global_invocation_id) gid : vec3u) {
   let i = gid.x;
   if (f32(i) >= sim.particleCount) { return; }
@@ -312,13 +312,15 @@ fn updateParticles(@builtin(global_invocation_id) gid : vec3u) {
   let lp = layers[layerIndex];
 
   let dir = normalize(select(vec2f(1.0, 0.0), p.vel, length(p.vel) > 0.00001));
+  let ca = cos(sim.sensorAngle);
+  let sa = sin(sim.sensorAngle);
   let leftDir = vec2f(
-    dir.x * cos(sim.sensorAngle) - dir.y * sin(sim.sensorAngle),
-    dir.x * sin(sim.sensorAngle) + dir.y * cos(sim.sensorAngle)
+    dir.x * ca - dir.y * sa,
+    dir.x * sa + dir.y * ca
   );
   let rightDir = vec2f(
-    dir.x * cos(-sim.sensorAngle) - dir.y * sin(-sim.sensorAngle),
-    dir.x * sin(-sim.sensorAngle) + dir.y * cos(-sim.sensorAngle)
+    dir.x * ca + dir.y * sa,
+    -dir.x * sa + dir.y * ca
   );
 
   let s = sim.sensorDist / max(sim.canvasSize.x, sim.canvasSize.y);
@@ -369,6 +371,47 @@ fn updateParticles(@builtin(global_invocation_id) gid : vec3u) {
 
   particles[i] = p;
 }
+`;
+
+const renderShader = /* wgsl */`
+struct SimParams {
+  canvasSize : vec2f,
+  dt : f32,
+  particleCount : f32,
+  layerCount : f32,
+  fade : f32,
+  noiseAmp : f32,
+  turnAmp : f32,
+  speed : f32,
+  sensorDist : f32,
+  sensorAngle : f32,
+  sensorWeight : f32,
+  selectedLayer : f32,
+  time : f32,
+  pad0 : f32,
+  pad1 : f32,
+};
+
+struct LayerParams {
+  emitter : vec2f,
+  color : vec3f,
+  _pad0 : f32,
+  drift : vec3f,
+  _pad1 : f32,
+};
+
+struct Particle {
+  pos : vec2f,
+  vel : vec2f,
+  life : f32,
+  seed : f32,
+  layer : f32,
+  _pad : f32,
+};
+
+@group(0) @binding(0) var<storage, read> particles : array<Particle>;
+@group(0) @binding(1) var<uniform> sim : SimParams;
+@group(0) @binding(2) var<storage, read> layers : array<LayerParams>;
 
 struct VSOut {
   @builtin(position) pos : vec4f,
@@ -417,6 +460,7 @@ fn fsFade() -> @location(0) vec4f {
 }
 `;
 
+
 async function init() {
   if (!navigator.gpu) {
     errEl.textContent = 'WebGPU not available in this browser.';
@@ -443,18 +487,19 @@ async function init() {
   backendEl.textContent = 'WebGPU';
   resize();
 
-  const module = device.createShaderModule({ code: shader });
+  const computeModule = device.createShaderModule({ code: computeShader });
+  const renderModule = device.createShaderModule({ code: renderShader });
 
   updatePipeline = device.createComputePipeline({
     layout: 'auto',
-    compute: { module, entryPoint: 'updateParticles' }
+    compute: { module: computeModule, entryPoint: 'updateParticles' }
   });
 
   pointPipeline = device.createRenderPipeline({
     layout: 'auto',
-    vertex: { module, entryPoint: 'vsParticles' },
+    vertex: { module: renderModule, entryPoint: 'vsParticles' },
     fragment: {
-      module,
+      module: renderModule,
       entryPoint: 'fsParticles',
       targets: [{
         format,
@@ -469,9 +514,9 @@ async function init() {
 
   fadePipeline = device.createRenderPipeline({
     layout: 'auto',
-    vertex: { module, entryPoint: 'vsFullscreen' },
+    vertex: { module: renderModule, entryPoint: 'vsFullscreen' },
     fragment: {
-      module,
+      module: renderModule,
       entryPoint: 'fsFade',
       targets: [{
         format,
