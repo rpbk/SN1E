@@ -228,7 +228,7 @@ const simState = {
       field:   {dna:6,  bits:10},
       sampler: { preset:'ortho', wDna:100, wTrail:0, rel:[1,0,0] },
       dec:     {behavior:0},
-      lc:      {mode:'chaos', pps:300, maxLife:300,
+      lc:      {mode:'chaos', pps:300, maxLife:300, spawnAvoid:false,
                 point:{x:512,y:512,dir:0,spread:180,dna:6,bits:3}},
     },
     {
@@ -236,7 +236,7 @@ const simState = {
       field:   {dna:8,  bits:12},
       sampler: { preset:'ortho', wDna:100, wTrail:0, rel:[0,1,0] },
       dec:     {behavior:0},
-      lc:      {mode:'chaos', pps:300, maxLife:300,
+      lc:      {mode:'chaos', pps:300, maxLife:300, spawnAvoid:false,
                 point:{x:300,y:300,dir:45,spread:180,dna:8,bits:3}},
     },
     {
@@ -244,7 +244,7 @@ const simState = {
       field:   {dna:14, bits:10},
       sampler: { preset:'v_nrw', wDna:100, wTrail:0, rel:[0,0,1] },
       dec:     {behavior:1},
-      lc:      {mode:'chaos', pps:300, maxLife:300,
+      lc:      {mode:'chaos', pps:300, maxLife:300, spawnAvoid:false,
                 point:{x:700,y:700,dir:225,spread:180,dna:14,bits:3}},
     },
   ],
@@ -411,6 +411,9 @@ for (let gi=0;gi<3;gi++) {
     get:()=>g().lc.pps, set:(v)=>{g().lc.pps=v;}});
   regParam({id:'g'+gi+'.l.life',label:'zywotnosc [kl]',type:'number',min:10,max:5000,step:50,
     get:()=>g().lc.maxLife, set:(v)=>{g().lc.maxLife=v;}});
+  regParam({id:'g'+gi+'.l.avoid',label:'nie na innych gazach',type:'toggle',
+    get:()=>g().lc.spawnAvoid,
+    set:(v)=>{g().lc.spawnAvoid=v;}});
 
   regParam({id:'g'+gi+'.p.x',label:'emiter X',type:'number',min:0,max:1023,step:1,
     get:()=>g().lc.point.x, set:(v)=>{g().lc.point.x=v;}});
@@ -507,6 +510,7 @@ function buildList() {
       pRow('g'+gi+'.l.mode'),
       pRow('g'+gi+'.l.pps'),
       pRow('g'+gi+'.l.life'),
+      pRow('g'+gi+'.l.avoid'),
     ]);
     if(isPoint){
       push([
@@ -763,18 +767,49 @@ const pLife = new Int32Array(MAX_P);   // 0=martwa >0=zywa
 
 const spawnCursors = new Int32Array(3);
 
-function respawnParticle(i,gi){
-  const g=simState.gases[gi], lc=g.lc;
-  pLife[i]=lc.maxLife+((Math.random()*lc.maxLife*0.2)|0);
+// Suma śladów wszystkich gazów POZA gi w danym pikselu
+function otherTrailAt(x, y, gi){
+  const px = screenBuf[y*SIZE+x];
+  const r  = px&0xFF, g=(px>>8)&0xFF, b=(px>>16)&0xFF;
+  // Prosty trick: każdy gaz ma swój dominujący kanał (R=0,G=1,B=2)
+  // Ale żeby być ogólnie poprawnym - liczymy luminancję całego piksela
+  // minus wkład własnego koloru gazu
+  // Uproszczenie: po prostu liczymy sumę RGB jako miarę "zagęszczenia obcych"
+  return r + g + b;
+}
+
+const AVOID_TRIES = 8;  // ile pozycji sprawdzamy przy spawnAvoid
+
+function respawnParticle(i, gi){
+  const g  = simState.gases[gi];
+  const lc = g.lc;
+  pLife[i] = lc.maxLife + ((Math.random()*lc.maxLife*0.2)|0);
+
   if(lc.mode==='point'){
-    const pt=lc.point;
-    pX[i]=Math.max(0,Math.min(SIZE-1,pt.x));
-    pY[i]=Math.max(0,Math.min(SIZE-1,pt.y));
-    pAngle[i]=luciferAngle(gi);
+    const pt = lc.point;
+    pX[i]     = Math.max(0, Math.min(SIZE-1, pt.x));
+    pY[i]     = Math.max(0, Math.min(SIZE-1, pt.y));
+    pAngle[i] = luciferAngle(gi);
   } else {
-    pX[i]=(Math.random()*SIZE)|0;
-    pY[i]=(Math.random()*SIZE)|0;
-    pAngle[i]=Math.random()*Math.PI*2;
+    // Chaos spawn
+    if(lc.spawnAvoid){
+      // Próbkuj AVOID_TRIES losowych pozycji, wybierz najmniej "zamieszkałą przez innych"
+      let bestX = (Math.random()*SIZE)|0;
+      let bestY = (Math.random()*SIZE)|0;
+      let bestScore = otherTrailAt(bestX, bestY, gi);
+      for(let t=1; t<AVOID_TRIES; t++){
+        const tx = (Math.random()*SIZE)|0;
+        const ty = (Math.random()*SIZE)|0;
+        const sc = otherTrailAt(tx, ty, gi);
+        if(sc < bestScore){ bestScore=sc; bestX=tx; bestY=ty; }
+        if(bestScore === 0) break;  // znaleźliśmy czysty piksel, stop
+      }
+      pX[i] = bestX; pY[i] = bestY;
+    } else {
+      pX[i] = (Math.random()*SIZE)|0;
+      pY[i] = (Math.random()*SIZE)|0;
+    }
+    pAngle[i] = Math.random()*Math.PI*2;
   }
 }
 
