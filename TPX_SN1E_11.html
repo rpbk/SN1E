@@ -1,679 +1,1206 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="pl">
 <head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>WebGPU Layered Gas POC</title>
+<meta charset="UTF-8">
+<title>IS-Line Gas Sim</title>
 <style>
-  * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: #050505; color: #e5e7eb; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-  body { display: grid; grid-template-columns: 320px 1fr; overflow: hidden; }
-  #ui {
-    background: #09090b;
-    border-right: 1px solid #18181b;
-    padding: 14px;
-    overflow: auto;
-  }
-  h1 { margin: 0 0 6px; font-size: 14px; letter-spacing: 0.14em; color: #f59e0b; }
-  .sub { font-size: 11px; color: #71717a; margin-bottom: 14px; }
-  .group { border: 1px solid #1f1f23; border-radius: 10px; padding: 10px; margin-bottom: 10px; background: #0c0c10; }
-  .group-title { font-size: 11px; color: #a1a1aa; margin-bottom: 8px; letter-spacing: 0.08em; text-transform: uppercase; }
-  .row { display: grid; grid-template-columns: 1fr 92px; gap: 8px; align-items: center; margin-bottom: 8px; }
-  .row:last-child { margin-bottom: 0; }
-  label { font-size: 12px; color: #d4d4d8; }
-  input, button, select {
-    width: 100%;
-    background: #121217;
-    color: #f4f4f5;
-    border: 1px solid #27272a;
-    border-radius: 8px;
-    padding: 8px 10px;
-    font: inherit;
-  }
-  input[type="range"] { padding: 0; }
-  button { cursor: pointer; }
-  button:hover { background: #18181d; }
-  .hint { font-size: 11px; color: #71717a; line-height: 1.45; }
-  .statline { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; margin-bottom: 6px; }
-  .statline span:first-child { color: #a1a1aa; }
-  .swatches { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 10px; }
-  .sw {
-    height: 18px; border-radius: 999px; border: 1px solid #27272a;
-  }
-  #stage { position: relative; }
-  canvas { width: 100%; height: 100%; display: block; }
-  #overlay {
-    position: absolute; inset: 0; pointer-events: none; padding: 14px;
-    display: flex; justify-content: space-between; align-items: flex-start;
-    font-size: 12px; color: #a1a1aa;
-    text-shadow: 0 1px 0 #000;
-  }
-  #err { color: #fca5a5; white-space: pre-wrap; }
+*, *::before, *::after { box-sizing: border-box; }
+body {
+  margin: 0; background: #050505; color: #eee;
+  font-family: 'Courier New', monospace;
+  display: flex; height: 100vh; overflow: hidden; user-select: none;
+}
+#ui {
+  width: 280px; min-width: 280px; background: #0a0a0c;
+  border-right: 1px solid #181820; display: flex; flex-direction: column;
+}
+.ui-header { padding: 10px 12px 8px; border-bottom: 1px solid #181820; flex-shrink: 0; }
+.ui-title    { font-size: 0.82rem; font-weight: bold; color: #fbbf24; letter-spacing: 3px; }
+.ui-subtitle { font-size: 0.58rem; color: #383840; letter-spacing: 1px; margin-top: 2px; }
+.ui-crumb {
+  padding: 4px 12px 3px; font-size: 0.58rem; letter-spacing: 1px;
+  color: #383840; border-bottom: 1px solid #121218;
+  flex-shrink: 0; display: flex; gap: 5px; align-items: center; min-height: 20px;
+}
+.ui-crumb .seg { color: #444; }
+.ui-crumb .seg-sep { color: #282830; }
+.ui-crumb .seg--cur { color: #666; }
+#ui-rows { flex: 1; overflow-y: auto; padding: 4px 0; }
+#ui-rows::-webkit-scrollbar { width: 3px; }
+#ui-rows::-webkit-scrollbar-thumb { background: #1e1e28; border-radius: 2px; }
+.rg { margin-bottom: 1px; }
+.rg + .rg { border-top: 1px solid #0e0e16; padding-top: 1px; margin-top: 1px; }
+.row {
+  display: flex; align-items: center;
+  padding: 3px 10px; min-height: 24px; gap: 7px;
+}
+.row--cur  { background: #12121e; }
+.row--title { padding-top: 6px; padding-bottom: 4px; }
+.kb {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 17px; height: 16px; padding: 0 3px;
+  background: #141418; border: 1px solid #222228;
+  border-bottom-color: #0a0a0e; border-radius: 2px;
+  font-size: 0.58rem; color: #555; flex-shrink: 0;
+  font-family: 'Courier New', monospace; text-transform: uppercase;
+}
+.row--cur .kb { color: #fbbf24; border-color: #5a4a18; background: #1a1810; }
+.kb--void { background: transparent; border-color: transparent; }
+.row__lbl {
+  flex: 1; font-size: 0.7rem; color: #888; text-transform: uppercase;
+  letter-spacing: 0.04em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.row--cur   .row__lbl { color: #ddd; }
+.row--title .row__lbl { color: #fbbf24; font-size: 0.72rem; font-weight: bold; }
+.row--hl    .row__lbl { color: #fbbf24; }
+.row--head  .row__lbl { color: #333340; font-size: 0.6rem; }
+.row__val {
+  font-size: 0.7rem; color: #fbbf24; text-align: right;
+  min-width: 52px; font-family: 'Courier New', monospace;
+}
+.row--nav .row__val { color: #333; }
+.row--nav .row__lbl { color: #777; }
+.row--nav::after { content: '›'; color: #333; margin-left: 2px; font-size: 0.9rem; }
+.row--cur.row--nav .row__lbl { color: #ddd; }
+.row--cur.row--nav::after { color: #666; }
+.row--head .row__val { color: #2e2e38; font-size: 0.6rem; }
+.swatch { width: 26px; height: 13px; border-radius: 2px; border: 1px solid #333; flex-shrink: 0; }
+.mini { width: 26px; height: 26px; border-radius: 2px; border: 1px solid #222; image-rendering: pixelated; flex-shrink: 0; }
+.row--gas0 { border-left: 2px solid #7f1d1d; }
+.row--gas1 { border-left: 2px solid #064e3b; }
+.row--gas2 { border-left: 2px solid #1e3a8a; }
+.ui-foot {
+  padding: 7px 12px; border-top: 1px solid #111118; flex-shrink: 0;
+  font-size: 0.6rem; color: #2e2e38; line-height: 1.7;
+}
+.ui-foot b { color: #555; font-weight: normal; }
+#col-proxy { position: fixed; opacity: 0; pointer-events: none; top: 0; left: 0; }
+#cv-wrap { flex: 1; background: #000; position: relative; cursor: grab; overflow: hidden; }
+#cv-wrap.dragging-emitter { cursor: crosshair; }
+canvas#simCanvas, canvas#overlay {
+  position: absolute; top: 0; left: 0; transform-origin: 0 0; image-rendering: pixelated;
+}
+canvas#overlay { pointer-events: none; }
+canvas.mini-off { display: none; }
+.hud {
+  position: absolute; top: 12px; right: 14px;
+  color: #333; font-family: 'Courier New', monospace;
+  font-size: 0.7rem; pointer-events: none; text-align: right;
+}
+.hud span { color: #555; }
 </style>
 </head>
 <body>
-  <aside id="ui">
-    <h1>WEBGPU GAS POC</h1>
-    <div class="sub">spec-inspired · layered particles · compute + render + fade</div>
 
-    <div class="group">
-      <div class="group-title">Global</div>
-      <div class="row"><label for="layers">Layers</label><input id="layers" type="number" min="1" max="8" step="1" value="4"></div>
-      <div class="row"><label for="perLayer">Particles / layer</label><input id="perLayer" type="number" min="512" max="65536" step="512" value="8192"></div>
-      <div class="row"><label for="trailFade">Fade</label><input id="trailFade" type="range" min="0.01" max="0.30" step="0.01" value="0.08"></div>
-      <div class="row"><label for="noiseAmp">Wiggle</label><input id="noiseAmp" type="range" min="0" max="0.25" step="0.01" value="0.06"></div>
-      <div class="row"><label for="turnAmp">Turn</label><input id="turnAmp" type="range" min="0" max="0.15" step="0.005" value="0.03"></div>
-      <div class="row"><label for="speed">Speed</label><input id="speed" type="range" min="0.1" max="3" step="0.1" value="1.0"></div>
-      <div class="row"><label for="sensorDist">Sensor dist</label><input id="sensorDist" type="range" min="2" max="48" step="1" value="12"></div>
-      <div class="row"><label for="sensorAngle">Sensor angle</label><input id="sensorAngle" type="range" min="0.1" max="2.6" step="0.05" value="0.55"></div>
-      <div class="row"><label for="sensorWeight">Sensor weight</label><input id="sensorWeight" type="range" min="0" max="2" step="0.05" value="0.85"></div>
-      <div class="row"><button id="rebuild">Rebuild buffers</button><button id="randomize">Randomize emitters</button></div>
-    </div>
+<div id="ui">
+  <div class="ui-header">
+    <div class="ui-title">LATENT SPACE</div>
+    <div class="ui-subtitle">IS-LINE GAS SIM · DMA + BEHAVIOURS</div>
+  </div>
+  <div class="ui-crumb" id="ui-crumb"></div>
+  <div id="ui-rows"></div>
+  <div class="ui-foot">
+    1024x1024 &middot; <b id="foot-fps">0</b> fps &middot; arrows navigate
+  </div>
+</div>
 
-    <div class="group">
-      <div class="group-title">Stats</div>
-      <div class="statline"><span>Backend</span><span id="backend">-</span></div>
-      <div class="statline"><span>Particles</span><span id="particlesStat">-</span></div>
-      <div class="statline"><span>FPS</span><span id="fpsStat">-</span></div>
-      <div class="statline"><span>Frame ms</span><span id="msStat">-</span></div>
-      <div class="statline"><span>Canvas</span><span id="canvasStat">-</span></div>
-      <div class="swatches" id="swatches"></div>
-    </div>
+<div id="cv-wrap">
+  <canvas id="simCanvas" width="1024" height="1024"></canvas>
+  <canvas id="overlay"   width="1024" height="1024"></canvas>
+  <div class="hud">
+    <span id="hudZoom">1.0x</span><br>
+    <span id="hudFPS">0</span> fps
+  </div>
+</div>
 
-    <div class="group">
-      <div class="group-title">What this proves</div>
-      <div class="hint">
-        This is not your exact CPU sim. It is a deliberately smaller architecture probe:
-        many layers, one particle buffer, one compute pass for motion, one render pass for drawing,
-        and a fullscreen fade pass for trails. The key question is whether your machine likes this shape.
-      </div>
-    </div>
+<canvas id="mini0" width="64" height="64" class="mini-off"></canvas>
+<canvas id="mini1" width="64" height="64" class="mini-off"></canvas>
+<canvas id="mini2" width="64" height="64" class="mini-off"></canvas>
+<input type="color" id="col-proxy">
 
-    <div class="group">
-      <div class="group-title">Status</div>
-      <div id="err" class="hint">Booting…</div>
-    </div>
-  </aside>
+<script>
+// ======================================================
+// 1. RDZEN MATEMATYCZNY
+// ======================================================
+const SIZE = 1024;
 
-  <main id="stage">
-    <canvas id="gpuCanvas"></canvas>
-    <div id="overlay">
-      <div>drag = move emitter of selected layer</div>
-      <div id="overlayInfo">layer 0</div>
-    </div>
-  </main>
-
-<script type="module">
-const canvas = document.getElementById('gpuCanvas');
-const errEl = document.getElementById('err');
-const backendEl = document.getElementById('backend');
-const particlesEl = document.getElementById('particlesStat');
-const fpsEl = document.getElementById('fpsStat');
-const msEl = document.getElementById('msStat');
-const canvasEl = document.getElementById('canvasStat');
-const swatchesEl = document.getElementById('swatches');
-const overlayInfo = document.getElementById('overlayInfo');
-
-const ui = {
-  layers: document.getElementById('layers'),
-  perLayer: document.getElementById('perLayer'),
-  trailFade: document.getElementById('trailFade'),
-  noiseAmp: document.getElementById('noiseAmp'),
-  turnAmp: document.getElementById('turnAmp'),
-  speed: document.getElementById('speed'),
-  sensorDist: document.getElementById('sensorDist'),
-  sensorAngle: document.getElementById('sensorAngle'),
-  sensorWeight: document.getElementById('sensorWeight'),
-  rebuild: document.getElementById('rebuild'),
-  randomize: document.getElementById('randomize'),
+const popcnt32 = (n) => {
+  n = n - ((n >> 1) & 0x55555555);
+  n = (n & 0x33333333) + ((n >> 2) & 0x33333333);
+  return (((n + (n >> 4)) & 0x0F0F0F0F) * 0x01010101) >> 24;
 };
 
-const MAX_LAYERS = 8;
-const BYTES_PER_PARTICLE = 8 * 4; // vec2 pos, vec2 vel, life, seed, layer, pad
-const workgroupSize = 256;
-let adapter, device, context, format;
-let simParamsBuffer, layerBuffer, particleBuffer;
-let simBindGroup, renderBindGroup;
-let updatePipeline, fadePipeline, pointPipeline;
-let particleCount = 0;
-let layerCount = 0;
-let perLayerCount = 0;
-let selectedLayer = 0;
-let lastTime = 0;
-let fpsSmooth = 0;
-let dragging = false;
-let didClear = false;
-
-const layerData = new Float32Array(MAX_LAYERS * 8);
-const simData = new Float32Array(16);
-
-function hexToRgb01(hex) {
-  const h = hex.replace('#', '');
-  const r = parseInt(h.slice(0,2), 16) / 255;
-  const g = parseInt(h.slice(2,4), 16) / 255;
-  const b = parseInt(h.slice(4,6), 16) / 255;
-  return [r, g, b];
+function applyLogicTurbo(a, b, mask, bits) {
+  const bm = (1 << bits) - 1;
+  return ((mask&1)?((~a&bm)&(~b&bm)):0)
+       | (((mask>>1)&1)?((~a&bm)&b):0)
+       | (((mask>>2)&1)?(a&(~b&bm)):0)
+       | (((mask>>3)&1)?(a&b):0);
 }
 
-const palette = ['#ef4444', '#10b981', '#3b82f6', '#f59e0b', '#a855f7', '#ec4899', '#14b8a6', '#eab308'];
-
-function refreshSwatches() {
-  swatchesEl.innerHTML = '';
-  for (let i = 0; i < layerCount; i++) {
-    const sw = document.createElement('div');
-    sw.className = 'sw';
-    sw.style.background = palette[i % palette.length];
-    sw.style.boxShadow = i === selectedLayer ? '0 0 0 2px rgba(245,158,11,0.8)' : 'none';
-    sw.title = 'Layer ' + i;
-    swatchesEl.appendChild(sw);
-  }
+function getSpin(x, y, mask, bits) {
+  const res = applyLogicTurbo(x, y, mask, bits);
+  const pc  = popcnt32(res);   // popcnt jest zawsze w [0..bits], nie wymaga maskowania
+  return pc - (bits - pc);
 }
 
-function resize() {
-  const dpr = Math.min(devicePixelRatio || 1, 2);
-  const rect = canvas.getBoundingClientRect();
-  const w = Math.max(1, Math.floor(rect.width * dpr));
-  const h = Math.max(1, Math.floor(rect.height * dpr));
-  if (canvas.width !== w || canvas.height !== h) {
-    canvas.width = w;
-    canvas.height = h;
-  }
-  canvasEl.textContent = `${canvas.width}×${canvas.height}`;
+// World-space: wzor zawsze rozpinal na caly SIZE x SIZE
+function getSpinW(x, y, mask, bits) {
+  const p  = 1 << bits;
+  const wx = (x * p / SIZE) | 0;
+  const wy = (y * p / SIZE) | 0;
+  const res = applyLogicTurbo(wx, wy, mask, bits);
+  const pc  = popcnt32(res);   // fix: bez maskowania
+  return pc - (bits - pc);
 }
 
-function writeLayerData(randomize = false) {
-  for (let i = 0; i < MAX_LAYERS; i++) {
-    const base = i * 8;
-    const [r, g, b] = hexToRgb01(palette[i % palette.length]);
-    const t = (i + 0.5) / Math.max(1, layerCount);
-    const angle = t * Math.PI * 2;
-    const radius = 0.18 + (i % 3) * 0.08;
-    const ex = randomize ? 0.5 + Math.cos(angle + Math.random() * 0.7) * radius : 0.5 + Math.cos(angle) * radius;
-    const ey = randomize ? 0.5 + Math.sin(angle + Math.random() * 0.7) * radius : 0.5 + Math.sin(angle) * radius;
-    layerData[base + 0] = Math.min(0.95, Math.max(0.05, ex));
-    layerData[base + 1] = Math.min(0.95, Math.max(0.05, ey));
-    layerData[base + 2] = r;
-    layerData[base + 3] = g;
-    layerData[base + 4] = b;
-    layerData[base + 5] = 0.0;
-    layerData[base + 6] = 0.0;
-    layerData[base + 7] = 0.0;
-  }
-  device.queue.writeBuffer(layerBuffer, 0, layerData);
-  refreshSwatches();
-}
+// ======================================================
+// 2. STALE
+// ======================================================
+const DNA_OPTIONS = [
+  {v:0,  lbl:'0  ZERO  - mur absolutny'},
+  {v:1,  lbl:'1  NOR   - negacja sumy'},
+  {v:2,  lbl:'2  B>A   - asymetria BA'},
+  {v:3,  lbl:'3  NOT-A - negacja A'},
+  {v:4,  lbl:'4  A>B   - asymetria AB'},
+  {v:5,  lbl:'5  NOT-B - negacja B'},
+  {v:6,  lbl:'6  XOR   - fraktal'},
+  {v:7,  lbl:'7  NAND  - inv narozniki'},
+  {v:8,  lbl:'8  AND   - narozniki'},
+  {v:9,  lbl:'9  XNOR  - inv fraktal'},
+  {v:10, lbl:'10 B     - pasy poziome'},
+  {v:11, lbl:'11 A->B  - implikacja'},
+  {v:12, lbl:'12 A     - pasy pionowe'},
+  {v:13, lbl:'13 B->A  - impl. odwrotna'},
+  {v:14, lbl:'14 OR    - korytarze'},
+  {v:15, lbl:'15 ONE   - wolnosc totalna'},
+];
 
-function writeSimData(dt = 1/60) {
-  simData[0] = canvas.width;
-  simData[1] = canvas.height;
-  simData[2] = dt;
-  simData[3] = particleCount;
-  simData[4] = layerCount;
-  simData[5] = Number(ui.trailFade.value);
-  simData[6] = Number(ui.noiseAmp.value);
-  simData[7] = Number(ui.turnAmp.value);
-  simData[8] = Number(ui.speed.value);
-  simData[9] = Number(ui.sensorDist.value);
-  simData[10] = Number(ui.sensorAngle.value);
-  simData[11] = Number(ui.sensorWeight.value);
-  simData[12] = selectedLayer;
-  simData[13] = performance.now() * 0.001;
-  simData[14] = 0;
-  simData[15] = 0;
-  device.queue.writeBuffer(simParamsBuffer, 0, simData);
-}
+const BEH_OPTIONS = [
+  {v:0, lbl:'Doliniarz - min napięcie'},
+  {v:1, lbl:'Krawędziarz - krawędź 0'},
+  {v:2, lbl:'Kwantowy - tunel 20%'},
+  {v:3, lbl:'Dr M Levin - grad. napięć'},
+];
 
-function buildParticleSeedData(count, layers) {
-  const arr = new Float32Array((BYTES_PER_PARTICLE / 4) * count);
-  for (let i = 0; i < count; i++) {
-    const layer = i % layers;
-    const base = i * 8;
-    const ex = layerData[layer * 8 + 0];
-    const ey = layerData[layer * 8 + 1];
-    const a = Math.random() * Math.PI * 2;
-    const r = Math.random() * 0.05;
-    arr[base + 0] = ex + Math.cos(a) * r;
-    arr[base + 1] = ey + Math.sin(a) * r;
-    arr[base + 2] = Math.cos(a) * 0.002;
-    arr[base + 3] = Math.sin(a) * 0.002;
-    arr[base + 4] = 0.3 + Math.random() * 0.7;
-    arr[base + 5] = Math.random() * 1000;
-    arr[base + 6] = layer;
-    arr[base + 7] = 0;
-  }
-  return arr;
-}
+// r:true → kąt względem heading, r:false → kąt absolutny
+const SENSOR_PRESETS = [
+  { id:'ortho',   lbl:'ortho · 4×d1 · krzyż',
+    s:[{d:1,a:0,r:false},{d:1,a:90,r:false},{d:1,a:180,r:false},{d:1,a:270,r:false}] },
+  { id:'diag',    lbl:'diagonal · 4×d1 · skos',
+    s:[{d:1,a:45,r:false},{d:1,a:135,r:false},{d:1,a:225,r:false},{d:1,a:315,r:false}] },
+  { id:'blob8',   lbl:'blob · 8×d1 · kula',
+    s:Array.from({length:8},(_,k)=>({d:1,a:k*45,r:false})) },
+  { id:'fwd1',    lbl:'fwd·solo · 1×d1 · ślepy',
+    s:[{d:1,a:0,r:true}] },
+  { id:'v_nrw',   lbl:'v·wąski · 3×d3 · 30°',
+    s:[{d:3,a:-15,r:true},{d:3,a:0,r:true},{d:3,a:15,r:true}] },
+  { id:'v_wide',  lbl:'v·szeroki · 3×d3 · 120°',
+    s:[{d:3,a:-60,r:true},{d:3,a:0,r:true},{d:3,a:60,r:true}] },
+  { id:'loong',   lbl:'loooong · 3×d24 · 20°',
+    s:[{d:24,a:-10,r:true},{d:24,a:0,r:true},{d:24,a:10,r:true}] },
+  { id:'radar',   lbl:'radar · 7×d10 · 180°',
+    s:[-90,-60,-30,0,30,60,90].map(a=>({d:10,a,r:true})) },
+  { id:'wasy',    lbl:'wąsy · 2×d8 · boki',
+    s:[{d:8,a:-90,r:true},{d:8,a:90,r:true}] },
+  { id:'pelne',   lbl:'pełne · ortho+v·wąski',
+    s:[{d:1,a:0,r:false},{d:1,a:90,r:false},{d:1,a:180,r:false},{d:1,a:270,r:false},
+       {d:8,a:-15,r:true},{d:8,a:0,r:true},{d:8,a:15,r:true}] },
+];
 
-const computeShader = /* wgsl */`
-struct SimParams {
-  canvasSize : vec2f,
-  dt : f32,
-  particleCount : f32,
-  layerCount : f32,
-  fade : f32,
-  noiseAmp : f32,
-  turnAmp : f32,
-  speed : f32,
-  sensorDist : f32,
-  sensorAngle : f32,
-  sensorWeight : f32,
-  selectedLayer : f32,
-  time : f32,
-  pad0 : f32,
-  pad1 : f32,
-};
+const SPAWN_OPTIONS = [
+  {v:'chaos', lbl:'Chaos - wszędzie'},
+  {v:'point', lbl:'Punkt - emiter'},
+];
 
-struct LayerParams {
-  emitter : vec2f,
-  color : vec3f,
-  _pad0 : f32,
-  drift : vec3f,
-  _pad1 : f32,
-};
+const GAS_NAMES = ['R','G','B'];
 
-struct Particle {
-  pos : vec2f,
-  vel : vec2f,
-  life : f32,
-  seed : f32,
-  layer : f32,
-  _pad : f32,
-};
-
-@group(0) @binding(0) var<storage, read_write> particles : array<Particle>;
-@group(0) @binding(1) var<uniform> sim : SimParams;
-@group(0) @binding(2) var<storage, read> layers : array<LayerParams>;
-
-fn hash11(n : f32) -> f32 {
-  return fract(sin(n * 123.4567) * 43758.5453123);
-}
-
-fn hash21(p : vec2f) -> f32 {
-  return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453123);
-}
-
-fn sampleField(pos : vec2f, layerIndex : u32) -> f32 {
-  let lp = layers[layerIndex];
-  let v = pos - lp.emitter;
-  let d = length(v) + 0.0001;
-  let ring = sin(d * 32.0 - sim.time * 0.7 + f32(layerIndex) * 0.9);
-  let swirl = atan2(v.y, v.x);
-  let ang = sin(swirl * 3.0 + sim.time * 0.6 + f32(layerIndex));
-  return ring * 0.65 + ang * 0.35;
-}
-
-@compute @workgroup_size(256)
-fn updateParticles(@builtin(global_invocation_id) gid : vec3u) {
-  let i = gid.x;
-  if (f32(i) >= sim.particleCount) { return; }
-
-  var p = particles[i];
-  let layerIndex = u32(p.layer) % max(1u, u32(sim.layerCount));
-  let lp = layers[layerIndex];
-
-  let dir = normalize(select(vec2f(1.0, 0.0), p.vel, length(p.vel) > 0.00001));
-  let ca = cos(sim.sensorAngle);
-  let sa = sin(sim.sensorAngle);
-  let leftDir = vec2f(
-    dir.x * ca - dir.y * sa,
-    dir.x * sa + dir.y * ca
-  );
-  let rightDir = vec2f(
-    dir.x * ca + dir.y * sa,
-    -dir.x * sa + dir.y * ca
-  );
-
-  let s = sim.sensorDist / max(sim.canvasSize.x, sim.canvasSize.y);
-  let fwd = sampleField(p.pos + dir * s, layerIndex);
-  let lft = sampleField(p.pos + leftDir * s, layerIndex);
-  let rgt = sampleField(p.pos + rightDir * s, layerIndex);
-
-  var turn = 0.0;
-  if (lft > fwd && lft > rgt) {
-    turn = sim.turnAmp;
-  } else if (rgt > fwd && rgt > lft) {
-    turn = -sim.turnAmp;
-  }
-  turn += (fwd - 0.2) * sim.sensorWeight * 0.02;
-
-  let cs = cos(turn);
-  let sn = sin(turn);
-  var vel = vec2f(dir.x * cs - dir.y * sn, dir.x * sn + dir.y * cs);
-
-  let toEmitter = lp.emitter - p.pos;
-  let dist = length(toEmitter) + 0.0001;
-  let attract = normalize(toEmitter) * (0.012 / (0.2 + dist));
-
-  let n = hash21(p.pos * 91.17 + vec2f(p.seed, sim.time));
-  let noiseAngle = n * 6.2831853;
-  let noise = vec2f(cos(noiseAngle), sin(noiseAngle)) * sim.noiseAmp * 0.004;
-
-  vel = vel * (0.94 + 0.03 * hash11(p.seed + sim.time)) + attract + noise;
-  vel = normalize(select(vec2f(1.0, 0.0), vel, length(vel) > 0.00001)) * (0.0015 + sim.speed * 0.0022);
-
-  p.pos += vel;
-  p.vel = vel;
-  p.life -= sim.dt * (0.1 + hash11(p.seed + 10.0) * 0.15);
-
-  if (p.pos.x < 0.0) { p.pos.x += 1.0; }
-  if (p.pos.x > 1.0) { p.pos.x -= 1.0; }
-  if (p.pos.y < 0.0) { p.pos.y += 1.0; }
-  if (p.pos.y > 1.0) { p.pos.y -= 1.0; }
-
-  if (p.life <= 0.0) {
-    let a = hash11(p.seed + sim.time + f32(i));
-    let r = hash11(p.seed + 77.0 + f32(i) * 0.13) * 0.08;
-    let ang = a * 6.2831853;
-    p.pos = lp.emitter + vec2f(cos(ang), sin(ang)) * r;
-    p.vel = vec2f(cos(ang), sin(ang)) * 0.002;
-    p.life = 0.4 + hash11(p.seed + 12.3) * 0.8;
-  }
-
-  particles[i] = p;
-}
-`;
-
-const renderShader = /* wgsl */`
-struct SimParams {
-  canvasSize : vec2f,
-  dt : f32,
-  particleCount : f32,
-  layerCount : f32,
-  fade : f32,
-  noiseAmp : f32,
-  turnAmp : f32,
-  speed : f32,
-  sensorDist : f32,
-  sensorAngle : f32,
-  sensorWeight : f32,
-  selectedLayer : f32,
-  time : f32,
-  pad0 : f32,
-  pad1 : f32,
-};
-
-struct LayerParams {
-  emitter : vec2f,
-  color : vec3f,
-  _pad0 : f32,
-  drift : vec3f,
-  _pad1 : f32,
-};
-
-struct Particle {
-  pos : vec2f,
-  vel : vec2f,
-  life : f32,
-  seed : f32,
-  layer : f32,
-  _pad : f32,
-};
-
-@group(0) @binding(0) var<storage, read> particles : array<Particle>;
-@group(0) @binding(1) var<uniform> sim : SimParams;
-@group(0) @binding(2) var<storage, read> layers : array<LayerParams>;
-
-struct VSOut {
-  @builtin(position) pos : vec4f,
-  @location(0) color : vec4f,
-  @location(1) local : vec2f,
-};
-
-@vertex
-fn vsParticles(@builtin(vertex_index) vertexIndex : u32, @builtin(instance_index) instanceIndex : u32) -> VSOut {
-  let p = particles[instanceIndex];
-  let layerIndex = u32(p.layer) % max(1u, u32(sim.layerCount));
-  let lp = layers[layerIndex];
-
-  var quad = array<vec2f, 6>(
-    vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0),
-    vec2f(-1.0, 1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0)
-  );
-  let q = quad[vertexIndex];
-  let size = 1.2 + f32(layerIndex % 3u) * 0.55;
-  let px = vec2f(size / sim.canvasSize.x, size / sim.canvasSize.y);
-
-  var out : VSOut;
-  let world = p.pos * 2.0 - vec2f(1.0, 1.0);
-  out.pos = vec4f(world + q * px, 0.0, 1.0);
-  out.color = vec4f(lp.color, 0.06 + 0.035 * fract(p.seed));
-  out.local = q;
-  return out;
-}
-
-@fragment
-fn fsParticles(in : VSOut) -> @location(0) vec4f {
-  let d = length(in.local);
-  let alpha = max(0.0, 1.0 - d);
-  return vec4f(in.color.rgb * alpha, in.color.a * alpha);
-}
-
-@vertex
-fn vsFullscreen(@builtin(vertex_index) i : u32) -> @builtin(position) vec4f {
-  var pos = array<vec2f, 3>(vec2f(-1.0, -3.0), vec2f(-1.0, 1.0), vec2f(3.0, 1.0));
-  return vec4f(pos[i], 0.0, 1.0);
-}
-
-@fragment
-fn fsFade() -> @location(0) vec4f {
-  return vec4f(0.0, 0.0, 0.0, sim.fade);
-}
-`;
-
-
-async function init() {
-  if (!navigator.gpu) {
-    errEl.textContent = 'WebGPU not available in this browser.';
-    backendEl.textContent = 'none';
-    return;
-  }
-
-  adapter = await navigator.gpu.requestAdapter();
-  if (!adapter) {
-    errEl.textContent = 'No WebGPU adapter available.';
-    backendEl.textContent = 'none';
-    return;
-  }
-
-  device = await adapter.requestDevice();
-  context = canvas.getContext('webgpu');
-  format = navigator.gpu.getPreferredCanvasFormat();
-  context.configure({
-    device,
-    format,
-    alphaMode: 'premultiplied',
-  });
-
-  backendEl.textContent = 'WebGPU';
-  resize();
-
-  const computeModule = device.createShaderModule({ code: computeShader });
-  const renderModule = device.createShaderModule({ code: renderShader });
-
-  updatePipeline = device.createComputePipeline({
-    layout: 'auto',
-    compute: { module: computeModule, entryPoint: 'updateParticles' }
-  });
-
-  pointPipeline = device.createRenderPipeline({
-    layout: 'auto',
-    vertex: { module: renderModule, entryPoint: 'vsParticles' },
-    fragment: {
-      module: renderModule,
-      entryPoint: 'fsParticles',
-      targets: [{
-        format,
-        blend: {
-          color: { srcFactor: 'src-alpha', dstFactor: 'one', operation: 'add' },
-          alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' }
-        }
-      }]
+// ======================================================
+// 3. SIM STATE
+// ======================================================
+const simState = {
+  blurDecay: 16,
+  simFps: 60,
+  commonMap: false,   // ON: wszystkie gazy nawigują po tej samej zsumowanej mapie napięć
+  gases: [
+    {
+      color:'#ef4444', alpha:100, active:true, visible:true,
+      field:   {dna:6,  bits:10},
+      sampler: { preset:'ortho', wDna:100, wTrail:0, rel:[1,0,0] },
+      dec:     {behavior:0},
+      lc:      {mode:'chaos', pps:300, maxLife:300, spawnAvoid:false,
+                point:{x:512,y:512,dir:0,spread:180,dna:6,bits:3}},
     },
-    primitive: { topology: 'triangle-list' }
-  });
-
-  fadePipeline = device.createRenderPipeline({
-    layout: 'auto',
-    vertex: { module: renderModule, entryPoint: 'vsFullscreen' },
-    fragment: {
-      module: renderModule,
-      entryPoint: 'fsFade',
-      targets: [{
-        format,
-        blend: {
-          color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
-          alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' }
-        }
-      }]
+    {
+      color:'#10b981', alpha:70, active:true, visible:true,
+      field:   {dna:8,  bits:12},
+      sampler: { preset:'ortho', wDna:100, wTrail:0, rel:[0,1,0] },
+      dec:     {behavior:0},
+      lc:      {mode:'chaos', pps:300, maxLife:300, spawnAvoid:false,
+                point:{x:300,y:300,dir:45,spread:180,dna:8,bits:3}},
     },
-    primitive: { topology: 'triangle-list' }
-  });
+    {
+      color:'#3b82f6', alpha:100, active:true, visible:true,
+      field:   {dna:14, bits:10},
+      sampler: { preset:'v_nrw', wDna:100, wTrail:0, rel:[0,0,1] },
+      dec:     {behavior:1},
+      lc:      {mode:'chaos', pps:300, maxLife:300, spawnAvoid:false,
+                point:{x:700,y:700,dir:225,spread:180,dna:14,bits:3}},
+    },
+  ],
+};
 
-  simParamsBuffer = device.createBuffer({
-    size: 16 * 4,
-    usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-  });
-
-  layerBuffer = device.createBuffer({
-    size: MAX_LAYERS * 8 * 4,
-    usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
-  });
-
-  rebuildBuffers();
-  window.addEventListener('resize', resize);
-  setupInteraction();
-  requestAnimationFrame(frame);
-  errEl.textContent = 'Running.';
+// ======================================================
+// 4. MINI-MAPY
+// ======================================================
+function renderMini(gi) {
+  const c   = document.getElementById('mini'+gi);
+  const ctx = c.getContext('2d');
+  const id  = ctx.createImageData(64,64);
+  const d   = new Uint32Array(id.data.buffer);
+  const g   = simState.gases[gi];
+  const mask = g.field.dna, bits = g.field.bits;
+  const p   = 1 << bits;
+  for (let y=0;y<64;y++) for (let x=0;x<64;x++) {
+    const wx=(x*p/64)|0, wy=(y*p/64)|0;
+    const res = applyLogicTurbo(wx,wy,mask,bits);
+    const pc  = popcnt32(res);   // fix: bez maskowania
+    const sp  = pc-(bits-pc);
+    d[y*64+x] = sp>0 ? 0xFF334488 : sp<0 ? 0xFF151520 : 0xFF000000;
+  }
+  ctx.putImageData(id,0,0);
 }
+function renderAllMinis(){for(let i=0;i<3;i++)renderMini(i);}
+renderAllMinis();
+function miniDataURL(gi){return document.getElementById('mini'+gi).toDataURL();}
 
-function rebuildBuffers() {
-  layerCount = Math.max(1, Math.min(MAX_LAYERS, Number(ui.layers.value) | 0));
-  perLayerCount = Math.max(512, Math.min(65536, Number(ui.perLayer.value) | 0));
-  particleCount = layerCount * perLayerCount;
-
-  particlesEl.textContent = particleCount.toLocaleString();
-  selectedLayer = Math.min(selectedLayer, layerCount - 1);
-  overlayInfo.textContent = `layer ${selectedLayer}`;
-
-  writeLayerData(false);
-  const seedData = buildParticleSeedData(particleCount, layerCount);
-
-  particleBuffer?.destroy?.();
-  particleBuffer = device.createBuffer({
-    size: seedData.byteLength,
-    usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
-  });
-  device.queue.writeBuffer(particleBuffer, 0, seedData);
-
-  simBindGroup = device.createBindGroup({
-    layout: updatePipeline.getBindGroupLayout(0),
-    entries: [
-      { binding: 0, resource: { buffer: particleBuffer } },
-      { binding: 1, resource: { buffer: simParamsBuffer } },
-      { binding: 2, resource: { buffer: layerBuffer } },
-    ]
-  });
-
-  renderBindGroup = device.createBindGroup({
-    layout: pointPipeline.getBindGroupLayout(0),
-    entries: [
-      { binding: 0, resource: { buffer: particleBuffer } },
-      { binding: 1, resource: { buffer: simParamsBuffer } },
-      { binding: 2, resource: { buffer: layerBuffer } },
-    ]
-  });
-
-  refreshSwatches();
-}
-
-function setupInteraction() {
-  ui.rebuild.addEventListener('click', rebuildBuffers);
-  ui.randomize.addEventListener('click', () => writeLayerData(true));
-
-  document.addEventListener('keydown', (e) => {
-    if (e.key === '[') {
-      selectedLayer = (selectedLayer - 1 + layerCount) % layerCount;
-      overlayInfo.textContent = `layer ${selectedLayer}`;
-      refreshSwatches();
-    } else if (e.key === ']') {
-      selectedLayer = (selectedLayer + 1) % layerCount;
-      overlayInfo.textContent = `layer ${selectedLayer}`;
-      refreshSwatches();
-    }
-  });
-
-  canvas.addEventListener('pointerdown', (e) => {
-    dragging = true;
-    canvas.setPointerCapture(e.pointerId);
-    moveEmitterFromEvent(e);
-  });
-  canvas.addEventListener('pointermove', (e) => {
-    if (dragging) moveEmitterFromEvent(e);
-  });
-  canvas.addEventListener('pointerup', () => dragging = false);
-  canvas.addEventListener('pointercancel', () => dragging = false);
-}
-
-function moveEmitterFromEvent(e) {
-  const rect = canvas.getBoundingClientRect();
-  const x = (e.clientX - rect.left) / rect.width;
-  const y = (e.clientY - rect.top) / rect.height;
-  const base = selectedLayer * 8;
-  layerData[base + 0] = Math.min(0.98, Math.max(0.02, x));
-  layerData[base + 1] = Math.min(0.98, Math.max(0.02, y));
-  device.queue.writeBuffer(layerBuffer, 0, layerData);
-}
-
-function frame(ts) {
-  resize();
-  const dt = lastTime ? Math.min(0.05, (ts - lastTime) / 1000) : 1 / 60;
-  lastTime = ts;
-
-  writeSimData(dt);
-
-  const encoder = device.createCommandEncoder();
-
-  const computePass = encoder.beginComputePass();
-  computePass.setPipeline(updatePipeline);
-  computePass.setBindGroup(0, simBindGroup);
-  computePass.dispatchWorkgroups(Math.ceil(particleCount / workgroupSize));
-  computePass.end();
-
-  const texView = context.getCurrentTexture().createView();
-  const pass = encoder.beginRenderPass({
-    colorAttachments: [{
-      view: texView,
-      clearValue: { r: 0, g: 0, b: 0, a: 1 },
-      loadOp: didClear ? 'load' : 'clear',
-      storeOp: 'store'
-    }]
-  });
-
-  pass.setPipeline(fadePipeline);
-  pass.draw(3);
-
-  pass.setPipeline(pointPipeline);
-  pass.setBindGroup(0, renderBindGroup);
-  pass.draw(6, particleCount, 0, 0);
-  pass.end();
-
-  device.queue.submit([encoder.finish()]);
-  didClear = true;
-
-  const ms = dt * 1000;
-  const fps = 1 / Math.max(dt, 1e-6);
-  fpsSmooth = fpsSmooth ? fpsSmooth * 0.92 + fps * 0.08 : fps;
-  fpsEl.textContent = fpsSmooth.toFixed(1);
-  msEl.textContent = ms.toFixed(2);
-
-  requestAnimationFrame(frame);
-}
-
-init().catch(err => {
-  console.error(err);
-  errEl.textContent = String(err?.stack || err);
-  backendEl.textContent = 'error';
+// Sensor viz — mały canvas 65×65, pokazuje geometrię presetu
+// Czerwony = DNA, Niebieski = Trail, Mix = oba
+const _svCanvases = [0,1,2].map(()=>{
+  const c=document.createElement('canvas'); c.width=65; c.height=65; return c;
 });
+
+function renderSensorViz(gi){
+  const g   = simState.gases[gi];
+  const c   = _svCanvases[gi];
+  const ctx = c.getContext('2d');
+  const CX  = 32, CY = 32, R = 30;
+  const wD  = g.sampler.wDna/100, wT = g.sampler.wTrail/100;
+  const preset = SENSOR_PRESETS.find(p=>p.id===g.sampler.preset) || SENSOR_PRESETS[0];
+
+  ctx.fillStyle='#05050a';
+  ctx.fillRect(0,0,65,65);
+
+  // Siatka pomocnicza
+  ctx.strokeStyle='#111118';
+  ctx.lineWidth=0.5;
+  for(let x=0;x<=64;x+=8){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,64);ctx.stroke();}
+  for(let y=0;y<=64;y+=8){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(64,y);ctx.stroke();}
+
+  // Skala: największy dist w presecie
+  const maxD = Math.max(...preset.s.map(s=>s.d), 1);
+  const scale = R / maxD;
+
+  // Linie od centrum do każdego sensora
+  ctx.lineWidth=0.7;
+  for(const s of preset.s){
+    const aRad = s.a * Math.PI/180;  // heading=0 dla wizki
+    const sx = CX + Math.cos(aRad)*s.d*scale;
+    const sy = CY + Math.sin(aRad)*s.d*scale;
+    // Kolor linii: mix DNA(czerwony) i Trail(niebieski)
+    const tot = wD+wT || 1;
+    const rC  = Math.round(wD/tot*200);
+    const bC  = Math.round(wT/tot*200);
+    ctx.strokeStyle=`rgb(${rC},40,${bC})`;
+    ctx.beginPath(); ctx.moveTo(CX,CY); ctx.lineTo(sx,sy); ctx.stroke();
+  }
+
+  // Punkty sensorów
+  for(const s of preset.s){
+    const aRad = s.a * Math.PI/180;
+    const sx = CX + Math.cos(aRad)*s.d*scale;
+    const sy = CY + Math.sin(aRad)*s.d*scale;
+    const tot = wD+wT || 1;
+    const rC  = Math.round(wD/tot*255);
+    const bC  = Math.round(wT/tot*255);
+    // Kółko zewnętrzne (glow)
+    ctx.fillStyle=`rgba(${rC},30,${bC},0.3)`;
+    ctx.beginPath(); ctx.arc(sx,sy,4,0,Math.PI*2); ctx.fill();
+    // Kółko środkowe (jasne)
+    ctx.fillStyle=`rgb(${rC},60,${bC})`;
+    ctx.beginPath(); ctx.arc(sx,sy,2,0,Math.PI*2); ctx.fill();
+    // Znacznik heading-relative
+    if(s.r){
+      ctx.strokeStyle='rgba(255,255,100,0.4)';
+      ctx.lineWidth=0.5;
+      ctx.beginPath(); ctx.arc(sx,sy,3.5,0,Math.PI*2); ctx.stroke();
+    }
+  }
+
+  // Centrum — cząstka
+  ctx.fillStyle='rgba(255,255,255,0.9)';
+  ctx.beginPath(); ctx.arc(CX,CY,2.5,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,0.2)';
+  ctx.beginPath(); ctx.arc(CX,CY,5,0,Math.PI*2); ctx.fill();
+}
+
+function renderAllSensorViz(){for(let i=0;i<3;i++)renderSensorViz(i);}
+renderAllSensorViz();
+
+// ======================================================
+// 5. REGISTRY
+// ======================================================
+const REG = {params:{}};
+function regParam(def){REG.params[def.id]=def;}
+
+regParam({id:'sim.decay',label:'zanikanie sladu [kl]',type:'number',min:1,max:255,step:1,
+  get:()=>simState.blurDecay, set:(v)=>{simState.blurDecay=v;}});
+regParam({id:'sim.fps',label:'fps symulacji',type:'number',min:1,max:120,step:1,
+  get:()=>simState.simFps, set:(v)=>{simState.simFps=v;}});
+regParam({id:'sim.commonMap',label:'THE COMMONMAP',type:'toggle',
+  get:()=>simState.commonMap,
+  set:(v)=>{simState.commonMap=v; renderUI();}});
+
+for (let gi=0;gi<3;gi++) {
+  const g = ()=>simState.gases[gi];
+
+  regParam({id:'g'+gi+'.col',label:'kolor',type:'color',
+    get:()=>g().color, set:(v)=>{g().color=v;syncGas(gi);renderUI();}});
+  regParam({id:'g'+gi+'.alpha',label:'alpha [%]',type:'number',min:1,max:100,step:1,
+    get:()=>g().alpha, set:(v)=>{g().alpha=v;syncGas(gi);}});
+  regParam({id:'g'+gi+'.active',label:'aktywny',type:'toggle',
+    get:()=>g().active, set:(v)=>{g().active=v;}});
+  regParam({id:'g'+gi+'.visible',label:'widoczny',type:'toggle',
+    get:()=>g().visible, set:(v)=>{g().visible=v;}});
+
+  regParam({id:'g'+gi+'.f.dna',label:'DNA regula',type:'list',opts:DNA_OPTIONS.map(o=>o.lbl),
+    get:()=>g().field.dna,
+    set:(v)=>{g().field.dna=v;renderMini(gi);syncGas(gi);}});
+  regParam({id:'g'+gi+'.f.bits',label:'glębia [bits]',type:'number',min:1,max:28,step:1,
+    get:()=>g().field.bits,
+    set:(v)=>{g().field.bits=v;renderMini(gi);syncGas(gi);}});
+
+  // SAMPLER
+  regParam({id:'g'+gi+'.s.preset', label:'sensor preset', type:'list',
+    opts:SENSOR_PRESETS.map(p=>p.lbl),
+    get:()=>SENSOR_PRESETS.findIndex(p=>p.id===g().sampler.preset),
+    set:(v)=>{g().sampler.preset=SENSOR_PRESETS[v].id; syncGas(gi); renderSensorViz(gi); renderUI();}});
+  regParam({id:'g'+gi+'.s.wDna',   label:'waga DNA [%]',    type:'number',min:0,max:100,step:5,
+    get:()=>g().sampler.wDna,
+    set:(v)=>{g().sampler.wDna=v; syncGas(gi); renderSensorViz(gi);}});
+  regParam({id:'g'+gi+'.s.wTrail', label:'waga sladow [%]', type:'number',min:0,max:100,step:5,
+    get:()=>g().sampler.wTrail,
+    set:(v)=>{g().sampler.wTrail=v; syncGas(gi); renderSensorViz(gi);}});
+  regParam({id:'g'+gi+'.s.relR',   label:'relacja -> R',    type:'number',min:-10,max:10,step:1,
+    fmt:v=>(v/10).toFixed(1),
+    get:()=>g().sampler.rel[0]*10, set:(v)=>{g().sampler.rel[0]=v/10; syncGas(gi);}});
+  regParam({id:'g'+gi+'.s.relG',   label:'relacja -> G',    type:'number',min:-10,max:10,step:1,
+    fmt:v=>(v/10).toFixed(1),
+    get:()=>g().sampler.rel[1]*10, set:(v)=>{g().sampler.rel[1]=v/10; syncGas(gi);}});
+  regParam({id:'g'+gi+'.s.relB',   label:'relacja -> B',    type:'number',min:-10,max:10,step:1,
+    fmt:v=>(v/10).toFixed(1),
+    get:()=>g().sampler.rel[2]*10, set:(v)=>{g().sampler.rel[2]=v/10; syncGas(gi);}});
+
+  regParam({id:'g'+gi+'.d.beh',label:'zachowanie',type:'list',opts:BEH_OPTIONS.map(o=>o.lbl),
+    get:()=>g().dec.behavior, set:(v)=>{g().dec.behavior=v;syncGas(gi);}});
+
+  regParam({id:'g'+gi+'.l.mode',label:'tryb spawnu',type:'list',opts:SPAWN_OPTIONS.map(o=>o.lbl),
+    get:()=>SPAWN_OPTIONS.findIndex(o=>o.v===g().lc.mode),
+    set:(v)=>{g().lc.mode=SPAWN_OPTIONS[v].v;renderUI();}});
+  regParam({id:'g'+gi+'.l.pps',label:'czastki/klatke',type:'number',min:1,max:2000,step:10,
+    get:()=>g().lc.pps, set:(v)=>{g().lc.pps=v;}});
+  regParam({id:'g'+gi+'.l.life',label:'zywotnosc [kl]',type:'number',min:10,max:5000,step:50,
+    get:()=>g().lc.maxLife, set:(v)=>{g().lc.maxLife=v;}});
+  regParam({id:'g'+gi+'.l.avoid',label:'nie na innych gazach',type:'toggle',
+    get:()=>g().lc.spawnAvoid,
+    set:(v)=>{g().lc.spawnAvoid=v;}});
+
+  regParam({id:'g'+gi+'.p.x',label:'emiter X',type:'number',min:0,max:1023,step:1,
+    get:()=>g().lc.point.x, set:(v)=>{g().lc.point.x=v;}});
+  regParam({id:'g'+gi+'.p.y',label:'emiter Y',type:'number',min:0,max:1023,step:1,
+    get:()=>g().lc.point.y, set:(v)=>{g().lc.point.y=v;}});
+  regParam({id:'g'+gi+'.p.dir',label:'kierunek [deg]',type:'number',min:0,max:359,step:5,
+    get:()=>g().lc.point.dir, set:(v)=>{g().lc.point.dir=v;}});
+  regParam({id:'g'+gi+'.p.spread',label:'rozpietość [deg]',type:'number',min:1,max:360,step:5,
+    get:()=>g().lc.point.spread, set:(v)=>{g().lc.point.spread=v;}});
+  regParam({id:'g'+gi+'.p.dna',label:'DNA emitera',type:'list',opts:DNA_OPTIONS.map(o=>o.lbl),
+    get:()=>g().lc.point.dna, set:(v)=>{g().lc.point.dna=v;}});
+  regParam({id:'g'+gi+'.p.bits',label:'galęzie [2^N]',type:'number',min:1,max:5,step:1,
+    get:()=>g().lc.point.bits, set:(v)=>{g().lc.point.bits=v;}});
+}
+
+// ======================================================
+// 6. BUILD LIST
+// ======================================================
+const uiStack = [{type:'root'}];
+let uiCursor = 0;
+
+function pRow(id,extra){
+  const p = REG.params[id];
+  if(!p) return null;
+  const base = {label:p.label,_pid:id,...(extra||{})};
+  if(p.type==='toggle') return {...base,type:'toggle',get:p.get,set:p.set};
+  if(p.type==='list')   return {...base,type:'list',opts:p.opts,get:p.get,set:p.set};
+  if(p.type==='color')  return {...base,type:'color',get:p.get,set:p.set};
+  if(p.type==='number') return {...base,type:'number',min:p.min,max:p.max,step:p.step||1,fmt:p.fmt,get:p.get,set:p.set};
+  return null;
+}
+
+function buildList() {
+  const ctx = uiStack[uiStack.length-1]||{type:'root'};
+  const groups=[];
+  const push = rows=>{const v=rows.filter(Boolean);if(v.length)groups.push(v);};
+
+  if(ctx.type==='root'){
+    push([{type:'title',label:'LATENT SPACE ULTIMATE'}]);
+    push([
+      pRow('sim.decay'),
+      pRow('sim.fps'),
+      pRow('sim.commonMap'),
+    ]);
+    push([
+      {type:'action',label:'RESET SCENY',key:'r',act:'reset'},
+    ]);
+    push([
+      {type:'nav',label:'GAS R',key:'1',ctx:{type:'gas',gi:0},gas:0},
+      {type:'nav',label:'GAS G',key:'2',ctx:{type:'gas',gi:1},gas:1},
+      {type:'nav',label:'GAS B',key:'3',ctx:{type:'gas',gi:2},gas:2},
+    ]);
+  }
+
+  if(ctx.type==='gas'){
+    const gi = ctx.gi;
+    const g  = simState.gases[gi];
+    const isPoint = g.lc.mode==='point';
+
+    push([
+      {type:'action',label:'WRÓC',key:'ESC',act:'back'},
+      {type:'title',label:'GAS '+GAS_NAMES[gi],mini:gi},
+    ]);
+    push([
+      {type:'head',label:'tozsamosc'},
+      pRow('g'+gi+'.col'),
+      pRow('g'+gi+'.alpha'),
+      pRow('g'+gi+'.active'),
+      pRow('g'+gi+'.visible'),
+    ]);
+    push([
+      {type:'head', label: simState.commonMap
+        ? 'pole DNA · ⚡ COMMONMAP ON – nawigacja wspólna'
+        : 'pole DNA'},
+      pRow('g'+gi+'.f.dna'),
+      pRow('g'+gi+'.f.bits'),
+    ]);
+    push([
+      {type:'head',label:'sampler · preset geometrii'},
+      {type:'sensorviz', gi:gi},
+      pRow('g'+gi+'.s.preset'),
+      pRow('g'+gi+'.s.wDna'),
+      pRow('g'+gi+'.s.wTrail'),
+      pRow('g'+gi+'.s.relR'),
+      pRow('g'+gi+'.s.relG'),
+      pRow('g'+gi+'.s.relB'),
+    ]);
+    push([
+      {type:'head',label:'decyzja - moralny kompas'},
+      pRow('g'+gi+'.d.beh'),
+    ]);
+    push([
+      {type:'head',label:'zycie'},
+      pRow('g'+gi+'.l.mode'),
+      pRow('g'+gi+'.l.pps'),
+      pRow('g'+gi+'.l.life'),
+      pRow('g'+gi+'.l.avoid'),
+    ]);
+    if(isPoint){
+      push([
+        {type:'head',label:'emiter - drzewo Lucyfera'},
+        pRow('g'+gi+'.p.x'),
+        pRow('g'+gi+'.p.y'),
+        pRow('g'+gi+'.p.dir'),
+        pRow('g'+gi+'.p.spread'),
+        pRow('g'+gi+'.p.dna'),
+        pRow('g'+gi+'.p.bits'),
+        {type:'action',label:'DRAG kolko na plotnie',key:'~',act:'noop'},
+      ]);
+    }
+  }
+
+  const flat=[];
+  for(const g of groups) for(const r of g) flat.push(r);
+  return {flat,groups};
+}
+
+// ======================================================
+// 7. RENDER UI
+// ======================================================
+function renderUI(){
+  const {flat,groups}=buildList();
+  if(uiCursor>=flat.length) uiCursor=Math.max(0,flat.length-1);
+
+  document.getElementById('ui-crumb').innerHTML=uiStack.map((c,i)=>{
+    const isCur=i===uiStack.length-1;
+    const lbl=c.type==='gas'?('GAS '+GAS_NAMES[c.gi]):c.type.toUpperCase();
+    return '<span class="seg'+(isCur?' seg--cur':'')+'">'+lbl+'</span>';
+  }).join('<span class="seg-sep">›</span>');
+
+  const wrap=document.getElementById('ui-rows');
+  let html='';
+  let flatIdx=0;   // licznik zamiast flat.indexOf — O(n) nie O(n²)
+  for(const group of groups){
+    html+='<div class="rg">';
+    for(const row of group){
+      const idx=flatIdx++;
+      const isCur=idx===uiCursor;
+      const gas=row.gas!==undefined?' row--gas'+row.gas:'';
+      const cur=isCur?' row--cur':'';
+
+      if(row.type==='head'){
+        html+='<div class="row row--head"><span class="kb kb--void"> </span><span class="row__lbl">'+row.label+'</span></div>';
+        continue;
+      }
+      if(row.type==='sensorviz'){
+        // Sensor viz canvas — szeroki wiersz
+        const dataUrl=_svCanvases[row.gi].toDataURL();
+        html+='<div style="padding:4px 10px;display:flex;align-items:center;gap:8px;">'
+            +'<img src="'+dataUrl+'" width="65" height="65" style="image-rendering:pixelated;border:1px solid #1a1a28;border-radius:3px;" alt="">'
+            +'<div style="font-size:0.58rem;color:#333340;line-height:1.6;">'
+            +'<span style="color:#ff4444aa">&#9632;</span> DNA<br>'
+            +'<span style="color:#4488ffaa">&#9632;</span> ślady<br>'
+            +'<span style="color:#ffff44aa">○</span> rel. heading'
+            +'</div></div>';
+        continue;
+      }
+      if(row.type==='title'){
+        const extra=row.mini!==undefined?('<img class="mini" src="'+miniDataURL(row.mini)+'" alt="">'):'';
+        html+='<div class="row row--title'+cur+gas+'"><span class="kb kb--void"> </span><span class="row__lbl">'+row.label+'</span>'+extra+'</div>';
+        continue;
+      }
+
+      const kbH=row.key?('<span class="kb">'+(row.key.length>1?row.key:row.key.toUpperCase())+'</span>'):'<span class="kb kb--void"> </span>';
+      const da='data-idx="'+idx+'"';
+
+      if(row.type==='nav'){
+        html+='<div class="row row--nav'+cur+gas+'" '+da+'>'+kbH+'<span class="row__lbl">'+row.label+'</span><span class="row__val"></span></div>';
+        continue;
+      }
+      if(row.type==='action'){
+        html+='<div class="row row--action row--hl'+cur+gas+'" '+da+'>'+kbH+'<span class="row__lbl">'+row.label+'</span><span class="row__val">.</span></div>';
+        continue;
+      }
+      if(row.type==='toggle'){
+        const v=row.get();
+        html+='<div class="row row--toggle'+cur+(v?' row--hl':'')+gas+'" '+da+'>'+kbH+'<span class="row__lbl">'+row.label+'</span><span class="row__val">'+(v?'TAK':'nie')+'</span></div>';
+        continue;
+      }
+      if(row.type==='list'){
+        const v=row.opts[row.get()]||'.';
+        html+='<div class="row row--list'+cur+gas+'" '+da+'>'+kbH+'<span class="row__lbl">'+row.label+'</span><span class="row__val" style="font-size:0.6rem;min-width:80px;">'+v+'</span></div>';
+        continue;
+      }
+      if(row.type==='color'){
+        const col=row.get();
+        html+='<div class="row row--color'+cur+gas+'" '+da+'>'+kbH+'<span class="row__lbl">'+row.label+'</span><span class="swatch" style="background:'+col+'"></span><span class="row__val" style="font-size:0.6rem;">'+col+'</span></div>';
+        continue;
+      }
+      if(row.type==='number'){
+        const raw=row.get();
+        const val=row.fmt?row.fmt(raw):String(raw);
+        html+='<div class="row row--number'+cur+gas+'" '+da+'>'+kbH+'<span class="row__lbl">'+row.label+'</span><span class="row__val">'+val+'</span></div>';
+        continue;
+      }
+    }
+    html+='</div>';
+  }
+  wrap.innerHTML=html;
+  setTimeout(()=>{wrap.querySelector('.row--cur')?.scrollIntoView({block:'nearest',behavior:'smooth'});},0);
+}
+
+// ======================================================
+// 8. INPUT
+// ======================================================
+function getFlat(){return buildList().flat;}
+
+function doActivate(row){
+  if(!row) return;
+  if(row.type==='nav'){uiStack.push(row.ctx);uiCursor=0;renderUI();return;}
+  if(row.type==='action'){
+    if(row.act==='back'){if(uiStack.length>1){uiStack.pop();uiCursor=0;}}
+    if(row.act==='reset') resetAll();
+    renderUI();return;
+  }
+  if(row.type==='color'){
+    const proxy=document.getElementById('col-proxy');
+    proxy.value=row.get();
+    proxy.oninput=(e)=>{row.set(e.target.value);renderUI();};
+    proxy.click();return;
+  }
+  if(row.type==='list'){const c=row.get(),m=row.opts.length-1;row.set(c>=m?0:c+1);renderUI();return;}
+  if(row.type==='toggle'){row.set(!row.get());renderUI();return;}
+}
+
+function doLR(row,dir){
+  if(!row) return;
+  if(row.type==='number'){
+    let v=row.get()+dir*(row.step||1);
+    if(row.min!==undefined) v=Math.max(row.min,v);
+    if(row.max!==undefined) v=Math.min(row.max,v);
+    row.set(v);renderUI();return;
+  }
+  if(row.type==='list'){const c=row.get(),m=row.opts.length-1;let n=c+dir;if(n<0)n=m;if(n>m)n=0;row.set(n);renderUI();return;}
+  if(row.type==='toggle'){row.set(!row.get());renderUI();return;}
+}
+
+function moveCursor(delta){
+  const flat=getFlat();
+  const inter=flat.map((r,i)=>({r,i})).filter(({r})=>r.type!=='title'&&r.type!=='head');
+  const cur=inter.findIndex(({i})=>i===uiCursor);
+  const next=cur+delta;
+  if(next>=0&&next<inter.length){uiCursor=inter[next].i;renderUI();}
+}
+
+document.addEventListener('keydown',(e)=>{
+  if(e.target.id==='col-proxy') return;
+  const flat=getFlat();
+  const row=flat[uiCursor];
+  const ctx=uiStack[uiStack.length-1];
+  if(e.key==='ArrowUp')   {e.preventDefault();moveCursor(-1);return;}
+  if(e.key==='ArrowDown') {e.preventDefault();moveCursor(+1);return;}
+  if(e.key==='ArrowLeft') {e.preventDefault();doLR(row,-1);return;}
+  if(e.key==='ArrowRight'){e.preventDefault();doLR(row,+1);return;}
+  if(e.key==='Enter')     {e.preventDefault();doActivate(row);return;}
+  if(e.key==='Escape'){e.preventDefault();if(uiStack.length>1){uiStack.pop();uiCursor=0;renderUI();}return;}
+  const k=e.key.toLowerCase();
+  if(ctx.type==='root'){
+    if(k==='1'){uiStack.push({type:'gas',gi:0});uiCursor=0;renderUI();return;}
+    if(k==='2'){uiStack.push({type:'gas',gi:1});uiCursor=0;renderUI();return;}
+    if(k==='3'){uiStack.push({type:'gas',gi:2});uiCursor=0;renderUI();return;}
+    if(k==='r'){resetAll();renderUI();return;}
+  }
+});
+
+document.getElementById('ui-rows').addEventListener('click',(e)=>{
+  const el=e.target.closest('[data-idx]');
+  if(!el) return;
+  const idx=parseInt(el.dataset.idx);
+  uiCursor=idx;
+  doActivate(getFlat()[idx]);
+});
+
+// ======================================================
+// 9. LIVE CACHE (hot-path engine)
+// ======================================================
+
+const _gc = simState.gases.map(()=>({
+  color:0, alphaF:1,
+  mask:6, bits:10,
+  wDna:1, wTrail:0,
+  rel:[1,0,0],
+  presetSensors:[],   // skompilowane punkty sensora [{d,aRad,r}] z SENSOR_PRESETS
+  behavior:0,
+}));
+
+function syncGas(gi){
+  const g=simState.gases[gi], gc=_gc[gi];
+  const hex=g.color;
+  const af=g.alpha/100;
+  const a255=(af*255)|0;
+  const r=parseInt(hex.slice(1,3),16);
+  const gr=parseInt(hex.slice(3,5),16);
+  const b=parseInt(hex.slice(5,7),16);
+  gc.color  =(a255<<24)|(b<<16)|(gr<<8)|r;
+  gc.alphaF = af;
+  gc.mask   = g.field.dna;
+  gc.bits   = g.field.bits;
+  gc.wDna   = g.sampler.wDna/100;
+  gc.wTrail = g.sampler.wTrail/100;
+  gc.rel    = [...g.sampler.rel];
+  gc.behavior = g.dec.behavior;
+  if(simState.commonMap) markCommonDirty();
+  const p = SENSOR_PRESETS.find(p=>p.id===g.sampler.preset) || SENSOR_PRESETS[0];
+  // Precompute cos/sin raz, żeby hot-loop nie musiał
+  gc.presetSensors = p.s.map(s=>{
+    const aRad = s.a * Math.PI / 180;
+    const cx   = Math.cos(aRad);
+    const sx   = Math.sin(aRad);
+    return {
+      d: s.d, aRad, r: s.r,
+      cx, sx,
+      // absolutne: offset w pikselach stały dla całego życia gazu
+      ddx: s.r ? 0 : Math.round(cx * s.d),
+      ddy: s.r ? 0 : Math.round(sx * s.d),
+      // krok jednostkowy (dla finałowego ruchu cząstki)
+      stepX: s.r ? 0 : Math.round(cx),
+      stepY: s.r ? 0 : Math.round(sx),
+    };
+  });
+  gc.hasRelSensors = p.s.some(s => s.r);
+}
+for(let i=0;i<3;i++) syncGas(i);
+
+// ======================================================
+// 10. DRZEWO LUCYFERA
+//     Sektor k aktywny jesli DNA(k, k>>1) > 0
+//     Rozne maski daja rozne wzory emisji
+// ======================================================
+const _sectorCache = new Map();
+
+function getActiveSectors(mask,bits){
+  const key=mask+'_'+bits;
+  if(_sectorCache.has(key)) return _sectorCache.get(key);
+  const count=1<<bits, active=[];
+  for(let k=0;k<count;k++){
+    const res=applyLogicTurbo(k,k>>1,mask,bits);
+    const pc=popcnt32(res);   // fix: bez maskowania
+    const sp=pc-(bits-pc);
+    if(sp>0) active.push(k);
+  }
+  _sectorCache.set(key,active);
+  return active;
+}
+
+function luciferAngle(gi){
+  const pt=simState.gases[gi].lc.point;
+  const bits=Math.max(1,Math.min(5,pt.bits));
+  const sectors=getActiveSectors(pt.dna,bits);
+  const count=1<<bits;
+  const dirRad=pt.dir*Math.PI/180;
+  const sprRad=pt.spread*Math.PI/180;
+  if(sectors.length===0) return dirRad;
+  const k=sectors[(Math.random()*sectors.length)|0];
+  const t=(k+Math.random())/count;
+  return dirRad+sprRad*(t-0.5);
+}
+
+// ======================================================
+// 11. SILNIK (DMA + per-gas pule)
+// ======================================================
+const MAX_POOL = 80000;
+const MAX_P    = 3 * MAX_POOL;
+
+const pX     = new Int32Array(MAX_P);
+const pY     = new Int32Array(MAX_P);
+const pAngle = new Float32Array(MAX_P);
+const pLife  = new Int32Array(MAX_P);   // 0=martwa >0=zywa
+
+// FREE-LIST per gaz — stos indeksów martwych slotów, O(1) spawn
+// _fl[gi] = { buf: Int32Array, top: int }
+const _fl = [0,1,2].map(gi => {
+  const buf = new Int32Array(MAX_POOL);
+  const start = gi * MAX_POOL;
+  for(let i=0;i<MAX_POOL;i++) buf[i] = start + i;  // wszystko martwe na starcie
+  return { buf, top: MAX_POOL };
+});
+
+function flPop(gi){ const f=_fl[gi]; return f.top>0 ? f.buf[--f.top] : -1; }
+function flPush(gi, idx){ const f=_fl[gi]; f.buf[f.top++]=idx; }
+
+// LIVE LIST — gęsta lista żywych indeksów per gaz, swap-remove O(1)
+const _live = [0,1,2].map(() => ({ buf: new Int32Array(MAX_POOL), top: 0 }));
+function livePush(gi, idx){ const lv=_live[gi]; lv.buf[lv.top++]=idx; }
+
+// CommonMap LUT — przeliczana raz na klatkę gdy commonMap ON
+// Rozmiar: ISO_GW × ISO_GH = 128 × 128
+const CM_STEP = 8;           // ile pikseli świata na 1 komórkę LUT
+const CM_W    = SIZE / CM_STEP;  // 128
+const CM_H    = SIZE / CM_STEP;
+const _cmLUT  = new Float32Array(CM_W * CM_H);
+let   _cmDirty = true;  // wymuszamy przeliczenie przy pierwszej klatce
+
+function rebuildCommonLUT(){
+  for(let cy=0;cy<CM_H;cy++){
+    for(let cx=0;cx<CM_W;cx++){
+      const wx = cx*CM_STEP + (CM_STEP>>1);
+      const wy = cy*CM_STEP + (CM_STEP>>1);
+      let sum = 0;
+      for(let gi=0;gi<3;gi++){
+        const g = simState.gases[gi];
+        if(!g.active) continue;
+        sum += getSpinW(wx, wy, g.field.dna, g.field.bits) / g.field.bits;
+      }
+      _cmLUT[cy*CM_W+cx] = sum;
+    }
+  }
+  _cmDirty = false;
+}
+
+// Odczyt z LUT (nearest-neighbour)
+function getCommonLUT(x, y){
+  const cx = (x / CM_STEP)|0;
+  const cy = (y / CM_STEP)|0;
+  return _cmLUT[cy*CM_W + cx];
+}
+
+// Oznacz LUT jako do przeliczenia gdy zmieni się DNA/bits/active
+function markCommonDirty(){ _cmDirty = true; }
+
+// Suma śladów wszystkich gazów w danym pikselu
+function otherTrailAt(x, y){
+  const px = screenBuf[y*SIZE+x];
+  return (px&0xFF) + ((px>>8)&0xFF) + ((px>>16)&0xFF);
+}
+
+const AVOID_TRIES = 8;
+
+function respawnParticle(i, gi){
+  const g  = simState.gases[gi];
+  const lc = g.lc;
+  pLife[i] = lc.maxLife + ((Math.random()*lc.maxLife*0.2)|0);
+
+  if(lc.mode==='point'){
+    const pt = lc.point;
+    pX[i]     = Math.max(0, Math.min(SIZE-1, pt.x));
+    pY[i]     = Math.max(0, Math.min(SIZE-1, pt.y));
+    pAngle[i] = luciferAngle(gi);
+  } else {
+    if(lc.spawnAvoid){
+      let bestX = (Math.random()*SIZE)|0, bestY = (Math.random()*SIZE)|0;
+      let bestScore = otherTrailAt(bestX, bestY);
+      for(let t=1; t<AVOID_TRIES; t++){
+        const tx=(Math.random()*SIZE)|0, ty=(Math.random()*SIZE)|0;
+        const sc = otherTrailAt(tx, ty);
+        if(sc < bestScore){ bestScore=sc; bestX=tx; bestY=ty; }
+        if(bestScore === 0) break;
+      }
+      pX[i]=bestX; pY[i]=bestY;
+    } else {
+      pX[i]=(Math.random()*SIZE)|0;
+      pY[i]=(Math.random()*SIZE)|0;
+    }
+    pAngle[i]=Math.random()*Math.PI*2;
+  }
+}
+
+for(let i=0;i<MAX_P;i++) pLife[i]=0;
+
+const canvas  = document.getElementById('simCanvas');
+const ctx2d   = canvas.getContext('2d',{alpha:false});
+const overlay = document.getElementById('overlay');
+const octx    = overlay.getContext('2d');
+
+const screenImg = ctx2d.createImageData(SIZE,SIZE);
+const screenBuf = new Uint32Array(screenImg.data.buffer);
+
+function resetAll(){
+  for(let gi=0;gi<3;gi++){
+    const start=gi*MAX_POOL;
+    const f=_fl[gi]; f.top=0;
+    for(let i=0;i<MAX_POOL;i++){
+      pLife[start+i]=0;
+      f.buf[f.top++]=start+i;
+    }
+    _live[gi].top=0;   // wyczyść live list
+  }
+  screenBuf.fill(0xFF000000);
+}
+
+function spawnStep(gi){
+  const g = simState.gases[gi];
+  if(!g.active) return;
+  let pps = g.lc.pps;
+  while(pps-- > 0){
+    const idx = flPop(gi);
+    if(idx < 0) break;   // pula pełna — free-list pusta
+    respawnParticle(idx, gi);
+    livePush(gi, idx);   // zarejestruj w live list
+  }
+}
+
+// Licznik zywych per gaz - aktualizowany co sekunde
+const _aliveCount = [0,0,0];
+let _aliveTimer = 0;
+
+function updateAliveCount(){
+  for(let gi=0;gi<3;gi++) _aliveCount[gi]=_live[gi].top;
+}
+
+// Commonwealth: suma znormalizowanych napięć — teraz tylko dla LUT rebuild
+// (scoreAt używa LUT zamiast tej funkcji)
+function getSpinCommon(x, y){
+  let sum = 0;
+  for(let gi=0;gi<3;gi++){
+    const g = simState.gases[gi];
+    if(!g.active) continue;
+    sum += getSpinW(x, y, g.field.dna, g.field.bits) / g.field.bits;
+  }
+  return sum;
+}
+
+// Unified scorer: DNA (LUT lub własne) + ślady
+function scoreAt(nx, ny, gc){
+  let s = 0;
+  if(gc.wDna !== 0){
+    const v = simState.commonMap
+      ? getCommonLUT(nx, ny)         // O(1) lookup zamiast 3× getSpinW
+      : getSpinW(nx, ny, gc.mask, gc.bits);
+    s += gc.wDna * v;
+  }
+  if(gc.wTrail !== 0){
+    const px = screenBuf[ny*SIZE+nx];
+    s += gc.wTrail*(gc.rel[0]*(px&0xFF)+gc.rel[1]*((px>>8)&0xFF)+gc.rel[2]*((px>>16)&0xFF))/255;
+  }
+  return s;
+}
+
+let lastFrameTime=performance.now(), frames=0, lastSimStep=0;
+
+function updateAndDraw(now){
+  requestAnimationFrame(updateAndDraw);
+  const interval=1000/simState.simFps;
+  if(now-lastSimStep<interval-0.5) return;
+  lastSimStep=now;
+
+  // CommonMap LUT — rebuild raz na klatkę gdy potrzeba
+  if(simState.commonMap && _cmDirty) rebuildCommonLUT();
+
+  // DECAY — skip-black: czarny piksel nie wymaga operacji
+  const dec = simState.blurDecay;
+  for(let i=0;i<screenBuf.length;i++){
+    const c = screenBuf[i];
+    if(c === 0xFF000000) continue;   // ← eliminuje pełny przebieg na rzadkim buforze
+    let r = (c&0xFF)       - dec; if(r<0) r=0;
+    let g = ((c>>8)&0xFF)  - dec; if(g<0) g=0;
+    let b = ((c>>16)&0xFF) - dec; if(b<0) b=0;
+    screenBuf[i] = (0xFF<<24)|(b<<16)|(g<<8)|r;
+  }
+
+  for(let gi=0;gi<3;gi++) spawnStep(gi);
+
+  for(let gi=0;gi<3;gi++){
+    const g=simState.gases[gi];
+    if(!g.active) continue;
+    const gc=_gc[gi];
+    const sensors=gc.presetSensors;
+    const nS=sensors.length;
+    const beh=gc.behavior;
+    const lv=_live[gi];
+
+    for(let li=0;li<lv.top;li++){
+      const i=lv.buf[li];
+      const cx=pX[i], cy=pY[i];
+      const heading=pAngle[i];
+
+      // Precompute cos/sin headingu raz — tylko gdy są sensory heading-relative
+      let cH=0, sH=0;
+      if(gc.hasRelSensors){ cH=Math.cos(heading); sH=Math.sin(heading); }
+
+      let bestScore=-Infinity, bestDx=0, bestDy=0, hasAny=false;
+      const own = beh===3 ? scoreAt(cx,cy,gc) : 0;
+
+      for(let si=0;si<nS;si++){
+        const s=sensors[si];
+        let wx, wy;
+        if(s.r){
+          // cos(aRad+heading) = cx*cH - sx*sH  (bez dodatkowego Math.cos/sin)
+          wx = (cx + Math.round((s.cx*cH - s.sx*sH) * s.d)) & (SIZE-1);
+          wy = (cy + Math.round((s.sx*cH + s.cx*sH) * s.d)) & (SIZE-1);
+        } else {
+          wx = (cx + s.ddx) & (SIZE-1);   // stały offset — zero trig
+          wy = (cy + s.ddy) & (SIZE-1);
+        }
+        const sc = scoreAt(wx,wy,gc);
+        const dx = wx-cx, dy = wy-cy;
+
+        let effectiveScore;
+        if(beh===0){
+          if(sc>0) continue;
+          effectiveScore = -sc;
+        } else if(beh===1){
+          if(sc>0) continue;
+          effectiveScore = sc+1000;
+        } else if(beh===2){
+          const eff = (sc>0&&Math.random()>0.8) ? -0.01 : sc;
+          if(eff>0) continue;
+          effectiveScore = -eff;
+        } else {
+          effectiveScore = own - sc;
+        }
+
+        if(effectiveScore>bestScore || (effectiveScore===bestScore&&Math.random()>0.5)){
+          bestScore=effectiveScore; bestDx=dx; bestDy=dy; hasAny=true;
+        }
+      }
+
+      if(hasAny && (bestDx!==0||bestDy!==0)){
+        // hypot tylko dla winnera (1× per cząstka, nie per sensor)
+        const len=Math.hypot(bestDx,bestDy);
+        const stepX=Math.round(bestDx/len);
+        const stepY=Math.round(bestDy/len);
+        pX[i]=(cx+stepX)&(SIZE-1);
+        pY[i]=(cy+stepY)&(SIZE-1);
+        pAngle[i]=Math.atan2(bestDy,bestDx);
+      } else if(!hasAny&&Math.random()>0.7){
+        pX[i]=(cx+(Math.random()>0.5?1:-1))&(SIZE-1);
+        pY[i]=(cy+(Math.random()>0.5?1:-1))&(SIZE-1);
+      }
+
+      // ZAPIS z alpha blend
+      if(!g.visible){
+        pLife[i]--;
+        if(pLife[i]<=0){
+          // swap-remove z live list
+          const last=lv.buf[--lv.top];
+          if(li<lv.top){ lv.buf[li]=last; li--; }
+          flPush(gi,i);
+        }
+        continue;
+      }
+      const tx=pX[i], ty=pY[i];
+      const sa=gc.alphaF;
+      if(sa>=0.999){
+        screenBuf[ty*SIZE+tx]=gc.color;
+      } else if(sa>0.04){
+        const src=gc.color, dst=screenBuf[ty*SIZE+tx];
+        const sr=src&0xFF,       sg=(src>>8)&0xFF,  sb=(src>>16)&0xFF;
+        const dr=dst&0xFF,       dg=(dst>>8)&0xFF,  db=(dst>>16)&0xFF;
+        const ia=1-sa;
+        screenBuf[ty*SIZE+tx]=(0xFF<<24)
+          |(((sb*sa+db*ia)|0)<<16)
+          |(((sg*sa+dg*ia)|0)<<8)
+          |((sr*sa+dr*ia)|0);
+      }
+      pLife[i]--;
+      if(pLife[i]<=0){
+        // swap-remove z live list
+        const last=lv.buf[--lv.top];
+        if(li<lv.top){ lv.buf[li]=last; li--; }
+        flPush(gi,i);
+      }
+    }
+  }
+
+  ctx2d.putImageData(screenImg,0,0);
+  drawOverlay();
+
+  frames++;
+  const ts=performance.now();
+  if(ts-lastFrameTime>=1000){
+    document.getElementById('hudFPS').innerText=frames;
+    updateAliveCount();
+    document.getElementById('foot-fps').innerText=
+      frames+' fps | '+_aliveCount.map((n,i)=>'RGB'[i]+':'+n).join(' ');
+    frames=0;lastFrameTime=ts;
+  }
+}
+
+// ======================================================
+// 12. OVERLAY
+// ======================================================
+function drawOverlay(){
+  octx.clearRect(0,0,SIZE,SIZE);
+  for(let gi=0;gi<3;gi++){
+    const g=simState.gases[gi];
+    if(g.lc.mode!=='point') continue;
+    const pt=g.lc.point, col=g.color;
+    const dirRad=pt.dir*Math.PI/180;
+    const sprRad=pt.spread*Math.PI/180;
+
+    octx.strokeStyle=col+'55';
+    octx.lineWidth=1;
+    octx.beginPath();
+    octx.moveTo(pt.x,pt.y);
+    octx.arc(pt.x,pt.y,28,dirRad-sprRad/2,dirRad+sprRad/2);
+    octx.closePath();
+    octx.stroke();
+
+    const bits=Math.max(1,Math.min(5,pt.bits));
+    const sectors=getActiveSectors(pt.dna,bits);
+    const count=1<<bits;
+    octx.strokeStyle=col+'99';
+    octx.lineWidth=0.8;
+    for(const k of sectors){
+      const t=(k+0.5)/count;
+      const a=dirRad+sprRad*(t-0.5);
+      octx.beginPath();
+      octx.moveTo(pt.x,pt.y);
+      octx.lineTo(pt.x+Math.cos(a)*26,pt.y+Math.sin(a)*26);
+      octx.stroke();
+    }
+
+    octx.strokeStyle=col;
+    octx.lineWidth=1.5;
+    octx.beginPath();
+    octx.arc(pt.x,pt.y,6,0,Math.PI*2);
+    octx.stroke();
+    octx.beginPath();
+    octx.moveTo(pt.x,pt.y);
+    octx.lineTo(pt.x+Math.cos(dirRad)*18,pt.y+Math.sin(dirRad)*18);
+    octx.stroke();
+  }
+}
+
+// 13. KAMERA + DRAG EMITEROW
+// ======================================================
+const cvWrap=document.getElementById('cv-wrap');
+let scale=1,panX=0,panY=0,dragMode='none',dragEmitGi=-1,dragSX=0,dragSY=0;
+
+function applyTransform(){
+  canvas.style.transform=overlay.style.transform=
+    'translate('+panX+'px,'+panY+'px) scale('+scale+')';
+  document.getElementById('hudZoom').innerText=scale.toFixed(1)+'x';
+}
+
+function s2w(ex,ey){
+  const rect=cvWrap.getBoundingClientRect();
+  return {x:(ex-rect.left-panX)/scale, y:(ey-rect.top-panY)/scale};
+}
+
+function findEmitter(ex,ey){
+  const {x:wx,y:wy}=s2w(ex,ey);
+  const hr=12/scale;
+  for(let gi=0;gi<3;gi++){
+    const g=simState.gases[gi];
+    if(g.lc.mode!=='point') continue;
+    const pt=g.lc.point;
+    if(Math.hypot(wx-pt.x,wy-pt.y)<hr) return gi;
+  }
+  return -1;
+}
+
+panX=(cvWrap.clientWidth-SIZE)/2;
+panY=(cvWrap.clientHeight-SIZE)/2;
+applyTransform();
+
+cvWrap.addEventListener('mousedown',(e)=>{
+  const gi=findEmitter(e.clientX,e.clientY);
+  if(gi>=0){
+    dragMode='emitter';dragEmitGi=gi;
+    cvWrap.classList.add('dragging-emitter');
+  } else {
+    dragMode='pan';dragSX=e.clientX-panX;dragSY=e.clientY-panY;
+  }
+});
+window.addEventListener('mouseup',()=>{
+  dragMode='none';dragEmitGi=-1;
+  cvWrap.classList.remove('dragging-emitter');
+});
+let _dragUIThrottle=0;
+window.addEventListener('mousemove',(e)=>{
+  if(dragMode==='pan'){panX=e.clientX-dragSX;panY=e.clientY-dragSY;applyTransform();}
+  else if(dragMode==='emitter'){
+    const {x,y}=s2w(e.clientX,e.clientY);
+    const pt=simState.gases[dragEmitGi].lc.point;
+    pt.x=Math.max(0,Math.min(SIZE-1,Math.round(x)));
+    pt.y=Math.max(0,Math.min(SIZE-1,Math.round(y)));
+    const now=performance.now();
+    if(now-_dragUIThrottle>50){ _dragUIThrottle=now; renderUI(); }
+  }
+});
+cvWrap.addEventListener('wheel',(e)=>{
+  e.preventDefault();
+  const old=scale;
+  scale=Math.max(0.2,Math.min(10,scale+(e.deltaY<0?0.1:-0.1)));
+  const rect=cvWrap.getBoundingClientRect();
+  panX=(e.clientX-rect.left)-((e.clientX-rect.left)-panX)*(scale/old);
+  panY=(e.clientY-rect.top) -((e.clientY-rect.top) -panY)*(scale/old);
+  applyTransform();
+},{passive:false});
+
+// ======================================================
+// INIT
+// ======================================================
+renderUI();
+requestAnimationFrame(updateAndDraw);
 </script>
 </body>
 </html>
