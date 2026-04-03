@@ -81,10 +81,6 @@ canvas#simCanvas, canvas#overlay {
   position: absolute; top: 0; left: 0; transform-origin: 0 0; image-rendering: pixelated;
 }
 canvas#overlay { pointer-events: none; }
-canvas#isoCanvas {
-  position: absolute; top: 0; left: 0; display: none;
-  background: #050508;
-}
 canvas.mini-off { display: none; }
 .hud {
   position: absolute; top: 12px; right: 14px;
@@ -111,11 +107,9 @@ canvas.mini-off { display: none; }
 <div id="cv-wrap">
   <canvas id="simCanvas" width="1024" height="1024"></canvas>
   <canvas id="overlay"   width="1024" height="1024"></canvas>
-  <canvas id="isoCanvas" width="1024" height="1024"></canvas>
   <div class="hud">
     <span id="hudZoom">1.0x</span><br>
-    <span id="hudFPS">0</span> fps<br>
-    <span id="hudIso" style="color:#fbbf2488;display:none">ISO · T wyjście</span>
+    <span id="hudFPS">0</span> fps
   </div>
 </div>
 
@@ -227,6 +221,7 @@ const GAS_NAMES = ['R','G','B'];
 const simState = {
   blurDecay: 16,
   simFps: 60,
+  commonMap: false,   // ON: wszystkie gazy nawigują po tej samej zsumowanej mapie napięć
   gases: [
     {
       color:'#ef4444', alpha:100, active:true, visible:true,
@@ -362,6 +357,9 @@ regParam({id:'sim.decay',label:'zanikanie sladu [kl]',type:'number',min:1,max:25
   get:()=>simState.blurDecay, set:(v)=>{simState.blurDecay=v;}});
 regParam({id:'sim.fps',label:'fps symulacji',type:'number',min:1,max:120,step:1,
   get:()=>simState.simFps, set:(v)=>{simState.simFps=v;}});
+regParam({id:'sim.commonMap',label:'THE COMMONMAP',type:'toggle',
+  get:()=>simState.commonMap,
+  set:(v)=>{simState.commonMap=v; renderUI();}});
 
 for (let gi=0;gi<3;gi++) {
   const g = ()=>simState.gases[gi];
@@ -455,10 +453,10 @@ function buildList() {
     push([
       pRow('sim.decay'),
       pRow('sim.fps'),
+      pRow('sim.commonMap'),
     ]);
     push([
       {type:'action',label:'RESET SCENY',key:'r',act:'reset'},
-      {type:'action',label:'ISO TEREN',key:'t',act:'iso'},
     ]);
     push([
       {type:'nav',label:'GAS R',key:'1',ctx:{type:'gas',gi:0},gas:0},
@@ -484,7 +482,9 @@ function buildList() {
       pRow('g'+gi+'.visible'),
     ]);
     push([
-      {type:'head',label:'pole DNA'},
+      {type:'head', label: simState.commonMap
+        ? 'pole DNA · ⚡ COMMONMAP ON – nawigacja wspólna'
+        : 'pole DNA'},
       pRow('g'+gi+'.f.dna'),
       pRow('g'+gi+'.f.bits'),
     ]);
@@ -622,7 +622,6 @@ function doActivate(row){
   if(row.type==='action'){
     if(row.act==='back'){if(uiStack.length>1){uiStack.pop();uiCursor=0;}}
     if(row.act==='reset') resetAll();
-    if(row.act==='iso')   {cycleView();}
     renderUI();return;
   }
   if(row.type==='color'){
@@ -667,7 +666,6 @@ document.addEventListener('keydown',(e)=>{
   if(e.key==='Enter')     {e.preventDefault();doActivate(row);return;}
   if(e.key==='Escape'){e.preventDefault();if(uiStack.length>1){uiStack.pop();uiCursor=0;renderUI();}return;}
   const k=e.key.toLowerCase();
-  if(k==='t'){cycleView();renderUI();return;}
   if(ctx.type==='root'){
     if(k==='1'){uiStack.push({type:'gas',gi:0});uiCursor=0;renderUI();return;}
     if(k==='2'){uiStack.push({type:'gas',gi:1});uiCursor=0;renderUI();return;}
@@ -687,11 +685,6 @@ document.getElementById('ui-rows').addEventListener('click',(e)=>{
 // ======================================================
 // 9. LIVE CACHE (hot-path engine)
 // ======================================================
-// VIEW STATE - musi być przed syncGas które go używa
-let viewMode = 'sim';   // 'sim' | 'vol2d' | 'iso'
-let isoGi    = 0;       // który gaz (lub 3 = mixture)
-let isoZoom  = 1.0;
-let isoNeedsRender = false;
 
 const _gc = simState.gases.map(()=>({
   color:0, alphaF:1,
@@ -720,8 +713,6 @@ function syncGas(gi){
   gc.behavior = g.dec.behavior;
   const p = SENSOR_PRESETS.find(p=>p.id===g.sampler.preset) || SENSOR_PRESETS[0];
   gc.presetSensors = p.s.map(s=>({d:s.d, aRad:s.a*Math.PI/180, r:s.r}));
-  // Gdy zmienił się gaz pokazywany w ISO — przelicz teren
-  if(viewMode!=='sim' && gi===isoGi) isoNeedsRender=true;
 }
 for(let i=0;i<3;i++) syncGas(i);
 
@@ -829,13 +820,30 @@ function updateAliveCount(){
   }
 }
 
-// Unified scorer: wDna * spinW + wTrail * trail
-function scoreAt(nx,ny,gc){
-  let s=0;
-  if(gc.wDna!==0)   s+=gc.wDna  * getSpinW(nx,ny,gc.mask,gc.bits);
-  if(gc.wTrail!==0){
-    const px=screenBuf[ny*SIZE+nx];
-    s+=gc.wTrail*(gc.rel[0]*(px&0xFF)+gc.rel[1]*((px>>8)&0xFF)+gc.rel[2]*((px>>16)&0xFF))/255;
+// Commonwealth: suma znormalizowanych napięć wszystkich aktywnych gazów
+// Każdy gaz dzieli przez własne bits żeby unormować do [-1..+1]
+function getSpinCommon(x, y){
+  let sum = 0;
+  for(let gi=0;gi<3;gi++){
+    const g = simState.gases[gi];
+    if(!g.active) continue;
+    sum += getSpinW(x, y, g.field.dna, g.field.bits) / g.field.bits;
+  }
+  return sum;
+}
+
+// Unified scorer: DNA (własne lub common) + ślady
+function scoreAt(nx, ny, gc){
+  let s = 0;
+  if(gc.wDna !== 0){
+    const v = simState.commonMap
+      ? getSpinCommon(nx, ny)
+      : getSpinW(nx, ny, gc.mask, gc.bits);
+    s += gc.wDna * v;
+  }
+  if(gc.wTrail !== 0){
+    const px = screenBuf[ny*SIZE+nx];
+    s += gc.wTrail*(gc.rel[0]*(px&0xFF)+gc.rel[1]*((px>>8)&0xFF)+gc.rel[2]*((px>>16)&0xFF))/255;
   }
   return s;
 }
@@ -947,9 +955,7 @@ function updateAndDraw(now){
   }
 
   ctx2d.putImageData(screenImg,0,0);
-  if(viewMode==='sim')    drawOverlay();
-  if(viewMode==='vol2d')  renderVol2D();
-  if(viewMode==='iso')    renderIso();
+  drawOverlay();
 
   frames++;
   const ts=performance.now();
@@ -1008,189 +1014,6 @@ function drawOverlay(){
   }
 }
 
-// ======================================================
-// VIEW SYSTEM — vol2d, iso, mixture
-// ======================================================
-const isoCanvas = document.getElementById('isoCanvas');
-const ictx      = isoCanvas.getContext('2d');
-
-const ISO_STEP = 8;
-const ISO_GW   = SIZE / ISO_STEP;
-const ISO_GH   = SIZE / ISO_STEP;
-
-const _isoZ = new Float32Array(ISO_GW * ISO_GH);
-
-// Oblicz pole napięć dla widoku
-// isoGi: 0/1/2 = pojedynczy gaz, 3 = mixture wszystkich
-function isoComputeHeights(){
-  if(isoGi < 3){
-    const g = simState.gases[isoGi];
-    const mask = g.field.dna, bits = g.field.bits;
-    for(let gy=0;gy<ISO_GH;gy++) for(let gx=0;gx<ISO_GW;gx++){
-      _isoZ[gy*ISO_GW+gx] = getSpinW(gx*ISO_STEP+ISO_STEP/2, gy*ISO_STEP+ISO_STEP/2, mask, bits);
-    }
-  } else {
-    // MIXTURE — suma znormalizowanych napięć wszystkich gazów
-    for(let gy=0;gy<ISO_GH;gy++) for(let gx=0;gx<ISO_GW;gx++){
-      const wx = gx*ISO_STEP+ISO_STEP/2, wy = gy*ISO_STEP+ISO_STEP/2;
-      let sum = 0;
-      for(let gi=0;gi<3;gi++){
-        const g = simState.gases[gi];
-        sum += getSpinW(wx, wy, g.field.dna, g.field.bits) / g.field.bits;
-      }
-      _isoZ[gy*ISO_GW+gx] = sum;   // range: ~[-3, +3]
-    }
-  }
-  isoNeedsRender = false;
-}
-
-// ── Kolor tila z napięcia ─────────────────────────────
-// t: 0..1 (znormalizowane napięcie)
-// Zwraca [r,g,b]
-function voltageColor(t, gi){
-  if(gi < 3){
-    const g   = simState.gases[gi];
-    const hr  = parseInt(g.color.slice(1,3),16);
-    const hgc = parseInt(g.color.slice(3,5),16);
-    const hb  = parseInt(g.color.slice(5,7),16);
-    const br  = 0.12 + t * 0.88;
-    let r=hr*br|0, g2=hgc*br|0, b=hb*br|0;
-    if(t>0.85){const s=(t-0.85)/0.15;r=r+(255-r)*s|0;g2=g2+(255-g2)*s|0;b=b+(255-b)*s|0;}
-    if(t<0.18){const d=(0.18-t)/0.18;b=b+(140-b)*d|0;}
-    return [r,g2,b];
-  } else {
-    // Mixture: heatmap biel→żółty→czerwony→fiolet→czerń
-    const r = t>0.5 ? 255 : (t*2*255|0);
-    const g2 = t>0.75 ? 0 : t<0.5 ? (t*2*255|0) : ((1-(t-0.5)*4)*255|0);
-    const b  = t>0.5 ? (((t-0.5)*2)*180|0) : 0;
-    return [r,g2,b];
-  }
-}
-
-// ── TOP-DOWN VOLTAGE HEATMAP (2D, fast) ──────────────
-function renderVol2D(){
-  const W=isoCanvas.width, H=isoCanvas.height;
-  const id = ictx.createImageData(W, H);
-  const d  = new Uint32Array(id.data.buffer);
-
-  // Znajdź min/max do normalizacji
-  let mn=Infinity, mx=-Infinity;
-  for(let i=0;i<_isoZ.length;i++){if(_isoZ[i]<mn)mn=_isoZ[i];if(_isoZ[i]>mx)mx=_isoZ[i];}
-  const range = mx-mn || 1;
-
-  const scX = W / ISO_GW, scY = H / ISO_GH;
-  for(let gy=0;gy<ISO_GH;gy++){
-    for(let gx=0;gx<ISO_GW;gx++){
-      const t = (_isoZ[gy*ISO_GW+gx]-mn)/range;
-      const [r,g,b] = voltageColor(t, isoGi);
-      // Rysuj blok scX×scY
-      const px0=gx*scX|0, py0=gy*scY|0;
-      const px1=(gx+1)*scX|0, py1=(gy+1)*scY|0;
-      for(let py=py0;py<py1;py++) for(let px=px0;px<px1;px++)
-        d[py*W+px] = (0xFF<<24)|(b<<16)|(g<<8)|r;
-    }
-  }
-  ictx.putImageData(id,0,0);
-  _drawViewLabel();
-}
-
-// ── ISOMETRIC VIEW ────────────────────────────────────
-function renderIso(){
-  if(isoNeedsRender){ isoComputeHeights(); }
-  const W=isoCanvas.width, H=isoCanvas.height;
-  ictx.fillStyle='#030308';
-  ictx.fillRect(0,0,W,H);
-
-  let mn=Infinity, mx=-Infinity;
-  for(let i=0;i<_isoZ.length;i++){if(_isoZ[i]<mn)mn=_isoZ[i];if(_isoZ[i]>mx)mx=_isoZ[i];}
-  const range=mx-mn||1;
-
-  const TW=10*isoZoom, TH=5*isoZoom, HS=8*isoZoom;
-  const OX=W/2, OY=H*0.42+(mx-mn)*HS*0.5;
-
-  for(let gy=0;gy<ISO_GH;gy++){
-    for(let gx=0;gx<ISO_GW;gx++){
-      const z  = _isoZ[gy*ISO_GW+gx];
-      const zE = (gx+1<ISO_GW)?_isoZ[gy*ISO_GW+gx+1]:z;
-      const zS = (gy+1<ISO_GH)?_isoZ[(gy+1)*ISO_GW+gx]:z;
-      const t  = (z-mn)/range;
-      const cx = OX+(gx-gy)*TW/2;
-      const cy = OY+(gx+gy)*TH/2-z*HS;
-
-      const [tr,tg,tb] = voltageColor(t, isoGi);
-
-      // Prawa ściana (ciemniejsza)
-      const shE=Math.max(0,(z-zE)*HS)+TH*0.8;
-      ictx.fillStyle=`rgb(${tr*0.6|0},${tg*0.6|0},${tb*0.6|0})`;
-      ictx.beginPath();
-      ictx.moveTo(cx+TW/2,cy);ictx.lineTo(cx,cy+TH/2);
-      ictx.lineTo(cx,cy+TH/2+shE);ictx.lineTo(cx+TW/2,cy+shE);
-      ictx.closePath();ictx.fill();
-
-      // Lewa ściana (najciemniejsza)
-      const shS=Math.max(0,(z-zS)*HS)+TH*0.8;
-      ictx.fillStyle=`rgb(${tr*0.38|0},${tg*0.38|0},${tb*0.38|0})`;
-      ictx.beginPath();
-      ictx.moveTo(cx-TW/2,cy);ictx.lineTo(cx,cy+TH/2);
-      ictx.lineTo(cx,cy+TH/2+shS);ictx.lineTo(cx-TW/2,cy+shS);
-      ictx.closePath();ictx.fill();
-
-      // Górna powierzchnia (pełny kolor)
-      ictx.fillStyle=`rgb(${tr},${tg},${tb})`;
-      ictx.beginPath();
-      ictx.moveTo(cx,cy-TH/2);ictx.lineTo(cx+TW/2,cy);
-      ictx.lineTo(cx,cy+TH/2);ictx.lineTo(cx-TW/2,cy);
-      ictx.closePath();ictx.fill();
-    }
-  }
-  _drawViewLabel();
-}
-
-function _drawViewLabel(){
-  const W=isoCanvas.width, H=isoCanvas.height;
-  const names=['R','G','B','MIX'];
-  const gaslbl = isoGi<3
-    ? `GAS ${names[isoGi]} · DNA ${simState.gases[isoGi].field.dna} · bits ${simState.gases[isoGi].field.bits}`
-    : 'COMMONWEALTH · mixture R+G+B';
-  const viewlbl = viewMode==='vol2d' ? 'VOLTAGE 2D' : 'ISO';
-  ictx.fillStyle='#fbbf2455';
-  ictx.font='10px Courier New';
-  ictx.fillText(`${viewlbl} · ${gaslbl} · scroll=zoom · 1/2/3/4=gaz · T=tryb`, 10, H-10);
-}
-
-// ── TOGGLE VIEW ───────────────────────────────────────
-const VIEW_MODES = ['sim','vol2d','iso'];
-const VIEW_LABELS = ['SIM','VOL 2D','ISO'];
-
-function cycleView(){
-  const idx = VIEW_MODES.indexOf(viewMode);
-  viewMode  = VIEW_MODES[(idx+1) % VIEW_MODES.length];
-  const showIso = viewMode !== 'sim';
-  isoCanvas.style.display = showIso ? 'block' : 'none';
-  document.getElementById('hudIso').style.display = showIso ? '' : 'none';
-  document.getElementById('hudIso').innerText =
-    VIEW_LABELS[VIEW_MODES.indexOf(viewMode)] + ' · T zmiana';
-  if(showIso){ isoComputeHeights(); }
-}
-
-// Zoom w widokach vol2d/iso
-document.getElementById('cv-wrap').addEventListener('wheel',(e)=>{
-  if(viewMode==='sim') return;
-  e.preventDefault();
-  isoZoom = Math.max(0.3, Math.min(8, isoZoom + (e.deltaY<0?0.15:-0.15)));
-}, {passive:false, capture:true});
-
-// 1/2/3/4 — zmiana gazu w vol2d/iso
-document.addEventListener('keydown',(e)=>{
-  if(viewMode==='sim') return;
-  const k=e.key;
-  if(k==='1'||k==='2'||k==='3'||k==='4'){
-    isoGi = parseInt(k)-1;
-    isoComputeHeights();
-  }
-},{capture:false});
-
-// ======================================================
 // 13. KAMERA + DRAG EMITEROW
 // ======================================================
 const cvWrap=document.getElementById('cv-wrap');
@@ -1247,7 +1070,6 @@ window.addEventListener('mousemove',(e)=>{
   }
 });
 cvWrap.addEventListener('wheel',(e)=>{
-  if(viewMode!=='sim') return;
   e.preventDefault();
   const old=scale;
   scale=Math.max(0.2,Math.min(10,scale+(e.deltaY<0?0.1:-0.1)));
