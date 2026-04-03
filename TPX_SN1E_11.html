@@ -81,6 +81,10 @@ canvas#simCanvas, canvas#overlay {
   position: absolute; top: 0; left: 0; transform-origin: 0 0; image-rendering: pixelated;
 }
 canvas#overlay { pointer-events: none; }
+canvas#isoCanvas {
+  position: absolute; top: 0; left: 0; display: none;
+  background: #050508;
+}
 canvas.mini-off { display: none; }
 .hud {
   position: absolute; top: 12px; right: 14px;
@@ -107,9 +111,11 @@ canvas.mini-off { display: none; }
 <div id="cv-wrap">
   <canvas id="simCanvas" width="1024" height="1024"></canvas>
   <canvas id="overlay"   width="1024" height="1024"></canvas>
+  <canvas id="isoCanvas" width="1024" height="1024"></canvas>
   <div class="hud">
     <span id="hudZoom">1.0x</span><br>
-    <span id="hudFPS">0</span> fps
+    <span id="hudFPS">0</span> fps<br>
+    <span id="hudIso" style="color:#fbbf2488;display:none">ISO · T wyjście</span>
   </div>
 </div>
 
@@ -449,7 +455,10 @@ function buildList() {
     push([
       pRow('sim.decay'),
       pRow('sim.fps'),
+    ]);
+    push([
       {type:'action',label:'RESET SCENY',key:'r',act:'reset'},
+      {type:'action',label:'ISO TEREN',key:'t',act:'iso'},
     ]);
     push([
       {type:'nav',label:'GAS R',key:'1',ctx:{type:'gas',gi:0},gas:0},
@@ -613,6 +622,7 @@ function doActivate(row){
   if(row.type==='action'){
     if(row.act==='back'){if(uiStack.length>1){uiStack.pop();uiCursor=0;}}
     if(row.act==='reset') resetAll();
+    if(row.act==='iso')   toggleIso();
     renderUI();return;
   }
   if(row.type==='color'){
@@ -657,6 +667,7 @@ document.addEventListener('keydown',(e)=>{
   if(e.key==='Enter')     {e.preventDefault();doActivate(row);return;}
   if(e.key==='Escape'){e.preventDefault();if(uiStack.length>1){uiStack.pop();uiCursor=0;renderUI();}return;}
   const k=e.key.toLowerCase();
+  if(k==='t'){toggleIso();return;}
   if(ctx.type==='root'){
     if(k==='1'){uiStack.push({type:'gas',gi:0});uiCursor=0;renderUI();return;}
     if(k==='2'){uiStack.push({type:'gas',gi:1});uiCursor=0;renderUI();return;}
@@ -989,6 +1000,152 @@ function drawOverlay(){
 }
 
 // ======================================================
+// ISO VIEW — rzut izometryczny pola DNA jako teren 3D
+// ======================================================
+const isoCanvas = document.getElementById('isoCanvas');
+const ictx      = isoCanvas.getContext('2d');
+
+let isoMode  = false;
+let isoGi    = 0;        // który gaz pokazujemy
+let isoZoom  = 1.0;
+let isoNeedsRender = false;
+
+const ISO_STEP = 8;           // px świata na tile (128×128 tilesów)
+const ISO_GW   = SIZE / ISO_STEP;
+const ISO_GH   = SIZE / ISO_STEP;
+
+// Prekomputacja wysokości (liczy raz przy zmianie)
+const _isoZ = new Float32Array(ISO_GW * ISO_GH);
+
+function isoComputeHeights(){
+  const g    = simState.gases[isoGi];
+  const mask = g.field.dna, bits = g.field.bits;
+  for(let gy=0;gy<ISO_GH;gy++){
+    for(let gx=0;gx<ISO_GW;gx++){
+      _isoZ[gy*ISO_GW+gx] = getSpinW(gx*ISO_STEP+ISO_STEP/2, gy*ISO_STEP+ISO_STEP/2, mask, bits);
+    }
+  }
+}
+
+function renderIso(){
+  const W = isoCanvas.width, H = isoCanvas.height;
+  ictx.fillStyle='#030308';
+  ictx.fillRect(0,0,W,H);
+
+  const g   = simState.gases[isoGi];
+  const col = g.color;
+  const hr  = parseInt(col.slice(1,3),16);
+  const hgc = parseInt(col.slice(3,5),16);
+  const hb  = parseInt(col.slice(5,7),16);
+  const bits = g.field.bits;
+
+  const TW = 10 * isoZoom;   // szerokość tile (diament)
+  const TH = 5  * isoZoom;   // wysokość tile (głębokość)
+  const HS = 7  * isoZoom;   // skala wysokości (voltage→px)
+
+  // Środek sceny: środek siatki izometrycznej
+  const OX = W/2;
+  const OY = H * 0.45 + bits * HS;   // offset pionowy z uwzględnieniem max wysokości
+
+  // Painter's algorithm: gy rosnąco (tył→przód), gx rosnąco
+  for(let gy=0;gy<ISO_GH;gy++){
+    for(let gx=0;gx<ISO_GW;gx++){
+      const z  = _isoZ[gy*ISO_GW+gx];
+      const zE = (gx+1<ISO_GW) ? _isoZ[gy*ISO_GW+gx+1] : z;
+      const zS = (gy+1<ISO_GH) ? _isoZ[(gy+1)*ISO_GW+gx] : z;
+
+      // Centrum tile na ekranie (przy z=0)
+      const cx = OX + (gx-gy)*TW/2;
+      const cy = OY + (gx+gy)*TH/2 - z*HS;
+
+      // Jasność: voltage → brightness (doliny ciemne, szczyty jasne)
+      // Normalizuj do [-bits, +bits]
+      const t = (z + bits) / (bits*2);           // 0..1
+      const bright = 0.15 + t * 0.85;
+
+      // ── PRAWA ŚCIANA (SE face, między tym a (gx+1,gy)) ──
+      const shE = Math.max(0, (z-zE)*HS) + TH*0.6;
+      {
+        const dim = bright * 0.45;
+        ictx.fillStyle=`rgb(${hr*dim|0},${hgc*dim|0},${hb*dim|0})`;
+        ictx.beginPath();
+        ictx.moveTo(cx+TW/2, cy);
+        ictx.lineTo(cx,      cy+TH/2);
+        ictx.lineTo(cx,      cy+TH/2+shE);
+        ictx.lineTo(cx+TW/2, cy+shE);
+        ictx.closePath();
+        ictx.fill();
+      }
+
+      // ── LEWA ŚCIANA (SW face, między tym a (gx,gy+1)) ──
+      const shS = Math.max(0, (z-zS)*HS) + TH*0.6;
+      {
+        const dim = bright * 0.30;
+        ictx.fillStyle=`rgb(${hr*dim|0},${hgc*dim|0},${hb*dim|0})`;
+        ictx.beginPath();
+        ictx.moveTo(cx-TW/2, cy);
+        ictx.lineTo(cx,      cy+TH/2);
+        ictx.lineTo(cx,      cy+TH/2+shS);
+        ictx.lineTo(cx-TW/2, cy+shS);
+        ictx.closePath();
+        ictx.fill();
+      }
+
+      // ── GÓRNA POWIERZCHNIA (top diamond) ──
+      // Gradient: ciemny fiolet w dolinach → jasny kolor gazu na szczytach
+      // Delikatna "śniegowa czapa" przy maxZ
+      let tr=hr*bright|0, tg=hgc*bright|0, tb=hb*bright|0;
+      if(t>0.9){
+        // Śnieg
+        const snow=(t-0.9)/0.1;
+        tr=tr+(255-tr)*snow|0;
+        tg=tg+(255-tg)*snow|0;
+        tb=tb+(255-tb)*snow|0;
+      }
+      ictx.fillStyle=`rgb(${tr},${tg},${tb})`;
+      ictx.beginPath();
+      ictx.moveTo(cx,      cy-TH/2);   // N
+      ictx.lineTo(cx+TW/2, cy);         // E
+      ictx.lineTo(cx,      cy+TH/2);    // S
+      ictx.lineTo(cx-TW/2, cy);         // W
+      ictx.closePath();
+      ictx.fill();
+    }
+  }
+
+  // Label który gaz
+  ictx.fillStyle='#fbbf2466';
+  ictx.font='11px Courier New';
+  ictx.fillText(`GAS ${['R','G','B'][isoGi]} · DNA ${g.field.dna} · bits ${g.field.bits} · scroll=zoom · 1/2/3=gaz`, 12, H-12);
+}
+
+function toggleIso(){
+  isoMode = !isoMode;
+  isoCanvas.style.display = isoMode ? 'block' : 'none';
+  document.getElementById('hudIso').style.display = isoMode ? '' : 'none';
+  if(isoMode){ isoComputeHeights(); renderIso(); }
+}
+
+// Zoom dla ISO
+document.getElementById('cv-wrap').addEventListener('wheel',(e)=>{
+  if(!isoMode) return;  // normalne zachowanie kamera obsługuje resztę
+  e.preventDefault();
+  isoZoom = Math.max(0.3, Math.min(6, isoZoom + (e.deltaY<0?0.1:-0.1)));
+  renderIso();
+}, {passive:false, capture:true});
+
+// Klawisze 1/2/3 w trybie ISO — zmiana gazu
+document.addEventListener('keydown',(e)=>{
+  if(!isoMode) return;
+  const k=e.key;
+  if(k==='1'||k==='2'||k==='3'){
+    isoGi=parseInt(k)-1;
+    isoComputeHeights();
+    renderIso();
+  }
+},{capture:false});
+
+// ======================================================
 // 13. KAMERA + DRAG EMITEROW
 // ======================================================
 const cvWrap=document.getElementById('cv-wrap');
@@ -1045,6 +1202,7 @@ window.addEventListener('mousemove',(e)=>{
   }
 });
 cvWrap.addEventListener('wheel',(e)=>{
+  if(isoMode) return;  // ISO obsługuje swój własny scroll
   e.preventDefault();
   const old=scale;
   scale=Math.max(0.2,Math.min(10,scale+(e.deltaY<0?0.1:-0.1)));
