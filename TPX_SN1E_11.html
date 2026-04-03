@@ -226,7 +226,7 @@ const simState = {
   gases: [
     {
       color:'#ef4444', alpha:100, active:true, visible:true,
-      field:   {dna:6,  bits:10},
+      field:   {type:'dna', dna:6, bits:10, bitmapData:null},
       sampler: { preset:'ortho', wDna:100, wTrail:0, rel:[1,0,0] },
       dec:     {behavior:0},
       lc:      {mode:'chaos', pps:300, maxLife:300, spawnAvoid:false,
@@ -234,7 +234,7 @@ const simState = {
     },
     {
       color:'#10b981', alpha:70, active:true, visible:true,
-      field:   {dna:8,  bits:12},
+      field:   {type:'dna', dna:8, bits:12, bitmapData:null},
       sampler: { preset:'ortho', wDna:100, wTrail:0, rel:[0,1,0] },
       dec:     {behavior:0},
       lc:      {mode:'chaos', pps:300, maxLife:300, spawnAvoid:false,
@@ -242,7 +242,7 @@ const simState = {
     },
     {
       color:'#3b82f6', alpha:100, active:true, visible:true,
-      field:   {dna:14, bits:10},
+      field:   {type:'dna', dna:14, bits:10, bitmapData:null},
       sampler: { preset:'v_nrw', wDna:100, wTrail:0, rel:[0,0,1] },
       dec:     {behavior:1},
       lc:      {mode:'chaos', pps:300, maxLife:300, spawnAvoid:false,
@@ -260,19 +260,63 @@ function renderMini(gi) {
   const id  = ctx.createImageData(64,64);
   const d   = new Uint32Array(id.data.buffer);
   const g   = simState.gases[gi];
-  const mask = g.field.dna, bits = g.field.bits;
-  const p   = 1 << bits;
-  for (let y=0;y<64;y++) for (let x=0;x<64;x++) {
-    const wx=(x*p/64)|0, wy=(y*p/64)|0;
-    const res = applyLogicTurbo(wx,wy,mask,bits);
-    const pc  = popcnt32(res);   // fix: bez maskowania
-    const sp  = pc-(bits-pc);
-    d[y*64+x] = sp>0 ? 0xFF334488 : sp<0 ? 0xFF151520 : 0xFF000000;
+  const lut = _gasLUT[gi];
+  const norm = g.field.type==='bitmap' ? 1 : g.field.bits;
+  const step = SIZE/64;
+  for(let y=0;y<64;y++) for(let x=0;x<64;x++){
+    const wx=(x*step+(step>>1))|0, wy=(y*step+(step>>1))|0;
+    const v = lut[wy*SIZE+wx] / norm;
+    let r,g2,b;
+    if(v>0){r=255;g2=(255*(1-v))|0;b=(255*(1-v))|0;}
+    else if(v<0){r=(255*(1+v))|0;g2=(255*(1+v))|0;b=255;}
+    else{r=255;g2=255;b=255;}
+    d[y*64+x]=(0xFF<<24)|(b<<16)|(g2<<8)|r;
   }
   ctx.putImageData(id,0,0);
 }
 function renderAllMinis(){for(let i=0;i<3;i++)renderMini(i);}
-renderAllMinis();
+// renderAllMinis wywołane po inicjalizacji LUT (niżej)
+// Grayscale 0–255 → voltage liniowo: 128=0, 0=−1, 255=+1
+// Obraz jest skalowany bilinearne do SIZE×SIZE i zapisywany w _gasLUT
+// ======================================================
+const _bmpInputs = [0,1,2].map(gi => {
+  const inp = document.createElement('input');
+  inp.type='file'; inp.accept='image/*';
+  inp.style.cssText='position:fixed;opacity:0;pointer-events:none;top:0;left:0;';
+  inp.addEventListener('change', e => {
+    const file = e.target.files[0]; if(!file) return;
+    const img = new Image();
+    img.onload = () => {
+      // Renderuj do SIZE×SIZE offscreen canvas
+      const oc = document.createElement('canvas');
+      oc.width=SIZE; oc.height=SIZE;
+      const octx2 = oc.getContext('2d');
+      octx2.drawImage(img, 0, 0, SIZE, SIZE);
+      const pixels = octx2.getImageData(0,0,SIZE,SIZE).data; // RGBA Uint8Array
+      const lut = _gasLUT[gi];
+      for(let i=0;i<SIZE*SIZE;i++){
+        // grayscale z luminancji (percepyjna waga RGB)
+        const gray = pixels[i*4]*0.299 + pixels[i*4+1]*0.587 + pixels[i*4+2]*0.114;
+        lut[i] = (gray - 128) / 128;  // [-1, +1]
+      }
+      simState.gases[gi].field.type = 'bitmap';
+      simState.gases[gi].field.bitmapData = true; // flaga że załadowane
+      _gasLUTDirty[gi] = false;
+      renderMini(gi); renderVoltMap(gi); renderUI();
+    };
+    img.src = URL.createObjectURL(file);
+    inp.value=''; // reset żeby można załadować ten sam plik ponownie
+  });
+  document.body.appendChild(inp);
+  return inp;
+});
+
+function triggerBitmapLoad(gi){ _bmpInputs[gi].click(); }
+function clearBitmapField(gi){
+  simState.gases[gi].field.type='dna';
+  simState.gases[gi].field.bitmapData=null;
+  rebuildGasLUT(gi); renderMini(gi); renderVoltMap(gi); renderUI();
+}
 function miniDataURL(gi){return document.getElementById('mini'+gi).toDataURL();}
 
 // Sensor viz — mały canvas 65×65, pokazuje geometrię presetu
@@ -362,7 +406,7 @@ function renderVoltMap(gi){
   const g   = simState.gases[gi];
   const lut = _gasLUT[gi];
   const bits = g.field.bits;
-  const maxV = bits;
+  const maxV = g.field.type==='bitmap' ? 1 : bits;
   const step = SIZE/128;
   for(let y=0;y<128;y++){
     for(let x=0;x<128;x++){
@@ -447,10 +491,10 @@ for (let gi=0;gi<3;gi++) {
 
   regParam({id:'g'+gi+'.f.dna',label:'DNA regula',type:'list',opts:DNA_OPTIONS.map(o=>o.lbl),
     get:()=>g().field.dna,
-    set:(v)=>{g().field.dna=v;renderMini(gi);syncGas(gi);rebuildGasLUT(gi);renderVoltMap(gi);}});
+    set:(v)=>{g().field.dna=v;syncGas(gi);rebuildGasLUT(gi);renderMini(gi);renderVoltMap(gi);}});
   regParam({id:'g'+gi+'.f.bits',label:'glębia [bits]',type:'number',min:1,max:28,step:1,
     get:()=>g().field.bits,
-    set:(v)=>{g().field.bits=v;renderMini(gi);syncGas(gi);rebuildGasLUT(gi);renderVoltMap(gi);}});
+    set:(v)=>{g().field.bits=v;syncGas(gi);rebuildGasLUT(gi);renderMini(gi);renderVoltMap(gi);}});
 
   // SAMPLER
   regParam({id:'g'+gi+'.s.preset', label:'sensor preset', type:'list',
@@ -560,10 +604,18 @@ function buildList() {
     push([
       {type:'head', label: simState.commonMap
         ? 'pole DNA · ⚡ COMMONMAP ON – nawigacja wspólna'
-        : 'pole DNA'},
+        : (simState.gases[gi].field.type==='bitmap' ? 'pole · BITMAP' : 'pole DNA')},
       {type:'voltmap', gi:gi},
-      pRow('g'+gi+'.f.dna'),
-      pRow('g'+gi+'.f.bits'),
+      ...(simState.gases[gi].field.type==='bitmap' ? [
+        {type:'action', label:'WYCZYŚĆ BITMAPĘ → DNA', key:'~', act:'bmpclr', gi},
+      ] : [
+        pRow('g'+gi+'.f.dna'),
+        pRow('g'+gi+'.f.bits'),
+      ]),
+      {type:'action', label: simState.gases[gi].field.type==='bitmap'
+        ? 'ZAŁADUJ NOWY OBRAZ'
+        : 'WGRAJ BITMAPĘ JAKO POLE',
+        key:'~', act:'bmpload', gi},
     ]);
     push([
       {type:'head',label:'sampler · preset geometrii'},
@@ -716,7 +768,10 @@ function doActivate(row){
   if(row.type==='action'){
     if(row.act==='back'){if(uiStack.length>1){uiStack.pop();uiCursor=0;}}
     if(row.act==='reset') resetAll();
-    renderUI();return;
+    if(row.act==='bmpload') triggerBitmapLoad(row.gi);
+    if(row.act==='bmpclr')  clearBitmapField(row.gi);
+    if(row.act!=='bmpload') renderUI(); // bmpload renderuje po załadowaniu pliku
+    return;
   }
   if(row.type==='color'){
     const proxy=document.getElementById('col-proxy');
@@ -796,7 +851,10 @@ const _gasLUT      = [0,1,2].map(()=> new Float32Array(SIZE * SIZE));  // 4MB ×
 const _gasLUTDirty = [true, true, true];
 function markGasLUTDirty(gi){ _gasLUTDirty[gi] = true; }
 function rebuildGasLUT(gi){
-  const g    = simState.gases[gi];
+  const g = simState.gases[gi];
+  if(g.field.type === 'bitmap'){ _gasLUTDirty[gi]=false; return; } // bitmap zarządza sobą
+  const hudFPS = document.getElementById('hudFPS');
+  if(hudFPS) hudFPS.innerText='REBUILD…';
   const lut  = _gasLUT[gi];
   const mask = g.field.dna, bits = g.field.bits;
   for(let y=0; y<SIZE; y++){
@@ -860,6 +918,7 @@ function syncGas(gi){
 }
 for(let i=0;i<3;i++) syncGas(i);
 renderAllVoltMaps();   // teraz _gasLUT już istnieje
+renderAllMinis();      // renderMini też czyta z _gasLUT
 
 // ======================================================
 // 10. DRZEWO LUCYFERA
@@ -1038,17 +1097,6 @@ function updateAliveCount(){
   for(let gi=0;gi<3;gi++) _aliveCount[gi]=_live[gi].top;
 }
 
-// Commonwealth: suma znormalizowanych napięć — teraz tylko dla LUT rebuild
-// (scoreAt używa LUT zamiast tej funkcji)
-function getSpinCommon(x, y){
-  let sum = 0;
-  for(let gi=0;gi<3;gi++){
-    const g = simState.gases[gi];
-    if(!g.active) continue;
-    sum += getSpinW(x, y, g.field.dna, g.field.bits) / g.field.bits;
-  }
-  return sum;
-}
 
 // Unified scorer: DNA (per-gaz LUT lub CommonMap LUT) + ślady
 function scoreAt(nx, ny, gc){
