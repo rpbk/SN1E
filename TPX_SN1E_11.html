@@ -1131,17 +1131,26 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
     p.energy = max(0.0, p.energy - 0.001);
   }
 
-  // Wiek rośnie każdą klatkę
+  // Wiek rośnie każdą klatkę (lub maleje przy cofaniu)
   p.age = p.age + sim.dt;
 
-  // Energia naturalnie opada — metabolizm
-  p.energy = max(0.0, p.energy - sim.dt * 0.008);
-  p.life -= sim.dt * (60.0 / max(1.0, lp.motionInfo.z));
-  if (p.pos.x < 0.0) { p.pos.x += 1.0; }
-  if (p.pos.x > 1.0) { p.pos.x -= 1.0; }
-  if (p.pos.y < 0.0) { p.pos.y += 1.0; }
-  if (p.pos.y > 1.0) { p.pos.y -= 1.0; }
-  if (p.life <= 0.0) {
+  if(sim.reversed > 0.5){
+    // COFANIE: ignorujemy nową decyzję sensora, cofamy pozycję o poprzedni vel
+    p.pos = p.pos - p.vel;
+    p.pos = vec2f(wrap01(p.pos.x), wrap01(p.pos.y));
+    // life i energia nie zmieniają się przy cofaniu
+  } else {
+
+  } else {
+    // FORWARD: normalna fizyka, energia, życie, respawn
+    // Energia naturalnie opada — metabolizm
+    p.energy = max(0.0, p.energy - sim.dt * 0.008);
+    p.life -= sim.dt * (60.0 / max(1.0, lp.motionInfo.z));
+    if (p.pos.x < 0.0) { p.pos.x += 1.0; }
+    if (p.pos.x > 1.0) { p.pos.x -= 1.0; }
+    if (p.pos.y < 0.0) { p.pos.y += 1.0; }
+    if (p.pos.y > 1.0) { p.pos.y -= 1.0; }
+    if (p.life <= 0.0) {
     let ex = lp.emitter.x; let ey = lp.emitter.y;
     let a = hash11(p.seed + sim.time + f32(i)) * 6.2831853;
     let r = hash11(p.seed + 71.0 + f32(i) * 0.13) * 0.035;
@@ -1152,11 +1161,12 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
     }
     p.vel = vec2f(cos(a), sin(a)) * 0.0015;
     p.life = 1.0;
-    p.energy    = 0.5 + hash11(p.seed + 13.0) * 0.5;        // nowe życie — losowa energia
+    p.energy    = 0.5 + hash11(p.seed + 13.0) * 0.5;
     p.age       = 0.0;
-    p.character = hash11(p.seed + 37.0 + sim.time) * 2.0 - 1.0;  // nowy charakter przy narodzinach
+    p.character = hash11(p.seed + 37.0 + sim.time) * 2.0 - 1.0;
     p.memory    = 0.0;
   }
+  } // end forward-only block
   particles[i] = p;
 }`; }
 
@@ -1405,7 +1415,7 @@ function regParam(def){
   }
   REG.params[def.id]=def;
 }
-function pRow(id,extra){ const p=REG.params[id]; if(!p) return null; const base={label:p.label,_pid:id,...(extra||{})}; if(p.type==='list') return {...base,type:'list',opts:p.opts,get:p.get,set:p.set}; if(p.type==='number') return {...base,type:'number',min:typeof p.min==='function'?p.min():p.min,max:typeof p.max==='function'?p.max():p.max,step:p.step||1,fmt:p.fmt,get:p.get,set:p.set}; return null; }
+function pRow(id,extra){ const p=REG.params[id]; if(!p) return null; const base={label:p.label,_pid:id,...(extra||{})}; if(p.type==='list') return {...base,type:'list',opts:p.opts,get:p.get,set:p.set}; if(p.type==='number') return {...base,type:'number',min:typeof p.min==='function'?p.min():p.min,max:typeof p.max==='function'?p.max():p.max,step:p.step||1,fmt:p.fmt,get:p.get,set:p.set}; if(p.type==='color') return {...base,type:'color',get:p.get,set:p.set}; return null; }
 
 // Debounced rebuild — prevents stuttering when dragging perLayer/layers slider
 let _rebuildTimer = null;
