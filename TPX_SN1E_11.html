@@ -513,7 +513,7 @@ const simState = {
 let device, context, format;
 let simBuffer, layerBuffer, particleBuffer, sensorBuffer, presetBuffer, brownSensorBuffer;
 let trailSampler, trailTextures = [], trailViews = [];
-let computePipeline, pointPipeline, fadePipeline, displayPipeline;
+let computePipeline, pointPipeline, pointPipelineWhite, fadePipeline, displayPipeline;
 let computeBindGroups = [], renderBindGroup, fadeBindGroups = [], displayBindGroups = [];
 let readTrailIndex = 0;
 const TRAIL_FORMAT = 'rgba8unorm';
@@ -1887,10 +1887,30 @@ async function init(){
     {binding:1, visibility:GPUShaderStage.FRAGMENT, texture:{sampleType:'float'}},
     {binding:2, visibility:GPUShaderStage.FRAGMENT, buffer:{type:'uniform'}},
   ]});
+  const renderLayout = device.createPipelineLayout({bindGroupLayouts:[renderBGL]});
+  // DARK mode: additive emission — cząstki dodają light na czarnym tle
   pointPipeline = device.createRenderPipeline({
-    layout: device.createPipelineLayout({bindGroupLayouts:[renderBGL]}),
+    layout: renderLayout,
     vertex:{module:renderModule, entryPoint:'vsParticles'},
-    fragment:{module:renderModule, entryPoint:'fsParticles', targets:[{format:TRAIL_FORMAT, blend:{color:{srcFactor:'src-alpha', dstFactor:'one', operation:'add'}, alpha:{srcFactor:'one', dstFactor:'one-minus-src-alpha', operation:'add'}}}]},
+    fragment:{module:renderModule, entryPoint:'fsParticles', targets:[{format:TRAIL_FORMAT,
+      blend:{
+        color:{srcFactor:'src-alpha', dstFactor:'one', operation:'add'},
+        alpha:{srcFactor:'one', dstFactor:'one-minus-src-alpha', operation:'add'}
+      }
+    }]},
+    primitive:{topology:'triangle-list'}
+  });
+  // WHITE mode: reverse-subtract — cząstki pochłaniają światło (tusz na papierze)
+  // dst - src*alpha  →  białe tło minus kolor = kolorowe ciemne ślady
+  pointPipelineWhite = device.createRenderPipeline({
+    layout: renderLayout,
+    vertex:{module:renderModule, entryPoint:'vsParticles'},
+    fragment:{module:renderModule, entryPoint:'fsParticles', targets:[{format:TRAIL_FORMAT,
+      blend:{
+        color:{srcFactor:'src-alpha', dstFactor:'one', operation:'reverse-subtract'},
+        alpha:{srcFactor:'zero', dstFactor:'one', operation:'add'}
+      }
+    }]},
     primitive:{topology:'triangle-list'}
   });
   fadePipeline = device.createRenderPipeline({
@@ -1987,10 +2007,13 @@ function frame(t){
   const writeTrailIndex = 1 - readTrailIndex;
   const cpass = encoder.beginComputePass();
   cpass.setPipeline(computePipeline); cpass.setBindGroup(0, computeBindGroups[readTrailIndex]); cpass.dispatchWorkgroups(Math.ceil(particleCount / WORKGROUP)); cpass.end();
-  const fadePass = encoder.beginRenderPass({colorAttachments:[{view:trailViews[writeTrailIndex], clearValue:{r:0,g:0,b:0,a:1}, loadOp:'clear', storeOp:'store'}]});
+  const isWhite = (simState.trailBg||0) > 0.5;
+  const clearCol = isWhite ? {r:1,g:1,b:1,a:1} : {r:0,g:0,b:0,a:1};
+  const fadePass = encoder.beginRenderPass({colorAttachments:[{view:trailViews[writeTrailIndex], clearValue:clearCol, loadOp:'clear', storeOp:'store'}]});
   fadePass.setPipeline(fadePipeline); fadePass.setBindGroup(0, fadeBindGroups[readTrailIndex]); fadePass.draw(3,1,0,0); fadePass.end();
   const trailPass = encoder.beginRenderPass({colorAttachments:[{view:trailViews[writeTrailIndex], loadOp:'load', storeOp:'store'}]});
-  trailPass.setPipeline(pointPipeline); trailPass.setBindGroup(0, renderBindGroup); trailPass.draw(6, particleCount, 0, 0); trailPass.end();
+  trailPass.setPipeline(isWhite ? pointPipelineWhite : pointPipeline);
+  trailPass.setBindGroup(0, renderBindGroup); trailPass.draw(6, particleCount, 0, 0); trailPass.end();
   const view = context.getCurrentTexture().createView();
   const displayPass = encoder.beginRenderPass({colorAttachments:[{view, clearValue:{r:0,g:0,b:0,a:1}, loadOp:'clear', storeOp:'store'}]});
   displayPass.setPipeline(displayPipeline); displayPass.setBindGroup(0, displayBindGroups[writeTrailIndex]); displayPass.draw(3,1,0,0); displayPass.end();
