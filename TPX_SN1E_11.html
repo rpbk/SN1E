@@ -45,24 +45,6 @@ canvas#overlayCanvas{pointer-events:none}
 #sensorBigWrap{position:absolute;right:14px;bottom:14px;width:226px;height:226px;background:rgba(5,5,10,.9);border:1px solid #1a1a28;border-radius:8px;padding:8px;display:none;box-shadow:0 12px 32px rgba(0,0,0,.3)}
 #sensorBigWrap.show{display:block}
 #sensorBig{width:210px;height:210px;display:block;image-rendering:pixelated}
-
-#audioPanel{position:absolute;left:14px;bottom:14px;width:290px;background:rgba(5,5,10,.92);border:1px solid #1a1a28;border-radius:8px;padding:10px 10px 8px;box-shadow:0 12px 32px rgba(0,0,0,.28);color:#b8b8c8;z-index:25;pointer-events:auto}
-#audioPanel .ap-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
-#audioPanel .ap-title{font-size:.72rem;letter-spacing:.12em;color:#fbbf24;text-transform:uppercase}
-#audioPanel .ap-dot{width:8px;height:8px;border-radius:50%;background:#303040;box-shadow:0 0 0 1px #11111a inset}
-#audioPanel.audio-on .ap-dot{background:#ef4444;animation:audioPulse .6s ease-in-out infinite alternate}
-@keyframes audioPulse{from{opacity:.55}to{opacity:1}}
-#audioPanel .ap-row{display:grid;grid-template-columns:58px 1fr 34px;gap:8px;align-items:center;margin:5px 0}
-#audioPanel .ap-row--compact{grid-template-columns:58px 1fr}
-#audioPanel .ap-lbl{font-size:.6rem;color:#7d7d8f;text-transform:uppercase;letter-spacing:.06em}
-#audioPanel .ap-val{font-size:.62rem;color:#fbbf24;text-align:right;font-family:'Courier New',monospace}
-#audioPanel input[type="number"],#audioPanel select{width:100%;background:#101016;border:1px solid #23232b;color:#ddd;padding:4px 6px;font:inherit;border-radius:4px}
-#audioPanel input[type="checkbox"]{accent-color:#fbbf24}
-#audioPanel .ap-dual{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center}
-#audioPanel .ap-auto{font-size:.58rem;color:#888;display:flex;align-items:center;gap:4px;white-space:nowrap}
-#audioPanel .ap-note{margin-top:6px;font-size:.55rem;color:#67677a;line-height:1.45}
-#audioPanel .ap-mini{margin-top:6px;font-size:.55rem;color:#5d5d72;line-height:1.35;font-family:'Courier New',monospace;white-space:pre-wrap;min-height:30px}
-
 @media (max-width: 768px) {
   body { flex-direction: column; height: 100vh; height: 100dvh; }
   #ui  { width: 100%; min-width: unset; height: 45vh; height: 45dvh; max-height: 45vh; max-height: 45dvh;
@@ -99,52 +81,6 @@ canvas#overlayCanvas{pointer-events:none}
   <canvas id="overlayCanvas"></canvas>
   <div id="overlayTop">Shift+drag emitter / drag empty space = pan / wheel = zoom / Q E = rotate / F = reset / V = sensor</div>
   <div id="sensorBigWrap"><canvas id="sensorBig" width="210" height="210"></canvas></div>
-
-  <div id="audioPanel">
-    <div class="ap-head">
-      <div class="ap-title">Audio Layers <span class="ap-dot"></span></div>
-      <label class="ap-auto"><input type="checkbox" id="audioEnabled"> ON</label>
-    </div>
-    <div class="ap-row ap-row--compact">
-      <div class="ap-lbl">Wave</div>
-      <select id="audioWaveform">
-        <option value="sine">sine</option>
-        <option value="triangle" selected>triangle</option>
-        <option value="sawtooth">saw</option>
-        <option value="square">square</option>
-      </select>
-    </div>
-    <div class="ap-row">
-      <div class="ap-lbl">Base</div>
-      <div class="ap-dual"><input id="audioBaseHz" type="number" min="20" max="2000" step="1" value="140"><label class="ap-auto"><input id="audioBaseAuto" type="checkbox" checked>model</label></div>
-      <div class="ap-val" id="audioBaseOut">140</div>
-    </div>
-    <div class="ap-row">
-      <div class="ap-lbl">Range</div>
-      <div class="ap-dual"><input id="audioPitchRange" type="number" min="0" max="2400" step="1" value="320"><label class="ap-auto"><input id="audioPitchAuto" type="checkbox" checked>model</label></div>
-      <div class="ap-val" id="audioPitchOut">320</div>
-    </div>
-    <div class="ap-row">
-      <div class="ap-lbl">Bright</div>
-      <div class="ap-dual"><input id="audioBrightness" type="number" min="50" max="12000" step="10" value="2200"><label class="ap-auto"><input id="audioBrightAuto" type="checkbox" checked>model</label></div>
-      <div class="ap-val" id="audioBrightOut">2200</div>
-    </div>
-    <div class="ap-row">
-      <div class="ap-lbl">Gain</div>
-      <div class="ap-dual"><input id="audioGain" type="number" min="0" max="1" step="0.01" value="0.18"><label class="ap-auto"><input id="audioGainAuto" type="checkbox" checked>model</label></div>
-      <div class="ap-val" id="audioGainOut">0.18</div>
-    </div>
-    <div class="ap-row ap-row--compact">
-      <div class="ap-lbl">Voices</div>
-      <select id="audioVoicesMode">
-        <option value="selected">selected gas</option>
-        <option value="layers" selected>all layers</option>
-      </select>
-    </div>
-    <div class="ap-mini" id="audioMini">audio off</div>
-    <div class="ap-note">pitch ← decyzja skrętu · filter ← percepcja pola · gain ← ruch · pan ← pozycja emitera X</div>
-  </div>
-
   <div class="hud"><span id="overlayInfo">gas 0</span><br><span id="statusHint">booting…</span></div>
 </div>
 <div id="previewStash" style="display:none"><canvas id="dnaMini" width="100" height="100"></canvas><canvas id="sensorMini" width="100" height="100"></canvas></div>
@@ -166,33 +102,6 @@ const canvasEl = document.getElementById('canvasStat');
 const overlayInfo = document.getElementById('overlayInfo');
 const statusHint = document.getElementById('statusHint');
 const uiRoot = document.getElementById('ui');
-
-const audioPanel = document.getElementById('audioPanel');
-const audioEnabledEl = document.getElementById('audioEnabled');
-const audioWaveformEl = document.getElementById('audioWaveform');
-const audioBaseHzEl = document.getElementById('audioBaseHz');
-const audioBaseAutoEl = document.getElementById('audioBaseAuto');
-const audioPitchRangeEl = document.getElementById('audioPitchRange');
-const audioPitchAutoEl = document.getElementById('audioPitchAuto');
-const audioBrightnessEl = document.getElementById('audioBrightness');
-const audioBrightAutoEl = document.getElementById('audioBrightAuto');
-const audioGainEl = document.getElementById('audioGain');
-const audioGainAutoEl = document.getElementById('audioGainAuto');
-const audioVoicesModeEl = document.getElementById('audioVoicesMode');
-const audioMiniEl = document.getElementById('audioMini');
-
-// keep canvas drag / pan from hijacking clicks inside audio panel
-['pointerdown','pointerup','click','dblclick','wheel','mousedown','mouseup'].forEach(type=>{
-  audioPanel.addEventListener(type, e=>{
-    e.stopPropagation();
-    if(type==='wheel') e.preventDefault();
-  }, {passive:false});
-});
-const audioBaseOutEl = document.getElementById('audioBaseOut');
-const audioPitchOutEl = document.getElementById('audioPitchOut');
-const audioBrightOutEl = document.getElementById('audioBrightOut');
-const audioGainOutEl = document.getElementById('audioGainOut');
-
 
 const MAX_LAYERS = 6;
 const MAX_SAMPLES = 64;
@@ -1267,181 +1176,6 @@ function rowVal(row){
   return '';
 }
 
-
-
-// ---------- Audio layers ----------
-const audioState = {
-  enabled: false,
-  waveform: 'triangle',
-  voicesMode: 'layers',
-  baseHz: 140,
-  baseAuto: true,
-  pitchRange: 320,
-  pitchAuto: true,
-  brightness: 2200,
-  brightAuto: true,
-  gain: 0.18,
-  gainAuto: true,
-};
-let audioCtx = null, audioMaster = null;
-const audioVoices = Array.from({length:MAX_LAYERS}, ()=>({osc:null, gain:null, filter:null, pan:null, ready:false}));
-function audioClamp(v,a,b){ return Math.min(b, Math.max(a, v)); }
-function audioLerp(a,b,t){ return a + (b-a) * t; }
-function audioEnsure(){
-  if(audioCtx) return audioCtx;
-  const AC = window.AudioContext || window.webkitAudioContext;
-  if(!AC) return null;
-  audioCtx = new AC();
-  audioMaster = audioCtx.createGain();
-  audioMaster.gain.value = 0.0001;
-  audioMaster.connect(audioCtx.destination);
-  return audioCtx;
-}
-function audioStopAll(){
-  if(!audioCtx) return;
-  const now = audioCtx.currentTime;
-  if(audioMaster){
-    audioMaster.gain.cancelScheduledValues(now);
-    audioMaster.gain.linearRampToValueAtTime(0.0001, now + 0.08);
-  }
-  for(const v of audioVoices){
-    if(v.gain){ v.gain.gain.cancelScheduledValues(now); v.gain.gain.linearRampToValueAtTime(0.0001, now + 0.08); }
-  }
-}
-function audioReadUi(){
-  audioState.enabled = !!audioEnabledEl.checked;
-  audioState.waveform = audioWaveformEl.value;
-  audioState.voicesMode = audioVoicesModeEl.value;
-  audioState.baseHz = audioClamp(parseFloat(audioBaseHzEl.value)||140, 20, 2000);
-  audioState.baseAuto = !!audioBaseAutoEl.checked;
-  audioState.pitchRange = audioClamp(parseFloat(audioPitchRangeEl.value)||320, 0, 2400);
-  audioState.pitchAuto = !!audioPitchAutoEl.checked;
-  audioState.brightness = audioClamp(parseFloat(audioBrightnessEl.value)||2200, 50, 12000);
-  audioState.brightAuto = !!audioBrightAutoEl.checked;
-  audioState.gain = audioClamp(parseFloat(audioGainEl.value)||0.18, 0, 1);
-  audioState.gainAuto = !!audioGainAutoEl.checked;
-  audioPanel.classList.toggle('audio-on', audioState.enabled);
-}
-function audioResolveParams(gi, feat){
-  const g = simState.gases[gi];
-  const autoBase = 70 + g.field.bits * 11 + g.field.dna * 4 + ((g.sampler.wDna||0) * 0.12);
-  const autoRange = 120 + (g.sampler.sensorScale||1) * 180 + Math.abs(feat.turnNorm) * 320 + (g.sampler.wTrail||0) * 0.6;
-  const autoBright = 280 + Math.abs(feat.fieldForward) * 1200 + Math.abs(feat.fieldHere) * 700 + Math.abs(feat.motion) * 90000;
-  const autoGain = 0.03 + feat.confidence * 0.08 + Math.min(0.16, Math.abs(feat.motion) * 120);
-  return {
-    baseHz: audioState.baseAuto ? autoBase : audioState.baseHz,
-    pitchRange: audioState.pitchAuto ? autoRange : audioState.pitchRange,
-    brightness: audioState.brightAuto ? autoBright : audioState.brightness,
-    gain: audioState.gainAuto ? autoGain : audioState.gain,
-  };
-}
-function audioEnsureVoice(gi){
-  const ctx = audioEnsure();
-  if(!ctx) return null;
-  const v = audioVoices[gi];
-  if(v.ready) return v;
-  v.osc = ctx.createOscillator();
-  v.gain = ctx.createGain();
-  v.filter = ctx.createBiquadFilter();
-  v.pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
-  v.osc.type = audioState.waveform;
-  v.filter.type = 'lowpass';
-  v.filter.frequency.value = 1200;
-  v.filter.Q.value = 0.8;
-  v.gain.gain.value = 0.0001;
-  v.osc.connect(v.filter);
-  if(v.pan){ v.filter.connect(v.pan); v.pan.connect(v.gain); }
-  else { v.filter.connect(v.gain); }
-  v.gain.connect(audioMaster);
-  v.osc.start();
-  v.ready = true;
-  return v;
-}
-function evaluateAudioFeaturesForLayer(gi){
-  const g = simState.gases[gi];
-  const pos = {x:g.emitter.x||0.5, y:g.emitter.y||0.5};
-  const heading = {x:g.emitter.vx||0.001, y:g.emitter.vy||0};
-  const timeSec = performance.now()/1000;
-  const ev = evaluateEmitterSamplerJS(gi, pos, heading, (gi+1)*17.123, timeSec);
-  const len = Math.hypot(heading.x, heading.y) || 1;
-  const hd = {x: heading.x/len, y: heading.y/len};
-  const bd = (ev.hasAny && Math.hypot(ev.bestDir.x, ev.bestDir.y) > 1e-6) ? ev.bestDir : hd;
-  const cross = hd.x*bd.y - hd.y*bd.x;
-  const dot = audioClamp(hd.x*bd.x + hd.y*bd.y, -1, 1);
-  const turn = Math.atan2(cross, dot);
-  const sensorStep = ((SENSOR_PRESETS.find(p=>p.id===g.sampler.preset)?.samples?.[0]?.[0]) || 8) * Math.max(0.05, g.sampler.sensorScale||1) / Math.max(canvas.width, canvas.height, 1);
-  const forward = {x: wrap01js(pos.x + hd.x * sensorStep), y: wrap01js(pos.y + hd.y * sensorStep)};
-  const fHere = sampleFieldAnyJS(pos, gi);
-  const fForward = sampleFieldAnyJS(forward, gi);
-  const motion = Math.hypot(g.emitter.vx||0, g.emitter.vy||0);
-  const confidence = ev.hasAny ? 1 : 0.35;
-  return {
-    turn,
-    turnNorm: turn / Math.PI,
-    fieldHere: fHere,
-    fieldForward: fForward,
-    motion,
-    confidence,
-    pan: audioClamp((pos.x - 0.5) * 2, -1, 1),
-    pos,
-  };
-}
-function updateAudioMini(lines){
-  audioMiniEl.textContent = lines.join('\n');
-}
-function audioFrame(dt){
-  audioReadUi();
-  if(!audioState.enabled){ audioStopAll(); updateAudioMini(['audio off']); return; }
-  const ctx = audioEnsure();
-  if(!ctx){ updateAudioMini(['audio unsupported']); return; }
-  if(ctx.state === 'suspended') ctx.resume();
-  const now = ctx.currentTime;
-  audioMaster.gain.cancelScheduledValues(now);
-  audioMaster.gain.linearRampToValueAtTime(0.6, now + 0.05);
-  let lines = [];
-  for(let gi=0; gi<simState.layerCount; gi++){
-    const active = audioState.voicesMode === 'layers' ? true : gi === selectedLayer;
-    const v = audioEnsureVoice(gi);
-    if(!v) continue;
-    v.osc.type = audioState.waveform;
-    const feat = evaluateAudioFeaturesForLayer(gi);
-    const p = audioResolveParams(gi, feat);
-    const freq = audioClamp(p.baseHz + feat.turnNorm * p.pitchRange + feat.fieldForward * 22, 20, 12000);
-    const cutoff = audioClamp(p.brightness + Math.abs(feat.turnNorm) * 1400 + Math.abs(feat.fieldForward - feat.fieldHere) * 180, 60, 16000);
-    const gain = active ? audioClamp(p.gain * (0.5 + 0.5 * feat.confidence), 0, 0.45) : 0;
-    v.osc.frequency.cancelScheduledValues(now);
-    v.osc.frequency.linearRampToValueAtTime(freq, now + Math.max(0.03, dt * 2.2));
-    v.filter.frequency.cancelScheduledValues(now);
-    v.filter.frequency.linearRampToValueAtTime(cutoff, now + Math.max(0.03, dt * 2.4));
-    v.filter.Q.cancelScheduledValues(now);
-    v.filter.Q.linearRampToValueAtTime(0.7 + Math.abs(feat.turnNorm) * 8, now + 0.04);
-    if(v.pan){ v.pan.pan.cancelScheduledValues(now); v.pan.pan.linearRampToValueAtTime(feat.pan, now + 0.04); }
-    v.gain.gain.cancelScheduledValues(now);
-    v.gain.gain.linearRampToValueAtTime(Math.max(0.0001, gain), now + Math.max(0.03, dt * 2.0));
-    if(gi === selectedLayer){
-      lines = [
-        `gas ${gi+1} · ${active ? 'live' : 'muted'} · ${audioState.voicesMode}`,
-        `turn ${feat.turnNorm.toFixed(2)} · fld ${feat.fieldForward.toFixed(2)} · mv ${(feat.motion*10000).toFixed(2)}`,
-        `${Math.round(freq)} Hz · cut ${Math.round(cutoff)} · gain ${gain.toFixed(2)}`
-      ];
-      audioBaseOutEl.textContent = Math.round(p.baseHz);
-      audioPitchOutEl.textContent = Math.round(p.pitchRange);
-      audioBrightOutEl.textContent = Math.round(p.brightness);
-      audioGainOutEl.textContent = p.gain.toFixed(2);
-    }
-  }
-  updateAudioMini(lines.length ? lines : ['no active voice']);
-}
-function setupAudioUi(){
-  const onInput = ()=>{ audioReadUi(); };
-  [audioEnabledEl,audioWaveformEl,audioBaseHzEl,audioBaseAutoEl,audioPitchRangeEl,audioPitchAutoEl,audioBrightnessEl,audioBrightAutoEl,audioGainEl,audioGainAutoEl,audioVoicesModeEl].forEach(el=>{
-    el.addEventListener('input', onInput);
-    el.addEventListener('change', onInput);
-  });
-  audioEnabledEl.addEventListener('change', ()=>{ if(!audioEnabledEl.checked) audioStopAll(); else { audioEnsure(); audioCtx?.resume?.(); } });
-  audioReadUi();
-}
-
 function renderUI(){
   const {flat,groups}=buildList();
   if(uiCursor>=flat.length) uiCursor=Math.max(0,flat.length-1);
@@ -1852,7 +1586,6 @@ async function init(){
   renderUI();
   updateSensorViz();
   renderOverlay();
-  setupAudioUi();
   requestAnimationFrame(frame);
 }
 
@@ -1918,7 +1651,6 @@ function frame(t){
   }
   if(_frameCount===60) console.log('[frame 60] fps=',fpsSmooth.toFixed(1),'canvas=',canvas.width+'×'+canvas.height);
   fpsEl.textContent = fpsSmooth.toFixed(1); msEl.textContent = (dt*1000).toFixed(2);
-  audioFrame(dt);
   if(layersDirty) writeLayerData(false);
   const emittersMoved = stepAmandaEmitters(dt);
   updateBrownSensors();
@@ -1938,10 +1670,349 @@ function frame(t){
   readTrailIndex = writeTrailIndex;
   if(emittersMoved) renderUI();
   renderOverlay();
+  tickAudio(dt);
   requestAnimationFrame(frame);
 }
 
+/* ═══════════════════════════════════════════════════════════════
+   AUDIO ENGINE — Tempolux WebGPU Sim
+   Model: per-layer oscillator driven by DNA field spin at emitter
+   ═══════════════════════════════════════════════════════════════ */
+
+const audioState = {
+  enabled: false,
+  ctx: null,
+  masterGain: null,
+  analyser: null,
+  oscillators: [],   // [{ osc, envGain, panner, _waveType }] per layer slot
+  waveAnimId: null,
+};
+
+const audioParams = {
+  baseFreq:    220,
+  freqRange:   880,
+  freqFromSim: true,
+  waveType:    'sine',
+  waveFromSim: true,
+  amplitude:   0.6,
+  ampFromSim:  true,
+  volume:      0.4,
+};
+
+function initAudioCtx(){
+  if(audioState.ctx) return;
+  audioState.ctx = new (window.AudioContext || window.webkitAudioContext)();
+  audioState.masterGain = audioState.ctx.createGain();
+  audioState.masterGain.gain.value = audioParams.volume;
+  audioState.analyser = audioState.ctx.createAnalyser();
+  audioState.analyser.fftSize = 256;
+  audioState.masterGain.connect(audioState.analyser);
+  audioState.analyser.connect(audioState.ctx.destination);
+}
+
+const BEH_WAVE = ['sine','sawtooth','square','triangle'];
+
+function ensureLayerOsc(li){
+  if(audioState.oscillators[li]) return;
+  const ctx = audioState.ctx;
+  const osc = ctx.createOscillator();
+  const env = ctx.createGain();
+  const panner = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+  osc.type = 'sine';
+  env.gain.value = 0;
+  osc.connect(env);
+  if(panner){ env.connect(panner); panner.connect(audioState.masterGain); }
+  else { env.connect(audioState.masterGain); }
+  osc.start();
+  audioState.oscillators[li] = { osc, env, panner, _wave: 'sine' };
+}
+
+function setLayerOsc(li, freq, wave, amp, pan){
+  const ctx = audioState.ctx;
+  if(!ctx) return;
+  ensureLayerOsc(li);
+  const slot = audioState.oscillators[li];
+  const now = ctx.currentTime;
+  const ramp = 0.04;
+
+  // frequency glide
+  slot.osc.frequency.cancelScheduledValues(now);
+  slot.osc.frequency.linearRampToValueAtTime(Math.max(20, freq), now + ramp);
+
+  // waveform
+  if(slot._wave !== wave){ slot.osc.type = wave; slot._wave = wave; }
+
+  // amplitude envelope
+  slot.env.gain.cancelScheduledValues(now);
+  slot.env.gain.linearRampToValueAtTime(Math.max(0, amp), now + ramp);
+
+  // stereo pan
+  if(slot.panner){
+    slot.panner.pan.cancelScheduledValues(now);
+    slot.panner.pan.linearRampToValueAtTime(Math.max(-1, Math.min(1, pan)), now + ramp);
+  }
+}
+
+function silenceLayerOsc(li){
+  const slot = audioState.oscillators[li];
+  if(!slot) return;
+  const ctx = audioState.ctx;
+  const now = ctx.currentTime;
+  slot.env.gain.cancelScheduledValues(now);
+  slot.env.gain.linearRampToValueAtTime(0, now + 0.06);
+}
+
+function tickAudio(dt){
+  if(!audioState.enabled || !audioState.ctx) return;
+  if(audioState.ctx.state === 'suspended') audioState.ctx.resume();
+
+  const n = simState.layerCount;
+  for(let li = 0; li < 6; li++){
+    if(li >= n){ silenceLayerOsc(li); continue; }
+    const g = simState.gases[li];
+
+    // ── Frequency ──────────────────────────────────────────────
+    let freq;
+    if(audioParams.freqFromSim){
+      const spinNorm = sampleFieldNormJS(g.emitter, li); // [-1,+1]
+      const t = (spinNorm + 1) * 0.5;                   // [0,1]
+      freq = audioParams.baseFreq + t * audioParams.freqRange;
+    } else {
+      // manual: spread layers evenly across freqRange
+      const spread = n > 1 ? li / (n-1) : 0;
+      freq = audioParams.baseFreq + spread * audioParams.freqRange;
+    }
+
+    // ── Waveform ───────────────────────────────────────────────
+    const wave = audioParams.waveFromSim
+      ? BEH_WAVE[(g.dec.behavior|0) % 4]
+      : audioParams.waveType;
+
+    // ── Amplitude ──────────────────────────────────────────────
+    let amp;
+    if(audioParams.ampFromSim){
+      const spinAbs = Math.abs(sampleFieldNormJS(g.emitter, li));
+      amp = (0.15 + spinAbs * 0.85) * audioParams.amplitude;
+    } else {
+      amp = audioParams.amplitude / Math.max(1, n); // split equally
+    }
+
+    // ── Stereo pan: emitter.x → [-0.8, +0.8] ──────────────────
+    const pan = (g.emitter.x - 0.5) * 1.6;
+
+    setLayerOsc(li, freq, wave, amp, pan);
+    updateAudioLayerDisplay(li, freq, wave, amp);
+  }
+}
+
+function toggleAudio(){
+  if(!audioState.enabled){
+    initAudioCtx();
+    audioState.enabled = true;
+    startWaveformDraw();
+    document.getElementById('audioToggleBtn').textContent = '🔊 ON';
+    document.getElementById('audioToggleBtn').classList.add('au-on');
+  } else {
+    audioState.enabled = false;
+    for(let i=0;i<6;i++) silenceLayerOsc(i);
+    document.getElementById('audioToggleBtn').textContent = '🔇 OFF';
+    document.getElementById('audioToggleBtn').classList.remove('au-on');
+    stopWaveformDraw();
+  }
+}
+
+function startWaveformDraw(){
+  const c = document.getElementById('auWaveCanvas');
+  const ctx2 = c.getContext('2d');
+  function draw(){
+    if(!audioState.enabled){ return; }
+    audioState.waveAnimId = requestAnimationFrame(draw);
+    const w=c.width, h=c.height;
+    ctx2.fillStyle='#050505'; ctx2.fillRect(0,0,w,h);
+    if(!audioState.analyser){ return; }
+    const buf = new Uint8Array(audioState.analyser.frequencyBinCount);
+    audioState.analyser.getByteTimeDomainData(buf);
+    ctx2.strokeStyle='#c8a227'; ctx2.lineWidth=1.5; ctx2.beginPath();
+    const sw = w/buf.length;
+    for(let i=0;i<buf.length;i++){
+      const y=(buf[i]/128)*h/2;
+      if(i===0) ctx2.moveTo(0,y); else ctx2.lineTo(i*sw,y);
+    }
+    ctx2.stroke();
+  }
+  draw();
+}
+function stopWaveformDraw(){
+  if(audioState.waveAnimId){ cancelAnimationFrame(audioState.waveAnimId); audioState.waveAnimId=null; }
+  const c=document.getElementById('auWaveCanvas');
+  if(c){ const ctx2=c.getContext('2d'); ctx2.fillStyle='#050505'; ctx2.fillRect(0,0,c.width,c.height);
+    ctx2.strokeStyle='#1a1a28'; ctx2.lineWidth=1; ctx2.beginPath(); ctx2.moveTo(0,c.height/2); ctx2.lineTo(c.width,c.height/2); ctx2.stroke(); }
+}
+
+function updateAudioLayerDisplay(li, freq, wave, amp){
+  const el = document.getElementById(`auLayer${li}`);
+  if(!el) return;
+  const note = freqToNote(freq);
+  el.textContent = `L${li+1} ${freq.toFixed(0)}Hz ${note} [${wave[0].toUpperCase()}]`;
+}
+
+const NOTE_NAMES2 = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+function freqToNote(freq){
+  if(freq<=0) return '—';
+  const semi = 12*Math.log2(freq/440);
+  const midi = Math.round(semi)+69;
+  const note = NOTE_NAMES2[((midi%12)+12)%12];
+  const oct  = Math.floor(midi/12)-1;
+  return `${note}${oct}`;
+}
+
+function auParamRow(id, label, defVal, unit, fromSimId, labelWidth='70px'){
+  return `<div class="au-row">
+    <span class="au-lbl" style="width:${labelWidth}">${label}</span>
+    <input class="au-num" type="number" id="${id}" value="${defVal}" step="1">
+    <span class="au-unit">${unit}</span>
+    <label class="au-chk-lbl" title="Use value from simulation model">
+      <input type="checkbox" id="${fromSimId}" ${audioParams[fromSimId] ? 'checked' : ''}>
+      <span>sim</span>
+    </label>
+  </div>`;
+}
+
+/* Inject the audio panel into DOM */
+(function injectAudioPanel(){
+  const panel = document.createElement('div');
+  panel.id = 'audioPanel';
+  panel.innerHTML = `
+    <div class="au-head">
+      <span style="color:#c8a227;font-weight:700;letter-spacing:.05em">◈ AUDIO</span>
+      <button id="audioToggleBtn" class="au-btn">🔇 OFF</button>
+      <button id="audioCloseBtn" class="au-btn" title="hide">✕</button>
+    </div>
+
+    <div class="au-row">
+      <span class="au-lbl" style="width:70px">Base Hz</span>
+      <input class="au-num" type="number" id="auBaseFreq" value="220" step="10" min="20" max="4000">
+      <span class="au-unit">Hz</span>
+      <label class="au-chk-lbl" title="Map DNA spin at emitter → frequency">
+        <input type="checkbox" id="freqFromSim" checked onchange="audioParams.freqFromSim=this.checked">
+        <span>sim</span>
+      </label>
+    </div>
+
+    <div class="au-row">
+      <span class="au-lbl" style="width:70px">Freq Range</span>
+      <input class="au-num" type="number" id="auFreqRange" value="880" step="50" min="0" max="8000">
+      <span class="au-unit">Hz</span>
+      <span class="au-hint">spin drives</span>
+    </div>
+
+    <div class="au-row">
+      <span class="au-lbl" style="width:70px">Waveform</span>
+      <select class="au-sel" id="auWave" onchange="audioParams.waveType=this.value">
+        <option value="sine">Sine</option>
+        <option value="sawtooth">Sawtooth</option>
+        <option value="square">Square</option>
+        <option value="triangle">Triangle</option>
+      </select>
+      <label class="au-chk-lbl" title="behavior: avoid→sine  seek→saw  tunnel→square  gradient→tri">
+        <input type="checkbox" id="waveFromSim" checked onchange="audioParams.waveFromSim=this.checked">
+        <span>sim</span>
+      </label>
+    </div>
+
+    <div class="au-row">
+      <span class="au-lbl" style="width:70px">Amplitude</span>
+      <input class="au-num" type="number" id="auAmp" value="60" step="5" min="0" max="100">
+      <span class="au-unit">%</span>
+      <label class="au-chk-lbl" title="|field spin| at emitter → loudness">
+        <input type="checkbox" id="ampFromSim" checked onchange="audioParams.ampFromSim=this.checked">
+        <span>sim</span>
+      </label>
+    </div>
+
+    <div class="au-row">
+      <span class="au-lbl" style="width:70px">Volume</span>
+      <input type="range" id="auVolSlider" min="0" max="100" value="40" style="width:90px"
+        oninput="audioParams.volume=this.value/100; if(audioState.masterGain) audioState.masterGain.gain.value=audioParams.volume; document.getElementById('auVolVal').textContent=this.value+'%'">
+      <span class="au-unit" id="auVolVal">40%</span>
+    </div>
+
+    <div style="border-top:1px solid #181820;margin:6px 0 4px"></div>
+    <div style="font-size:.7rem;color:#444;margin-bottom:4px;letter-spacing:.05em">LAYERS — live</div>
+    <div id="auLayerList" style="font-family:'Courier New',monospace;font-size:.7rem;line-height:1.8;color:#666">
+      <div id="auLayer0">—</div>
+      <div id="auLayer1">—</div>
+      <div id="auLayer2">—</div>
+      <div id="auLayer3">—</div>
+      <div id="auLayer4">—</div>
+      <div id="auLayer5">—</div>
+    </div>
+
+    <canvas id="auWaveCanvas" width="220" height="44" style="width:100%;height:44px;margin-top:6px;border:1px solid #181820;border-radius:3px;display:block"></canvas>
+  `;
+  document.body.appendChild(panel);
+
+  /* wire up inputs */
+  document.getElementById('audioToggleBtn').addEventListener('click', toggleAudio);
+  document.getElementById('audioCloseBtn').addEventListener('click', () => { document.getElementById('audioPanel').style.display='none'; });
+  document.getElementById('auBaseFreq').addEventListener('input', e => audioParams.baseFreq = +e.target.value||220);
+  document.getElementById('auFreqRange').addEventListener('input', e => audioParams.freqRange = +e.target.value||880);
+  document.getElementById('auAmp').addEventListener('input', e => audioParams.amplitude = (+e.target.value||60)/100);
+
+  stopWaveformDraw();
+})();
+
+/* Show audio panel button in overlay */
+(function injectAudioShowBtn(){
+  const btn = document.createElement('button');
+  btn.textContent = '◈ Audio';
+  btn.title = 'Show audio panel';
+  btn.style.cssText='position:fixed;top:10px;right:10px;z-index:200;background:#0a0a0c;color:#c8a227;border:1px solid #2a2a20;padding:5px 10px;font-family:Courier New,monospace;font-size:.75rem;cursor:pointer;border-radius:3px';
+  btn.onclick = () => { document.getElementById('audioPanel').style.display=''; };
+  document.body.appendChild(btn);
+})();
+
 init().catch(err=>{ console.error(err); setStatus(String(err && err.message || err)); });
 </script>
+
+<style>
+#audioPanel {
+  position: fixed;
+  right: 12px;
+  top: 38px;
+  width: 240px;
+  background: #080810;
+  border: 1px solid #1a1a28;
+  border-radius: 6px;
+  padding: 10px 12px;
+  z-index: 190;
+  font-family: 'Courier New', monospace;
+  font-size: .78rem;
+  color: #aaa;
+  box-shadow: 0 8px 24px rgba(0,0,0,.5);
+}
+.au-head { display:flex; align-items:center; gap:6px; margin-bottom:8px; }
+.au-btn {
+  background:#111;color:#c8a227;border:1px solid #2a2a20;
+  padding:2px 7px;border-radius:3px;cursor:pointer;font-size:.72rem;
+  font-family:'Courier New',monospace;
+}
+.au-btn:hover { background:#1a1a10; }
+.au-btn.au-on { background:#c8a227; color:#000; border-color:#c8a227; }
+.au-row { display:flex; align-items:center; gap:5px; margin:4px 0; }
+.au-lbl { color:#666; font-size:.72rem; flex-shrink:0; }
+.au-num { width:58px; background:#0d0d14; border:1px solid #1a1a28; color:#ddd;
+          padding:2px 4px; border-radius:3px; font-size:.75rem; font-family:inherit; }
+.au-sel { background:#0d0d14; border:1px solid #1a1a28; color:#ddd;
+          padding:2px 4px; border-radius:3px; font-size:.73rem; font-family:inherit; }
+.au-unit { color:#555; font-size:.68rem; flex-shrink:0; }
+.au-hint { color:#333; font-size:.65rem; font-style:italic; }
+.au-chk-lbl { display:flex; align-items:center; gap:3px; cursor:pointer;
+               color:#444; font-size:.68rem; margin-left:auto; }
+.au-chk-lbl input[type=checkbox] { accent-color:#c8a227; width:13px; height:13px; cursor:pointer; }
+.au-chk-lbl:has(input:checked) span { color:#c8a227; }
+input[type=range]#auVolSlider { height:3px; background:#1a1a28; border:none; outline:none; cursor:pointer; }
+input[type=range]#auVolSlider::-webkit-slider-thumb { appearance:none; width:12px; height:12px; background:#c8a227; border-radius:50%; cursor:pointer; }
+</style>
 </body>
 </html>
