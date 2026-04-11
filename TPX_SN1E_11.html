@@ -1,109 +1,435 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="pl">
 <head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>WebGPU V2 Architecture POC</title>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Latent Space WebGPU V2</title>
+<script src="https://cdn.jsdelivr.net/npm/eruda"></script>
+<script>eruda.init();</script>
 <style>
-*{box-sizing:border-box}html,body{margin:0;height:100%;background:#050505;color:#e5e7eb;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}body{display:grid;grid-template-columns:340px 1fr;overflow:hidden}#ui{background:#09090b;border-right:1px solid #18181b;padding:14px;overflow:auto}h1{margin:0 0 6px;font-size:14px;letter-spacing:.14em;color:#f59e0b}.sub{font-size:11px;color:#71717a;margin-bottom:14px}.group{border:1px solid #1f1f23;border-radius:10px;padding:10px;margin-bottom:10px;background:#0c0c10}.group-title{font-size:11px;color:#a1a1aa;margin-bottom:8px;letter-spacing:.08em;text-transform:uppercase}.row{display:grid;grid-template-columns:1fr 120px;gap:8px;align-items:center;margin-bottom:8px}.row:last-child{margin-bottom:0}label{font-size:12px;color:#d4d4d8}input,button,select{width:100%;background:#121217;color:#f4f4f5;border:1px solid #27272a;border-radius:8px;padding:8px 10px;font:inherit}input[type="range"]{padding:0}button{cursor:pointer}button:hover{background:#18181d}.hint{font-size:11px;color:#71717a;line-height:1.45}.statline{display:flex;justify-content:space-between;gap:8px;font-size:12px;margin-bottom:6px}.statline span:first-child{color:#a1a1aa}.swatches{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:10px}.sw{height:18px;border-radius:999px;border:1px solid #27272a}#stage{position:relative}canvas{width:100%;height:100%;display:block;background:#000}#overlay{position:absolute;inset:0;pointer-events:none;padding:14px;display:flex;justify-content:space-between;align-items:flex-start;font-size:12px;color:#a1a1aa;text-shadow:0 1px 0 #000}#err{color:#fca5a5;white-space:pre-wrap}.mini{font-size:10px;color:#888}.ok{color:#86efac}.todo{color:#fca5a5}
+*,*::before,*::after{box-sizing:border-box}
+body{margin:0;background:#050505;color:#eee;font-family:'Courier New',monospace;display:flex;height:100vh;overflow:hidden;user-select:none;overscroll-behavior:none}
+#ui{width:280px;min-width:280px;background:#0a0a0c;border-right:1px solid #181820;display:flex;flex-direction:column;overscroll-behavior:contain}
+.ui-header{padding:10px 12px 8px;border-bottom:1px solid #181820;flex-shrink:0}
+.ui-title{font-size:.82rem;font-weight:bold;color:#fbbf24;letter-spacing:3px}
+.ui-subtitle{font-size:.58rem;color:#383840;letter-spacing:1px;margin-top:2px}
+.ui-crumb{padding:4px 12px 3px;font-size:.58rem;letter-spacing:1px;color:#383840;border-bottom:1px solid #121218;flex-shrink:0;display:flex;gap:5px;align-items:center;min-height:20px}
+.ui-crumb .seg{color:#444}.ui-crumb .seg-sep{color:#282830}.ui-crumb .seg--cur{color:#666}
+#ui-rows{flex:1;overflow-y:auto;padding:4px 0;overscroll-behavior:contain}
+#ui-rows::-webkit-scrollbar{width:3px}#ui-rows::-webkit-scrollbar-thumb{background:#1e1e28;border-radius:2px}
+.rg{margin-bottom:1px}.rg+.rg{border-top:1px solid #0e0e16;padding-top:1px;margin-top:1px}
+.row{display:flex;align-items:center;padding:3px 10px;min-height:24px;gap:7px}
+.row--cur{background:#12121e}.row--title{padding-top:6px;padding-bottom:4px}
+.kb{display:inline-flex;align-items:center;justify-content:center;min-width:17px;height:16px;padding:0 3px;background:#141418;border:1px solid #222228;border-bottom-color:#0a0a0e;border-radius:2px;font-size:.58rem;color:#555;flex-shrink:0;font-family:'Courier New',monospace;text-transform:uppercase}
+.row--cur .kb{color:#fbbf24;border-color:#5a4a18;background:#1a1810}.kb--void{background:transparent;border-color:transparent}
+.row__lbl{flex:1;font-size:.7rem;color:#888;text-transform:uppercase;letter-spacing:.04em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row--cur .row__lbl{color:#ddd}.row--title .row__lbl{color:#fbbf24;font-size:.72rem;font-weight:bold}.row--head .row__lbl{color:#333340;font-size:.6rem}.row--nav .row__val{color:#333}.row--nav .row__lbl{color:#777}.row--nav::after{content:'›';color:#333;margin-left:2px;font-size:.9rem}.row--cur.row--nav .row__lbl{color:#ddd}.row--cur.row--nav::after{color:#666}
+.row__val{font-size:.7rem;color:#fbbf24;text-align:right;min-width:64px;font-family:'Courier New',monospace}.row__val[data-role="val"]{touch-action:none;user-select:none;-webkit-user-select:none}
+.row--head .row__val{color:#2e2e38;font-size:.6rem}
+.swatch{width:26px;height:13px;border-radius:2px;border:1px solid #333;flex-shrink:0}
+.row--gas0{border-left:2px solid #7f1d1d}.row--gas1{border-left:2px solid #064e3b}.row--gas2{border-left:2px solid #1e3a8a}.row--gas3{border-left:2px solid #92400e}.row--gas4{border-left:2px solid #6b21a8}.row--gas5{border-left:2px solid #0f766e}
+.ui-foot{padding:7px 12px;border-top:1px solid #111118;flex-shrink:0;font-size:.6rem;color:#2e2e38;line-height:1.7}.ui-foot b{color:#555;font-weight:normal}
+#cv-wrap{flex:1;background:#000;position:relative;overflow:hidden;cursor:grab;touch-action:none}
+#cv-wrap.dragging-emitter{cursor:crosshair}
+canvas#gpuCanvas,canvas#overlayCanvas{position:absolute;top:0;left:0;display:block;background:transparent;transform-origin:0 0;image-rendering:pixelated}
+canvas#overlayCanvas{pointer-events:none}
+.hud{position:absolute;top:12px;right:14px;color:#333;font-family:'Courier New',monospace;font-size:.7rem;pointer-events:none;text-align:right}
+.hud span{color:#555}
+#overlayTop{position:absolute;top:12px;left:14px;color:#a1a1aa;font-size:.7rem;pointer-events:none;text-shadow:0 1px 0 #000}
+.row--preview{padding:6px 10px 8px 10px}
+.row__preview{width:100px;height:100px;background:#06060b;border:1px solid #161620;border-radius:6px;overflow:hidden;position:relative;margin-left:24px}
+.row__preview canvas{position:absolute;inset:0;width:100%;height:100%;display:block;image-rendering:pixelated}
+.previewLbl{position:absolute;left:4px;bottom:3px;z-index:2;font-size:.48rem;color:#767686;letter-spacing:.08em;pointer-events:none;font-family:'Courier New',monospace;text-transform:uppercase;background:rgba(5,5,10,.45);padding:1px 3px;border-radius:2px}
+#sensorMini{width:100px;height:100px;display:block;image-rendering:pixelated}
+#dnaMini{width:100px;height:100px;display:block;image-rendering:pixelated}
+#sensorBigWrap{position:absolute;right:14px;bottom:14px;width:226px;height:226px;background:rgba(5,5,10,.9);border:1px solid #1a1a28;border-radius:8px;padding:8px;display:none;box-shadow:0 12px 32px rgba(0,0,0,.3)}
+#sensorBigWrap.show{display:block}
+#sensorBig{width:210px;height:210px;display:block;image-rendering:pixelated}
+@media (max-width: 768px) {
+  body { flex-direction: column; height: 100vh; height: 100dvh; }
+  #ui  { width: 100%; min-width: unset; height: 45vh; height: 45dvh; max-height: 45vh; max-height: 45dvh;
+         border-right: none; border-top: 1px solid #181820;
+         order: 2; overflow-y: auto; flex-shrink: 0; }
+  #cv-wrap { order: 1; flex: none;
+             width: 100vw; height: 55vh; height: 55dvh; min-height: 0; }
+  canvas#gpuCanvas, canvas#overlayCanvas { transform-origin: 0 0; }
+  .hud { font-size: .6rem; top: 8px; right: 8px; }
+  #overlayTop { display: none; }
+  #sensorBigWrap { width: 160px; height: 160px; right: 8px; bottom: 8px; }
+  #sensorBig { width: 144px; height: 144px; }
+  .row { min-height: 30px; padding: 4px 10px; }
+  .row__lbl { font-size: .65rem; }
+  .row__val  { font-size: .65rem; min-width: 56px; }
+}
 </style>
 </head>
 <body>
-<aside id="ui">
-  <h1>WEBGPU V2 POC</h1>
-  <div class="sub">system-first · field / sensor / decision / motion</div>
-
-  <div class="group">
-    <div class="group-title">Global</div>
-    <div class="row"><label for="layers">Layers</label><input id="layers" type="number" min="1" max="6" step="1" value="3"></div>
-    <div class="row"><label for="perLayer">Particles / layer</label><input id="perLayer" type="number" min="512" max="262144" step="512" value="32768"></div>
-    <div class="row"><label for="fieldType">Field algo</label><select id="fieldType"><option value="0">dna_logic</option></select></div>
-    <div class="row"><label for="sensorPreset">Sensor preset</label><select id="sensorPreset"><option value="0">ortho</option><option value="1">v_nrw</option><option value="2">blob8</option><option value="3">radar</option></select></div>
-    <div class="row"><label for="decisionType">Decision algo</label><select id="decisionType"><option value="0">pick_best</option><option value="1">pick_edge</option></select></div>
-    <div class="row"><label for="dnaBits">DNA bits</label><input id="dnaBits" type="range" min="2" max="12" step="1" value="8"></div>
-    <div class="row"><label for="sensorWeight">DNA weight</label><input id="sensorWeight" type="range" min="0" max="2" step="0.05" value="1.0"></div>
-    <div class="row"><label for="turnAmp">Turn</label><input id="turnAmp" type="range" min="0.001" max="0.25" step="0.005" value="0.055"></div>
-    <div class="row"><label for="wiggle">Wiggle</label><input id="wiggle" type="range" min="0" max="0.18" step="0.005" value="0.02"></div>
-    <div class="row"><label for="speed">Speed</label><input id="speed" type="range" min="0.1" max="3" step="0.05" value="1.1"></div>
-    <div class="row"><button id="rebuild">Rebuild buffers</button><button id="randomize">Randomize emitters</button></div>
+<div id="ui">
+  <div class="ui-header">
+    <div class="ui-title">LATENT SPACE</div>
+    <div class="ui-subtitle">WEBGPU V2 · DNA + SAMPLER + BEHAVIOURS</div>
   </div>
-
-  <div class="group">
-    <div class="group-title">What is real already</div>
-    <div class="mini"><span class="ok">OK</span> field algorithm family<br><span class="ok">OK</span> sensor preset buffer<br><span class="ok">OK</span> decision algorithm switch<br><span class="ok">OK</span> per-layer params + DNA mask/bits<br><span class="todo">TODO</span> weighted RGB trail memory</div>
+  <div class="ui-crumb" id="ui-crumb"></div>
+  <div id="ui-rows"></div>
+  <div class="ui-foot">
+    <b id="backend">-</b> · <b id="particlesStat">-</b> cząstek · <b id="fpsStat">0</b> fps<br>
+    <b id="msStat">0</b> ms · <b id="canvasStat">-</b> · arrows navigate
   </div>
-
-  <div class="group">
-    <div class="group-title">Stats</div>
-    <div class="statline"><span>Backend</span><span id="backend">-</span></div>
-    <div class="statline"><span>Particles</span><span id="particlesStat">-</span></div>
-    <div class="statline"><span>FPS</span><span id="fpsStat">-</span></div>
-    <div class="statline"><span>Frame ms</span><span id="msStat">-</span></div>
-    <div class="statline"><span>Canvas</span><span id="canvasStat">-</span></div>
-    <div class="swatches" id="swatches"></div>
-  </div>
-
-  <div class="group">
-    <div class="group-title">Status</div>
-    <div id="err" class="hint">Booting…</div>
-  </div>
-</aside>
-
-<main id="stage">
+</div>
+<div id="cv-wrap">
   <canvas id="gpuCanvas"></canvas>
-  <div id="overlay">
-    <div>drag = move emitter of selected layer · [ ] = layer</div>
-    <div id="overlayInfo">layer 0</div>
-  </div>
-</main>
-
+  <canvas id="overlayCanvas"></canvas>
+  <div id="overlayTop">Shift+drag emitter / drag empty space = pan / wheel = zoom / Q E = rotate / F = reset / V = sensor</div>
+  <div id="sensorBigWrap"><canvas id="sensorBig" width="210" height="210"></canvas></div>
+  <div class="hud"><span id="overlayInfo">gas 0</span><br><span id="statusHint">booting…</span></div>
+</div>
+<div id="previewStash" style="display:none"><canvas id="dnaMini" width="100" height="100"></canvas><canvas id="sensorMini" width="100" height="100"></canvas></div>
+<input type="color" id="col-proxy" style="position:fixed;opacity:0;pointer-events:none;top:0;left:0">
 <script type="module">
 const canvas = document.getElementById('gpuCanvas');
-const errEl = document.getElementById('err');
+const overlayCanvas = document.getElementById('overlayCanvas');
+const overlayCtx = overlayCanvas.getContext('2d');
+const cvWrap = document.getElementById('cv-wrap');
+const sensorMini = document.getElementById('sensorMini');
+const dnaMini = document.getElementById('dnaMini');
+const sensorBig = document.getElementById('sensorBig');
+const sensorBigWrap = document.getElementById('sensorBigWrap');
 const backendEl = document.getElementById('backend');
 const particlesEl = document.getElementById('particlesStat');
 const fpsEl = document.getElementById('fpsStat');
 const msEl = document.getElementById('msStat');
 const canvasEl = document.getElementById('canvasStat');
-const swatchesEl = document.getElementById('swatches');
 const overlayInfo = document.getElementById('overlayInfo');
-const ui = {
-  layers: document.getElementById('layers'), perLayer: document.getElementById('perLayer'), fieldType: document.getElementById('fieldType'),
-  sensorPreset: document.getElementById('sensorPreset'), decisionType: document.getElementById('decisionType'), dnaBits: document.getElementById('dnaBits'),
-  sensorWeight: document.getElementById('sensorWeight'), turnAmp: document.getElementById('turnAmp'), wiggle: document.getElementById('wiggle'), speed: document.getElementById('speed'),
-  rebuild: document.getElementById('rebuild'), randomize: document.getElementById('randomize')
-};
+const statusHint = document.getElementById('statusHint');
+const uiRoot = document.getElementById('ui');
 
 const MAX_LAYERS = 6;
-const MAX_SAMPLES = 8;
-const MAX_PRESETS = 4;
-const PARTICLE_FLOATS = 8;
-const WORKGROUP = 256;
+const MAX_SAMPLES = 64;
+const MAX_PRESETS = 16;
+const PARTICLE_FLOATS = 12;
+const TARGET_WORKGROUP = 256;
+let WORKGROUP = TARGET_WORKGROUP;
+let adapterLimits = null;
+let maxParticlesByApi = 1048576;
 const palette = ['#ef4444','#10b981','#3b82f6','#f59e0b','#a855f7','#14b8a6'];
+const GAS_NAMES = ['1','2','3','4','5','6'];
+
+const DNA_OPTIONS = [
+  {v:0,lbl:'0  ZERO  - mur absolutny'},
+  {v:1,lbl:'1  NOR   - negacja sumy'},
+  {v:2,lbl:'2  B>A   - asymetria BA'},
+  {v:3,lbl:'3  NOT-A - negacja A'},
+  {v:4,lbl:'4  A>B   - asymetria AB'},
+  {v:5,lbl:'5  NOT-B - negacja B'},
+  {v:6,lbl:'6  XOR   - fraktal'},
+  {v:7,lbl:'7  NAND  - inv narozniki'},
+  {v:8,lbl:'8  AND   - narozniki'},
+  {v:9,lbl:'9  XNOR  - inv fraktal'},
+  {v:10,lbl:'10 B     - pasy poziome'},
+  {v:11,lbl:'11 A->B  - implikacja'},
+  {v:12,lbl:'12 A     - pasy pionowe'},
+  {v:13,lbl:'13 B->A  - impl. odwrotna'},
+  {v:14,lbl:'14 OR    - korytarze'},
+  {v:15,lbl:'15 ONE   - wolnosc totalna'},
+  {v:16,lbl:'16 SUB   - różnica mod 2^n'},
+  {v:17,lbl:'17 ABS   - |a-b|'},
+  {v:18,lbl:'18 ADD   - suma mod 2^n'},
+  {v:19,lbl:'19 MUL   - iloczyn mod 2^n'},
+];
+const BEH_OPTIONS = [
+  {v:0,lbl:'Doliniarz - min napięcie'},
+  {v:1,lbl:'Krawędziarz - krawędź 0'},
+  {v:2,lbl:'Kwantowy - tunel 20%'},
+  {v:3,lbl:'Dr M Levin - grad. napięć'},
+];
+const DEG = Math.PI / 180;
+const SENSOR_UNIT_PX = 12;
+const mkSamples = (arr) => arr.map(s => [s.d * SENSOR_UNIT_PX, s.a * DEG, s.r ? 1 : 0]);
+const SENSOR_PRESETS = [
+  { id:'ortho',      lbl:'ortho · 4×d1 · krzyż',      samples:mkSamples([{d:1,a:0,r:false},{d:1,a:90,r:false},{d:1,a:180,r:false},{d:1,a:270,r:false}]) },
+  { id:'diag',       lbl:'diagonal · 4×d1 · skos',     samples:mkSamples([{d:1,a:45,r:false},{d:1,a:135,r:false},{d:1,a:225,r:false},{d:1,a:315,r:false}]) },
+  { id:'blob8',      lbl:'blob · 8×d1 · kula',         samples:mkSamples(Array.from({length:8},(_,k)=>({d:1,a:k*45,r:false}))) },
+  { id:'fwd1',       lbl:'fwd·solo · 1×d1 · ślepy',    samples:mkSamples([{d:1,a:0,r:true}]) },
+  { id:'v_nrw',      lbl:'v·wąski · 3×d3 · 30°',       samples:mkSamples([{d:3,a:-15,r:true},{d:3,a:0,r:true},{d:3,a:15,r:true}]) },
+  { id:'v_wide',     lbl:'v·szeroki · 3×d3 · 120°',    samples:mkSamples([{d:3,a:-60,r:true},{d:3,a:0,r:true},{d:3,a:60,r:true}]) },
+  { id:'loong',      lbl:'loooong · 3×d24 · 20°',      samples:mkSamples([{d:24,a:-10,r:true},{d:24,a:0,r:true},{d:24,a:10,r:true}]) },
+  { id:'radar',      lbl:'radar · 7×d10 · 180°',       samples:mkSamples([-90,-60,-30,0,30,60,90].map(a=>({d:10,a,r:true}))) },
+  { id:'wasy',       lbl:'wąsy · 2×d8 · boki',         samples:mkSamples([{d:8,a:-90,r:true},{d:8,a:90,r:true}]) },
+  { id:'pelne',      lbl:'pełne · ortho+v·wąski',      samples:mkSamples([{d:1,a:0,r:false},{d:1,a:90,r:false},{d:1,a:180,r:false},{d:1,a:270,r:false},{d:8,a:-15,r:true},{d:8,a:0,r:true},{d:8,a:15,r:true}]) },
+  // fwd→L→R→back: priorytet do przodu, potem boki, potem tył — brownian z omijaniem, bez dryftu
+  { id:'fwd_sides',  lbl:'fwd·sides · 4×d3 · bez dryftu', samples:mkSamples([{d:3,a:0,r:true},{d:3,a:-90,r:true},{d:3,a:90,r:true},{d:3,a:180,r:true}]) },
+  // fwd_wide: szerokie pole widzenia w przód, dobry z threshold jako kierunkowa grawitacja
+  { id:'fwd_wide',   lbl:'fwd·wide · 5×d5 · wachlarz',   samples:mkSamples([{d:5,a:0,r:true},{d:5,a:-45,r:true},{d:5,a:45,r:true},{d:5,a:-90,r:true},{d:5,a:90,r:true}]) },
+
+  // MEGA ZASIĘG — jeden czułek daleko do przodu, żeby "widzieć" cały świat
+  { id:'ultra_fwd',  lbl:'ultra · 3×d128 · przez świat',  samples:mkSamples([{d:128,a:-5,r:true},{d:128,a:0,r:true},{d:128,a:5,r:true}]) },
+
+  // CZŁOWIEK — 9 czułków jak ciało: oczy, uszy, ręce, nogi, serce
+  { id:'human',      lbl:'człowiek · 9 · ciało',           samples:mkSamples([
+    {d:0.4,a:-12,r:true},   // lewe oko — bliskie, względne, lekko w lewo
+    {d:0.4,a:12, r:true},   // prawe oko — bliskie, względne, lekko w prawo
+    {d:0.8,a:-80,r:true},   // lewe ucho — bok, krótkie
+    {d:0.8,a:80, r:true},   // prawe ucho — bok, krótkie
+    {d:2.0,a:-90,r:true},   // lewa ręka — wyciągnięta na bok, eksploruje
+    {d:2.0,a:90, r:true},   // prawa ręka — wyciągnięta na bok, eksploruje
+    {d:2.5,a:-25,r:true},   // lewa noga — przód-dół, gruntuje
+    {d:2.5,a:25, r:true},   // prawa noga — przód-dół, gruntuje
+    {d:1.0,a:0,  r:false},  // serce — absolutne, zawsze na swoje miejsce w świecie
+  ]) },
+
+  // MANDALA — 48 czułków w czterech pierścieniach, moje preferowane rozłożenie:
+  // ring 1: blisko, absolutny (kto tu jest dosłownie obok)
+  // ring 2: mid, względny (co się dzieje wokół mnie w kierunku ruchu)
+  // ring 3: daleki front, względny (co widzę przed sobą)
+  // ring 4: ultra daleki, wąski przód (co jest na horyzoncie)
+  { id:'mandala',    lbl:'mandala · 48 · cztery pierścienie', samples:mkSamples([
+    // ring 1: d=1, 8 punktów, absolutne — otoczenie lokalne niezależne od kierunku
+    ...Array.from({length:8}, (_,k) => ({d:1,  a:k*45,    r:false})),
+    // ring 2: d=4, 16 punktów, względne — pełne otoczenie w perspektywie ruchu
+    ...Array.from({length:16},(_,k) => ({d:4,  a:k*22.5,  r:true})),
+    // ring 3: d=12, 16 punktów, względne, tylko przód 270° (od -135 do +135)
+    ...Array.from({length:16},(_,k) => ({d:12, a:-135+k*18, r:true})),
+    // ring 4: d:32, 8 punktów, względne, wąski przód 90° — horyzont
+    ...Array.from({length:8}, (_,k) => ({d:32, a:-45+k*12.86, r:true})),
+  ]) },
+];
+
+const SPAWN_OPTIONS = [
+  {v:'chaos', lbl:'Chaos - wszędzie'},
+  {v:'point', lbl:'Punkt - emiter'},
+];
+
+const simState = {
+  blurDecay: 30,
+  commonMap: false,
+  amandaMode: false,
+  brownMode: 'off',      // 'off' | 'colony' | 'individual'
+  brownFirst: 'left',    // 'left' | 'right'  (pierwsza noga Browna)
+  observerLink: false,   // czy zoom kamery moduluje bits (observer zoom)
+  observerBaseScale: 1.0,// captured zoom baseline
+  worldScale: 1.0,       // rozmiar świata symulacji względem canvasu: <1 = sensory dalej sięgają, >1 = bliżej
+  simRes: 'auto',        // rozdzielczość tekstury symulacji: 'auto'=ekran, '1K', '2K', '4K'
+  layerCount: 1,
+  perLayer: 200000,
+  gases: Array.from({length:MAX_LAYERS}, (_,i)=>({
+    color: palette[i%palette.length],
+    field: { dna: [6,8,14,9,7,11][i%6], bits: 8 },
+    sampler: { preset: ['ortho','v_nrw','blob8','radar','diag','pelne'][i%6], wDna: 100, wTrail: i<3 ? 65 : 40, sensorScale: 1, zeroSense: 'raw',
+               // trailMode: 'raw' = absolutny (jak dotąd) | 'territory' = szukaj swojego koloru (dominance) | 'blend' = szukaj mieszanin (1-dominance)
+               // UWAGA: działa poprawnie przy 3 gazach z czystymi kolorami RGB; przy >3 gasach lub pastelach dominance może kłamać
+               trailMode: 'raw',
+               rel: i===0?[1,0,0]:i===1?[0,1,0]:i===2?[0,0,1]:[1,1,1] },
+    dec: { behavior: i===1 ? 1 : 0 },
+    motion: { speed: 110, lifespan: 0 },
+    body:   { bodyRange: 30, threshold: 0, traceMind: 0, traceBody: 0, stepFraction: 1.0 },
+    lc: { mode:'chaos' },
+    emitter: { x: 0.5, y: 0.5, vx: 0.001, vy: 0 },
+  })),
+};
 
 let device, context, format;
-let simBuffer, layerBuffer, particleBuffer, sensorBuffer, presetBuffer;
-let computePipeline, pointPipeline;
-let computeBindGroup, renderBindGroup;
-let particleCount = 0, layerCount = 0, perLayerCount = 0, selectedLayer = 0;
-let lastTime = 0, fpsSmooth = 0, dragging = false;
+let simBuffer, layerBuffer, particleBuffer, sensorBuffer, presetBuffer, brownSensorBuffer;
+let trailSampler, trailTextures = [], trailViews = [];
+let computePipeline, pointPipeline, fadePipeline, displayPipeline;
+let computeBindGroups = [], renderBindGroup, fadeBindGroups = [], displayBindGroups = [];
+let readTrailIndex = 0;
+const TRAIL_FORMAT = 'rgba8unorm';
+let particleCount = 0, perLayerCount = 0, selectedLayer = 0;
+let lastTime = 0, fpsSmooth = 0, dragging = false, _frameCount = 0;
+let scale=1, panX=0, panY=0, rotation=0, dragMode='none', dragSX=0, dragSY=0, dragEmitGi=-1;
+let cameraInited=false;
+let showBigSensor=false;
+let activeUiTouchPointers = new Set();
+let lastUiTouchTs = -1;
 
 const simData = new Float32Array(20);
-const layerData = new Float32Array(MAX_LAYERS * 20);
-const presetsData = new Uint32Array(MAX_PRESETS * 4); // offset count reserved reserved
-const sensorData = new Float32Array(MAX_PRESETS * MAX_SAMPLES * 4); // dist angle relative pad
-
-const SENSOR_PRESETS = [
-  { name:'ortho', samples:[ [14,0,1],[14,1.5707963,1],[14,3.1415926,1],[14,4.712389,1] ] },
-  { name:'v_nrw', samples:[ [20,-0.30,1],[20,0,1],[20,0.30,1] ] },
-  { name:'blob8', samples:[ [12,0,1],[12,0.785398,1],[12,1.5707963,1],[12,2.356194,1],[12,3.1415926,1],[12,3.92699,1],[12,4.712389,1],[12,5.497787,1] ] },
-  { name:'radar', samples:[ [28,-1.2,1],[24,-0.8,1],[20,-0.4,1],[18,0,1],[20,0.4,1],[24,0.8,1],[28,1.2,1] ] },
-];
+const LAYER_FLOATS = 24;
+const layerData = new Float32Array(MAX_LAYERS * LAYER_FLOATS);
+const presetsData = new Uint32Array(MAX_PRESETS * 4);
+const sensorData = new Float32Array(MAX_PRESETS * MAX_SAMPLES * 4);
+// Colony brown buffer: per-layer sorted sensor copies (6 layers × 8 samples × 4 floats)
+const brownSensorData = new Float32Array(MAX_LAYERS * MAX_SAMPLES * 4);
+let layersDirty = true;
 
 function hexToRgb01(hex){const h=hex.replace('#','');return [parseInt(h.slice(0,2),16)/255,parseInt(h.slice(2,4),16)/255,parseInt(h.slice(4,6),16)/255];}
 function clamp(v,a,b){return Math.min(b,Math.max(a,v));}
-function resize(){const dpr=Math.min(devicePixelRatio||1,2);const rect=canvas.getBoundingClientRect();const w=Math.max(1,Math.floor(rect.width*dpr));const h=Math.max(1,Math.floor(rect.height*dpr));if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}canvasEl.textContent=`${canvas.width}×${canvas.height}`;}
-function refreshSwatches(){swatchesEl.innerHTML='';for(let i=0;i<layerCount;i++){const sw=document.createElement('div');sw.className='sw';sw.style.background=palette[i%palette.length];sw.style.boxShadow=i===selectedLayer?'0 0 0 2px rgba(245,158,11,.9)':'none';swatchesEl.appendChild(sw);}}
+function fieldValueForMode(x,y,mode,bits){
+  const p=1<<bits, m=p-1; const a=x&m, b=y&m;
+  if(mode<=15) return ((mode&1)?((~a&m)&(~b&m)):0)|((mode&2)?((~a&m)&b):0)|((mode&4)?(a&(~b&m)):0)|((mode&8)?(a&b):0);
+  if(mode===16) return (a-b)&m;
+  if(mode===17) return Math.abs(a-b)&m;
+  if(mode===18) return (a+b)&m;
+  return Math.imul(a,b)&m;
+}
+function spinFromValue(v,bits){ let pc=0, x=v>>>0; while(x){ x&=x-1; pc++; } return pc-(bits-pc); }
+function wrap01js(v){ return ((v % 1) + 1) % 1; }
+function sampleFieldNormJS(pos, layerIndex){
+  const g = simState.gases[layerIndex];
+  const bits = Math.max(1, g.field.bits|0);
+  const p = 1 << bits;
+  const wx = Math.min(p-1, Math.floor(wrap01js(pos.x) * p));
+  const wy = Math.min(p-1, Math.floor(wrap01js(pos.y) * p));
+  return spinFromValue(fieldValueForMode(wx, wy, g.field.dna|0, bits), bits) / bits;
+}
+function sampleFieldAnyJS(pos, layerIndex){
+  if(simState.commonMap){
+    let sum = 0;
+    for(let li=0; li<simState.layerCount; li++) sum += sampleFieldNormJS(pos, li);
+    return sum;
+  }
+  const g = simState.gases[layerIndex];
+  const bits = Math.max(1, g.field.bits|0);
+  const p = 1 << bits;
+  const wx = Math.min(p-1, Math.floor(wrap01js(pos.x) * p));
+  const wy = Math.min(p-1, Math.floor(wrap01js(pos.y) * p));
+  return spinFromValue(fieldValueForMode(wx, wy, g.field.dna|0, bits), bits);
+}
+function evaluateEmitterSamplerJS(gi, pos, heading, seed, timeSec){
+  const g = simState.gases[gi];
+  const preset = SENSOR_PRESETS.find(p=>p.id===g.sampler.preset) || SENSOR_PRESETS[0];
+  const len = Math.hypot(heading.x, heading.y);
+  const hd = len > 1e-6 ? {x: heading.x/len, y: heading.y/len} : {x:1, y:0};
+  const beh = g.dec.behavior|0;
+  const wDna = (g.sampler.wDna||0)/100;
+  const wTrail = (g.sampler.wTrail||0)/100;
+  const sensorScale = Math.max(0.05, g.sampler.sensorScale||1);
+  if((g.sampler.zeroSense||'raw') === 'inertia' && (Math.abs(wDna) + Math.abs(wTrail)) <= 0.0001){
+    return {bestDir: hd, hasAny: true, fallbackAngle: Math.PI/8};
+  }
+  const own = beh===3 ? sampleFieldAnyJS(pos, gi) * wDna : 0;
+  let bestMetric = -1e9, bestDir = {x:0,y:0}, hasAny = false, fallbackAngle = 0;
+  for(const ss of preset.samples){
+    const ang = ss[1], rel = ss[2] > 0.5;
+    const aa = Math.abs(ang);
+    if(aa > 1e-4 && (!fallbackAngle || aa < fallbackAngle)) fallbackAngle = aa;
+    const ca = Math.cos(ang), sa = Math.sin(ang);
+    const dir = rel ? {x: hd.x*ca - hd.y*sa, y: hd.x*sa + hd.y*ca} : {x: ca, y: sa};
+    const dist = (ss[0] * sensorScale) / Math.max(canvas.width, canvas.height, 1);
+    const spos = {x: wrap01js(pos.x + dir.x * dist), y: wrap01js(pos.y + dir.y * dist)};
+    const sc = sampleFieldAnyJS(spos, gi) * wDna;
+    let metric = 0, valid = true;
+    if(beh===0){ if(sc > 0){ valid = false; } metric = -sc; }
+    else if(beh===1){ if(sc > 0){ valid = false; } metric = sc + 1000; }
+    else if(beh===2){ let eff=sc; const h=Math.sin((spos.x*97.13 + seed + timeSec)*127.1 + (spos.y*97.13 + timeSec)*311.7)*43758.5453; const tunnel=(h-Math.floor(h))<0.2; if(sc>0){ if(tunnel) eff=-0.01; else valid=false; } metric=-eff; }
+    else { metric = own - sc; }
+    if(valid && metric > bestMetric){ bestMetric = metric; bestDir = dir; hasAny = true; }
+  }
+  if(!fallbackAngle) fallbackAngle = Math.PI/8;
+  return {bestDir, hasAny, fallbackAngle};
+}
+// COLONY: sort per-layer sensors by emitter heading each frame
+function updateBrownSensors(){
+  if(simState.brownMode !== 'colony') return;
+  const first = simState.brownFirst === 'right' ? 1 : -1;
+  for(let gi=0; gi<simState.layerCount; gi++){
+    const g = simState.gases[gi];
+    const preset = SENSOR_PRESETS.find(p=>p.id===g.sampler.preset) || SENSOR_PRESETS[0];
+    const hvx = g.emitter.vx||0.001, hvy = g.emitter.vy||0;
+    const hl = Math.hypot(hvx,hvy)||1;
+    const hdx = hvx/hl, hdy = hvy/hl;
+    // angle of sensor direction from emitter heading (signed)
+    const withKey = preset.samples.map(s=>{
+      const ca=Math.cos(s[1]), sa=Math.sin(s[1]);
+      const rel = s[2]>0.5;
+      const dx = rel ? hdx*ca-hdy*sa : ca;
+      const dy = rel ? hdx*sa+hdy*ca : sa;
+      return { s, key: Math.atan2(hdx*dy-hdy*dx, hdx*dx+hdy*dy) };
+    });
+    withKey.sort((a,b)=>{
+      const da=Math.abs(a.key), db=Math.abs(b.key);
+      if(Math.abs(da-db)<1e-6) return first*(a.key-b.key);
+      return da-db;
+    });
+    for(let i=0;i<MAX_SAMPLES;i++){
+      const base=(gi*MAX_SAMPLES+i)*4;
+      if(i<withKey.length){
+        const s=withKey[i].s;
+        brownSensorData[base+0]=s[0]; brownSensorData[base+1]=s[1];
+        brownSensorData[base+2]=s[2]; brownSensorData[base+3]=0;
+      } else {
+        brownSensorData[base+0]=brownSensorData[base+1]=brownSensorData[base+2]=brownSensorData[base+3]=0;
+      }
+    }
+  }
+  if(device&&brownSensorBuffer) device.queue.writeBuffer(brownSensorBuffer,0,brownSensorData);
+}
+
+function stepAmandaEmitters(dt){  if(!simState.amandaMode) return false;
+  let changed = false;
+  const timeSec = performance.now()/1000;
+  for(let gi=0; gi<simState.layerCount; gi++){
+    const g = simState.gases[gi];
+    if(g.lc.mode !== 'point') continue;
+    const heading = {x: g.emitter.vx||0.001, y: g.emitter.vy||0};
+    const ev = evaluateEmitterSamplerJS(gi, g.emitter, heading, (gi+1)*17.123, timeSec);
+    const stepScale = 0.0015 * Math.max(0.25, dt * 60);
+    if(ev.hasAny && Math.hypot(ev.bestDir.x, ev.bestDir.y) > 1e-6){
+      g.emitter.vx = ev.bestDir.x * stepScale;
+      g.emitter.vy = ev.bestDir.y * stepScale;
+      g.emitter.x = wrap01js(g.emitter.x + g.emitter.vx);
+      g.emitter.y = wrap01js(g.emitter.y + g.emitter.vy);
+    } else {
+      const dirLen = Math.hypot(heading.x, heading.y) || 1;
+      const side = Math.sin((g.emitter.x + gi*0.17 + timeSec*0.07)*127.1 + (g.emitter.y+1.37)*311.7) > 0 ? 1 : -1;
+      const rot = ev.fallbackAngle * side;
+      const hx = heading.x/dirLen, hy = heading.y/dirLen;
+      const cs = Math.cos(rot), sn = Math.sin(rot);
+      g.emitter.vx = (hx * cs - hy * sn) * stepScale;
+      g.emitter.vy = (hx * sn + hy * cs) * stepScale;
+    }
+    const base = gi * LAYER_FLOATS;
+    layerData[base+0] = g.emitter.x;
+    layerData[base+1] = g.emitter.y;
+    changed = true;
+  }
+  if(changed && device && layerBuffer){
+    device.queue.writeBuffer(layerBuffer, 0, layerData);
+  }
+  return changed;
+}
+
+function saneDecay(v){ const n = Number(v); return Number.isFinite(n) ? clamp(Math.round(n), 0, 255) : 244; }
+function getMaxParticlesByApi(){
+  if(!adapterLimits) return maxParticlesByApi;
+  const byStorage = Math.floor(Math.min(adapterLimits.maxStorageBufferBindingSize || 2147483648, adapterLimits.maxBufferSize || 2147483648) / (PARTICLE_FLOATS * 4));
+  const byDispatch = Math.floor((adapterLimits.maxComputeWorkgroupsPerDimension || 65535) * WORKGROUP);
+  return Math.max(1, Math.min(byStorage, byDispatch));
+}
+function getMaxPerLayerByApi(layerCount=simState.layerCount){ return Math.max(1, Math.floor(getMaxParticlesByApi() / Math.max(1, layerCount))); }
+function sanitizeParticleConfig(){
+  simState.layerCount = clamp(Math.round(Number(simState.layerCount) || 1), 1, MAX_LAYERS);
+  simState.perLayer = clamp(Math.round(Number(simState.perLayer) || 512), 1, getMaxPerLayerByApi(simState.layerCount));
+  simState.blurDecay = saneDecay(simState.blurDecay);
+}
+function resize(){
+  const dpr=Math.min(devicePixelRatio||1,2);
+  const rect=cvWrap.getBoundingClientRect();
+  const w=Math.max(1,Math.floor(rect.width*dpr));
+  const h=Math.max(1,Math.floor(rect.height*dpr));
+  console.log(`[resize] rect=${rect.width.toFixed(0)}×${rect.height.toFixed(0)} dpr=${dpr} canvas=${w}×${h}`);
+  if(canvas.width!==w||canvas.height!==h){
+    canvas.width=w; canvas.height=h;
+    overlayCanvas.width=w; overlayCanvas.height=h;
+    if(device && context && format) context.configure({device, format, alphaMode:'premultiplied'});
+  }
+  canvas.style.width=overlayCanvas.style.width=(canvas.width/dpr)+'px';
+  canvas.style.height=overlayCanvas.style.height=(canvas.height/dpr)+'px';
+  canvasEl.textContent=`${canvas.width}×${canvas.height}`;
+  if(!cameraInited){ panX=(rect.width-(canvas.width/dpr))/2; panY=(rect.height-(canvas.height/dpr))/2; cameraInited=true; }
+  applyTransform(); renderOverlay();
+  // Test pattern: zawsze widoczna ramka i krzyż — żeby odróżnić "czarny render" od "pusty canvas"
+  const ctx2 = canvas.getContext('2d');
+  if(ctx2 && !device){
+    ctx2.strokeStyle='#fbbf24'; ctx2.lineWidth=3;
+    ctx2.strokeRect(4,4,canvas.width-8,canvas.height-8);
+    ctx2.beginPath(); ctx2.moveTo(0,0); ctx2.lineTo(canvas.width,canvas.height);
+    ctx2.moveTo(canvas.width,0); ctx2.lineTo(0,canvas.height);
+    ctx2.stroke();
+    ctx2.fillStyle='#fbbf24'; ctx2.font=`${Math.max(12,canvas.height*0.05)}px monospace`;
+    ctx2.fillText(`${canvas.width}×${canvas.height} · waiting for WebGPU`, 16, canvas.height/2);
+  }
+}
+function setStatus(msg){statusHint.textContent = msg;}
 
 function writePresetBuffers(){
   let sensorOffset = 0;
@@ -127,163 +453,387 @@ function writePresetBuffers(){
   device.queue.writeBuffer(sensorBuffer, 0, sensorData);
 }
 
-function buildMask(seed){
-  const masks=[6,8,14,9,7,11,13,5,10,3,12,15];
-  return masks[seed % masks.length];
+function buildParticles(count, layers){
+  const out = new Float32Array(count * PARTICLE_FLOATS);
+  for(let i=0;i<count;i++){
+    const li = i % layers;
+    const g = simState.gases[li];
+    const base = i * PARTICLE_FLOATS;
+    const a = Math.random() * Math.PI * 2;
+    if(g.lc.mode==='chaos'){
+      out[base+0] = Math.random() * 0.9999;
+      out[base+1] = Math.random() * 0.9999;
+    } else {
+      const r = Math.random() * 0.04;
+      out[base+0] = clamp(g.emitter.x + Math.cos(a)*r, 0, 0.9999);
+      out[base+1] = clamp(g.emitter.y + Math.sin(a)*r, 0, 0.9999);
+    }
+    out[base+2] = Math.cos(a) * 0.0015;
+    out[base+3] = Math.sin(a) * 0.0015;
+    if(i < layers){ g.emitter.vx = out[base+2]; g.emitter.vy = out[base+3]; }
+    out[base+4] = 1.0;                        // life
+    out[base+5] = Math.random() * 1000;        // seed
+    out[base+6] = li;                          // layer
+    out[base+7] = 0;                           // _pad (reserved)
+    out[base+8] = 0.5 + Math.random() * 0.5;  // energy [0,1] — nasycenie, zaczyna pełne
+    out[base+9] = 0;                           // age — 0 przy narodzinach
+    out[base+10]= (Math.random()*2)-1;         // character [-1,+1] — kybalion gender, losowy na start
+    out[base+11]= 0;                           // memory — ostatnia wartość sensora
+  }
+  return out;
 }
 
 function writeLayerData(randomize=false){
   for(let i=0;i<MAX_LAYERS;i++){
-    const base=i*20; const [r,g,b]=hexToRgb01(palette[i%palette.length]);
-    const t=(i+0.5)/Math.max(1,layerCount); const a=t*Math.PI*2; const rad=0.18 + (i%3)*0.08;
-    const ex = randomize ? 0.5 + Math.cos(a + Math.random()*0.8)*rad : 0.5 + Math.cos(a)*rad;
-    const ey = randomize ? 0.5 + Math.sin(a + Math.random()*0.8)*rad : 0.5 + Math.sin(a)*rad;
-    layerData[base+0]=clamp(ex,0.05,0.95); layerData[base+1]=clamp(ey,0.05,0.95);
-    layerData[base+2]=0; layerData[base+3]=0;                    // explicit pad → vec4f color align=16
-    layerData[base+4]=r; layerData[base+5]=g; layerData[base+6]=b; layerData[base+7]=0; // color rgba
-    layerData[base+8]=Number(ui.fieldType.value); layerData[base+9]=buildMask(i);
-    layerData[base+10]=Number(ui.dnaBits.value); layerData[base+11]=Number(ui.sensorPreset.value);
-    layerData[base+12]=Number(ui.decisionType.value); layerData[base+13]=Number(ui.speed.value);
-    layerData[base+14]=Number(ui.turnAmp.value); layerData[base+15]=Number(ui.wiggle.value);
-    layerData[base+16]=Number(ui.sensorWeight.value); layerData[base+17]=0;
-    layerData[base+18]=0; layerData[base+19]=0;
+    const g = simState.gases[i];
+    const base=i*LAYER_FLOATS;
+    if(randomize && i < simState.layerCount){
+      const t=(i+0.5)/Math.max(1,simState.layerCount); const a=t*Math.PI*2; const rad=0.18 + (i%3)*0.08;
+      g.emitter.x = clamp(0.5 + Math.cos(a + Math.random()*0.8)*rad,0.05,0.95);
+      g.emitter.y = clamp(0.5 + Math.sin(a + Math.random()*0.8)*rad,0.05,0.95);
+    }
+    const [r,gc,b]=hexToRgb01(g.color);
+    layerData[base+0]=g.emitter.x; layerData[base+1]=g.emitter.y;
+    layerData[base+2]=clamp(g.body.threshold||0, 0, 100);
+    layerData[base+3]=clamp((g.body.bodyRange||30)*SENSOR_UNIT_PX, 0, 9999);
+    layerData[base+4]=r; layerData[base+5]=gc; layerData[base+6]=b; layerData[base+7]=1;
+    layerData[base+8]=0; layerData[base+9]=g.field.dna;
+    layerData[base+10]=g.field.bits; layerData[base+11]=SENSOR_PRESETS.findIndex(p=>p.id===g.sampler.preset);
+    layerData[base+12]=g.dec.behavior; layerData[base+13]=clamp(g.body.stepFraction||1.0, 0.05, 5.0);
+    const lifespan = g.motion.lifespan||0;
+    layerData[base+14]= lifespan===0 ? 1e9 : Math.max(1, lifespan); layerData[base+15]=clamp(g.body.traceMind||0,0,1);
+    layerData[base+16]=g.sampler.wDna/100; layerData[base+17]=(g.lc.mode==='point') ? 1 : 0;
+    layerData[base+18]=g.sampler.wTrail/100; layerData[base+19]=Math.max(0.05, g.sampler.sensorScale||1);
+    const trailModeIdx = g.sampler.trailMode==='territory' ? 1 : g.sampler.trailMode==='blend' ? 2 : 0;
+    layerData[base+20]=g.sampler.rel[0]; layerData[base+21]=g.sampler.rel[1]; layerData[base+22]=g.sampler.rel[2];
+    // rel.w pakuje dwie rzeczy: zeroSense (0 lub 1) + trailMode (0,1,2) × 10
+    // odczyt w shaderze: zeroSense = rel.w % 10,  trailMode = floor(rel.w / 10)
+    layerData[base+23] = ((g.sampler.zeroSense==='inertia') ? 1 : 0) + trailModeIdx * 10;
   }
-  device.queue.writeBuffer(layerBuffer,0,layerData);
-  refreshSwatches();
+  if(device && layerBuffer){ device.queue.writeBuffer(layerBuffer, 0, layerData); }
+  layersDirty = false;
+}
+
+function getSimSize(){
+  const presets = {'1K':1024, '2K':2048, '4K':4096};
+  const s = presets[simState.simRes];
+  if(s) return {w:s, h:s};
+  return {w: canvas.width, h: canvas.height};  // auto = rozmiar ekranu
 }
 
 function writeSimData(dt=1/60){
-  simData[0]=canvas.width; simData[1]=canvas.height; simData[2]=dt; simData[3]=particleCount;
-  simData[4]=layerCount; simData[5]=performance.now()*0.001; simData[6]=selectedLayer; simData[7]=0;
-  simData[8]=0; simData[9]=0; simData[10]=0; simData[11]=0; simData[12]=0; simData[13]=0; simData[14]=0; simData[15]=0;
-  device.queue.writeBuffer(simBuffer,0,simData);
+  const ss = getSimSize();
+  simData[0]=ss.w; simData[1]=ss.h;
+  simData[2]=dt; simData[3]=particleCount;
+  simData[4]=simState.layerCount; simData[5]=selectedLayer;
+  simState.blurDecay = saneDecay(simState.blurDecay);
+  simData[6]=performance.now()/1000; simData[7]=simState.blurDecay/255; simData[8]=simState.commonMap?1:0;
+  simData[9]  = simState.brownMode==='colony'?1 : simState.brownMode==='individual'?2 : 0;
+  simData[10] = simState.brownFirst==='right'?1:0;
+  simData[11] = simState.observerLink ? (scale / Math.max(0.001, simState.observerBaseScale)) : 1.0;
+  simData[12] = Math.max(0.05, simState.worldScale || 1.0);
+  device.queue.writeBuffer(simBuffer, 0, simData);
 }
 
-function buildParticles(count,layers){
-  const arr=new Float32Array(count*PARTICLE_FLOATS);
-  for(let i=0;i<count;i++){
-    const layer=i%layers; const base=i*PARTICLE_FLOATS; const lb=layer*20; const ex=layerData[lb+0], ey=layerData[lb+1];
-    const a=Math.random()*Math.PI*2; const r=Math.random()*0.025;
-    arr[base+0]=ex+Math.cos(a)*r; arr[base+1]=ey+Math.sin(a)*r;
-    arr[base+2]=Math.cos(a)*0.0015; arr[base+3]=Math.sin(a)*0.0015;
-    arr[base+4]=0.5+Math.random()*0.5; arr[base+5]=Math.random()*1000; arr[base+6]=layer; arr[base+7]=0;
-  }
-  return arr;
-}
-
-const computeShader = /* wgsl */`
+function makeComputeShader(WORKGROUP_SIZE){ return /* wgsl */`
 struct SimParams {
   canvasSize : vec2f,
   dt : f32,
   particleCount : f32,
   layerCount : f32,
-  time : f32,
   selectedLayer : f32,
-  pad0 : vec2f,
-  pad1 : vec4f,
+  time : f32,
+  trailFade : f32,
+  commonMap : f32,
+  brownMode    : f32,
+  brownFirst   : f32,
+  observerZoom : f32,   // scale / capturedScale, 1.0 = bez efektu
+  worldScale   : f32,   // rozmiar świata: 1.0=canvas, 0.5=świat 2× mniejszy (sensory dalej), 2.0=świat 2× większy
   pad2 : vec4f,
 };
 struct LayerParams {
-  emitter : vec2f,
-  color : vec4f,
-  fieldType : f32,
-  dnaMask : f32,
-  dnaBits : f32,
-  sensorPreset : f32,
-  decisionType : f32,
-  speed : f32,
-  turnAmp : f32,
-  wiggle : f32,
-  sensorWeight : f32,
-  _pad : f32,
+  emitter   : vec2f,
+  threshold : f32,
+  bodyRange : f32,
+  color     : vec4f,
+  fieldInfo : vec4f,
+  motionInfo: vec4f,
+  senseInfo : vec4f,
+  rel       : vec4f,
 };
 struct Particle {
-  pos : vec2f,
-  vel : vec2f,
-  life : f32,
-  seed : f32,
-  layer : f32,
-  _pad : f32,
+  pos       : vec2f,
+  vel       : vec2f,
+  life      : f32,
+  seed      : f32,
+  layer     : f32,
+  _pad      : f32,
+  energy    : f32,   // nasycenie [0,1] — głód/sytość
+  age       : f32,   // czas życia od narodzin
+  character : f32,   // biegunowość [-1,+1] kybalion gender
+  memory    : f32,   // ostatnia wartość sensora
 };
-struct PresetInfo { offset:u32, count:u32, _r0:u32, _r1:u32, };
+struct PresetMeta { offset:u32, count:u32, _a:u32, _b:u32, };
 struct SensorSample { dist:f32, angle:f32, relative:f32, _pad:f32, };
-
 @group(0) @binding(0) var<storage, read_write> particles : array<Particle>;
 @group(0) @binding(1) var<uniform> sim : SimParams;
 @group(0) @binding(2) var<storage, read> layers : array<LayerParams>;
-@group(0) @binding(3) var<storage, read> presets : array<PresetInfo>;
+@group(0) @binding(3) var<storage, read> presets : array<PresetMeta>;
 @group(0) @binding(4) var<storage, read> sensorSamples : array<SensorSample>;
-
-fn hash11(n:f32)->f32{return fract(sin(n*123.4567)*43758.5453123);} 
-fn hash21(p:vec2f)->f32{return fract(sin(dot(p,vec2f(127.1,311.7)))*43758.5453123);} 
-
-fn applyLogicTurbo(a:u32,b:u32,mask:u32,bits:u32)->u32{
-  let bm = select(0xffffffffu, (1u << bits) - 1u, bits < 32u);
-  let na = (~a) & bm;
-  let nb = (~b) & bm;
-  var res:u32 = 0u;
-  if ((mask & 1u) != 0u) { res = res | (na & nb); }
-  if ((mask & 2u) != 0u) { res = res | (na & b); }
-  if ((mask & 4u) != 0u) { res = res | (a & nb); }
-  if ((mask & 8u) != 0u) { res = res | (a & b); }
-  return res & bm;
+@group(0) @binding(5) var trailTex : texture_2d<f32>;
+// Colony brown: per-layer sorted sensor copies (MAX_LAYERS × MAX_SAMPLES)
+@group(0) @binding(6) var<storage, read> brownSensors : array<SensorSample>;
+fn hash11(x:f32)->f32{ return fract(sin(x*127.1)*43758.5453123); }
+fn hash21(p:vec2f)->f32{ return fract(sin(dot(p, vec2f(127.1,311.7)))*43758.5453123); }
+fn applyLogicTurbo(a:u32, b:u32, mask:u32, bits:u32) -> u32 {
+  let bm = (1u << bits) - 1u;
+  return select(0u, ((~a & bm) & (~b & bm)), (mask & 1u) != 0u)
+       | select(0u, ((~a & bm) & b), ((mask >> 1u) & 1u) != 0u)
+       | select(0u, (a & (~b & bm)), ((mask >> 2u) & 1u) != 0u)
+       | select(0u, (a & b), ((mask >> 3u) & 1u) != 0u);
 }
-
-fn sampleFieldDNA(pos:vec2f, layerIndex:u32)->f32{
+fn wrap01(v:f32) -> f32 {
+  return fract(fract(v) + 1.0);
+}
+fn sampleFieldDNA(pos:vec2f, layerIndex:u32) -> f32 {
   let lp = layers[layerIndex];
-  let bits = u32(lp.dnaBits);
+  // observerZoom moduluje bits — zoom in = drobniejsza struktura
+  let rawBits = max(1u, u32(lp.fieldInfo.z));
+  let zoomBias = i32(round(log2(max(0.01, sim.observerZoom))));
+  let bits = u32(clamp(i32(rawBits) + zoomBias, 1, 28));
   let p = 1u << bits;
-  let wx = u32(clamp(pos.x, 0.0, 0.999999) * f32(p));
-  let wy = u32(clamp(pos.y, 0.0, 0.999999) * f32(p));
-  let res = applyLogicTurbo(wx, wy, u32(lp.dnaMask), bits);
+  let mask = p - 1u;
+  let px = wrap01(pos.x);
+  let py = wrap01(pos.y);
+  let wx = min(u32(px * f32(p)), p - 1u);
+  let wy = min(u32(py * f32(p)), p - 1u);
+  let mode = u32(lp.fieldInfo.y);
+  var res:u32 = 0u;
+  if(mode <= 15u){
+    res = applyLogicTurbo(wx, wy, mode, bits);
+  } else if(mode == 16u){
+    res = (wx - wy) & mask;
+  } else if(mode == 17u){
+    res = select(wy - wx, wx - wy, wx >= wy) & mask;
+  } else if(mode == 18u){
+    res = (wx + wy) & mask;
+  } else {
+    res = (wx * wy) & mask;
+  }
   let pc = countOneBits(res);
   return f32(i32(pc) - i32(bits - pc));
 }
-
-fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32)->vec2f{
+fn sampleFieldNorm(pos:vec2f, layerIndex:u32) -> f32 {
   let lp = layers[layerIndex];
-  let preset = presets[u32(lp.sensorPreset)];
-  var bestScore = -1e9;
-  var bestTurn = 0.0;
-  let hd = normalize(select(vec2f(1.0,0.0), heading, length(heading) > 0.00001));
-  for(var i:u32=0u; i<preset.count; i=i+1u){
-    let ss = sensorSamples[preset.offset + i];
-    let ang = ss.angle;
-    let ca = cos(ang);
-    let sa = sin(ang);
-    let dir = select(vec2f(ca, sa), vec2f(hd.x * ca - hd.y * sa, hd.x * sa + hd.y * ca), ss.relative > 0.5);
-    let spos = pos + dir * (ss.dist / max(sim.canvasSize.x, sim.canvasSize.y));
-    let score = sampleFieldDNA(spos, layerIndex) * lp.sensorWeight;
-    if (lp.decisionType < 0.5) {
-      if (score > bestScore) { bestScore = score; bestTurn = ang; }
-    } else {
-      let edgeScore = -abs(score);
-      if (edgeScore > bestScore) { bestScore = edgeScore; bestTurn = ang; }
+  let bits = max(1.0, lp.fieldInfo.z);
+  return sampleFieldDNA(pos, layerIndex) / bits;
+}
+fn sampleFieldAny(pos:vec2f, layerIndex:u32) -> f32 {
+  if(sim.commonMap > 0.5){
+    var sum = 0.0;
+    for(var li:u32=0u; li<max(1u, u32(sim.layerCount)); li=li+1u){
+      sum += sampleFieldNorm(pos, li);
     }
+    return sum;
   }
-  return vec2f(bestScore, bestTurn);
+  return sampleFieldDNA(pos, layerIndex);
+}
+fn sampleTrail(pos:vec2f) -> vec3f {
+  let dim = textureDimensions(trailTex);
+  let w = max(dim.x, 1u);
+  let h = max(dim.y, 1u);
+  let sx = min(u32(wrap01(pos.x) * f32(w)), w - 1u);
+  let sy = min(u32(wrap01(pos.y) * f32(h)), h - 1u);
+  return textureLoad(trailTex, vec2i(i32(sx), i32(sy)), 0).rgb;
+}
+// --- helper: evaluate one sensor sample given resolved dir + rawDist ---
+fn evalOneSensor(pos:vec2f, hd:vec2f, dir:vec2f, scaledDist:f32,
+                 wDna:f32, wTrail:f32, rel:vec3f, beh:i32, own:f32,
+                 layerIndex:u32, seed:f32, trailMode:i32) -> vec4f { // xy=spos, z=metric, w=valid01
+  let spos = pos + dir * (scaledDist / (max(sim.canvasSize.x, sim.canvasSize.y) * sim.worldScale));
+  let trailRaw = sampleTrail(spos);
+  // TRYB ŚLADU — jak interpretujemy trail
+  // trailMode 0: RAW — absolutna wartość kanału (jak dotąd)
+  // trailMode 1: TERYTORIUM — dominacja mojego kanału (szukam gdzie jestem u siebie)
+  // trailMode 2: MIESZANINA — odwrotność dominacji (szukam gdzie jest mieszanka)
+  var trailSignal: f32;
+  if (trailMode == 1) {
+    let myChannel  = dot(trailRaw, rel);
+    let totalTrail = trailRaw.r + trailRaw.g + trailRaw.b + 0.001;
+    let dominance  = myChannel / totalTrail;   // 0..1, ile z pixela jest "moje"
+    trailSignal = dominance * wTrail;
+  } else if (trailMode == 2) {
+    let myChannel  = dot(trailRaw, rel);
+    let totalTrail = trailRaw.r + trailRaw.g + trailRaw.b + 0.001;
+    let dominance  = myChannel / totalTrail;
+    trailSignal = (1.0 - dominance) * wTrail; // szukam mieszanin, nie czystości
+  } else if (trailMode == 3) {
+    // KOSINUS — podobieństwo kąta między kolorem śladu a kolorem gazu (rel jako kolor)
+    // wysoki wynik = trail wygląda "jak ja", niezależnie od jasności
+    let myVec   = rel;
+    let trLen   = length(trailRaw) + 0.0001;
+    let myLen   = length(myVec)    + 0.0001;
+    let cosine  = dot(myVec, trailRaw) / (myLen * trLen);  // -1..1, 1=identyczny kolor
+    trailSignal = cosine * wTrail;
+  } else {
+    trailSignal = dot(trailRaw, rel) * wTrail; // raw: dotychczasowe zachowanie
+  }
+  let sc = sampleFieldAny(spos, layerIndex)*wDna + trailSignal;
+  var metric = 0.0; var valid = true;
+  if(beh==0){      if(sc>0.0){valid=false;} metric=-sc; }
+  else if(beh==1){ if(sc>0.0){valid=false;} metric=sc+1000.0; }
+  else if(beh==2){
+    var eff=sc;
+    let tunnel=hash21(spos*97.13+vec2f(seed,sim.time))<0.2;
+    if(sc>0.0){ if(tunnel){eff=-0.01;}else{valid=false;} }
+    metric=-eff;
+  } else { metric=own-sc; }
+  return vec4f(spos, metric, select(0.0,1.0,valid));
 }
 
-@compute @workgroup_size(${WORKGROUP})
+fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32)->vec4f{
+  let lp = layers[layerIndex];
+  let preset = presets[u32(lp.fieldInfo.w)];
+  let bodyRange   = lp.bodyRange;
+  let threshold   = lp.threshold;
+  let sensorScale = max(lp.senseInfo.w, 0.05);
+  let beh    = i32(lp.motionInfo.x + 0.5);
+  let wDna   = lp.senseInfo.x;
+  let wTrail = lp.senseInfo.z;
+  let rel    = lp.rel.rgb;
+  let zeroSenseMode = lp.rel.a % 10.0;
+  let trailMode     = i32(lp.rel.a / 10.0);  // 0=raw 1=territory(moje) 2=blend(mieszanina)
+  let hd = normalize(select(vec2f(1.0,0.0), heading, length(heading) > 0.00001));
+  if(zeroSenseMode > 0.5 && (abs(wDna) + abs(wTrail)) <= 0.0001){
+    return vec4f(hd, 0.0, 2.3926991);
+  }
+  let own = select(0.0, sampleFieldAny(pos,layerIndex)*wDna + dot(sampleTrail(pos),rel)*wTrail, beh==3);
+  var bestBodyMetric = -1e9; var bestBodyPos = vec2f(0.0,0.0); var hasBody = false;
+  var bestMindMetric = -1e9; var bestMindDir = vec2f(0.0,0.0); var hasMind = false;
+  var fallbackAngle = 0.3926991;
+  let n = min(preset.count, ${MAX_SAMPLES}u);
+  let brownMode = i32(sim.brownMode + 0.5);
+
+  // ── INDIVIDUAL: inline insertion sort by angle-from-heading ──────────
+  if(brownMode == 2){
+    var lDist:  array<f32, ${MAX_SAMPLES}>;
+    var lAng:   array<f32, ${MAX_SAMPLES}>;
+    var lRel:   array<f32, ${MAX_SAMPLES}>;
+    var lKey:   array<f32, ${MAX_SAMPLES}>;   // signed angle from heading (for sort key)
+    for(var k:u32=0u; k<n; k=k+1u){
+      let ss = sensorSamples[preset.offset + k];
+      lDist[k]=ss.dist; lAng[k]=ss.angle; lRel[k]=ss.relative;
+      let ca=cos(ss.angle); let sa=sin(ss.angle);
+      let d = select(vec2f(ca,sa), vec2f(hd.x*ca-hd.y*sa, hd.x*sa+hd.y*ca), ss.relative>0.5);
+      lKey[k] = atan2(hd.x*d.y - hd.y*d.x, dot(hd,d));
+    }
+    // insertion sort: smallest |key| first; brownFirst breaks sign ties
+    for(var k:u32=1u; k<n; k=k+1u){
+      let kd=lDist[k]; let ka=lAng[k]; let kr=lRel[k]; let kk=lKey[k];
+      var j:i32 = i32(k)-1;
+      var inserting = true;
+      for(; j>=0 && inserting; j=j-1){
+        let jk = lKey[u32(j)];
+        let absK=abs(kk); let absJ=abs(jk);
+        let tieBreak = select((kk < 0.0), (kk > 0.0), (sim.brownFirst > 0.5));
+        let smaller = absK < absJ;
+        let equal   = absK == absJ;
+        let before  = smaller || (equal && tieBreak);
+        if(!before){ inserting=false; }
+        else {
+          lDist[u32(j+1)]=lDist[u32(j)]; lAng[u32(j+1)]=lAng[u32(j)];
+          lRel[u32(j+1)]=lRel[u32(j)];   lKey[u32(j+1)]=jk;
+        }
+      }
+      lDist[u32(j+1)]=kd; lAng[u32(j+1)]=ka; lRel[u32(j+1)]=kr; lKey[u32(j+1)]=kk;
+    }
+    for(var k:u32=0u; k<n; k=k+1u){
+      let ca=cos(lAng[k]); let sa=sin(lAng[k]);
+      let dir=select(vec2f(ca,sa), vec2f(hd.x*ca-hd.y*sa,hd.x*sa+hd.y*ca), lRel[k]>0.5);
+      let rawDist = lDist[k]; let isBody = rawDist <= bodyRange;
+      let ev = evalOneSensor(pos,hd,dir,rawDist*sensorScale,wDna,wTrail,rel,beh,own,layerIndex,seed,trailMode);
+      if(ev.w > 0.5){
+        if(isBody && ev.z > bestBodyMetric){ bestBodyMetric=ev.z; bestBodyPos=ev.xy; hasBody=true; if(threshold>0.0&&ev.z>=threshold){break;} }
+        else if(!isBody && ev.z > bestMindMetric){ bestMindMetric=ev.z; bestMindDir=dir; hasMind=true; }
+      }
+    }
+  // ── COLONY: use pre-sorted per-layer buffer (or OFF: natural order) ──
+  } else {
+    let baseOffset = select(preset.offset, layerIndex * ${MAX_SAMPLES}u, brownMode == 1);
+    for(var k:u32=0u; k<n; k=k+1u){
+      var ss = sensorSamples[preset.offset+k];
+      if (brownMode == 1) { ss = brownSensors[baseOffset+k]; }
+      let ang=ss.angle; let aa=abs(ang);
+      if(aa>0.0001&&aa<fallbackAngle){ fallbackAngle=aa; }
+      let ca=cos(ang); let sa=sin(ang);
+      let dir=select(vec2f(ca,sa), vec2f(hd.x*ca-hd.y*sa,hd.x*sa+hd.y*ca), ss.relative>0.5);
+      let rawDist=ss.dist; let isBody=rawDist<=bodyRange;
+      let ev=evalOneSensor(pos,hd,dir,rawDist*sensorScale,wDna,wTrail,rel,beh,own,layerIndex,seed,trailMode);
+      if(ev.w > 0.5){
+        if(isBody && ev.z > bestBodyMetric){ bestBodyMetric=ev.z; bestBodyPos=ev.xy; hasBody=true; if(threshold>0.0&&ev.z>=threshold){break;} }
+        else if(!isBody && ev.z > bestMindMetric){ bestMindMetric=ev.z; bestMindDir=dir; hasMind=true; }
+      }
+    }
+  }
+  let flags = select(0.0,1.0,hasBody) + select(0.0,2.0,hasMind) + fallbackAngle*0.0001;
+  if(hasBody)  { return vec4f(bestBodyPos, 1.0, flags); }
+  if(hasMind)  { return vec4f(bestMindDir, 0.0, flags); }
+  return vec4f(0.0, 0.0, -1.0, flags);
+}
+
+@compute @workgroup_size(${WORKGROUP_SIZE})
 fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
   let i = gid.x;
   if (f32(i) >= sim.particleCount) { return; }
   var p = particles[i];
   let layerIndex = u32(p.layer) % max(1u, u32(sim.layerCount));
   let lp = layers[layerIndex];
-  let best = evaluateSampler(p.pos, p.vel, layerIndex);
-  let turn = best.y * lp.turnAmp;
+  let eval = evaluateSampler(p.pos, p.vel, layerIndex, p.seed + f32(i));
+  let stepFraction = max(0.05, lp.motionInfo.y);
+  let baseStep     = 0.0015;
+
+  // Charakter moduluje decyzję — agresywny (+1) preferuje silniejszy sygnał, pasywny (-1) słabszy
+  let charBias = p.character * 0.3;   // ±30% wpływ na próg decyzji
+  let evalMode = eval.z;
   let dir = normalize(select(vec2f(1.0,0.0), p.vel, length(p.vel) > 0.00001));
-  let cs = cos(turn);
-  let sn = sin(turn);
-  var vel = vec2f(dir.x * cs - dir.y * sn, dir.x * sn + dir.y * cs);
-  let n = hash21(p.pos * 127.0 + vec2f(p.seed, sim.time));
-  let na = n * 6.2831853;
-  vel += vec2f(cos(na), sin(na)) * lp.wiggle * 0.01;
-  vel = normalize(select(vec2f(1.0,0.0), vel, length(vel) > 0.00001)) * (0.0006 + lp.speed * 0.0018);
-  p.pos += vel;
-  p.vel = vel;
-  p.life -= sim.dt * 0.12;
+
+  // Energia moduluje stepFraction — głodna cząstka (niska energia) porusza się wolniej
+  let energyScale = 0.4 + p.energy * 0.6;   // 0.4–1.0
+
+  // Zapisz pamięć — ostatni wynik sensora (z eval.w flags)
+  let sensorScore = select(0.0, 1.0, evalMode > 0.5) + select(0.0, 0.5, evalMode > -0.5);
+  p.memory = mix(p.memory, sensorScore, 0.1);   // powolna aktualizacja pamięci
+
+  if(evalMode > 0.5){
+    let jumpPos  = eval.xy;
+    let fullMove = jumpPos - p.pos;
+    let newPos   = p.pos + fullMove * stepFraction * energyScale;
+    p.pos = vec2f(wrap01(newPos.x), wrap01(newPos.y));
+    p.vel = select(dir * baseStep, normalize(fullMove) * (length(fullMove) * stepFraction * energyScale), length(fullMove) > 0.00001);
+    // Skok do dobrego miejsca = mały zysk energii
+    p.energy = min(1.0, p.energy + 0.002);
+  } else if(evalMode > -0.5){
+    let mindDir = normalize(select(vec2f(1.0,0.0), eval.xy, length(eval.xy) > 0.00001));
+    p.pos += mindDir * baseStep * energyScale;
+    p.vel  = mindDir * baseStep * energyScale;
+  } else {
+    // Fallback — głodna cząstka kręci się bardziej (szuka jedzenia)
+    let hungerSpin = 0.3926991 * (1.0 + (1.0 - p.energy) * abs(p.character));
+    let side  = select(-1.0, 1.0, hash11(p.seed * 1.913 + sim.time * 0.07 + f32(layerIndex) * 0.17) > 0.5);
+    let rot   = hungerSpin * side;
+    let cs = cos(rot); let sn = sin(rot);
+    let newDir = normalize(vec2f(dir.x*cs - dir.y*sn, dir.x*sn + dir.y*cs));
+    p.vel = newDir * baseStep * energyScale;
+    // Brak decyzji = utrata energii
+    p.energy = max(0.0, p.energy - 0.001);
+  }
+
+  // Wiek rośnie każdą klatkę
+  p.age = p.age + sim.dt;
+
+  // Energia naturalnie opada — metabolizm
+  p.energy = max(0.0, p.energy - sim.dt * 0.008);
+  p.life -= sim.dt * (60.0 / max(1.0, lp.motionInfo.z));
   if (p.pos.x < 0.0) { p.pos.x += 1.0; }
   if (p.pos.x > 1.0) { p.pos.x -= 1.0; }
   if (p.pos.y < 0.0) { p.pos.y += 1.0; }
@@ -292,12 +842,20 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
     let ex = lp.emitter.x; let ey = lp.emitter.y;
     let a = hash11(p.seed + sim.time + f32(i)) * 6.2831853;
     let r = hash11(p.seed + 71.0 + f32(i) * 0.13) * 0.035;
-    p.pos = vec2f(ex + cos(a)*r, ey + sin(a)*r);
+    if (lp.senseInfo.y > 0.5) {
+      p.pos = vec2f(ex + cos(a)*r, ey + sin(a)*r);
+    } else {
+      p.pos = vec2f(hash11(p.seed + sim.time * 0.37 + f32(i) * 0.11), hash11(p.seed + 91.0 + sim.time * 0.19 + f32(i) * 0.07));
+    }
     p.vel = vec2f(cos(a), sin(a)) * 0.0015;
-    p.life = 0.4 + hash11(p.seed + 5.0) * 0.7;
+    p.life = 1.0;
+    p.energy    = 0.5 + hash11(p.seed + 13.0) * 0.5;        // nowe życie — losowa energia
+    p.age       = 0.0;
+    p.character = hash11(p.seed + 37.0 + sim.time) * 2.0 - 1.0;  // nowy charakter przy narodzinach
+    p.memory    = 0.0;
   }
   particles[i] = p;
-}`;
+}`; }
 
 const renderShader = /* wgsl */`
 struct SimParams {
@@ -305,38 +863,39 @@ struct SimParams {
   dt : f32,
   particleCount : f32,
   layerCount : f32,
-  time : f32,
   selectedLayer : f32,
-  pad0 : vec2f,
+  time : f32,
+  trailFade : f32,
+  commonMap : f32,
   pad1 : vec4f,
   pad2 : vec4f,
 };
 struct LayerParams {
-  emitter : vec2f,
-  color : vec4f,
-  fieldType : f32,
-  dnaMask : f32,
-  dnaBits : f32,
-  sensorPreset : f32,
-  decisionType : f32,
-  speed : f32,
-  turnAmp : f32,
-  wiggle : f32,
-  sensorWeight : f32,
-  _pad : f32,
+  emitter   : vec2f,
+  threshold : f32,
+  bodyRange : f32,
+  color     : vec4f,
+  fieldInfo : vec4f,
+  motionInfo: vec4f,
+  senseInfo : vec4f,
+  rel       : vec4f,
 };
 struct Particle {
-  pos : vec2f,
-  vel : vec2f,
-  life : f32,
-  seed : f32,
-  layer : f32,
-  _pad : f32,
+  pos       : vec2f,
+  vel       : vec2f,
+  life      : f32,
+  seed      : f32,
+  layer     : f32,
+  _pad      : f32,
+  energy    : f32,   // nasycenie [0,1] — głód/sytość
+  age       : f32,   // czas życia od narodzin
+  character : f32,   // biegunowość [-1,+1] kybalion gender
+  memory    : f32,   // ostatnia wartość sensora
 };
 @group(0) @binding(0) var<storage, read> particles : array<Particle>;
 @group(0) @binding(1) var<uniform> sim : SimParams;
 @group(0) @binding(2) var<storage, read> layers : array<LayerParams>;
-struct VSOut { @builtin(position) pos:vec4f, @location(0) color:vec4f, @location(1) local:vec2f, @location(2) sel:f32, };
+struct VSOut { @builtin(position) pos:vec4f, @location(0) color:vec4f, @location(1) local:vec2f, @location(2) sel:f32, @location(3) energy:f32, @location(4) character:f32 };
 @vertex
 fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) -> VSOut {
   let p = particles[inst];
@@ -344,115 +903,777 @@ fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) 
   let lp = layers[layerIndex];
   var quad = array<vec2f,6>(vec2f(-1,-1),vec2f(1,-1),vec2f(-1,1),vec2f(-1,1),vec2f(1,-1),vec2f(1,1));
   let q = quad[v];
-  let size = 3.5 + select(0.0, 2.0, layerIndex == u32(sim.selectedLayer));
+  let dense = sim.particleCount > 300000.0;
+  let huge = sim.particleCount > 900000.0;
+  let baseSize = select(3.5, 2.4, dense);
+  let finalBase = select(baseSize, 1.5, huge);
+  let size = finalBase + select(0.0, 1.2, layerIndex == u32(sim.selectedLayer));
   let px = vec2f(size / sim.canvasSize.x, size / sim.canvasSize.y);
   var out:VSOut;
-  out.pos = vec4f(p.pos*2.0-vec2f(1,1)+q*px, 0, 1);
+  let ndc = vec2f(p.pos.x * 2.0 - 1.0, 1.0 - p.pos.y * 2.0);
+  out.pos = vec4f(ndc + q * vec2f(px.x, -px.y), 0, 1);
   out.color = lp.color;
   out.local = q;
   out.sel = select(0.0, 1.0, layerIndex == u32(sim.selectedLayer));
+  out.energy    = p.energy;
+  out.character = p.character;
   return out;
 }
 @fragment
 fn fsParticles(in:VSOut) -> @location(0) vec4f {
   let d = length(in.local);
-  let alpha = max(0.0, 1.25 - d*0.9);
-  let boost = 1.0 + in.sel * 0.45;
-  return vec4f(in.color.rgb * alpha * boost, alpha * 0.9);
+  let alpha = max(0.0, 1.2 - d*0.9);
+  let boost = 1.0 + in.sel * 0.35;
+  // energy: głodna cząstka (0) = 15% jasności, syta (1) = 100%
+  // efekt jest celowo mocny — żeby emergencja "głodu" była widoczna
+  let energyBright = 0.15 + in.energy * 0.85;
+  // character: +1 (agresywny) = cieplejszy, -1 (pasywny) = chłodniejszy
+  let charShift = in.character * 0.12;
+  let col = vec3f(
+    clamp(in.color.r + charShift, 0.0, 1.0),
+    in.color.g,
+    clamp(in.color.b - charShift, 0.0, 1.0)
+  );
+  return vec4f(col * alpha * boost * energyBright, alpha * 0.72);
 }`;
 
+const fullscreenShader = /* wgsl */`
+struct SimParams {
+  canvasSize : vec2f,
+  dt : f32,
+  particleCount : f32,
+  layerCount : f32,
+  selectedLayer : f32,
+  time : f32,
+  trailFade : f32,
+  commonMap : f32,
+  pad1 : vec4f,
+  pad2 : vec4f,
+};
+@group(0) @binding(0) var texSamp : sampler;
+@group(0) @binding(1) var texIn : texture_2d<f32>;
+@group(0) @binding(2) var<uniform> sim : SimParams;
+struct FSOut { @builtin(position) pos:vec4f, @location(0) uv:vec2f, };
+@vertex
+fn vsFullscreen(@builtin(vertex_index) v:u32) -> FSOut {
+  var pos = array<vec2f,3>(vec2f(-1,-3), vec2f(-1,1), vec2f(3,1));
+  var uv  = array<vec2f,3>(vec2f(0,2), vec2f(0,0), vec2f(2,0));
+  var out:FSOut;
+  out.pos = vec4f(pos[v], 0, 1);
+  out.uv = uv[v];
+  return out;
+}
+@fragment
+fn fsFade(in:FSOut) -> @location(0) vec4f {
+  let c = textureSampleLevel(texIn, texSamp, in.uv, 0.0);
+  return vec4f(c.rgb * sim.trailFade, 1.0);
+}
+@fragment
+fn fsDisplay(in:FSOut) -> @location(0) vec4f {
+  let c = textureSampleLevel(texIn, texSamp, in.uv, 0.0);
+  return vec4f(c.rgb, 1.0);
+}`;
+
+function drawSensorVizInto(canvasEl, gi, size=64){
+  const c=canvasEl; const ctx=c.getContext('2d'); const g=simState.gases[gi]; const preset=SENSOR_PRESETS.find(p=>p.id===g.sampler.preset)||SENSOR_PRESETS[0];
+  const W=c.width, H=c.height, CX=W/2, CY=H/2, R=Math.min(W,H)*0.42; const wD=g.sampler.wDna/100, wT=g.sampler.wTrail/100; const tot=wD+wT||1; const sensorScale=Math.max(0.05, g.sampler.sensorScale||1);
+  ctx.fillStyle='#05050a'; ctx.fillRect(0,0,W,H);
+  ctx.strokeStyle='#111118'; ctx.lineWidth=Math.max(0.5,size/128);
+  const step=Math.max(8, Math.round(size/8));
+  for(let x=0;x<=W;x+=step){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke();}
+  for(let y=0;y<=H;y+=step){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke();}
+  const frame=R*2;
+  ctx.strokeStyle='rgba(255,255,255,0.08)'; ctx.lineWidth=Math.max(0.75,size/180); ctx.strokeRect(CX-R,CY-R,frame,frame);
+  // heading indicator (forward = right)
+  const hasRel = preset.samples.some(s=>s[2]>0.5);
+  if(hasRel){
+    ctx.save(); ctx.strokeStyle='rgba(255,220,60,0.18)'; ctx.lineWidth=Math.max(1,size/80); ctx.setLineDash([Math.max(2,size/50),Math.max(3,size/35)]);
+    ctx.beginPath(); ctx.moveTo(CX,CY); ctx.lineTo(CX+R,CY); ctx.stroke();
+    ctx.setLineDash([]); ctx.fillStyle='rgba(255,220,60,0.35)'; const ar=Math.max(3,size/26);
+    ctx.beginPath(); ctx.moveTo(CX+R,CY); ctx.lineTo(CX+R-ar,CY-ar*0.5); ctx.lineTo(CX+R-ar,CY+ar*0.5); ctx.closePath(); ctx.fill();
+    if(size>=100){ ctx.fillStyle='rgba(255,220,60,0.45)'; ctx.font=`${Math.max(7,size/16)}px 'Courier New',monospace`; ctx.fillText('fwd',CX+R-Math.max(20,size/5)+2,CY-Math.max(4,size/20)); }
+    ctx.restore();
+  }
+  const maxD=Math.max(...preset.samples.map(s=>s[0]*sensorScale),1);
+  // fix: use 0.92 margin so sensors at maxD don't hit boundary and wrap wrong
+  const sc=R*0.92/maxD;
+  const rC=Math.round(wD/tot*255), bC=Math.round(wT/tot*255);
+  for(let si=0; si<preset.samples.length; si++){
+    const s=preset.samples[si];
+    const dist=s[0]*sensorScale, ang=s[1], rel=s[2]>0.5;
+    const rawX=Math.cos(ang)*dist*sc, rawY=Math.sin(ang)*dist*sc;
+    const sx=CX+rawX, sy=CY+rawY;
+    // line from center
+    const lineColor = rel ? `rgba(255,210,60,0.55)` : `rgba(${Math.round(rC*.8)},40,${Math.round(bC*.8)},0.85)`;
+    ctx.strokeStyle=lineColor; ctx.lineWidth=Math.max(0.75,size/120);
+    ctx.beginPath(); ctx.moveTo(CX,CY); ctx.lineTo(sx,sy); ctx.stroke();
+    // dot glow
+    ctx.fillStyle= rel ? `rgba(255,210,60,0.18)` : `rgba(${rC},60,${bC},0.22)`;
+    ctx.beginPath(); ctx.arc(sx,sy,Math.max(3,size/22),0,Math.PI*2); ctx.fill();
+    // dot core
+    ctx.fillStyle= rel ? `rgba(255,220,80,0.9)` : `rgb(${rC},70,${bC})`;
+    ctx.beginPath(); ctx.arc(sx,sy,Math.max(1.7,size/40),0,Math.PI*2); ctx.fill();
+    // sensor number label in big view
+    if(size>=100){
+      ctx.save(); ctx.fillStyle= rel ? 'rgba(255,220,80,0.75)' : 'rgba(180,180,255,0.65)';
+      ctx.font=`${Math.max(6,size/20)}px 'Courier New',monospace`;
+      const nx=rawX===0?3:rawX>0?3:-3-Math.max(6,size/20)*0.6;
+      ctx.fillText(String(si+1), sx+nx, sy-Math.max(3,size/28)); ctx.restore();
+    }
+  }
+  ctx.fillStyle='rgba(255,255,255,.92)'; ctx.beginPath(); ctx.arc(CX,CY,Math.max(2,size/26),0,Math.PI*2); ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,.18)'; ctx.beginPath(); ctx.arc(CX,CY,Math.max(4,size/14),0,Math.PI*2); ctx.fill();
+  // legend
+  if(size>=100){
+    ctx.save(); ctx.font=`${Math.max(6,size/20)}px 'Courier New',monospace`;
+    ctx.fillStyle='rgba(255,220,60,0.6)'; ctx.fillText('● rel',CX-R+2,CY+R-Math.max(12,size/9));
+    ctx.fillStyle='rgba(160,160,255,0.6)'; ctx.fillText('● abs',CX-R+2,CY+R-Math.max(2,size/18));
+    ctx.restore();
+  }
+}
+function drawDnaVizInto(canvasEl, gi, size=48, domain='toroid'){
+  const ctx=canvasEl.getContext('2d'); const g=simState.gases[gi]; const bits=Math.max(1,Math.min(12,g.field.bits|0)); const mode=g.field.dna|0; const W=canvasEl.width, H=canvasEl.height;
+  const img=ctx.createImageData(W,H);
+  for(let y=0;y<H;y++){
+    for(let x=0;x<W;x++){
+      let ax, by;
+      if(domain==='toroid'){ ax=((x/W)*(1<<bits))|0; by=((y/H)*(1<<bits))|0; }
+      else { ax=((x/W)*(1<<bits))|0; by=((y/H)*(1<<bits))|0; }
+      const spin=spinFromValue(fieldValueForMode(ax,by,mode,bits), bits);
+      const t=(spin+bits)/(bits*2||1);
+      const i=(y*W+x)*4;
+      const r=t<0.5?255:Math.round(255*(1-(t-0.5)*2));
+      const b=t>0.5?255:Math.round(255*(t*2));
+      const gch=Math.round((1-Math.abs(t-0.5)*2)*90);
+      img.data[i]=r; img.data[i+1]=gch; img.data[i+2]=b; img.data[i+3]=255;
+    }
+  }
+  ctx.putImageData(img,0,0);
+}
+function mountPreviewCanvases(){
+  const dnaHost=document.getElementById('dnaPreviewHost');
+  const sensorHost=document.getElementById('sensorPreviewHost');
+  if(dnaHost && dnaMini.parentElement!==dnaHost) dnaHost.appendChild(dnaMini);
+  if(sensorHost && sensorMini.parentElement!==sensorHost) sensorHost.appendChild(sensorMini);
+}
+function updateSensorViz(){ drawDnaVizInto(dnaMini, selectedLayer, 100, 'toroid'); drawSensorVizInto(sensorMini, selectedLayer, 100); drawSensorVizInto(sensorBig, selectedLayer, 210); sensorBigWrap.classList.toggle('show', showBigSensor); }
+
+const REG = {params:{}};
+function regParam(def){REG.params[def.id]=def;}
+function pRow(id,extra){ const p=REG.params[id]; if(!p) return null; const base={label:p.label,_pid:id,...(extra||{})}; if(p.type==='list') return {...base,type:'list',opts:p.opts,get:p.get,set:p.set}; if(p.type==='number') return {...base,type:'number',min:typeof p.min==='function'?p.min():p.min,max:typeof p.max==='function'?p.max():p.max,step:p.step||1,fmt:p.fmt,get:p.get,set:p.set}; return null; }
+
+regParam({id:'sim.layers',label:'warstwy',type:'number',min:1,max:MAX_LAYERS,step:1,get:()=>simState.layerCount,set:v=>{simState.layerCount=clamp(Math.round(v),1,MAX_LAYERS); simState.perLayer=Math.min(simState.perLayer,getMaxPerLayerByApi(simState.layerCount)); if(selectedLayer>=simState.layerCount) selectedLayer=simState.layerCount-1; rebuild(); renderUI();}});
+regParam({id:'sim.perLayer',label:'cząstki / warstwę',type:'number',min:1,max:()=>getMaxPerLayerByApi(simState.layerCount),step:10000,get:()=>simState.perLayer,set:v=>{simState.perLayer=clamp(Math.round(v),1,getMaxPerLayerByApi(simState.layerCount)); rebuild(); renderUI();}});
+regParam({id:'sim.decay',label:'zanikanie śladu [0..255]',type:'number',min:0,max:255,step:1,fmt:v=>saneDecay(v)+' · '+(saneDecay(v)/255).toFixed(3),get:()=>simState.blurDecay,set:v=>{simState.blurDecay=saneDecay(v);}});
+regParam({id:'sim.commonMap',label:'THE COMMONMAP',type:'list',opts:['OFF','ON'],get:()=>simState.commonMap?1:0,set:v=>{simState.commonMap=!!v; updateSensorViz(); renderUI();}});
+regParam({id:'sim.amanda',label:'TRYB AMANDY',type:'list',opts:['OFF','ON'],get:()=>simState.amandaMode?1:0,set:v=>{simState.amandaMode=!!v; renderUI();}});
+regParam({id:'sim.brownMode',label:'BROWN MODE',type:'list',opts:['off','colony','individual'],
+  get:()=>['off','colony','individual'].indexOf(simState.brownMode),
+  set:v=>{simState.brownMode=['off','colony','individual'][v]; renderUI();}});
+regParam({id:'sim.brownFirst',label:'BROWN · pierwsza noga',type:'list',opts:['left','right'],
+  get:()=>simState.brownFirst==='right'?1:0,
+  set:v=>{simState.brownFirst=v?'right':'left';}});
+regParam({id:'sim.observerLink',label:'👁 powiąż zoom z obserwatorem',type:'list',opts:['OFF','ON'],
+  get:()=>simState.observerLink?1:0,
+  set:v=>{
+    simState.observerLink=!!v;
+    if(v) simState.observerBaseScale=scale;
+    renderUI();
+  }});
+regParam({id:'sim.worldScale',label:'ROZMIAR ŚWIATA',type:'number',min:10,max:400,step:5,
+  fmt:v=>(v/100).toFixed(2)+'×  · '+(v<100?'sensory dalej':'v>100'?'sensory bliżej':'canvas=świat'),
+  get:()=>Math.round((simState.worldScale||1.0)*100),
+  set:v=>{simState.worldScale=clamp(v/100, 0.05, 4.0);}});
+regParam({id:'sim.simRes',label:'ROZDZIELCZOŚĆ SYMULACJI',type:'list',
+  opts:['AUTO · ekran','1K · 1024²','2K · 2048²','4K · 4096² (test)'],
+  get:()=>['auto','1K','2K','4K'].indexOf(simState.simRes||'auto'),
+  set:v=>{simState.simRes=['auto','1K','2K','4K'][v]; createTrailTargets(); rebuildTrailBindGroups(); writeSimData(); renderUI();}});
+for(let gi=0; gi<MAX_LAYERS; gi++){
+  const g=()=>simState.gases[gi];
+  regParam({id:`g${gi}.color`,label:'kolor bytu',type:'color',
+    get:()=>g().color,
+    set:v=>{g().color=v; layersDirty=true; writeLayerData(false); renderUI();}});
+  regParam({id:`g${gi}.f.dna`,label:'DNA regula',type:'list',opts:DNA_OPTIONS.map(o=>o.lbl),get:()=>g().field.dna,set:v=>{g().field.dna=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
+  regParam({id:`g${gi}.f.bits`,label:'glębia [bits]',type:'number',min:1,max:28,step:1,get:()=>g().field.bits,set:v=>{g().field.bits=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
+  regParam({id:`g${gi}.s.preset`,label:'sensor preset',type:'list',opts:SENSOR_PRESETS.map(p=>p.lbl),get:()=>SENSOR_PRESETS.findIndex(p=>p.id===g().sampler.preset),set:v=>{g().sampler.preset=SENSOR_PRESETS[v].id; layersDirty=true; writeLayerData(false); updateSensorViz(); renderUI();}});
+  regParam({id:`g${gi}.s.wDna`,label:'waga DNA [%]',type:'number',min:0,max:200,step:5,get:()=>g().sampler.wDna,set:v=>{g().sampler.wDna=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
+  regParam({id:`g${gi}.s.wTrail`,label:'waga śladów [%]',type:'number',min:0,max:200,step:5,get:()=>g().sampler.wTrail,set:v=>{g().sampler.wTrail=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
+  regParam({id:`g${gi}.s.zeroSense`,label:'0-sense mode',type:'list',opts:['RAW','INERTIA'],get:()=>g().sampler.zeroSense==='inertia'?1:0,set:v=>{g().sampler.zeroSense=v?'inertia':'raw'; layersDirty=true; writeLayerData(false); renderUI();}});
+  // TRYB ŚLADU — jak interpretuję cudzą obecność w trail
+  // raw: absolutna wartość kanału (dotychczasowe zachowanie, nigdy nie usuwać)
+  // territory: dominacja mojego kanału — szukam gdzie jestem u siebie (moje terytorium)
+  // blend: odwrotność dominacji — szukam mieszanin (tam gdzie jest wielość kolorów)
+  // UWAGA: territory/blend działają poprawnie przy 3 gazach z czystymi kolorami RGB
+  // przy >3 gasach lub pastelach dominance może dawać mylące wyniki
+  regParam({id:`g${gi}.s.trailMode`,label:'tryb śladu',type:'list',
+    opts:['RAW · absolutny','TERYTORIUM · mój kolor','MIESZANINA · cudze/wspólne','KOSINUS · podobieństwo barwy'],
+    get:()=>g().sampler.trailMode==='territory'?1:g().sampler.trailMode==='blend'?2:g().sampler.trailMode==='cosine'?3:0,
+    set:v=>{g().sampler.trailMode=['raw','territory','blend','cosine'][v]; layersDirty=true; writeLayerData(false); renderUI();}});
+  regParam({id:`g${gi}.s.scale`,label:'mnożnik dystansu sensora',type:'number',min:25,max:400,step:5,fmt:v=>(v/100).toFixed(2)+'x',get:()=>Math.round((g().sampler.sensorScale||1)*100),set:v=>{g().sampler.sensorScale=v/100; layersDirty=true; writeLayerData(false); updateSensorViz();}});
+  regParam({id:`g${gi}.s.relR`,label:'relacja -> R',type:'number',min:-10,max:10,step:1,fmt:v=>(v/10).toFixed(1),get:()=>Math.round((g().sampler.rel[0]||0)*10),set:v=>{g().sampler.rel[0]=v/10; layersDirty=true; writeLayerData(false); updateSensorViz(); renderUI();}});
+  regParam({id:`g${gi}.s.relG`,label:'relacja -> G',type:'number',min:-10,max:10,step:1,fmt:v=>(v/10).toFixed(1),get:()=>Math.round((g().sampler.rel[1]||0)*10),set:v=>{g().sampler.rel[1]=v/10; layersDirty=true; writeLayerData(false); updateSensorViz(); renderUI();}});
+  regParam({id:`g${gi}.s.relB`,label:'relacja -> B',type:'number',min:-10,max:10,step:1,fmt:v=>(v/10).toFixed(1),get:()=>Math.round((g().sampler.rel[2]||0)*10),set:v=>{g().sampler.rel[2]=v/10; layersDirty=true; writeLayerData(false); updateSensorViz(); renderUI();}});
+  regParam({id:`g${gi}.d.beh`,label:'zachowanie',type:'list',opts:BEH_OPTIONS.map(o=>o.lbl),get:()=>g().dec.behavior,set:v=>{g().dec.behavior=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
+  regParam({id:`g${gi}.m.lifespan`,label:'lifespan [0=∞]',type:'number',min:0,max:6000,step:30,
+    fmt:v=>v===0?'∞':String(v),
+    get:()=>g().motion.lifespan||0,
+    set:v=>{g().motion.lifespan=Math.max(0,Math.round(v)); layersDirty=true; writeLayerData(false);}});
+  regParam({id:`g${gi}.b.stepFraction`,label:'krok [× dist sensora]',type:'number',min:5,max:300,step:5,
+    fmt:v=>(v/100).toFixed(2)+'×',
+    get:()=>Math.round((g().body.stepFraction||1.0)*100),
+    set:v=>{g().body.stepFraction=v/100; layersDirty=true; writeLayerData(false);}});
+  // BODY / MIND / SOUL
+  regParam({id:`g${gi}.b.bodyRange`,label:'bodyRange [px]',type:'number',min:0,max:200,step:1,
+    fmt:v=>v===0?'MIND ONLY':v>=999?'ALL BODY':v+'px',
+    get:()=>g().body.bodyRange||30, set:v=>{g().body.bodyRange=v; layersDirty=true; writeLayerData(false);}});
+  regParam({id:`g${gi}.b.threshold`,label:'threshold (grawitacja)',type:'number',min:0,max:20,step:0.25,
+    fmt:v=>v===0?'OFF':v.toFixed(2),
+    get:()=>g().body.threshold||0, set:v=>{g().body.threshold=v; layersDirty=true; writeLayerData(false);}});
+  regParam({id:`g${gi}.b.traceMind`,label:'traceMind [%] · dusza',type:'number',min:0,max:100,step:1,
+    fmt:v=>v===0?'BRAK':v+'%',
+    get:()=>Math.round((g().body.traceMind||0)*100), set:v=>{g().body.traceMind=v/100; layersDirty=true; writeLayerData(false);}});
+  regParam({id:`g${gi}.l.mode`,label:'tryb spawnu',type:'list',opts:SPAWN_OPTIONS.map(o=>o.lbl),get:()=>SPAWN_OPTIONS.findIndex(o=>o.v===g().lc.mode),set:v=>{g().lc.mode=SPAWN_OPTIONS[v].v; layersDirty=true; rebuild(); updateSensorViz(); renderUI();}});
+  regParam({id:`g${gi}.p.x`,label:'emiter X',type:'number',min:0,max:1000,step:10,fmt:v=>(v/1000).toFixed(3),get:()=>Math.round(g().emitter.x*1000),set:v=>{g().emitter.x=v/1000; layersDirty=true; writeLayerData(false); updateSensorViz(); renderOverlay();}});
+  regParam({id:`g${gi}.p.y`,label:'emiter Y',type:'number',min:0,max:1000,step:10,fmt:v=>(v/1000).toFixed(3),get:()=>Math.round(g().emitter.y*1000),set:v=>{g().emitter.y=v/1000; layersDirty=true; writeLayerData(false); updateSensorViz(); renderOverlay();}});
+}
+
+const uiStack=[{type:'root'}];
+let uiCursor=0;
+
+function buildList(){
+  const ctx=uiStack[uiStack.length-1]||{type:'root'};
+  const groups=[]; const push=rows=>{const v=rows.filter(Boolean); if(v.length) groups.push(v);};
+  if(ctx.type==='root'){
+    push([{type:'title',label:'LATENT SPACE WEBGPU'}]);
+    push([pRow('sim.layers'), pRow('sim.perLayer'), pRow('sim.decay'), pRow('sim.commonMap'), pRow('sim.amanda'),
+          pRow('sim.brownMode'), pRow('sim.brownFirst'), pRow('sim.observerLink'), pRow('sim.worldScale'), pRow('sim.simRes')]);
+    push([{type:'head',label:'akcje'}, {type:'action',label:'REBUILD BUFFERS',key:'r',act:'rebuild'}, {type:'action',label:'RANDOMIZE EMITTERS',key:'~',act:'randomize'}]);
+    push(Array.from({length:simState.layerCount}, (_,i)=>({type:'nav',label:'GAS '+GAS_NAMES[i],key:String((i+1)%10),ctx:{type:'gas',gi:i},gas:i})));
+    push([{type:'head',label:'status modelu'}, {type:'note',label:'DNA + preset sampler + RGB trail sense · 0-sense RAW / INERTIA · trail mode RAW / TERYTORIUM / MIESZANINA'}]);
+  }
+  if(ctx.type==='gas'){
+    const gi=ctx.gi;
+    push([{type:'action',label:'WRÓĆ',key:'ESC',act:'back'},{type:'title',label:'GAS '+GAS_NAMES[gi],gas:gi,swatch:simState.gases[gi].color}]);
+    const relRows = Array.from({length:Math.min(simState.layerCount,3)}, (_,ri)=>pRow(`g${gi}.s.rel${['R','G','B'][ri]}`));
+    push([{type:'head',label:'byt · tożsamość'}, pRow(`g${gi}.color`), pRow(`g${gi}.f.dna`), pRow(`g${gi}.f.bits`)]);
+    push([{type:'head',label:'sampler · preset geometrii'}, {type:'preview',kind:'sensor'}, pRow(`g${gi}.s.preset`), pRow(`g${gi}.s.wDna`), pRow(`g${gi}.s.wTrail`), pRow(`g${gi}.s.zeroSense`), pRow(`g${gi}.s.trailMode`), pRow(`g${gi}.s.scale`), ...relRows]);
+    push([{type:'head',label:'decyzja - moralny kompas'}, pRow(`g${gi}.d.beh`)]);
+    push([{type:'head',label:'ruch'}, pRow(`g${gi}.b.stepFraction`), {type:'note',label:'1.0=pełny skok · <1=ślizg · >1=overshoot'}]);
+    push([{type:'head',label:'body · mind · soul'},
+      pRow(`g${gi}.b.bodyRange`),
+      pRow(`g${gi}.b.threshold`),
+      pRow(`g${gi}.b.traceMind`),
+      {type:'note',label:'body=skacze · mind=tylko score · threshold=grawitacja'}]);
+    push([{type:'head',label:'życie'}, pRow(`g${gi}.l.mode`), pRow(`g${gi}.m.lifespan`)]);
+    if(simState.gases[gi].lc.mode==='point') push([{type:'head',label:'emiter'}, pRow(`g${gi}.p.x`), pRow(`g${gi}.p.y`), {type:'action',label:'DRAG punkt na płótnie',key:'~',act:'noop'}]);
+  }
+  const flat=[]; for(const group of groups) for(const row of group) flat.push(row); return {flat,groups};
+}
+
+function rowVal(row){
+  if(row.type==='list'){ return row.opts[row.get()] || ''; }
+  if(row.type==='number'){ const v=row.get(); return row.fmt ? row.fmt(v) : String(v); }
+  return '';
+}
+
+function renderUI(){
+  const {flat,groups}=buildList();
+  if(uiCursor>=flat.length) uiCursor=Math.max(0,flat.length-1);
+  document.getElementById('ui-crumb').innerHTML=uiStack.map((c,i)=>{ const isCur=i===uiStack.length-1; const lbl=c.type==='gas'?('GAS '+GAS_NAMES[c.gi]):c.type.toUpperCase(); return '<span class="seg'+(isCur?' seg--cur':'')+'">'+lbl+'</span>'; }).join('<span class="seg-sep">›</span>');
+  const wrap=document.getElementById('ui-rows'); let html=''; let idx=0;
+  for(const group of groups){
+    html+='<div class="rg">';
+    for(const row of group){
+      const isCur=idx===uiCursor; const gas=row.gas!==undefined?' row--gas'+row.gas:''; const cur=isCur?' row--cur':'';
+      if(row.type==='head'){ html+='<div class="row row--head"><span class="kb kb--void"> </span><span class="row__lbl">'+row.label+'</span></div>'; idx++; continue; }
+      if(row.type==='note'){ html+='<div class="row"><span class="kb kb--void"> </span><span class="row__lbl" style="text-transform:none;white-space:normal;overflow:visible;color:#666">'+row.label+'</span></div>'; idx++; continue; }
+      if(row.type==='title'){
+        const extra=row.swatch?'<span class="swatch" style="background:'+row.swatch+'"></span>':'';
+        html+='<div class="row row--title'+cur+gas+'" data-i="'+idx+'"><span class="kb kb--void"> </span>'+extra+'<span class="row__lbl">'+row.label+'</span></div>'; idx++; continue;
+      }
+      if(row.type==='color'){
+        const col=row.get();
+        html+='<div class="row'+cur+gas+'" data-i="'+idx+'"><span class="kb">'+(row.key||'')+'</span><span class="row__lbl">'+row.label+'</span><span class="swatch" style="background:'+col+'"></span><span class="row__val" style="font-size:.6rem;min-width:52px">'+col+'</span></div>'; idx++; continue;
+      }
+      if(row.type==='preview'){
+        const hid=row.kind==='dna'?'dnaPreviewHost':'sensorPreviewHost';
+        const lbl=row.kind==='dna'?'DNA MAPA':'SENSOR';
+        html+='<div class="row row--preview"><div class="row__preview" id="'+hid+'"><div class="previewLbl">'+lbl+'</div></div></div>'; idx++; continue;
+      }
+      const classes='row'+cur+gas+(row.type==='nav'?' row--nav':'');
+      html+='<div class="'+classes+'" data-i="'+idx+'"><span class="kb">'+(row.key||'')+'</span><span class="row__lbl">'+row.label+'</span><span class="row__val" data-role="val" data-i="'+idx+'">'+rowVal(row)+'</span></div>';
+      idx++;
+    }
+    html+='</div>';
+  }
+  wrap.innerHTML=html;
+  mountPreviewCanvases();
+  wrap.querySelectorAll('.row[data-i]').forEach(el=>{
+    el.addEventListener('click', ()=>{ if(Date.now()-lastValueDragAt<220) return; uiCursor=Number(el.dataset.i); renderUI(); activateCurrent(); });
+  });
+  wrap.querySelectorAll('.row__val[data-role="val"]').forEach(el=>{
+    el.addEventListener('pointerdown', e=>startValueDrag(e, Number(el.dataset.i)));
+  });
+  overlayInfo.textContent = `gas ${GAS_NAMES[selectedLayer]} · ${BEH_OPTIONS[simState.gases[selectedLayer].dec.behavior].lbl} · ${simState.gases[selectedLayer].lc.mode==='chaos'?'Chaos - wszędzie':'Punkt - emiter'} · CommonMap ${simState.commonMap?'ON':'OFF'} · Amanda ${simState.amandaMode?'ON':'OFF'}`; updateSensorViz();
+}
+
+let valueDrag=null;
+let lastValueDragAt=0;
+function adjustSpecificRow(row,dir){
+  if(!row) return;
+  if(row.type==='list'){
+    const c=row.get(),m=row.opts.length-1; let n=c+dir; if(n<0)n=m; if(n>m)n=0; row.set(n); renderUI(); return;
+  }
+  if(row.type==='number'){
+    const min=typeof row.min==='function'?row.min():row.min;
+    const max=typeof row.max==='function'?row.max():row.max;
+    const v=row.get()+dir*row.step; row.set(clamp(v,min,max)); renderUI(); return;
+  }
+}
+function startValueDrag(e, idx){
+  const row=getFlat()[idx];
+  if(!row || !['list','number'].includes(row.type)) return;
+  valueDrag={pointerId:e.pointerId, idx, lastX:e.clientX, accum:0, moved:false};
+  uiCursor=idx;
+  e.preventDefault();
+  e.stopPropagation();
+  if(e.currentTarget && e.currentTarget.setPointerCapture){ try{ e.currentTarget.setPointerCapture(e.pointerId); }catch(_){} }
+}
+window.addEventListener('pointermove', e=>{
+  if(!valueDrag || e.pointerId!==valueDrag.pointerId) return;
+  const row=getFlat()[valueDrag.idx];
+  if(!row) return;
+  const pxPerStep=row.type==='list'?22:18;
+  valueDrag.accum += e.clientX - valueDrag.lastX;
+  valueDrag.lastX = e.clientX;
+  while(Math.abs(valueDrag.accum) >= pxPerStep){
+    const dir = valueDrag.accum > 0 ? 1 : -1;
+    adjustSpecificRow(row, dir);
+    valueDrag.accum -= dir * pxPerStep;
+    valueDrag.moved = true;
+  }
+  if(valueDrag.moved) e.preventDefault();
+},{passive:false});
+window.addEventListener('pointerup', e=>{
+  if(!valueDrag || e.pointerId!==valueDrag.pointerId) return;
+  if(valueDrag.moved) lastValueDragAt=Date.now();
+  valueDrag=null;
+});
+window.addEventListener('pointercancel', e=>{
+  if(valueDrag && e.pointerId===valueDrag.pointerId) valueDrag=null;
+});
+
+function getFlat(){ return buildList().flat; }
+function isInteractive(row){ return ['nav','action','list','number','color'].includes(row.type); }
+function activateCurrent(){
+  const row=getFlat()[uiCursor]; if(!row) return;
+  if(row.type==='nav'){ uiStack.push(row.ctx); uiCursor=0; renderUI(); return; }
+  if(row.type==='action'){
+    if(row.act==='back'){ if(uiStack.length>1){ uiStack.pop(); uiCursor=0; renderUI(); } return; }
+    if(row.act==='rebuild'){ rebuild(); renderUI(); return; }
+    if(row.act==='randomize'){ randomizeEmitters(); renderUI(); return; }
+    return;
+  }
+  if(row.type==='list'){ const c=row.get(),m=row.opts.length-1; row.set(c>=m?0:c+1); renderUI(); return; }
+  if(row.type==='color'){
+    const proxy=document.getElementById('col-proxy');
+    proxy.value=row.get();
+    proxy.oninput=e=>{row.set(e.target.value);};
+    proxy.onchange=e=>{row.set(e.target.value); renderUI();};
+    proxy.click(); return;
+  }
+}
+function adjustRow(dir){
+  const row=getFlat()[uiCursor]; if(!row) return;
+  if(row.type==='list'){ const c=row.get(),m=row.opts.length-1; let n=c+dir; if(n<0)n=m; if(n>m)n=0; row.set(n); renderUI(); return; }
+  if(row.type==='number'){ const min=typeof row.min==='function'?row.min():row.min; const max=typeof row.max==='function'?row.max():row.max; const v=row.get()+dir*row.step; row.set(clamp(v,min,max)); renderUI(); return; }
+}
+function moveCursor(dir){
+  const flat=getFlat(); const inter=[]; for(let i=0;i<flat.length;i++) if(isInteractive(flat[i])) inter.push({i});
+  let pos=inter.findIndex(x=>x.i===uiCursor); if(pos<0) pos=0; const next=pos+dir; if(next>=0&&next<inter.length){ uiCursor=inter[next].i; renderUI(); }
+}
+window.addEventListener('keydown', e=>{
+  if(e.target && ['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName)) return;
+  const k=e.key;
+  if(k==='ArrowUp'){ e.preventDefault(); moveCursor(-1); return; }
+  if(k==='ArrowDown'){ e.preventDefault(); moveCursor(1); return; }
+  if(k==='ArrowLeft'){ e.preventDefault(); adjustRow(-1); return; }
+  if(k==='ArrowRight'){ e.preventDefault(); adjustRow(1); return; }
+  if(k==='Enter'){ e.preventDefault(); activateCurrent(); return; }
+  if(k==='Escape'){ e.preventDefault(); if(uiStack.length>1){ uiStack.pop(); uiCursor=0; renderUI(); } return; }
+  if(k==='['){ selectedLayer=(selectedLayer-1+simState.layerCount)%simState.layerCount; renderUI(); return; }
+  if(k===']'){ selectedLayer=(selectedLayer+1)%simState.layerCount; renderUI(); return; }
+  if(k==='q'){ rotation-=Math.PI/16; applyTransform(); return; }
+  if(k==='e'){ rotation+=Math.PI/16; applyTransform(); return; }
+  if(k==='f'){ const rect=cvWrap.getBoundingClientRect(); scale=1; rotation=0; panX=(rect.width-(canvas.width/(Math.min(devicePixelRatio||1,2))))/2; panY=(rect.height-(canvas.height/(Math.min(devicePixelRatio||1,2))))/2; applyTransform(); return; }
+  if(k==='v'){ showBigSensor=!showBigSensor; sensorBigWrap.classList.toggle('show', showBigSensor); updateSensorViz(); return; }
+  if(uiStack.length===1){
+    if(k>='1' && k<='6'){ const gi=Number(k)-1; if(gi<simState.layerCount){ uiStack.push({type:'gas',gi}); uiCursor=0; renderUI(); return; } }
+    if(k==='r'){ rebuild(); renderUI(); return; }
+  }
+});
+
+function applyTransform(){ const deg=rotation*180/Math.PI; const tr=`translate(${panX}px,${panY}px) rotate(${deg}deg) scale(${scale})`; canvas.style.transform=tr; overlayCanvas.style.transform=tr; statusHint.textContent=`zoom ${scale.toFixed(2)}x${rotation!==0?` · ${Math.round(deg)}°`:''}${showBigSensor?' · sensor':''}`; }
+function s2w(ex,ey){ const rect=cvWrap.getBoundingClientRect(); const dx=(ex-rect.left)-panX, dy=(ey-rect.top)-panY; const c=Math.cos(-rotation), s=Math.sin(-rotation); const dpr=Math.min(devicePixelRatio||1,2); return {x:((dx*c-dy*s)*dpr)/scale, y:((dx*s+dy*c)*dpr)/scale}; }
+function emitterScreenPos(gi){ const g=simState.gases[gi]; const dpr=Math.min(devicePixelRatio||1,2); const x=(g.emitter.x*canvas.width)/dpr, y=(g.emitter.y*canvas.height)/dpr; const c=Math.cos(rotation), s=Math.sin(rotation); return {x:panX + x*c - y*s, y:panY + x*s + y*c}; }
+function findEmitter(ex,ey){ const g=simState.gases[selectedLayer]; if(g.lc.mode!=='point') return -1; const pt=emitterScreenPos(selectedLayer); if(Math.hypot(ex-cvWrap.getBoundingClientRect().left-pt.x, ey-cvWrap.getBoundingClientRect().top-pt.y) < 16) return selectedLayer; return -1; }
+function moveEmitter(e){ const gi=dragEmitGi>=0?dragEmitGi:selectedLayer; const wp=s2w(e.clientX,e.clientY); const x=clamp(wp.x/Math.max(canvas.width,1),0,1), y=clamp(wp.y/Math.max(canvas.height,1),0,1); const g=simState.gases[gi]; g.emitter.x=x; g.emitter.y=y; const base=gi*LAYER_FLOATS; layerData[base+0]=x; layerData[base+1]=y; if(device&&layerBuffer){ device.queue.writeBuffer(layerBuffer, base*4, layerData.subarray(base, base+LAYER_FLOATS)); } layersDirty=false; renderOverlay(); updateSensorViz(); if(uiStack[uiStack.length-1]?.type==='gas'&&uiStack[uiStack.length-1].gi===gi) renderUI(); }
+function renderOverlay(){
+  overlayCtx.clearRect(0,0,overlayCanvas.width,overlayCanvas.height);
+  const dpr=Math.min(devicePixelRatio||1,2);
+  for(let gi=0; gi<simState.layerCount; gi++){
+    const g=simState.gases[gi];
+    if(g.lc.mode!=='point') continue;
+    const px=g.emitter.x*overlayCanvas.width, py=g.emitter.y*overlayCanvas.height;
+    overlayCtx.strokeStyle=g.color+(gi===selectedLayer?'':'88');
+    overlayCtx.lineWidth=2*dpr;
+    overlayCtx.beginPath(); overlayCtx.arc(px,py,10*dpr,0,Math.PI*2); overlayCtx.stroke();
+    overlayCtx.beginPath(); overlayCtx.moveTo(px-14*dpr,py); overlayCtx.lineTo(px+14*dpr,py); overlayCtx.moveTo(px,py-14*dpr); overlayCtx.lineTo(px,py+14*dpr); overlayCtx.stroke();
+    // live sensor arms overlay on selected layer
+    if(gi===selectedLayer){
+      const preset=SENSOR_PRESETS.find(p=>p.id===g.sampler.preset)||SENSOR_PRESETS[0];
+      const sensorScale=Math.max(0.05, g.sampler.sensorScale||1);
+      const heading={x:g.emitter.vx||0.001, y:g.emitter.vy||0};
+      const hlen=Math.hypot(heading.x,heading.y)||1;
+      const hx=heading.x/hlen, hy=heading.y/hlen;
+      const canW=overlayCanvas.width, canH=overlayCanvas.height;
+      const maxDim=Math.max(canvas.width,canvas.height,1)/dpr; // world units for dist calc
+      for(let si=0; si<preset.samples.length; si++){
+        const s=preset.samples[si];
+        const dist=s[0]*sensorScale, ang=s[1], rel=s[2]>0.5;
+        const ca=Math.cos(ang), sa=Math.sin(ang);
+        const dir=rel?{x:hx*ca-hy*sa,y:hx*sa+hy*ca}:{x:ca,y:sa};
+        const worldDist=dist/Math.max(canvas.width,canvas.height,1);
+        const tx=((g.emitter.x+dir.x*worldDist+1)%1)*canW;
+        const ty=((g.emitter.y+dir.y*worldDist+1)%1)*canH;
+        overlayCtx.strokeStyle=rel?'rgba(255,220,60,0.5)':'rgba(180,180,255,0.45)';
+        overlayCtx.lineWidth=1*dpr;
+        overlayCtx.setLineDash([3*dpr,3*dpr]);
+        overlayCtx.beginPath(); overlayCtx.moveTo(px,py); overlayCtx.lineTo(tx,ty); overlayCtx.stroke();
+        overlayCtx.setLineDash([]);
+        overlayCtx.fillStyle=rel?'rgba(255,220,60,0.8)':'rgba(180,180,255,0.8)';
+        overlayCtx.beginPath(); overlayCtx.arc(tx,ty,3*dpr,0,Math.PI*2); overlayCtx.fill();
+      }
+    }
+  }
+}
+const activeCvPointers = new Map();
+let pinchState = null;
+function pinchDist(a,b){ return Math.hypot(a.x-b.x, a.y-b.y); }
+function pinchMid(a,b){ return {x:(a.x+b.x)*0.5, y:(a.y+b.y)*0.5}; }
+function zoomAtClient(clientX, clientY, factor){
+  const old=scale;
+  scale=Math.max(0.1,Math.min(20,scale*factor));
+  const rect=cvWrap.getBoundingClientRect();
+  panX=(clientX-rect.left)-((clientX-rect.left)-panX)*(scale/old);
+  panY=(clientY-rect.top)-((clientY-rect.top)-panY)*(scale/old);
+  applyTransform();
+}
+function clearCvDrag(){
+  dragMode='none';
+  dragEmitGi=-1;
+  pinchState=null;
+  cvWrap.classList.remove('dragging-emitter');
+}
+uiRoot.addEventListener('pointerdown', e=>{
+  if(e.pointerType==='touch'){
+    activeUiTouchPointers.add(e.pointerId);
+    lastUiTouchTs = performance.now();
+  }
+},{passive:true});
+window.addEventListener('pointerup', e=>{
+  if(activeUiTouchPointers.has(e.pointerId)) activeUiTouchPointers.delete(e.pointerId);
+},{passive:true});
+window.addEventListener('pointercancel', e=>{
+  if(activeUiTouchPointers.has(e.pointerId)) activeUiTouchPointers.delete(e.pointerId);
+},{passive:true});
+cvWrap.addEventListener('pointerdown', e=>{
+  if(e.pointerType==='touch'){
+    const now = performance.now();
+    if(activeUiTouchPointers.size>0 || (lastUiTouchTs>=0 && (now-lastUiTouchTs)<220)) return;
+    e.preventDefault();
+  }
+  activeCvPointers.set(e.pointerId, {x:e.clientX, y:e.clientY});
+  if(cvWrap.setPointerCapture){ try{ cvWrap.setPointerCapture(e.pointerId); }catch(_){} }
+  if(activeCvPointers.size===2){
+    const pts=[...activeCvPointers.values()];
+    pinchState={startScale:scale, startDist:Math.max(1, pinchDist(pts[0], pts[1]))};
+    dragMode='none';
+    dragEmitGi=-1;
+    cvWrap.classList.remove('dragging-emitter');
+    return;
+  }
+  if(activeCvPointers.size>1) return;
+  const hit=(e.shiftKey || e.pointerType==='mouse') ? findEmitter(e.clientX,e.clientY) : -1;
+  if(hit>=0){
+    dragMode='emitter';
+    dragEmitGi=hit;
+    cvWrap.classList.add('dragging-emitter');
+    moveEmitter(e);
+  } else {
+    dragMode='pan';
+    dragSX=e.clientX-panX;
+    dragSY=e.clientY-panY;
+  }
+});
+window.addEventListener('pointerup', e=>{
+  if(activeCvPointers.has(e.pointerId)) activeCvPointers.delete(e.pointerId);
+  if(activeCvPointers.size<2) pinchState=null;
+  if(activeCvPointers.size===1 && e.pointerType==='touch'){
+    const only=[...activeCvPointers.values()][0];
+    dragMode='pan';
+    dragSX=only.x-panX;
+    dragSY=only.y-panY;
+  } else if(activeCvPointers.size===0){
+    clearCvDrag();
+  }
+});
+window.addEventListener('pointercancel', e=>{
+  if(activeCvPointers.has(e.pointerId)) activeCvPointers.delete(e.pointerId);
+  if(activeCvPointers.size===0) clearCvDrag();
+  if(activeCvPointers.size<2) pinchState=null;
+});
+window.addEventListener('pointermove', e=>{
+  if(activeCvPointers.has(e.pointerId)) activeCvPointers.set(e.pointerId, {x:e.clientX, y:e.clientY});
+  if(activeCvPointers.size===2){
+    const pts=[...activeCvPointers.values()];
+    const dist=Math.max(1, pinchDist(pts[0], pts[1]));
+    const mid=pinchMid(pts[0], pts[1]);
+    if(!pinchState) pinchState={startScale:scale, startDist:dist};
+    const factor=dist/Math.max(1, pinchState.startDist);
+    const targetScale=Math.max(0.1,Math.min(20,pinchState.startScale*factor));
+    const rect=cvWrap.getBoundingClientRect();
+    const old=scale;
+    scale=targetScale;
+    panX=(mid.x-rect.left)-((mid.x-rect.left)-panX)*(scale/old);
+    panY=(mid.y-rect.top)-((mid.y-rect.top)-panY)*(scale/old);
+    dragMode='none';
+    dragEmitGi=-1;
+    cvWrap.classList.remove('dragging-emitter');
+    applyTransform();
+    e.preventDefault();
+    return;
+  }
+  if(dragMode==='pan'){
+    panX=e.clientX-dragSX;
+    panY=e.clientY-dragSY;
+    applyTransform();
+    if(e.pointerType==='touch') e.preventDefault();
+  } else if(dragMode==='emitter'){
+    moveEmitter(e);
+    if(e.pointerType==='touch') e.preventDefault();
+  }
+},{passive:false});
+cvWrap.addEventListener('wheel', e=>{ e.preventDefault(); zoomAtClient(e.clientX, e.clientY, e.deltaY<0?1.12:1/1.12); }, {passive:false});
+window.addEventListener('resize', ()=>{
+  if(!device) return;
+  const ow=canvas.width, oh=canvas.height; resize();
+  if(canvas.width!==ow || canvas.height!==oh){ createTrailTargets(); rebuildTrailBindGroups(); }
+});
+// ResizeObserver — tylko gdy device już istnieje, żeby nie bić w init()
+new ResizeObserver(()=>{
+  if(!device) return;   // init jeszcze trwa — ignoruj
+  const ow=canvas.width, oh=canvas.height;
+  resize();
+  if(canvas.width!==ow || canvas.height!==oh){
+    context.configure({device, format, alphaMode:'premultiplied'});
+    createTrailTargets();
+    rebuildTrailBindGroups();
+  }
+}).observe(cvWrap);
+
+
+function createTrailTargets(){
+  const ss = getSimSize();
+  trailTextures.forEach(t=>t && t.destroy && t.destroy());
+  trailTextures = [0,1].map(()=>device.createTexture({size:[ss.w, ss.h], format:TRAIL_FORMAT, usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING}));
+  trailViews = trailTextures.map(t=>t.createView());
+  if(!trailSampler){ trailSampler = device.createSampler({magFilter:'linear', minFilter:'linear'}); }
+  readTrailIndex = 0;
+  const encoder = device.createCommandEncoder();
+  for(const view of trailViews){
+    const pass = encoder.beginRenderPass({colorAttachments:[{view, clearValue:{r:0,g:0,b:0,a:1}, loadOp:'clear', storeOp:'store'}]});
+    pass.end();
+  }
+  device.queue.submit([encoder.finish()]);
+}
+function rebuildTrailBindGroups(){
+  computeBindGroups = [0,1].map(i=>device.createBindGroup({layout: computePipeline.getBindGroupLayout(0), entries:[
+    {binding:0, resource:{buffer:particleBuffer}}, {binding:1, resource:{buffer:simBuffer}}, {binding:2, resource:{buffer:layerBuffer}},
+    {binding:3, resource:{buffer:presetBuffer}}, {binding:4, resource:{buffer:sensorBuffer}}, {binding:5, resource: trailViews[i]},
+    {binding:6, resource:{buffer:brownSensorBuffer}}
+  ]}));
+  fadeBindGroups = [0,1].map(i=>device.createBindGroup({layout: fadePipeline.getBindGroupLayout(0), entries:[
+    {binding:0, resource: trailSampler}, {binding:1, resource: trailViews[i]}, {binding:2, resource:{buffer:simBuffer}}
+  ]}));
+  displayBindGroups = [0,1].map(i=>device.createBindGroup({layout: displayPipeline.getBindGroupLayout(0), entries:[
+    {binding:0, resource: trailSampler}, {binding:1, resource: trailViews[i]}, {binding:2, resource:{buffer:simBuffer}}
+  ]}));
+}
+
 async function init(){
-  if(!navigator.gpu){ errEl.textContent='WebGPU not available'; return; }
+  console.log('[init] start, navigator.gpu=', !!navigator.gpu);
+  if(!navigator.gpu){ setStatus('WebGPU not available'); return; }
   const adapter = await navigator.gpu.requestAdapter();
-  if(!adapter){ errEl.textContent='No WebGPU adapter'; return; }
-  device = await adapter.requestDevice();
+  if(!adapter){ setStatus('No WebGPU adapter'); return; }
+  adapterLimits = adapter.limits;
+  WORKGROUP = Math.max(1, Math.min(TARGET_WORKGROUP, adapterLimits.maxComputeInvocationsPerWorkgroup || TARGET_WORKGROUP));
+  maxParticlesByApi = getMaxParticlesByApi();
+  const requiredLimits = {
+    maxStorageBufferBindingSize: adapterLimits.maxStorageBufferBindingSize,
+    maxBufferSize: adapterLimits.maxBufferSize,
+    maxComputeWorkgroupsPerDimension: adapterLimits.maxComputeWorkgroupsPerDimension
+  };
+  device = await adapter.requestDevice({requiredLimits});
   context = canvas.getContext('webgpu');
   format = navigator.gpu.getPreferredCanvasFormat();
+  resize();  // ← najpierw poprawny rozmiar, potem configure
   context.configure({device,format,alphaMode:'premultiplied'});
   backendEl.textContent='WebGPU';
-  resize();
+  console.log('[init] WebGPU OK, format=', format, 'canvas=', canvas.width+'×'+canvas.height);
 
   simBuffer = device.createBuffer({size: simData.byteLength, usage: GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
   layerBuffer = device.createBuffer({size: layerData.byteLength, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
   presetBuffer = device.createBuffer({size: presetsData.byteLength, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
   sensorBuffer = device.createBuffer({size: sensorData.byteLength, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
+  brownSensorBuffer = device.createBuffer({size: brownSensorData.byteLength, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
 
-  const computeModule = device.createShaderModule({code: computeShader});
+  const computeModule = device.createShaderModule({code: makeComputeShader(WORKGROUP)});
+  computeModule.getCompilationInfo().then(info=>{
+    const errs = info.messages.filter(m=>m.type==='error');
+    if(errs.length) console.error('[shader compute ERRORS]', errs.map(e=>e.lineNum+': '+e.message));
+    else console.log('[shader compute] OK, warnings:', info.messages.filter(m=>m.type==='warning').length);
+  });
   const renderModule = device.createShaderModule({code: renderShader});
+  renderModule.getCompilationInfo().then(info=>{
+    const errs = info.messages.filter(m=>m.type==='error');
+    if(errs.length) console.error('[shader render ERRORS]', errs.map(e=>e.lineNum+': '+e.message));
+    else console.log('[shader render] OK');
+  });
+  const fullscreenModule = device.createShaderModule({code: fullscreenShader});
   computePipeline = device.createComputePipeline({layout:'auto', compute:{module:computeModule, entryPoint:'updateParticles'}});
   const renderBGL = device.createBindGroupLayout({entries:[
     {binding:0, visibility:GPUShaderStage.VERTEX, buffer:{type:'read-only-storage'}},
     {binding:1, visibility:GPUShaderStage.VERTEX, buffer:{type:'uniform'}},
     {binding:2, visibility:GPUShaderStage.VERTEX, buffer:{type:'read-only-storage'}},
   ]});
+  const fullscreenBGL = device.createBindGroupLayout({entries:[
+    {binding:0, visibility:GPUShaderStage.FRAGMENT, sampler:{type:'filtering'}},
+    {binding:1, visibility:GPUShaderStage.FRAGMENT, texture:{sampleType:'float'}},
+    {binding:2, visibility:GPUShaderStage.FRAGMENT, buffer:{type:'uniform'}},
+  ]});
   pointPipeline = device.createRenderPipeline({
     layout: device.createPipelineLayout({bindGroupLayouts:[renderBGL]}),
     vertex:{module:renderModule, entryPoint:'vsParticles'},
-    fragment:{module:renderModule, entryPoint:'fsParticles', targets:[{format, blend:{color:{srcFactor:'src-alpha', dstFactor:'one', operation:'add'}, alpha:{srcFactor:'one', dstFactor:'one-minus-src-alpha', operation:'add'}}}]},
+    fragment:{module:renderModule, entryPoint:'fsParticles', targets:[{format:TRAIL_FORMAT, blend:{color:{srcFactor:'src-alpha', dstFactor:'one', operation:'add'}, alpha:{srcFactor:'one', dstFactor:'one-minus-src-alpha', operation:'add'}}}]},
     primitive:{topology:'triangle-list'}
   });
-
+  fadePipeline = device.createRenderPipeline({
+    layout: device.createPipelineLayout({bindGroupLayouts:[fullscreenBGL]}),
+    vertex:{module:fullscreenModule, entryPoint:'vsFullscreen'},
+    fragment:{module:fullscreenModule, entryPoint:'fsFade', targets:[{format:TRAIL_FORMAT}]},
+    primitive:{topology:'triangle-list'}
+  });
+  displayPipeline = device.createRenderPipeline({
+    layout: device.createPipelineLayout({bindGroupLayouts:[fullscreenBGL]}),
+    vertex:{module:fullscreenModule, entryPoint:'vsFullscreen'},
+    fragment:{module:fullscreenModule, entryPoint:'fsDisplay', targets:[{format}]},
+    primitive:{topology:'triangle-list'}
+  });
+  createTrailTargets();
   rebuild();
-  errEl.textContent='Running. V2 skeleton live: dna field + preset sampler + decision switch.';
+  setStatus(`Running. Trail RGB sense live · max particles API ${maxParticlesByApi.toLocaleString()} · WG ${WORKGROUP}`);
+  renderUI();
+  updateSensorViz();
+  renderOverlay();
   requestAnimationFrame(frame);
 }
 
 function rebuild(){
   resize();
-  layerCount = clamp(Number(ui.layers.value)|0, 1, MAX_LAYERS);
-  perLayerCount = Math.max(512, Number(ui.perLayer.value)|0);
-  particleCount = layerCount * perLayerCount;
+  sanitizeParticleConfig();
+  particleCount = Math.min(simState.layerCount * simState.perLayer, getMaxParticlesByApi());
+  perLayerCount = Math.floor(particleCount / Math.max(1, simState.layerCount));
+  simState.perLayer = perLayerCount;
   particlesEl.textContent = particleCount.toLocaleString();
+  setStatus(`Running. Trail RGB sense live · ${particleCount.toLocaleString()} particles · max API ${maxParticlesByApi.toLocaleString()} · WG ${WORKGROUP}`);
+  if(particleBuffer){ try{ particleBuffer.destroy(); }catch{} }
   particleBuffer = device.createBuffer({size: particleCount * PARTICLE_FLOATS * 4, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
   writePresetBuffers();
   writeLayerData(false);
   writeSimData();
-  device.queue.writeBuffer(particleBuffer, 0, buildParticles(particleCount, layerCount));
-  computeBindGroup = device.createBindGroup({layout: computePipeline.getBindGroupLayout(0), entries:[
-    {binding:0, resource:{buffer:particleBuffer}}, {binding:1, resource:{buffer:simBuffer}}, {binding:2, resource:{buffer:layerBuffer}},
-    {binding:3, resource:{buffer:presetBuffer}}, {binding:4, resource:{buffer:sensorBuffer}}
-  ]});
+  device.queue.writeBuffer(particleBuffer, 0, buildParticles(particleCount, simState.layerCount));
   renderBindGroup = device.createBindGroup({layout: pointPipeline.getBindGroupLayout(0), entries:[
     {binding:0, resource:{buffer:particleBuffer}}, {binding:1, resource:{buffer:simBuffer}}, {binding:2, resource:{buffer:layerBuffer}}
   ]});
-  refreshSwatches();
+  createTrailTargets();
+  rebuildTrailBindGroups();
+  renderOverlay();
+  updateSensorViz();
 }
 
-function randomizeEmitters(){ writeLayerData(true); }
-
+function randomizeEmitters(){
+  for(let i=0; i<simState.layerCount; i++){
+    const g = simState.gases[i];
+    g.field.dna      = Math.floor(Math.random() * DNA_OPTIONS.length);
+    g.field.bits     = 1 + Math.floor(Math.random() * 28);
+    g.sampler.preset = SENSOR_PRESETS[Math.floor(Math.random() * SENSOR_PRESETS.length)].id;
+    g.dec.behavior   = Math.floor(Math.random() * BEH_OPTIONS.length);
+    g.color          = '#' + [0,1,2].map(()=>Math.floor(Math.random()*180+60).toString(16).padStart(2,'0')).join('');
+    g.lc.mode        = Math.random() > 0.5 ? 'point' : 'chaos';
+    g.sampler.wDna   = Math.floor(Math.random() * 4) * 50;       // 0, 50, 100, 150
+    g.sampler.wTrail = Math.floor(Math.random() * 4) * 50;
+    g.sampler.sensorScale = 0.5 + Math.random() * 2;             // 0.5–2.5
+    g.body.bodyRange = 5 + Math.floor(Math.random() * 60);       // 5–64px
+    g.body.stepFraction = 0.2 + Math.random() * 1.8;             // 0.2–2.0
+    g.body.threshold = Math.random() > 0.6 ? 0 : Math.random() * 5; // 60% off
+    g.sampler.zeroSense = Math.random() > 0.5 ? 'inertia' : 'raw';
+    g.sampler.trailMode = ['raw','raw','territory','blend','cosine'][Math.floor(Math.random()*5)];
+  }
+  writeLayerData(true);
+  if(device && particleBuffer){
+    device.queue.writeBuffer(particleBuffer, 0, buildParticles(particleCount, simState.layerCount));
+  }
+  renderUI();
+}
 function frame(t){
+  _frameCount++;
   const dt = Math.min(0.05, lastTime ? (t-lastTime)/1000 : 1/60); lastTime = t; fpsSmooth = fpsSmooth ? fpsSmooth*0.9 + (1/dt)*0.1 : 1/dt;
+  if(_frameCount===1){
+    console.log('[frame 1] canvas=',canvas.width+'×'+canvas.height,
+      'particles=',particleCount,
+      'trails=',trailTextures.length,
+      'trailW=',trailTextures[0]?.width,'trailH=',trailTextures[0]?.height,
+      'computeBG=',computeBindGroups.length,
+      'renderBG=',!!renderBindGroup,
+      'fadeBG=',fadeBindGroups.length,
+      'displayBG=',displayBindGroups.length);
+  }
+  if(_frameCount===60) console.log('[frame 60] fps=',fpsSmooth.toFixed(1),'canvas=',canvas.width+'×'+canvas.height);
   fpsEl.textContent = fpsSmooth.toFixed(1); msEl.textContent = (dt*1000).toFixed(2);
-  writeLayerData(false); writeSimData(dt);
+  if(layersDirty) writeLayerData(false);
+  const emittersMoved = stepAmandaEmitters(dt);
+  updateBrownSensors();
+  writeSimData(dt);
   const encoder = device.createCommandEncoder();
+  const writeTrailIndex = 1 - readTrailIndex;
   const cpass = encoder.beginComputePass();
-  cpass.setPipeline(computePipeline); cpass.setBindGroup(0, computeBindGroup); cpass.dispatchWorkgroups(Math.ceil(particleCount / WORKGROUP)); cpass.end();
+  cpass.setPipeline(computePipeline); cpass.setBindGroup(0, computeBindGroups[readTrailIndex]); cpass.dispatchWorkgroups(Math.ceil(particleCount / WORKGROUP)); cpass.end();
+  const fadePass = encoder.beginRenderPass({colorAttachments:[{view:trailViews[writeTrailIndex], clearValue:{r:0,g:0,b:0,a:1}, loadOp:'clear', storeOp:'store'}]});
+  fadePass.setPipeline(fadePipeline); fadePass.setBindGroup(0, fadeBindGroups[readTrailIndex]); fadePass.draw(3,1,0,0); fadePass.end();
+  const trailPass = encoder.beginRenderPass({colorAttachments:[{view:trailViews[writeTrailIndex], loadOp:'load', storeOp:'store'}]});
+  trailPass.setPipeline(pointPipeline); trailPass.setBindGroup(0, renderBindGroup); trailPass.draw(6, particleCount, 0, 0); trailPass.end();
   const view = context.getCurrentTexture().createView();
-  const rpass = encoder.beginRenderPass({colorAttachments:[{view, clearValue:{r:0,g:0,b:0,a:1}, loadOp:'clear', storeOp:'store'}]});
-  rpass.setPipeline(pointPipeline); rpass.setBindGroup(0, renderBindGroup); rpass.draw(6, particleCount, 0, 0); rpass.end();
+  const displayPass = encoder.beginRenderPass({colorAttachments:[{view, clearValue:{r:0,g:0,b:0,a:1}, loadOp:'clear', storeOp:'store'}]});
+  displayPass.setPipeline(displayPipeline); displayPass.setBindGroup(0, displayBindGroups[writeTrailIndex]); displayPass.draw(3,1,0,0); displayPass.end();
   device.queue.submit([encoder.finish()]);
-  overlayInfo.textContent = `layer ${selectedLayer} · preset ${SENSOR_PRESETS[Number(ui.sensorPreset.value)].name}`;
+  readTrailIndex = writeTrailIndex;
+  if(emittersMoved) renderUI();
+  renderOverlay();
   requestAnimationFrame(frame);
 }
 
-canvas.addEventListener('pointerdown', e=>{dragging=true; moveEmitter(e);});
-window.addEventListener('pointerup', ()=>dragging=false);
-window.addEventListener('pointermove', e=>{ if(dragging) moveEmitter(e); });
-function moveEmitter(e){
-  const r = canvas.getBoundingClientRect();
-  const x = clamp((e.clientX-r.left)/r.width,0,1), y = clamp((e.clientY-r.top)/r.height,0,1);
-  const base = selectedLayer*20; layerData[base+0]=x; layerData[base+1]=y; device.queue.writeBuffer(layerBuffer, base*4, layerData.subarray(base, base+20));
-}
-window.addEventListener('keydown', e=>{
-  if(e.key==='['){ selectedLayer=(selectedLayer-1+layerCount)%layerCount; refreshSwatches(); }
-  if(e.key===']'){ selectedLayer=(selectedLayer+1)%layerCount; refreshSwatches(); }
-});
-window.addEventListener('resize', ()=>resize());
-ui.rebuild.addEventListener('click', rebuild);
-ui.randomize.addEventListener('click', randomizeEmitters);
-['fieldType','sensorPreset','decisionType','dnaBits','sensorWeight','turnAmp','wiggle','speed','layers','perLayer'].forEach(k=>ui[k].addEventListener('input', ()=>{ if(k==='layers'||k==='perLayer'){ return; } writeLayerData(false); }));
-
-init().catch(err=>{ console.error(err); errEl.textContent = String(err && err.message || err); });
+init().catch(err=>{ console.error(err); setStatus(String(err && err.message || err)); });
 </script>
 </body>
 </html>
