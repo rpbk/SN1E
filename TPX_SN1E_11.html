@@ -1798,6 +1798,10 @@ function captureTrailDelta(){
         chDelta[2]+=Math.abs(b-prevSnap[idx+2]);
         const prevLum=(prevSnap[idx]+prevSnap[idx+1]+prevSnap[idx+2])/3;
         chDelta[3+zone]+=Math.abs(lum-prevLum);
+        // accumulate border pixels for border_cross event
+        if(px===0||px===SNAP_W-1||py===0||py===SNAP_H-1){
+          edgeDelta += Math.abs(lum - prevLum) / 255;
+        }
       }
     }
   }
@@ -1809,16 +1813,228 @@ function captureTrailDelta(){
   prevSnap = curr.slice();
 }
 
+/* ── Event vocabulary — 8 machine sounds ────────────────────────
+   Detected from snapshot delta. No GPU readback needed.
+   Each event = short synthesized Web Audio hit (no samples).
+   Rule: If the system did not need to know it, audio shall not invent it.
+   ─────────────────────────────────────────────────────────────── */
+const EVENTS = {
+  SENSOR_HIT:     'sensor_hit',    // delta spike: layer woke up
+  SENSOR_WIN:     'sensor_win',    // delta spike + high density: found target
+  TIE:            'tie',           // two channels equal delta simultaneously
+  WINNER_FLIP:    'winner_flip',   // dominant channel changes
+  BORDER_CROSS:   'border_cross',  // edge pixels changing = wrap event
+  BOUNCE:         'bounce',        // present but frozen: energy blocked
+  STRONG_DEPOSIT: 'strong_deposit',// density swell: pheromone burst
+  SILENCE_DECAY:  'silence_decay', // layer was moving, now decaying to silence
+};
+
+// per-event cooldown in ms so we don't spam
+const evtCooldown = {};
+const EVT_COOLDOWNS = {
+  sensor_hit: 80, sensor_win: 150, tie: 200,
+  winner_flip: 250, border_cross: 100, bounce: 300,
+  strong_deposit: 400, silence_decay: 600,
+};
+let evtEnabled = true;  // global toggle for event sounds
+
+// previous state for transition detection
+let prevDeltaSmooth = new Float32Array(6).fill(0);
+let prevAbsSmooth   = new Float32Array(6).fill(0);
+let prevDominant    = -1;  // index of layer with highest delta last frame
+let edgeDelta       = 0;   // border pixel change accumulator
+
+function canFire(evtName){
+  const now = performance.now();
+  if((evtCooldown[evtName]||0) > now) return false;
+  evtCooldown[evtName] = now + (EVT_COOLDOWNS[evtName]||150);
+  return true;
+}
+
+// Synthesize each event as a unique Web Audio micro-sound
+function fireEvent(evtName, li=0){
+  if(!evtEnabled || !audioState.ctx) return;
+  const ctx = audioState.ctx;
+  const vol = audioParams.volume * 0.35;
+  const now = ctx.currentTime;
+  const g = li < simState.layerCount ? simState.gases[li] : null;
+  const pan = g ? (g.emitter.x - 0.5) * 1.4 : 0;
+
+  function mkEnv(gain, atk, dec){
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0, now);
+    env.gain.linearRampToValueAtTime(gain*vol, now+atk);
+    env.gain.exponentialRampToValueAtTime(0.0001, now+atk+dec);
+    const pn = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+    if(pn){ env.connect(pn); pn.pan.value=pan; pn.connect(audioState.masterGain); }
+    else env.connect(audioState.masterGain);
+    return env;
+  }
+
+  switch(evtName){
+    case EVENTS.SENSOR_HIT: {
+      // short tick — noise burst 20ms
+      const buf = ctx.createBuffer(1, ctx.sampleRate*0.02, ctx.sampleRate);
+      const d = buf.getChannelData(0);
+      for(let i=0;i<d.length;i++) d[i]=(Math.random()*2-1)*Math.exp(-i/d.length*12);
+      const src = ctx.createBufferSource();
+      const filt = ctx.createBiquadFilter();
+      filt.type='bandpass'; filt.frequency.value=2000+deltaSmooth[li]*3000; filt.Q.value=3;
+      src.buffer=buf;
+      const env=mkEnv(0.6, 0.001, 0.02);
+      src.connect(filt); filt.connect(env);
+      src.start(now); break;
+    }
+    case EVENTS.SENSOR_WIN: {
+      // rising ping — freq glide up 80ms
+      const osc=ctx.createOscillator(); osc.type='sine';
+      const baseF = audioParams.baseFreq + deltaSmooth[li]*audioParams.freqRange;
+      osc.frequency.setValueAtTime(baseF*0.8, now);
+      osc.frequency.linearRampToValueAtTime(baseF*1.4, now+0.08);
+      const env=mkEnv(0.7, 0.005, 0.1);
+      osc.connect(env); osc.start(now); osc.stop(now+0.12); break;
+    }
+    case EVENTS.TIE: {
+      // two-tone chord — minor third 60ms
+      [0,1].forEach((i)=>{
+        const osc=ctx.createOscillator(); osc.type='triangle';
+        const f = audioParams.baseFreq * (i===0 ? 1 : 1.189); // minor third
+        osc.frequency.value=f;
+        const env=mkEnv(0.35, 0.01, 0.09);
+        osc.connect(env); osc.start(now); osc.stop(now+0.1);
+      }); break;
+    }
+    case EVENTS.WINNER_FLIP: {
+      // descend then ascend — 100ms pitch dip
+      const osc=ctx.createOscillator(); osc.type='sawtooth';
+      const f0 = audioParams.baseFreq * 1.5;
+      osc.frequency.setValueAtTime(f0, now);
+      osc.frequency.linearRampToValueAtTime(f0*0.5, now+0.05);
+      osc.frequency.linearRampToValueAtTime(f0*1.2, now+0.1);
+      const env=mkEnv(0.5, 0.005, 0.12);
+      osc.connect(env); osc.start(now); osc.stop(now+0.14); break;
+    }
+    case EVENTS.BORDER_CROSS: {
+      // ring-mod blip — AM on carrier 50ms
+      const car=ctx.createOscillator(); car.type='sine'; car.frequency.value=800;
+      const mod=ctx.createOscillator(); mod.type='sine'; mod.frequency.value=320;
+      const modGain=ctx.createGain(); modGain.gain.value=600;
+      mod.connect(modGain); modGain.connect(car.frequency);
+      const env=mkEnv(0.5, 0.002, 0.05);
+      car.connect(env); car.start(now); mod.start(now);
+      car.stop(now+0.06); mod.stop(now+0.06); break;
+    }
+    case EVENTS.BOUNCE: {
+      // low thud — noise + lowpass 80ms
+      const buf=ctx.createBuffer(1, ctx.sampleRate*0.08, ctx.sampleRate);
+      const d=buf.getChannelData(0);
+      for(let i=0;i<d.length;i++) d[i]=(Math.random()*2-1)*Math.exp(-i/(d.length)*8);
+      const src=ctx.createBufferSource(); src.buffer=buf;
+      const filt=ctx.createBiquadFilter(); filt.type='lowpass'; filt.frequency.value=300;
+      const env=mkEnv(0.8, 0.002, 0.09);
+      src.connect(filt); filt.connect(env); src.start(now); break;
+    }
+    case EVENTS.STRONG_DEPOSIT: {
+      // soft pad swell 200ms
+      const osc=ctx.createOscillator(); osc.type='sine';
+      osc.frequency.value = audioParams.baseFreq * 0.75;
+      const env=mkEnv(0.4, 0.05, 0.2);
+      osc.connect(env); osc.start(now); osc.stop(now+0.28); break;
+    }
+    case EVENTS.SILENCE_DECAY: {
+      // fading tone 300ms
+      const osc=ctx.createOscillator(); osc.type='triangle';
+      const lastFreq = audioParams.baseFreq + deltaSmooth[li]*audioParams.freqRange;
+      osc.frequency.setValueAtTime(lastFreq, now);
+      osc.frequency.linearRampToValueAtTime(lastFreq*0.3, now+0.3);
+      const env=mkEnv(0.3, 0.005, 0.32);
+      osc.connect(env); osc.start(now); osc.stop(now+0.35); break;
+    }
+  }
+
+  // flash the layer row in UI
+  const el = document.getElementById(`auLayer${li}`);
+  if(el){ el.style.color='#c8a227'; setTimeout(()=>{el.style.color='';},120); }
+  // log to event ticker
+  pushEvtLog(evtName, li);
+}
+
+const evtLog = [];
+function pushEvtLog(name, li){
+  evtLog.unshift({ name, li, t: performance.now() });
+  if(evtLog.length > 5) evtLog.pop();
+  const el = document.getElementById('auEvtLog');
+  if(!el) return;
+  el.innerHTML = evtLog.map(e =>
+    `<div style="color:#444;font-size:.65rem">${e.name} <span style="color:#555">L${e.li+1}</span></div>`
+  ).join('');
+}
+
+function detectEvents(){
+  if(!evtEnabled) return;
+  const n = simState.layerCount;
+
+  // find dominant channel (highest delta)
+  let dominant = 0;
+  for(let li=1;li<n;li++) if(deltaSmooth[li]>deltaSmooth[dominant]) dominant=li;
+
+  for(let li=0; li<n; li++){
+    const d  = deltaSmooth[li];
+    const a  = absSmooth[li];
+    const pd = prevDeltaSmooth[li];
+    const pa = prevAbsSmooth[li];
+
+    // SENSOR_HIT: delta jumps from low to above threshold
+    if(d > 0.015 && pd < 0.005 && canFire(EVENTS.SENSOR_HIT+'_'+li))
+      fireEvent(EVENTS.SENSOR_HIT, li);
+
+    // SENSOR_WIN: spike + high density
+    if(d > 0.025 && a > 0.35 && pd < 0.01 && canFire(EVENTS.SENSOR_WIN+'_'+li))
+      fireEvent(EVENTS.SENSOR_WIN, li);
+
+    // BOUNCE: present but frozen (trapped)
+    if(a > 0.08 && d < 0.004 && pa > 0.08 && canFire(EVENTS.BOUNCE+'_'+li))
+      fireEvent(EVENTS.BOUNCE, li);
+
+    // STRONG_DEPOSIT: density swell (abs growing fast)
+    if(a - pa > 0.04 && a > 0.3 && canFire(EVENTS.STRONG_DEPOSIT+'_'+li))
+      fireEvent(EVENTS.STRONG_DEPOSIT, li);
+
+    // SILENCE_DECAY: was moving, now dying
+    if(pd > 0.02 && d < 0.003 && a < 0.05 && canFire(EVENTS.SILENCE_DECAY+'_'+li))
+      fireEvent(EVENTS.SILENCE_DECAY, li);
+  }
+
+  // TIE: two layers have similar delta
+  for(let a=0;a<n;a++) for(let b=a+1;b<n;b++){
+    if(Math.abs(deltaSmooth[a]-deltaSmooth[b])<0.003 && deltaSmooth[a]>0.008 && canFire(EVENTS.TIE))
+      fireEvent(EVENTS.TIE, a);
+  }
+
+  // WINNER_FLIP: dominant channel changed
+  if(dominant !== prevDominant && deltaSmooth[dominant] > 0.01 && prevDominant !== -1 && canFire(EVENTS.WINNER_FLIP))
+    fireEvent(EVENTS.WINNER_FLIP, dominant);
+
+  // BORDER_CROSS: accumulate edge pixel delta from snapshot
+  if(edgeDelta > 0.06 && canFire(EVENTS.BORDER_CROSS))
+    fireEvent(EVENTS.BORDER_CROSS, dominant);
+
+  prevDeltaSmooth.set(deltaSmooth);
+  prevAbsSmooth.set(absSmooth);
+  prevDominant = dominant;
+  edgeDelta = 0;
+}
+
 function tickAudio(dt){
   if(!audioState.enabled || !audioState.ctx) return;
   if(audioState.ctx.state === 'suspended') audioState.ctx.resume();
   captureTrailDelta();
+  detectEvents();
   const n = simState.layerCount;
   for(let li = 0; li < 6; li++){
     if(li >= n){ silenceLayerOsc(li); continue; }
     const g = simState.gases[li];
 
-    // Frequency: delta drives pitch — more change = higher
     let freq;
     if(audioParams.freqFromSim){
       const t = Math.min(1, deltaSmooth[li] * 6);
@@ -1828,12 +2044,10 @@ function tickAudio(dt){
       freq = audioParams.baseFreq + spread * audioParams.freqRange;
     }
 
-    // Waveform: behavior-derived or manual
     const wave = audioParams.waveFromSim
       ? BEH_WAVE[(g.dec.behavior|0) % 4]
       : audioParams.waveType;
 
-    // Amplitude: motion = audible, static = near-silent
     let amp;
     if(audioParams.ampFromSim){
       const motion   = Math.min(1, deltaSmooth[li] * 8);
@@ -1995,6 +2209,15 @@ function auParamRow(id, label, defVal, unit, fromSimId, labelWidth='70px'){
     </div>
 
     <canvas id="auWaveCanvas" width="220" height="44" style="width:100%;height:44px;margin-top:6px;border:1px solid #181820;border-radius:3px;display:block"></canvas>
+
+    <div style="border-top:1px solid #181820;margin:6px 0 4px;display:flex;align-items:center;gap:6px">
+      <span style="color:#444;font-size:.68rem;letter-spacing:.05em">EVENTS</span>
+      <label class="au-chk-lbl" style="margin-left:auto">
+        <input type="checkbox" id="auEvtToggle" checked onchange="evtEnabled=this.checked">
+        <span>on</span>
+      </label>
+    </div>
+    <div id="auEvtLog" style="min-height:24px;font-family:'Courier New',monospace"></div>
   `;
   document.body.appendChild(panel);
 
