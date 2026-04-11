@@ -7,59 +7,291 @@
 <script src="https://cdn.jsdelivr.net/npm/eruda"></script>
 <script>eruda.init();</script>
 <style>
+/* ── LATENT SPACE · LAB THEME ─────────────────────────────────────────────
+   Białe laboratorium. Nie czarny wszechświat — oświetlona przestrzeń badań.
+   Paleta: #f7f7f5 tło · #1a1a1a tekst · #c8a84b złoto (akcent) · #e8e4dc linie
+   Monospace przez całość — to jest instrument, nie aplikacja.
+   ──────────────────────────────────────────────────────────────────────── */
+:root{
+  --bg:       #f7f7f5;
+  --bg-panel: #f2f1ee;
+  --bg-row:   #eeede9;
+  --border:   #dedad3;
+  --border-l: #e8e4dc;
+  --text:     #1a1a1a;
+  --text-dim: #888880;
+  --text-faint:#bbb8b0;
+  --gold:     #b8922a;
+  --gold-bg:  #fdf6e3;
+  --accent:   #2a2a2a;
+  --kb-bg:    #eae8e3;
+  --kb-border:#d0cdc5;
+  --val:      #b8922a;
+  --head-txt: #aaa89f;
+  --nav-arr:  #bbb8b0;
+  --preview-bg:#e8e4dc;
+  --scrollbar:#d0cdc5;
+  --foot-txt: #b0ada5;
+  --hud-col:  rgba(30,30,30,.35);
+}
 *,*::before,*::after{box-sizing:border-box}
-body{margin:0;background:#050505;color:#eee;font-family:'Courier New',monospace;display:flex;height:100vh;overflow:hidden;user-select:none;overscroll-behavior:none}
-#ui{width:280px;min-width:280px;background:#0a0a0c;border-right:1px solid #181820;display:flex;flex-direction:column;overscroll-behavior:contain}
-.ui-header{padding:10px 12px 8px;border-bottom:1px solid #181820;flex-shrink:0}
-.ui-title{font-size:.82rem;font-weight:bold;color:#fbbf24;letter-spacing:3px}
-.ui-subtitle{font-size:.58rem;color:#383840;letter-spacing:1px;margin-top:2px}
-.ui-crumb{padding:4px 12px 3px;font-size:.58rem;letter-spacing:1px;color:#383840;border-bottom:1px solid #121218;flex-shrink:0;display:flex;gap:5px;align-items:center;min-height:20px}
-.ui-crumb .seg{color:#444}.ui-crumb .seg-sep{color:#282830}.ui-crumb .seg--cur{color:#666}
-#ui-rows{flex:1;overflow-y:auto;padding:4px 0;overscroll-behavior:contain}
-#ui-rows::-webkit-scrollbar{width:3px}#ui-rows::-webkit-scrollbar-thumb{background:#1e1e28;border-radius:2px}
-.rg{margin-bottom:1px}.rg+.rg{border-top:1px solid #0e0e16;padding-top:1px;margin-top:1px}
-.row{display:flex;align-items:center;padding:3px 10px;min-height:24px;gap:7px}
-.row--cur{background:#12121e}.row--title{padding-top:6px;padding-bottom:4px}
-.kb{display:inline-flex;align-items:center;justify-content:center;min-width:17px;height:16px;padding:0 3px;background:#141418;border:1px solid #222228;border-bottom-color:#0a0a0e;border-radius:2px;font-size:.58rem;color:#555;flex-shrink:0;font-family:'Courier New',monospace;text-transform:uppercase}
-.row--cur .kb{color:#fbbf24;border-color:#5a4a18;background:#1a1810}.kb--void{background:transparent;border-color:transparent}
-.row__lbl{flex:1;font-size:.7rem;color:#888;text-transform:uppercase;letter-spacing:.04em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.row--cur .row__lbl{color:#ddd}.row--title .row__lbl{color:#fbbf24;font-size:.72rem;font-weight:bold}.row--head .row__lbl{color:#333340;font-size:.6rem}.row--nav .row__val{color:#333}.row--nav .row__lbl{color:#777}.row--nav::after{content:'›';color:#333;margin-left:2px;font-size:.9rem}.row--cur.row--nav .row__lbl{color:#ddd}.row--cur.row--nav::after{color:#666}
-.row__val{font-size:.7rem;color:#fbbf24;text-align:right;min-width:64px;font-family:'Courier New',monospace}.row__val[data-role="val"]{touch-action:none;user-select:none;-webkit-user-select:none}
-.row--head .row__val{color:#2e2e38;font-size:.6rem}
-.swatch{width:26px;height:13px;border-radius:2px;border:1px solid #333;flex-shrink:0}
-.row--gas0{border-left:2px solid #7f1d1d}.row--gas1{border-left:2px solid #064e3b}.row--gas2{border-left:2px solid #1e3a8a}.row--gas3{border-left:2px solid #92400e}.row--gas4{border-left:2px solid #6b21a8}.row--gas5{border-left:2px solid #0f766e}
-.ui-foot{padding:7px 12px;border-top:1px solid #111118;flex-shrink:0;font-size:.6rem;color:#2e2e38;line-height:1.7}.ui-foot b{color:#555;font-weight:normal}
-#cv-wrap{flex:1;background:#000;position:relative;overflow:hidden;cursor:grab;touch-action:none}
+body{
+  margin:0;
+  background:var(--bg);
+  color:var(--text);
+  font-family:'Courier New',monospace;
+  display:flex;
+  height:100vh;
+  overflow:hidden;
+  user-select:none;
+  overscroll-behavior:none;
+}
+
+/* ── PANEL ────────────────────────────────────────────────────────────────── */
+#ui{
+  width:272px;
+  min-width:272px;
+  background:var(--bg-panel);
+  border-right:1px solid var(--border);
+  display:flex;
+  flex-direction:column;
+  overscroll-behavior:contain;
+}
+.ui-header{
+  padding:11px 13px 9px;
+  border-bottom:1px solid var(--border);
+  flex-shrink:0;
+  background:var(--bg);
+}
+.ui-title{
+  font-size:.78rem;
+  font-weight:bold;
+  color:var(--gold);
+  letter-spacing:3px;
+  text-transform:uppercase;
+}
+.ui-subtitle{
+  font-size:.55rem;
+  color:var(--text-faint);
+  letter-spacing:1.5px;
+  margin-top:3px;
+  text-transform:uppercase;
+}
+.ui-crumb{
+  padding:4px 13px 3px;
+  font-size:.55rem;
+  letter-spacing:1px;
+  color:var(--text-faint);
+  border-bottom:1px solid var(--border-l);
+  flex-shrink:0;
+  display:flex;
+  gap:5px;
+  align-items:center;
+  min-height:20px;
+  background:var(--bg);
+}
+.ui-crumb .seg{color:var(--text-dim)}
+.ui-crumb .seg-sep{color:var(--text-faint)}
+.ui-crumb .seg--cur{color:var(--text)}
+
+/* ── ROWS ─────────────────────────────────────────────────────────────────── */
+#ui-rows{flex:1;overflow-y:auto;padding:3px 0;overscroll-behavior:contain}
+#ui-rows::-webkit-scrollbar{width:3px}
+#ui-rows::-webkit-scrollbar-thumb{background:var(--scrollbar);border-radius:2px}
+
+.rg{margin-bottom:0}
+.rg+.rg{border-top:1px solid var(--border-l);padding-top:2px;margin-top:2px}
+
+.row{
+  display:flex;
+  align-items:center;
+  padding:3px 11px;
+  min-height:24px;
+  gap:7px;
+  background:transparent;
+  transition:background .08s;
+}
+.row--cur{background:var(--gold-bg)}
+.row--title{padding-top:7px;padding-bottom:5px}
+
+/* keyboard badge */
+.kb{
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  min-width:16px;
+  height:15px;
+  padding:0 3px;
+  background:var(--kb-bg);
+  border:1px solid var(--kb-border);
+  border-bottom-color:#c8c5be;
+  border-radius:2px;
+  font-size:.54rem;
+  color:var(--text-dim);
+  flex-shrink:0;
+  font-family:'Courier New',monospace;
+  text-transform:uppercase;
+}
+.row--cur .kb{
+  color:var(--gold);
+  border-color:#d4b86a;
+  border-bottom-color:#b89840;
+  background:var(--gold-bg);
+}
+.kb--void{background:transparent;border-color:transparent}
+
+/* labels */
+.row__lbl{
+  flex:1;
+  font-size:.68rem;
+  color:var(--text-dim);
+  text-transform:uppercase;
+  letter-spacing:.05em;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+.row--cur    .row__lbl{color:var(--text)}
+.row--title  .row__lbl{color:var(--gold);font-size:.7rem;font-weight:bold;letter-spacing:2px}
+.row--head   .row__lbl{color:var(--head-txt);font-size:.56rem;letter-spacing:.12em}
+.row--nav    .row__lbl{color:var(--text-dim)}
+.row--nav    .row__val{color:var(--nav-arr)}
+.row--nav::after{content:'›';color:var(--nav-arr);margin-left:2px;font-size:.9rem}
+.row--cur.row--nav .row__lbl{color:var(--text)}
+.row--cur.row--nav::after{color:var(--text-dim)}
+.row--note   .row__lbl{
+  color:var(--text-faint);
+  font-size:.54rem;
+  letter-spacing:.02em;
+  text-transform:none;
+  white-space:normal;
+  line-height:1.45;
+  padding:2px 0;
+}
+
+/* values */
+.row__val{
+  font-size:.68rem;
+  color:var(--val);
+  text-align:right;
+  min-width:64px;
+  font-family:'Courier New',monospace;
+}
+.row__val[data-role="val"]{touch-action:none;user-select:none;-webkit-user-select:none}
+.row--head .row__val{color:var(--text-faint);font-size:.56rem}
+.row--cur .row__val{color:var(--gold)}
+
+/* color swatch */
+.swatch{
+  width:22px;
+  height:11px;
+  border-radius:2px;
+  border:1px solid var(--border);
+  flex-shrink:0;
+  box-shadow:inset 0 0 0 1px rgba(0,0,0,.06);
+}
+
+/* gas layer accent — left border injected by injectGasCss() */
+/* gas accent colors injected by JS — see injectGasCss() */
+
+/* ── FOOTER ───────────────────────────────────────────────────────────────── */
+.ui-foot{
+  padding:6px 13px;
+  border-top:1px solid var(--border);
+  flex-shrink:0;
+  font-size:.56rem;
+  color:var(--foot-txt);
+  line-height:1.8;
+  background:var(--bg);
+  letter-spacing:.02em;
+}
+.ui-foot b{color:var(--text-dim);font-weight:normal}
+
+/* ── CANVAS AREA ──────────────────────────────────────────────────────────── */
+#cv-wrap{
+  flex:1;
+  background:#111;          /* canvas itself stays dark — simulation lives here */
+  position:relative;
+  overflow:hidden;
+  cursor:grab;
+  touch-action:none;
+}
 #cv-wrap.dragging-emitter{cursor:crosshair}
-canvas#gpuCanvas,canvas#overlayCanvas{position:absolute;top:0;left:0;display:block;background:transparent;transform-origin:0 0;image-rendering:pixelated}
+
+canvas#gpuCanvas,canvas#overlayCanvas{
+  position:absolute;top:0;left:0;
+  display:block;background:transparent;
+  transform-origin:0 0;image-rendering:pixelated;
+}
 canvas#overlayCanvas{pointer-events:none}
-.hud{position:absolute;top:12px;right:14px;color:#333;font-family:'Courier New',monospace;font-size:.7rem;pointer-events:none;text-align:right}
-.hud span{color:#555}
-#overlayTop{position:absolute;top:12px;left:14px;color:#a1a1aa;font-size:.7rem;pointer-events:none;text-shadow:0 1px 0 #000}
-.row--preview{padding:6px 10px 8px 10px}
-.row__preview{width:100px;height:100px;background:#06060b;border:1px solid #161620;border-radius:6px;overflow:hidden;position:relative;margin-left:24px}
+
+/* HUD — on dark canvas, keep light */
+.hud{
+  position:absolute;top:12px;right:14px;
+  color:rgba(255,255,255,.22);
+  font-family:'Courier New',monospace;font-size:.68rem;
+  pointer-events:none;text-align:right;
+}
+.hud span{color:rgba(255,255,255,.38)}
+#overlayTop{
+  position:absolute;top:12px;left:14px;
+  color:rgba(255,255,255,.3);font-size:.68rem;
+  pointer-events:none;
+}
+
+/* ── PREVIEW MINIATURES ───────────────────────────────────────────────────── */
+.row--preview{padding:6px 11px 8px 11px}
+.row__preview{
+  width:96px;height:96px;
+  background:var(--preview-bg);
+  border:1px solid var(--border);
+  border-radius:5px;
+  overflow:hidden;position:relative;
+  margin-left:23px;
+  box-shadow:inset 0 1px 3px rgba(0,0,0,.06);
+}
 .row__preview canvas{position:absolute;inset:0;width:100%;height:100%;display:block;image-rendering:pixelated}
-.previewLbl{position:absolute;left:4px;bottom:3px;z-index:2;font-size:.48rem;color:#767686;letter-spacing:.08em;pointer-events:none;font-family:'Courier New',monospace;text-transform:uppercase;background:rgba(5,5,10,.45);padding:1px 3px;border-radius:2px}
-#sensorMini{width:100px;height:100px;display:block;image-rendering:pixelated}
-#dnaMini{width:100px;height:100px;display:block;image-rendering:pixelated}
-#sensorBigWrap{position:absolute;right:14px;bottom:14px;width:226px;height:226px;background:rgba(5,5,10,.9);border:1px solid #1a1a28;border-radius:8px;padding:8px;display:none;box-shadow:0 12px 32px rgba(0,0,0,.3)}
+.previewLbl{
+  position:absolute;left:4px;bottom:3px;z-index:2;
+  font-size:.46rem;color:var(--text-dim);
+  letter-spacing:.08em;pointer-events:none;
+  font-family:'Courier New',monospace;text-transform:uppercase;
+  background:rgba(247,247,245,.75);padding:1px 3px;border-radius:2px;
+}
+#sensorMini{width:96px;height:96px;display:block;image-rendering:pixelated}
+#dnaMini{width:96px;height:96px;display:block;image-rendering:pixelated}
+
+/* ── BIG SENSOR ───────────────────────────────────────────────────────────── */
+#sensorBigWrap{
+  position:absolute;right:14px;bottom:14px;
+  width:222px;height:222px;
+  background:rgba(247,247,245,.96);
+  border:1px solid var(--border);
+  border-radius:8px;padding:8px;
+  display:none;
+  box-shadow:0 8px 32px rgba(0,0,0,.12);
+}
 #sensorBigWrap.show{display:block}
-#sensorBig{width:210px;height:210px;display:block;image-rendering:pixelated}
+#sensorBig{width:206px;height:206px;display:block;image-rendering:pixelated}
+
+/* ── MOBILE ───────────────────────────────────────────────────────────────── */
 @media (max-width: 768px) {
-  body { flex-direction: column; height: 100vh; height: 100dvh; }
-  #ui  { width: 100%; min-width: unset; height: 45vh; height: 45dvh; max-height: 45vh; max-height: 45dvh;
-         border-right: none; border-top: 1px solid #181820;
-         order: 2; overflow-y: auto; flex-shrink: 0; }
-  #cv-wrap { order: 1; flex: none;
-             width: 100vw; height: 55vh; height: 55dvh; min-height: 0; }
-  canvas#gpuCanvas, canvas#overlayCanvas { transform-origin: 0 0; }
-  .hud { font-size: .6rem; top: 8px; right: 8px; }
-  #overlayTop { display: none; }
-  #sensorBigWrap { width: 160px; height: 160px; right: 8px; bottom: 8px; }
-  #sensorBig { width: 144px; height: 144px; }
-  .row { min-height: 30px; padding: 4px 10px; }
-  .row__lbl { font-size: .65rem; }
-  .row__val  { font-size: .65rem; min-width: 56px; }
+  body{flex-direction:column;height:100vh;height:100dvh}
+  #ui{
+    width:100%;min-width:unset;
+    height:45vh;height:45dvh;max-height:45vh;max-height:45dvh;
+    border-right:none;border-top:1px solid var(--border);
+    order:2;overflow-y:auto;flex-shrink:0;
+  }
+  #cv-wrap{order:1;flex:none;width:100vw;height:55vh;height:55dvh;min-height:0}
+  canvas#gpuCanvas,canvas#overlayCanvas{transform-origin:0 0}
+  .hud{font-size:.6rem;top:8px;right:8px}
+  #overlayTop{display:none}
+  #sensorBigWrap{width:158px;height:158px;right:8px;bottom:8px}
+  #sensorBig{width:142px;height:142px}
+  .row{min-height:30px;padding:4px 11px}
+  .row__lbl{font-size:.63rem}
+  .row__val{font-size:.63rem;min-width:54px}
 }
 </style>
 </head>
@@ -73,7 +305,8 @@ canvas#overlayCanvas{pointer-events:none}
   <div id="ui-rows"></div>
   <div class="ui-foot">
     <b id="backend">-</b> · <b id="particlesStat">-</b> cząstek · <b id="fpsStat">0</b> fps<br>
-    <b id="msStat">0</b> ms · <b id="canvasStat">-</b> · arrows navigate
+    <b id="msStat">0</b> ms · <b id="canvasStat">-</b> · arrows navigate<br>
+    seed <b id="seedStat">-</b> · <b id="logStat">0</b> zmian
   </div>
 </div>
 <div id="cv-wrap">
@@ -103,7 +336,7 @@ const overlayInfo = document.getElementById('overlayInfo');
 const statusHint = document.getElementById('statusHint');
 const uiRoot = document.getElementById('ui');
 
-const MAX_LAYERS = 6;
+const MAX_LAYERS = 32;
 const MAX_SAMPLES = 64;
 const MAX_PRESETS = 16;
 const PARTICLE_FLOATS = 12;
@@ -111,8 +344,57 @@ const TARGET_WORKGROUP = 256;
 let WORKGROUP = TARGET_WORKGROUP;
 let adapterLimits = null;
 let maxParticlesByApi = 1048576;
-const palette = ['#ef4444','#10b981','#3b82f6','#f59e0b','#a855f7','#14b8a6'];
-const GAS_NAMES = ['1','2','3','4','5','6'];
+
+// Dynamic palette: evenly spaced hues, alternating saturation/lightness for visual separation
+function genPalette(n){
+  return Array.from({length:n},(_,i)=>{
+    const h = Math.round((i/n)*360);
+    const s = i%2===0 ? 75 : 60;
+    const l = i%3===0 ? 55 : i%3===1 ? 62 : 48;
+    return hslToHex(h,s,l);
+  });
+}
+function hslToHex(h,s,l){
+  s/=100; l/=100;
+  const a=s*Math.min(l,1-l);
+  const f=n=>{const k=(n+h/30)%12; return l-a*Math.max(-1,Math.min(k-3,9-k,1));};
+  return '#'+[f(0),f(8),f(4)].map(x=>Math.round(x*255).toString(16).padStart(2,'0')).join('');
+}
+const palette = genPalette(MAX_LAYERS);
+const GAS_NAMES = Array.from({length:MAX_LAYERS},(_,i)=>String(i+1));
+
+// Inject .row--gasN CSS for all layers
+function injectGasCss(){
+  const el = document.getElementById('gasCssTag') || Object.assign(document.createElement('style'),{id:'gasCssTag'});
+  // On white bg: use a slightly darker/more saturated version of each palette color for the border
+  el.textContent = palette.map((c,i)=>{
+    const h = Math.round((i/MAX_LAYERS)*360);
+    const borderCol = hslToHex(h, 60, 38);  // darker than palette for visibility on white
+    return `.row--gas${i}{border-left:2px solid ${borderCol}}`;
+  }).join('');
+  if(!el.parentNode) document.head.appendChild(el);
+}
+injectGasCss();
+
+// ── Session log ──────────────────────────────────────────────────────────────
+// Lightweight sparse log: seed + timestamped param changes only.
+// Re-running from seed + replaying log to step T reconstructs deterministic
+// portions of any past state; stochastic steps diverge naturally (intended).
+const SESSION_SEED = Math.floor(Math.random() * 0xFFFFFFFF);
+let _simStep = 0;  // incremented each frame
+const sessionLog = {
+  seed: SESSION_SEED,
+  startedAt: Date.now(),
+  events: []  // {step, t, id, v}  — sparse, only on param change
+};
+function logParamChange(id, v){
+  sessionLog.events.push({step: _simStep, t: Date.now() - sessionLog.startedAt, id, v});
+}
+function exportSessionLog(){
+  return JSON.stringify(sessionLog, null, 2);
+}
+window._sessionLog = sessionLog;
+window._exportLog = exportSessionLog;
 
 const DNA_OPTIONS = [
   {v:0,lbl:'0  ZERO  - mur absolutny'},
@@ -209,16 +491,17 @@ const simState = {
   observerBaseScale: 1.0,// captured zoom baseline
   worldScale: 1.0,       // rozmiar świata symulacji względem canvasu: <1 = sensory dalej sięgają, >1 = bliżej
   simRes: 'auto',        // rozdzielczość tekstury symulacji: 'auto'=ekran, '1K', '2K', '4K'
+  trailBg: 0,            // 0=black (additive/emission), 1=white (subtractive/paper)
   layerCount: 1,
   perLayer: 200000,
   gases: Array.from({length:MAX_LAYERS}, (_,i)=>({
     color: palette[i%palette.length],
-    field: { dna: [6,8,14,9,7,11][i%6], bits: 8 },
-    sampler: { preset: ['ortho','v_nrw','blob8','radar','diag','pelne'][i%6], wDna: 100, wTrail: i<3 ? 65 : 40, sensorScale: 1, zeroSense: 'raw',
+    field: { dna: [6,8,14,9,7,11,1,4,3,10,15,2,5,12,13,0][i%16], bits: 8 },
+    sampler: { preset: ['ortho','v_nrw','blob8','radar','diag','pelne','fwd1','v_wide','wasy','loong','fwd_sides','fwd_wide','blob8','ortho','diag','v_nrw'][i%16], wDna: 100, wTrail: 40 + (i%3)*10, sensorScale: 1, zeroSense: 'raw',
                // trailMode: 'raw' = absolutny (jak dotąd) | 'territory' = szukaj swojego koloru (dominance) | 'blend' = szukaj mieszanin (1-dominance)
                // UWAGA: działa poprawnie przy 3 gazach z czystymi kolorami RGB; przy >3 gasach lub pastelach dominance może kłamać
                trailMode: 'raw',
-               rel: i===0?[1,0,0]:i===1?[0,1,0]:i===2?[0,0,1]:[1,1,1] },
+               rel: (()=>{const r=[0,0,0]; r[i%3]=1; return r;})() },
     dec: { behavior: i===1 ? 1 : 0 },
     motion: { speed: 110, lifespan: 0 },
     body:   { bodyRange: 30, threshold: 0, traceMind: 0, traceBody: 0, stepFraction: 1.0 },
@@ -230,7 +513,7 @@ const simState = {
 let device, context, format;
 let simBuffer, layerBuffer, particleBuffer, sensorBuffer, presetBuffer, brownSensorBuffer;
 let trailSampler, trailTextures = [], trailViews = [];
-let computePipeline, pointPipeline, fadePipeline, displayPipeline;
+let computePipeline, pointPipeline, pointPipelineWhite, fadePipeline, displayPipeline;
 let computeBindGroups = [], renderBindGroup, fadeBindGroups = [], displayBindGroups = [];
 let readTrailIndex = 0;
 const TRAIL_FORMAT = 'rgba8unorm';
@@ -415,17 +698,17 @@ function resize(){
   canvas.style.width=overlayCanvas.style.width=(canvas.width/dpr)+'px';
   canvas.style.height=overlayCanvas.style.height=(canvas.height/dpr)+'px';
   canvasEl.textContent=`${canvas.width}×${canvas.height}`;
-  if(!cameraInited){ panX=(rect.width-(canvas.width/dpr))/2; panY=(rect.height-(canvas.height/dpr))/2; cameraInited=true; }
+  if(!cameraInited){ cameraInited=true; fitToView(); return; }
   applyTransform(); renderOverlay();
   // Test pattern: zawsze widoczna ramka i krzyż — żeby odróżnić "czarny render" od "pusty canvas"
   const ctx2 = canvas.getContext('2d');
   if(ctx2 && !device){
-    ctx2.strokeStyle='#fbbf24'; ctx2.lineWidth=3;
+    ctx2.strokeStyle='rgba(184,146,42,0.8)'; ctx2.lineWidth=2;
     ctx2.strokeRect(4,4,canvas.width-8,canvas.height-8);
     ctx2.beginPath(); ctx2.moveTo(0,0); ctx2.lineTo(canvas.width,canvas.height);
     ctx2.moveTo(canvas.width,0); ctx2.lineTo(0,canvas.height);
     ctx2.stroke();
-    ctx2.fillStyle='#fbbf24'; ctx2.font=`${Math.max(12,canvas.height*0.05)}px monospace`;
+    ctx2.fillStyle='rgba(184,146,42,0.9)'; ctx2.font=`${Math.max(12,canvas.height*0.05)}px monospace`;
     ctx2.fillText(`${canvas.width}×${canvas.height} · waiting for WebGPU`, 16, canvas.height/2);
   }
 }
@@ -532,6 +815,7 @@ function writeSimData(dt=1/60){
   simData[10] = simState.brownFirst==='right'?1:0;
   simData[11] = simState.observerLink ? (scale / Math.max(0.001, simState.observerBaseScale)) : 1.0;
   simData[12] = Math.max(0.05, simState.worldScale || 1.0);
+  simData[13] = simState.trailBg || 0;
   device.queue.writeBuffer(simBuffer, 0, simData);
 }
 
@@ -547,9 +831,10 @@ struct SimParams {
   commonMap : f32,
   brownMode    : f32,
   brownFirst   : f32,
-  observerZoom : f32,   // scale / capturedScale, 1.0 = bez efektu
-  worldScale   : f32,   // rozmiar świata: 1.0=canvas, 0.5=świat 2× mniejszy (sensory dalej), 2.0=świat 2× większy
-  pad2 : vec4f,
+  observerZoom : f32,
+  worldScale   : f32,
+  trailBg      : f32,   // 0=black, 1=white paper mode
+  pad2 : vec3f,
 };
 struct LayerParams {
   emitter   : vec2f,
@@ -859,16 +1144,19 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
 
 const renderShader = /* wgsl */`
 struct SimParams {
-  canvasSize : vec2f,
-  dt : f32,
+  canvasSize    : vec2f,
+  dt            : f32,
   particleCount : f32,
-  layerCount : f32,
+  layerCount    : f32,
   selectedLayer : f32,
-  time : f32,
-  trailFade : f32,
-  commonMap : f32,
-  pad1 : vec4f,
-  pad2 : vec4f,
+  time          : f32,
+  trailFade     : f32,
+  commonMap     : f32,
+  pad1          : f32,   // slot 9  offset 36
+  pad2          : f32,   // slot 10 offset 40
+  pad3          : f32,   // slot 11 offset 44
+  pad4          : f32,   // slot 12 offset 48
+  trailBg       : f32,   // slot 13 offset 52
 };
 struct LayerParams {
   emitter   : vec2f,
@@ -924,17 +1212,29 @@ fn fsParticles(in:VSOut) -> @location(0) vec4f {
   let d = length(in.local);
   let alpha = max(0.0, 1.2 - d*0.9);
   let boost = 1.0 + in.sel * 0.35;
-  // energy: głodna cząstka (0) = 15% jasności, syta (1) = 100%
-  // efekt jest celowo mocny — żeby emergencja "głodu" była widoczna
   let energyBright = 0.15 + in.energy * 0.85;
-  // character: +1 (agresywny) = cieplejszy, -1 (pasywny) = chłodniejszy
   let charShift = in.character * 0.12;
   let col = vec3f(
     clamp(in.color.r + charShift, 0.0, 1.0),
     in.color.g,
     clamp(in.color.b - charShift, 0.0, 1.0)
   );
-  return vec4f(col * alpha * boost * energyBright, alpha * 0.72);
+  // BLACK mode: additive emission — cząstki świecą (jasne na ciemnym)
+  let darkAlpha = alpha * 0.72;
+  let emitColor = col * alpha * boost * energyBright;
+
+  // WHITE mode: subtractive ink — ciemna wersja koloru na białym papierze
+  // im ciemniejszy kolor warstwy, tym ciemniejszy atrament
+  // energyBright wciąż kontroluje "głód" — głodna cząstka = bladszy ślad
+  let inkStrength = alpha * boost * energyBright * 0.55;
+  let inkColor = col * inkStrength;   // barwa atramentu (nie-biała = nie zeruje bieli)
+  let inkAlpha = alpha * 0.68;
+
+  return mix(
+    vec4f(emitColor, darkAlpha),
+    vec4f(inkColor, inkAlpha),
+    sim.trailBg
+  );
 }`;
 
 const fullscreenShader = /* wgsl */`
@@ -947,8 +1247,11 @@ struct SimParams {
   time : f32,
   trailFade : f32,
   commonMap : f32,
-  pad1 : vec4f,
-  pad2 : vec4f,
+  pad1 : f32,   // slot 9  offset 36
+  pad2 : f32,   // slot 10 offset 40
+  pad3 : f32,   // slot 11 offset 44
+  pad4 : f32,   // slot 12 offset 48
+  trailBg : f32, // slot 13 offset 52
 };
 @group(0) @binding(0) var texSamp : sampler;
 @group(0) @binding(1) var texIn : texture_2d<f32>;
@@ -966,7 +1269,13 @@ fn vsFullscreen(@builtin(vertex_index) v:u32) -> FSOut {
 @fragment
 fn fsFade(in:FSOut) -> @location(0) vec4f {
   let c = textureSampleLevel(texIn, texSamp, in.uv, 0.0);
-  return vec4f(c.rgb * sim.trailFade, 1.0);
+  // black mode: fade toward black (emission / glow)
+  // white mode: fade toward white (absorption / paper ink)
+  let f = sim.trailFade;
+  let black = vec4f(c.rgb * f, 1.0);
+  // invert → fade toward white: white + (color-white)*fade = 1 + (c-1)*f = f*c + (1-f)
+  let white = vec4f(c.rgb * f + (1.0 - f), 1.0);
+  return mix(black, white, sim.trailBg);
 }
 @fragment
 fn fsDisplay(in:FSOut) -> @location(0) vec4f {
@@ -1059,11 +1368,25 @@ function mountPreviewCanvases(){
 function updateSensorViz(){ drawDnaVizInto(dnaMini, selectedLayer, 100, 'toroid'); drawSensorVizInto(sensorMini, selectedLayer, 100); drawSensorVizInto(sensorBig, selectedLayer, 210); sensorBigWrap.classList.toggle('show', showBigSensor); }
 
 const REG = {params:{}};
-function regParam(def){REG.params[def.id]=def;}
+function regParam(def){
+  // Auto-wrap setter to log every param change into session log
+  if(def.set){
+    const origSet = def.set;
+    def.set = v => { logParamChange(def.id, v); origSet(v); };
+  }
+  REG.params[def.id]=def;
+}
 function pRow(id,extra){ const p=REG.params[id]; if(!p) return null; const base={label:p.label,_pid:id,...(extra||{})}; if(p.type==='list') return {...base,type:'list',opts:p.opts,get:p.get,set:p.set}; if(p.type==='number') return {...base,type:'number',min:typeof p.min==='function'?p.min():p.min,max:typeof p.max==='function'?p.max():p.max,step:p.step||1,fmt:p.fmt,get:p.get,set:p.set}; return null; }
 
-regParam({id:'sim.layers',label:'warstwy',type:'number',min:1,max:MAX_LAYERS,step:1,get:()=>simState.layerCount,set:v=>{simState.layerCount=clamp(Math.round(v),1,MAX_LAYERS); simState.perLayer=Math.min(simState.perLayer,getMaxPerLayerByApi(simState.layerCount)); if(selectedLayer>=simState.layerCount) selectedLayer=simState.layerCount-1; rebuild(); renderUI();}});
-regParam({id:'sim.perLayer',label:'cząstki / warstwę',type:'number',min:1,max:()=>getMaxPerLayerByApi(simState.layerCount),step:10000,get:()=>simState.perLayer,set:v=>{simState.perLayer=clamp(Math.round(v),1,getMaxPerLayerByApi(simState.layerCount)); rebuild(); renderUI();}});
+// Debounced rebuild — prevents stuttering when dragging perLayer/layers slider
+let _rebuildTimer = null;
+function rebuildDebounced(delay=180){
+  clearTimeout(_rebuildTimer);
+  _rebuildTimer = setTimeout(()=>{ rebuild(); }, delay);
+}
+
+regParam({id:'sim.layers',label:'warstwy',type:'number',min:1,max:MAX_LAYERS,step:1,get:()=>simState.layerCount,set:v=>{simState.layerCount=clamp(Math.round(v),1,MAX_LAYERS); simState.perLayer=Math.min(simState.perLayer,getMaxPerLayerByApi(simState.layerCount)); if(selectedLayer>=simState.layerCount) selectedLayer=simState.layerCount-1; rebuildDebounced(120); renderUI();}});
+regParam({id:'sim.perLayer',label:'cząstki / warstwę',type:'number',min:1,max:()=>getMaxPerLayerByApi(simState.layerCount),step:10000,get:()=>simState.perLayer,set:v=>{simState.perLayer=clamp(Math.round(v),1,getMaxPerLayerByApi(simState.layerCount)); rebuildDebounced(180); renderUI();}});
 regParam({id:'sim.decay',label:'zanikanie śladu [0..255]',type:'number',min:0,max:255,step:1,fmt:v=>saneDecay(v)+' · '+(saneDecay(v)/255).toFixed(3),get:()=>simState.blurDecay,set:v=>{simState.blurDecay=saneDecay(v);}});
 regParam({id:'sim.commonMap',label:'THE COMMONMAP',type:'list',opts:['OFF','ON'],get:()=>simState.commonMap?1:0,set:v=>{simState.commonMap=!!v; updateSensorViz(); renderUI();}});
 regParam({id:'sim.amanda',label:'TRYB AMANDY',type:'list',opts:['OFF','ON'],get:()=>simState.amandaMode?1:0,set:v=>{simState.amandaMode=!!v; renderUI();}});
@@ -1088,6 +1411,15 @@ regParam({id:'sim.simRes',label:'ROZDZIELCZOŚĆ SYMULACJI',type:'list',
   opts:['AUTO · ekran','1K · 1024²','2K · 2048²','4K · 4096² (test)'],
   get:()=>['auto','1K','2K','4K'].indexOf(simState.simRes||'auto'),
   set:v=>{simState.simRes=['auto','1K','2K','4K'][v]; createTrailTargets(); rebuildTrailBindGroups(); writeSimData(); renderUI();}});
+regParam({id:'sim.trailBg',label:'TŁO ŚLADU',type:'list',
+  opts:['CZARNE · emisja / kosmos','BIAŁE · absorpcja / papier'],
+  get:()=>simState.trailBg||0,
+  set:v=>{
+    simState.trailBg=v;
+    cvWrap.style.background = v ? '#ffffff' : '#111111';
+    if(device) writeSimData();
+    renderUI();
+  }});
 for(let gi=0; gi<MAX_LAYERS; gi++){
   const g=()=>simState.gases[gi];
   regParam({id:`g${gi}.color`,label:'kolor bytu',type:'color',
@@ -1145,7 +1477,7 @@ function buildList(){
   const groups=[]; const push=rows=>{const v=rows.filter(Boolean); if(v.length) groups.push(v);};
   if(ctx.type==='root'){
     push([{type:'title',label:'LATENT SPACE WEBGPU'}]);
-    push([pRow('sim.layers'), pRow('sim.perLayer'), pRow('sim.decay'), pRow('sim.commonMap'), pRow('sim.amanda'),
+    push([pRow('sim.layers'), pRow('sim.perLayer'), pRow('sim.decay'), pRow('sim.trailBg'), pRow('sim.commonMap'), pRow('sim.amanda'),
           pRow('sim.brownMode'), pRow('sim.brownFirst'), pRow('sim.observerLink'), pRow('sim.worldScale'), pRow('sim.simRes')]);
     push([{type:'head',label:'akcje'}, {type:'action',label:'REBUILD BUFFERS',key:'r',act:'rebuild'}, {type:'action',label:'RANDOMIZE EMITTERS',key:'~',act:'randomize'}]);
     push(Array.from({length:simState.layerCount}, (_,i)=>({type:'nav',label:'GAS '+GAS_NAMES[i],key:String((i+1)%10),ctx:{type:'gas',gi:i},gas:i})));
@@ -1305,7 +1637,7 @@ window.addEventListener('keydown', e=>{
   if(k===']'){ selectedLayer=(selectedLayer+1)%simState.layerCount; renderUI(); return; }
   if(k==='q'){ rotation-=Math.PI/16; applyTransform(); return; }
   if(k==='e'){ rotation+=Math.PI/16; applyTransform(); return; }
-  if(k==='f'){ const rect=cvWrap.getBoundingClientRect(); scale=1; rotation=0; panX=(rect.width-(canvas.width/(Math.min(devicePixelRatio||1,2))))/2; panY=(rect.height-(canvas.height/(Math.min(devicePixelRatio||1,2))))/2; applyTransform(); return; }
+  if(k==='f'){ fitToView(); return; }
   if(k==='v'){ showBigSensor=!showBigSensor; sensorBigWrap.classList.toggle('show', showBigSensor); updateSensorViz(); return; }
   if(uiStack.length===1){
     if(k>='1' && k<='6'){ const gi=Number(k)-1; if(gi<simState.layerCount){ uiStack.push({type:'gas',gi}); uiCursor=0; renderUI(); return; } }
@@ -1314,6 +1646,18 @@ window.addEventListener('keydown', e=>{
 });
 
 function applyTransform(){ const deg=rotation*180/Math.PI; const tr=`translate(${panX}px,${panY}px) rotate(${deg}deg) scale(${scale})`; canvas.style.transform=tr; overlayCanvas.style.transform=tr; statusHint.textContent=`zoom ${scale.toFixed(2)}x${rotation!==0?` · ${Math.round(deg)}°`:''}${showBigSensor?' · sensor':''}`; }
+function fitToView(){
+  const dpr=Math.min(devicePixelRatio||1,2);
+  const rect=cvWrap.getBoundingClientRect();
+  const cw=canvas.width/dpr, ch=canvas.height/dpr;
+  // fit-contain: scale to fill the wrapper, keeping aspect ratio
+  const scaleX=rect.width/cw, scaleY=rect.height/ch;
+  scale=Math.min(scaleX,scaleY);
+  rotation=0;
+  panX=(rect.width-cw*scale)/2;
+  panY=(rect.height-ch*scale)/2;
+  applyTransform();
+}
 function s2w(ex,ey){ const rect=cvWrap.getBoundingClientRect(); const dx=(ex-rect.left)-panX, dy=(ey-rect.top)-panY; const c=Math.cos(-rotation), s=Math.sin(-rotation); const dpr=Math.min(devicePixelRatio||1,2); return {x:((dx*c-dy*s)*dpr)/scale, y:((dx*s+dy*c)*dpr)/scale}; }
 function emitterScreenPos(gi){ const g=simState.gases[gi]; const dpr=Math.min(devicePixelRatio||1,2); const x=(g.emitter.x*canvas.width)/dpr, y=(g.emitter.y*canvas.height)/dpr; const c=Math.cos(rotation), s=Math.sin(rotation); return {x:panX + x*c - y*s, y:panY + x*s + y*c}; }
 function findEmitter(ex,ey){ const g=simState.gases[selectedLayer]; if(g.lc.mode!=='point') return -1; const pt=emitterScreenPos(selectedLayer); if(Math.hypot(ex-cvWrap.getBoundingClientRect().left-pt.x, ey-cvWrap.getBoundingClientRect().top-pt.y) < 16) return selectedLayer; return -1; }
@@ -1553,19 +1897,40 @@ async function init(){
   const fullscreenModule = device.createShaderModule({code: fullscreenShader});
   computePipeline = device.createComputePipeline({layout:'auto', compute:{module:computeModule, entryPoint:'updateParticles'}});
   const renderBGL = device.createBindGroupLayout({entries:[
-    {binding:0, visibility:GPUShaderStage.VERTEX, buffer:{type:'read-only-storage'}},
-    {binding:1, visibility:GPUShaderStage.VERTEX, buffer:{type:'uniform'}},
-    {binding:2, visibility:GPUShaderStage.VERTEX, buffer:{type:'read-only-storage'}},
+    {binding:0, visibility:GPUShaderStage.VERTEX,                       buffer:{type:'read-only-storage'}},
+    {binding:1, visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT, buffer:{type:'uniform'}},
+    {binding:2, visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT, buffer:{type:'read-only-storage'}},
   ]});
   const fullscreenBGL = device.createBindGroupLayout({entries:[
     {binding:0, visibility:GPUShaderStage.FRAGMENT, sampler:{type:'filtering'}},
     {binding:1, visibility:GPUShaderStage.FRAGMENT, texture:{sampleType:'float'}},
     {binding:2, visibility:GPUShaderStage.FRAGMENT, buffer:{type:'uniform'}},
   ]});
+  const renderLayout = device.createPipelineLayout({bindGroupLayouts:[renderBGL]});
+  // DARK mode: additive emission — cząstki dodają light na czarnym tle
   pointPipeline = device.createRenderPipeline({
-    layout: device.createPipelineLayout({bindGroupLayouts:[renderBGL]}),
+    layout: renderLayout,
     vertex:{module:renderModule, entryPoint:'vsParticles'},
-    fragment:{module:renderModule, entryPoint:'fsParticles', targets:[{format:TRAIL_FORMAT, blend:{color:{srcFactor:'src-alpha', dstFactor:'one', operation:'add'}, alpha:{srcFactor:'one', dstFactor:'one-minus-src-alpha', operation:'add'}}}]},
+    fragment:{module:renderModule, entryPoint:'fsParticles', targets:[{format:TRAIL_FORMAT,
+      blend:{
+        color:{srcFactor:'src-alpha', dstFactor:'one', operation:'add'},
+        alpha:{srcFactor:'one', dstFactor:'one-minus-src-alpha', operation:'add'}
+      }
+    }]},
+    primitive:{topology:'triangle-list'}
+  });
+  // WHITE mode: normal alpha blend on white trail texture — "akwarela na papierze"
+  // src*alpha + dst*(1-alpha) → kolor atramentu zastępuje biel stopniowo
+  // Fade-to-white = "papier wysucha"
+  pointPipelineWhite = device.createRenderPipeline({
+    layout: renderLayout,
+    vertex:{module:renderModule, entryPoint:'vsParticles'},
+    fragment:{module:renderModule, entryPoint:'fsParticles', targets:[{format:TRAIL_FORMAT,
+      blend:{
+        color:{srcFactor:'src-alpha', dstFactor:'one-minus-src-alpha', operation:'add'},
+        alpha:{srcFactor:'one', dstFactor:'one-minus-src-alpha', operation:'add'}
+      }
+    }]},
     primitive:{topology:'triangle-list'}
   });
   fadePipeline = device.createRenderPipeline({
@@ -1638,6 +2003,7 @@ function randomizeEmitters(){
 }
 function frame(t){
   _frameCount++;
+  _simStep++;
   const dt = Math.min(0.05, lastTime ? (t-lastTime)/1000 : 1/60); lastTime = t; fpsSmooth = fpsSmooth ? fpsSmooth*0.9 + (1/dt)*0.1 : 1/dt;
   if(_frameCount===1){
     console.log('[frame 1] canvas=',canvas.width+'×'+canvas.height,
@@ -1651,6 +2017,8 @@ function frame(t){
   }
   if(_frameCount===60) console.log('[frame 60] fps=',fpsSmooth.toFixed(1),'canvas=',canvas.width+'×'+canvas.height);
   fpsEl.textContent = fpsSmooth.toFixed(1); msEl.textContent = (dt*1000).toFixed(2);
+  document.getElementById('seedStat').textContent = SESSION_SEED.toString(16).toUpperCase();
+  document.getElementById('logStat').textContent = sessionLog.events.length;
   if(layersDirty) writeLayerData(false);
   const emittersMoved = stepAmandaEmitters(dt);
   updateBrownSensors();
@@ -1659,10 +2027,13 @@ function frame(t){
   const writeTrailIndex = 1 - readTrailIndex;
   const cpass = encoder.beginComputePass();
   cpass.setPipeline(computePipeline); cpass.setBindGroup(0, computeBindGroups[readTrailIndex]); cpass.dispatchWorkgroups(Math.ceil(particleCount / WORKGROUP)); cpass.end();
-  const fadePass = encoder.beginRenderPass({colorAttachments:[{view:trailViews[writeTrailIndex], clearValue:{r:0,g:0,b:0,a:1}, loadOp:'clear', storeOp:'store'}]});
+  const isWhite = (simState.trailBg||0) > 0.5;
+  const clearCol = isWhite ? {r:1,g:1,b:1,a:1} : {r:0,g:0,b:0,a:1};
+  const fadePass = encoder.beginRenderPass({colorAttachments:[{view:trailViews[writeTrailIndex], clearValue:clearCol, loadOp:'clear', storeOp:'store'}]});
   fadePass.setPipeline(fadePipeline); fadePass.setBindGroup(0, fadeBindGroups[readTrailIndex]); fadePass.draw(3,1,0,0); fadePass.end();
   const trailPass = encoder.beginRenderPass({colorAttachments:[{view:trailViews[writeTrailIndex], loadOp:'load', storeOp:'store'}]});
-  trailPass.setPipeline(pointPipeline); trailPass.setBindGroup(0, renderBindGroup); trailPass.draw(6, particleCount, 0, 0); trailPass.end();
+  trailPass.setPipeline(isWhite ? pointPipelineWhite : pointPipeline);
+  trailPass.setBindGroup(0, renderBindGroup); trailPass.draw(6, particleCount, 0, 0); trailPass.end();
   const view = context.getCurrentTexture().createView();
   const displayPass = encoder.beginRenderPass({colorAttachments:[{view, clearValue:{r:0,g:0,b:0,a:1}, loadOp:'clear', storeOp:'store'}]});
   displayPass.setPipeline(displayPipeline); displayPass.setBindGroup(0, displayBindGroups[writeTrailIndex]); displayPass.draw(3,1,0,0); displayPass.end();
@@ -1670,352 +2041,10 @@ function frame(t){
   readTrailIndex = writeTrailIndex;
   if(emittersMoved) renderUI();
   renderOverlay();
-  tickAudio();
   requestAnimationFrame(frame);
 }
 
-
-/* ═══════════════════════════════════════════════════════════════
-   TLX AUDIO — per-preset instrument kits
-   Each sensor preset has its own band. Winner sensor → kit slot.
-═══════════════════════════════════════════════════════════════ */
-
-const audioState = { enabled:false, ctx:null, out:null, analyser:null, waveId:null };
-
-// ── LIB ─────────────────────────────────────────────────────────
-const TLXAudio = (() => {
-  function boot(){
-    if(audioState.ctx) return;
-    audioState.ctx = new (window.AudioContext||window.webkitAudioContext)();
-    audioState.out = audioState.ctx.createGain(); audioState.out.gain.value=0.45;
-    audioState.analyser = audioState.ctx.createAnalyser(); audioState.analyser.fftSize=256;
-    audioState.out.connect(audioState.analyser);
-    audioState.analyser.connect(audioState.ctx.destination);
-  }
-  function resume(){ audioState.ctx?.state==='suspended'&&audioState.ctx.resume(); }
-  const C=()=>audioState.ctx, O=()=>audioState.out;
-  function _route(node,{vol=0.5,pan=0,atk=0.005,rel=0.1,at}={}){
-    const ctx=C(),now=at??ctx.currentTime;
-    const env=ctx.createGain();
-    env.gain.setValueAtTime(0,now);
-    env.gain.linearRampToValueAtTime(vol*O().gain.value,now+atk);
-    env.gain.exponentialRampToValueAtTime(0.0001,now+atk+rel);
-    const pn=ctx.createStereoPanner?ctx.createStereoPanner():null;
-    node.connect(env);
-    if(pn){env.connect(pn);pn.pan.value=Math.max(-1,Math.min(1,pan));pn.connect(O());}
-    else env.connect(O());
-    return {stop(t){try{node.stop(t??ctx.currentTime+atk+rel+0.05);}catch{}}};
-  }
-  function osc(f,t,o={}){ boot();resume(); const n=C().createOscillator();n.type=t;n.frequency.value=f;n.start(o.at??C().currentTime);return _route(n,o); }
-  function glide(f0,f1,t,o={}){ boot();resume(); const ctx=C(),now=o.at??ctx.currentTime,dur=o.dur??0.08; const n=ctx.createOscillator();n.type=t;n.frequency.setValueAtTime(f0,now);n.frequency.linearRampToValueAtTime(f1,now+dur);n.start(now);return _route(n,o); }
-  function noise(ft,ff,o={}){ boot();resume(); const ctx=C(),dur=(o.atk??0.005)+(o.rel??0.08)+0.02; const buf=ctx.createBuffer(1,Math.ceil(ctx.sampleRate*dur),ctx.sampleRate); const d=buf.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1; const src=ctx.createBufferSource();src.buffer=buf; const filt=ctx.createBiquadFilter();filt.type=ft;filt.frequency.value=ff;filt.Q.value=o.Q??4;src.connect(filt);src.start(o.at??ctx.currentTime);return _route(filt,o); }
-  return {boot,resume,osc,glide,noise,C,O};
-})();
-
-// ── DRUMS ────────────────────────────────────────────────────────
-const DR = {
-  kick   (v,p){ const n=TLXAudio.C().currentTime; TLXAudio.glide(65,22,'sine',{dur:.06,atk:.003,rel:.18,vol:v*.9,pan:p,at:n}); TLXAudio.noise('lowpass',120,{Q:2,atk:.001,rel:.06,vol:v*.4,pan:p,at:n}); },
-  snare  (v,p){ const n=TLXAudio.C().currentTime; TLXAudio.noise('bandpass',900,{Q:3,atk:.001,rel:.14,vol:v*.8,pan:p,at:n}); TLXAudio.osc(185,'triangle',{atk:.001,rel:.06,vol:v*.4,pan:p,at:n}); },
-  hihat_c(v,p){ TLXAudio.noise('highpass',8000,{Q:1.5,atk:.001,rel:.025,vol:v*.6,pan:p}); },
-  hihat_o(v,p){ TLXAudio.noise('highpass',6000,{Q:2,  atk:.002,rel:.18, vol:v*.5,pan:p}); },
-  cymbal (v,p){ TLXAudio.noise('highpass',5000,{Q:1,  atk:.004,rel:.5,  vol:v*.45,pan:p}); },
-  clap   (v,p){ const n=TLXAudio.C().currentTime; TLXAudio.noise('bandpass',1200,{Q:5,atk:.001,rel:.05,vol:v*.7,pan:p,at:n}); TLXAudio.noise('bandpass',1500,{Q:4,atk:.001,rel:.04,vol:v*.5,pan:p,at:n+.008}); },
-  rim    (v,p){ const n=TLXAudio.C().currentTime; TLXAudio.noise('bandpass',3000,{Q:8,atk:.001,rel:.02,vol:v*.7,pan:p,at:n}); TLXAudio.osc(450,'square',{atk:.001,rel:.015,vol:v*.3,pan:p,at:n}); },
-  tom    (v,p){ TLXAudio.glide(120,55,'sine',{dur:.08,atk:.002,rel:.2,vol:v*.8,pan:p}); },
-  tom_hi (v,p){ TLXAudio.glide(200,100,'sine',{dur:.06,atk:.002,rel:.15,vol:v*.7,pan:p}); },
-};
-
-// ── TIMBRES ──────────────────────────────────────────────────────
-const TI = {
-  piano (f,v,p){ const n=TLXAudio.C().currentTime; TLXAudio.osc(f,'triangle',{atk:.003,rel:.6,vol:v*.7,pan:p,at:n}); TLXAudio.osc(f*2,'sine',{atk:.001,rel:.25,vol:v*.25,pan:p,at:n}); },
-  bass  (f,v,p){ const n=TLXAudio.C().currentTime; TLXAudio.osc(f,'square',{atk:.005,rel:.25,vol:v*.6,pan:p,at:n}); TLXAudio.osc(f*.5,'sine',{atk:.005,rel:.3,vol:v*.5,pan:p,at:n}); },
-  violin(f,v,p){ TLXAudio.glide(f*.98,f,'sawtooth',{dur:.15,atk:.12,rel:.6,vol:v*.55,pan:p}); },
-  choir (f,v,p){ const n=TLXAudio.C().currentTime; [-5,0,5,12].forEach((d,i)=>TLXAudio.osc(f*Math.pow(2,d/1200),'sine',{atk:.15+i*.02,rel:.8,vol:v*.28,pan:p+(i%2?.15:-.15),at:n})); },
-  guitar(f,v,p){ const n=TLXAudio.C().currentTime; TLXAudio.noise('bandpass',f,{Q:20,atk:.001,rel:.04,vol:v*.8,pan:p,at:n}); TLXAudio.osc(f,'triangle',{atk:.001,rel:.35,vol:v*.5,pan:p,at:n}); },
-  pad   (f,v,p){ const n=TLXAudio.C().currentTime; TLXAudio.osc(f,'sine',{atk:.1,rel:.7,vol:v*.5,pan:p,at:n}); TLXAudio.osc(f*1.5,'sine',{atk:.15,rel:.5,vol:v*.2,pan:p,at:n}); },
-  marimba(f,v,p){ const n=TLXAudio.C().currentTime; TLXAudio.osc(f,'sine',{atk:.002,rel:.25,vol:v*.8,pan:p,at:n}); TLXAudio.osc(f*4,'sine',{atk:.001,rel:.06,vol:v*.2,pan:p,at:n}); },
-};
-
-// ── SCALES ───────────────────────────────────────────────────────
-const SC = (()=>{
-  const m=(n)=>440*Math.pow(2,(n-69)/12);
-  return {
-    BLUES  : [48,50,51,53,55,56,58].map(m),
-    PENTA  : [36,38,41,43,45,48,50].map(m),
-    LYDIAN : [60,62,64,66,67,69,71].map(m),
-    MINOR  : [57,59,60,62,64,65,67].map(m),
-    WHOLE  : [60,62,64,66,68,70].map(m),
-    CHROM  : [48,49,50,51,52,53,54,55].map(m),
-  };
-})();
-
-// ── KIT BUILDER HELPERS ──────────────────────────────────────────
-const d=(fn)=>({type:'drum',fn});
-const n=(timbre,scale)=>({type:'note',timbre,scale,cur:0});
-
-// ── PER-PRESET KITS ──────────────────────────────────────────────
-// keyed by preset id; sensors[] maps by index to kit slot (mod if needed)
-// cd = cooldown ms between fires
-const PRESET_KITS = {
-
-  // ortho — krzyż 4 kierunki → kwartet fortepianowy, 4 nuty akordu
-  ortho: { name:'kwartet', cd:200, sensors:[
-    n(TI.piano, SC.MINOR),
-    n(TI.piano, SC.MINOR),
-    n(TI.piano, SC.MINOR),
-    n(TI.piano, SC.MINOR),
-  ]},
-
-  // diag — skos 4 kierunki → gitara, skośny groove
-  diag: { name:'gitara', cd:180, sensors:[
-    n(TI.guitar, SC.BLUES),
-    n(TI.guitar, SC.BLUES),
-    d((v,p)=>DR.rim(v*.6,p)),
-    n(TI.guitar, SC.BLUES),
-  ]},
-
-  // blob8 — kula 8 kierunków → choir, wszystkie głosy naraz
-  blob8: { name:'chór', cd:280, sensors:[
-    n(TI.choir, SC.LYDIAN),
-    n(TI.choir, SC.LYDIAN),
-    n(TI.choir, SC.LYDIAN),
-    n(TI.choir, SC.LYDIAN),
-    n(TI.choir, SC.LYDIAN),
-    n(TI.choir, SC.LYDIAN),
-    n(TI.choir, SC.LYDIAN),
-    n(TI.choir, SC.LYDIAN),
-  ]},
-
-  // fwd1 — ślepy, jeden sensor, solo → violin solo
-  fwd1: { name:'solo skrzypce', cd:350, sensors:[
-    n(TI.violin, SC.MINOR),
-  ]},
-
-  // v_nrw — wąskie V, polowanie → bas + kick
-  v_nrw: { name:'bas+kick', cd:160, sensors:[
-    n(TI.bass, SC.PENTA),
-    d((v,p)=>DR.kick(v,p)),
-    n(TI.bass, SC.PENTA),
-  ]},
-
-  // v_wide — szerokie V, otwarte poszukiwanie → marimba
-  v_wide: { name:'marimba', cd:200, sensors:[
-    n(TI.marimba, SC.WHOLE),
-    n(TI.marimba, SC.WHOLE),
-    n(TI.marimba, SC.WHOLE),
-  ]},
-
-  // loong — dalekie sensory, horyzont → pad, powolny
-  loong: { name:'pad daleki', cd:500, sensors:[
-    n(TI.pad, SC.LYDIAN),
-    n(TI.pad, SC.LYDIAN),
-    n(TI.pad, SC.WHOLE),
-  ]},
-
-  // radar — 7 sensorów, szeroki łuk skanowania → pełny drumkit
-  radar: { name:'perkusja', cd:120, sensors:[
-    d((v,p)=>DR.hihat_c(v*.7,p)),
-    d((v,p)=>DR.snare(v*.8,p)),
-    d((v,p)=>DR.hihat_c(v*.5,p)),
-    d((v,p)=>DR.kick(v,p)),
-    d((v,p)=>DR.hihat_c(v*.5,p)),
-    d((v,p)=>DR.snare(v*.7,p)),
-    d((v,p)=>DR.cymbal(v*.5,p)),
-  ]},
-
-  // wasy — boki tylko, dwa wąsy → dwa hi-haty L/R
-  wasy: { name:'hi-haty', cd:100, sensors:[
-    d((v,p)=>DR.hihat_o(v*.7,-0.7)),
-    d((v,p)=>DR.hihat_o(v*.7,0.7)),
-  ]},
-
-  // pelne — ortho + v_nrw, złożone → bas + piano + rim (mały band)
-  pelne: { name:'mały band', cd:180, sensors:[
-    n(TI.piano, SC.BLUES),
-    d((v,p)=>DR.rim(v*.6,p)),
-    n(TI.piano, SC.BLUES),
-    d((v,p)=>DR.rim(v*.5,p)),
-    n(TI.bass,  SC.PENTA),
-    n(TI.bass,  SC.PENTA),
-    n(TI.piano, SC.BLUES),
-  ]},
-
-  // fwd_sides — przód + boki nawigacja → marimba rytmiczna
-  fwd_sides: { name:'marimba nawigacja', cd:190, sensors:[
-    n(TI.marimba, SC.PENTA),
-    d((v,p)=>DR.hihat_c(v*.6,p)),
-    d((v,p)=>DR.hihat_c(v*.6,p)),
-    n(TI.marimba, SC.PENTA),
-  ]},
-
-  // fwd_wide — wachlarz 5 sensorów → guitar + perkusja
-  fwd_wide: { name:'wachlarz', cd:170, sensors:[
-    n(TI.guitar, SC.BLUES),
-    n(TI.guitar, SC.BLUES),
-    d((v,p)=>DR.kick(v*.8,p)),
-    n(TI.guitar, SC.BLUES),
-    d((v,p)=>DR.snare(v*.7,p)),
-  ]},
-
-  // ultra_fwd — bardzo daleko, horyzont → choir + bas, rzadki
-  ultra_fwd: { name:'horyzont', cd:600, sensors:[
-    n(TI.choir, SC.LYDIAN),
-    n(TI.bass,  SC.PENTA),
-    n(TI.choir, SC.LYDIAN),
-  ]},
-
-  // human — 9 sensorów, ciało → pełny human kit
-  // lewe oko, prawe oko, lewe ucho, prawe ucho, lewa ręka, prawa ręka, lewa noga, prawa noga, serce
-  human: { name:'człowiek', cd:130, sensors:[
-    d((v,p)=>DR.hihat_c(v*.6,-0.4)),  // lewe oko
-    d((v,p)=>DR.hihat_c(v*.6, 0.4)),  // prawe oko
-    n(TI.violin, SC.MINOR),            // lewe ucho
-    n(TI.violin, SC.MINOR),            // prawe ucho
-    n(TI.guitar, SC.BLUES),            // lewa ręka
-    n(TI.guitar, SC.BLUES),            // prawa ręka
-    d((v,p)=>DR.kick(v, -0.3)),        // lewa noga
-    d((v,p)=>DR.kick(v,  0.3)),        // prawa noga
-    n(TI.choir,  SC.LYDIAN),           // serce
-  ]},
-
-  // mandala — 48 sensorów, 4 pierścienie → pełna orkiestra cykliczna
-  // ring1(0-7): blisko absolutne  → marimba
-  // ring2(8-23): mid względne     → piano + bas alternating
-  // ring3(24-39): daleki front    → pad + violin
-  // ring4(40-47): horyzont        → choir
-  mandala: { name:'mandala', cd:100, sensors:[
-    ...Array.from({length:8}, ()=>n(TI.marimba, SC.CHROM)),
-    ...Array.from({length:8}, ()=>n(TI.piano,   SC.BLUES)),
-    ...Array.from({length:8}, ()=>n(TI.bass,    SC.PENTA)),
-    ...Array.from({length:8}, ()=>n(TI.pad,     SC.MINOR)),
-    ...Array.from({length:8}, ()=>n(TI.violin,  SC.MINOR)),
-    ...Array.from({length:4}, ()=>n(TI.choir,   SC.LYDIAN)),
-    ...Array.from({length:4}, ()=>n(TI.choir,   SC.LYDIAN)),
-  ]},
-};
-
-// fallback kit for unknown presets
-const DEFAULT_KIT = { name:'default', cd:250, sensors:[ n(TI.piano, SC.BLUES) ]};
-
-// ── PER-LAYER RUNTIME STATE ──────────────────────────────────────
-const _layerCd       = [0,0,0,0,0,0];
-const _layerScaleCur = [0,0,0,0,0,0];
-const _prevWinIdx    = [-1,-1,-1,-1,-1,-1];
-
-// ── SENSOR EVALUATOR ─────────────────────────────────────────────
-function evaluateForAudio(gi){
-  const g=simState.gases[gi]; if(!g) return null;
-  const preset=SENSOR_PRESETS.find(p=>p.id===g.sampler.preset)||SENSOR_PRESETS[0];
-  const heading={x:g.emitter.vx||0.001,y:g.emitter.vy||0};
-  const len=Math.hypot(heading.x,heading.y);
-  const hd=len>1e-6?{x:heading.x/len,y:heading.y/len}:{x:1,y:0};
-  const beh=g.dec.behavior|0;
-  const wDna=(g.sampler.wDna||0)/100;
-  const sensorScale=Math.max(0.05,g.sampler.sensorScale||1);
-  if((g.sampler.zeroSense||'raw')==='inertia'&&Math.abs(wDna)<=0.0001)
-    return {winIdx:0,bestMetric:0,hasAny:false};
-  const own=beh===3?sampleFieldAnyJS(g.emitter,gi)*wDna:0;
-  let bestMetric=-1e9,winIdx=0,hasAny=false;
-  preset.samples.forEach((ss,si)=>{
-    const ang=ss[1],rel=ss[2]>0.5;
-    const ca=Math.cos(ang),sa=Math.sin(ang);
-    const dir=rel?{x:hd.x*ca-hd.y*sa,y:hd.x*sa+hd.y*ca}:{x:ca,y:sa};
-    const dist=(ss[0]*sensorScale)/Math.max(canvas.width,canvas.height,1);
-    const spos={x:wrap01js(g.emitter.x+dir.x*dist),y:wrap01js(g.emitter.y+dir.y*dist)};
-    const sc=sampleFieldAnyJS(spos,gi)*wDna;
-    let metric=0,valid=true;
-    if(beh===0){if(sc>0)valid=false;metric=-sc;}
-    else if(beh===1){if(sc>0)valid=false;metric=sc+1000;}
-    else if(beh===2){if(sc>0)valid=false;metric=-sc;}
-    else{metric=own-sc;}
-    if(valid&&metric>bestMetric){bestMetric=metric;winIdx=si;hasAny=true;}
-  });
-  return {winIdx,bestMetric,hasAny};
-}
-
-// ── TICK ─────────────────────────────────────────────────────────
-function tickAudio(){
-  if(!audioState.enabled) return;
-  TLXAudio.resume();
-  const now=performance.now();
-  const n=simState.layerCount;
-  for(let li=0;li<Math.min(n,6);li++){
-    const g=simState.gases[li]; if(!g) continue;
-    const kit=PRESET_KITS[g.sampler.preset]||DEFAULT_KIT;
-    if(_layerCd[li]>now) continue;
-    const ev=evaluateForAudio(li);
-    if(!ev||!ev.hasAny) continue;
-    if(ev.winIdx===_prevWinIdx[li]) continue;
-    _prevWinIdx[li]=ev.winIdx;
-
-    const pan=(g.emitter.x-.5)*1.3;
-    const beh=g.dec.behavior|0;
-    const vel=Math.min(1,Math.max(0.1, beh===1 ? (ev.bestMetric-1000)/20+.3 : Math.abs(ev.bestMetric)/15+.2));
-
-    const si=ev.winIdx%kit.sensors.length;
-    const sensor=kit.sensors[si];
-
-    if(sensor.type==='drum'){
-      sensor.fn(vel,pan);
-    } else {
-      const ni=(_layerScaleCur[li])%sensor.scale.length;
-      _layerScaleCur[li]++;
-      sensor.timbre(sensor.scale[ni],vel,pan);
-    }
-
-    _layerCd[li]=now+kit.cd;
-    _auDisplay(li, kit.name, si, vel);
-  }
-}
-
-function _auDisplay(li,name,si,vel){
-  const el=document.getElementById(`auK${li}`); if(!el) return;
-  el.innerHTML=`<span style="color:#555">L${li+1}</span> <span style="color:#888">${name}</span> <span style="color:#c8a227">${'▮'.repeat(Math.round(vel*4))}</span> <span style="color:#333">s${si}</span>`;
-  el.style.opacity='1'; clearTimeout(el._t); el._t=setTimeout(()=>el.style.opacity='.35',400);
-}
-
-// ── TOGGLE + WAVEFORM ────────────────────────────────────────────
-function tlxOn(){ TLXAudio.boot(); audioState.enabled=true; document.getElementById('auToggleBtn').textContent='🔊 ON'; document.getElementById('auToggleBtn').classList.add('au-on'); _waveStart(); }
-function tlxOff(){ audioState.enabled=false; document.getElementById('auToggleBtn').textContent='🔇 OFF'; document.getElementById('auToggleBtn').classList.remove('au-on'); _waveStop(); }
-function _waveStart(){
-  const c=document.getElementById('auWaveC'); if(!c) return;
-  const cx=c.getContext('2d');
-  (function draw(){ if(!audioState.enabled) return; audioState.waveId=requestAnimationFrame(draw); const w=c.width,h=c.height; cx.fillStyle='#050505'; cx.fillRect(0,0,w,h); const an=audioState.analyser; if(!an) return; const buf=new Uint8Array(an.frequencyBinCount); an.getByteTimeDomainData(buf); cx.strokeStyle='#c8a227'; cx.lineWidth=1.5; cx.beginPath(); buf.forEach((v,i)=>{const y=(v/128)*h/2;i===0?cx.moveTo(0,y):cx.lineTo(i*(w/buf.length),y);}); cx.stroke(); })();
-}
-function _waveStop(){ if(audioState.waveId){cancelAnimationFrame(audioState.waveId);audioState.waveId=null;} }
-
-// ── PANEL ────────────────────────────────────────────────────────
-(function(){
-  const p=document.createElement('div'); p.id='auPanel';
-  p.innerHTML=`
-    <div style="display:flex;align-items:center;gap:5px;margin-bottom:7px">
-      <span style="color:#c8a227;font-weight:700;font-size:.78rem;letter-spacing:.05em">◈ AUDIO</span>
-      <button id="auToggleBtn" class="au-btn">🔇 OFF</button>
-      <button id="auCloseBtn" class="au-btn" style="margin-left:auto">✕</button>
-    </div>
-    <div style="display:flex;align-items:center;gap:6px;margin-bottom:6px">
-      <span style="color:#444;font-size:.68rem;width:28px">vol</span>
-      <input type="range" id="auVol" min="0" max="100" value="45" style="flex:1;height:3px;cursor:pointer;accent-color:#c8a227">
-      <span id="auVolVal" style="color:#444;font-size:.68rem;width:28px">45%</span>
-    </div>
-    <div style="border-top:1px solid #0d0d18;padding-top:5px;font-family:'Courier New',monospace;font-size:.68rem;line-height:2">
-      ${[0,1,2,3,4,5].map(i=>`<div id="auK${i}" style="color:#333;opacity:.35">L${i+1} —</div>`).join('')}
-    </div>
-    <canvas id="auWaveC" width="220" height="34" style="width:100%;height:34px;margin-top:6px;border:1px solid #0d0d18;border-radius:2px;display:block"></canvas>`;
-  document.body.appendChild(p);
-  document.getElementById('auToggleBtn').addEventListener('click',()=>audioState.enabled?tlxOff():tlxOn());
-  document.getElementById('auCloseBtn').addEventListener('click',()=>p.style.display='none');
-  document.getElementById('auVol').addEventListener('input',e=>{ document.getElementById('auVolVal').textContent=e.target.value+'%'; if(audioState.out)audioState.out.gain.value=e.target.value/100; });
-})();
-(function(){ const b=document.createElement('button'); b.textContent='◈ Audio'; b.style.cssText='position:fixed;top:10px;right:10px;z-index:200;background:#0a0a0c;color:#c8a227;border:1px solid #2a2a20;padding:5px 10px;font-family:Courier New,monospace;font-size:.75rem;cursor:pointer;border-radius:3px'; b.onclick=()=>document.getElementById('auPanel').style.display=''; document.body.appendChild(b); })();
-
 init().catch(err=>{ console.error(err); setStatus(String(err && err.message || err)); });
 </script>
-<style>
-#auPanel{position:fixed;right:12px;top:38px;width:228px;background:#06060e;border:1px solid #14141f;border-radius:6px;padding:9px 11px;z-index:190;font-family:'Courier New',monospace;font-size:.76rem;color:#aaa;box-shadow:0 8px 28px rgba(0,0,0,.6);}
-.au-btn{background:#0d0d14;color:#c8a227;border:1px solid #1e1e2a;padding:2px 7px;border-radius:3px;cursor:pointer;font-size:.7rem;font-family:inherit}
-.au-btn:hover{background:#141420}
-.au-btn.au-on{background:#c8a227;color:#000;border-color:#c8a227}
-</style>
 </body>
 </html>
