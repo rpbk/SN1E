@@ -46,7 +46,7 @@ canvas#overlayCanvas{pointer-events:none}
 #sensorBigWrap.show{display:block}
 #sensorBig{width:210px;height:210px;display:block;image-rendering:pixelated}
 
-#audioPanel{position:absolute;left:14px;bottom:14px;width:290px;background:rgba(5,5,10,.92);border:1px solid #1a1a28;border-radius:8px;padding:10px 10px 8px;box-shadow:0 12px 32px rgba(0,0,0,.28);color:#b8b8c8}
+#audioPanel{position:absolute;left:14px;bottom:14px;width:290px;background:rgba(5,5,10,.92);border:1px solid #1a1a28;border-radius:8px;padding:10px 10px 8px;box-shadow:0 12px 32px rgba(0,0,0,.28);color:#b8b8c8;z-index:25;pointer-events:auto}
 #audioPanel .ap-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
 #audioPanel .ap-title{font-size:.72rem;letter-spacing:.12em;color:#fbbf24;text-transform:uppercase}
 #audioPanel .ap-dot{width:8px;height:8px;border-radius:50%;background:#303040;box-shadow:0 0 0 1px #11111a inset}
@@ -180,6 +180,14 @@ const audioGainEl = document.getElementById('audioGain');
 const audioGainAutoEl = document.getElementById('audioGainAuto');
 const audioVoicesModeEl = document.getElementById('audioVoicesMode');
 const audioMiniEl = document.getElementById('audioMini');
+
+// keep canvas drag / pan from hijacking clicks inside audio panel
+['pointerdown','pointerup','click','dblclick','wheel','mousedown','mouseup'].forEach(type=>{
+  audioPanel.addEventListener(type, e=>{
+    e.stopPropagation();
+    if(type==='wheel') e.preventDefault();
+  }, {passive:false});
+});
 const audioBaseOutEl = document.getElementById('audioBaseOut');
 const audioPitchOutEl = document.getElementById('audioPitchOut');
 const audioBrightOutEl = document.getElementById('audioBrightOut');
