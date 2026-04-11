@@ -509,7 +509,7 @@ const simState = {
     body:   { bodyRange: 30, threshold: 0, traceMind: 0, traceBody: 0, stepFraction: 1.0 },
     lc: { mode:'chaos' },
     emitter: { x: 0.5, y: 0.5, vx: 0.001, vy: 0 },
-    life: { deathMode: 'age', respawnMode: 'emitter', spawnRate: 0.0 },
+    life: { preset: 'rebirth', deathMode: 'age', respawnMode: 'same_pos', velocityMode: 'random', spawnRate: 0.0 },
   })),
 };
 
@@ -539,6 +539,32 @@ let layersDirty = true;
 
 function hexToRgb01(hex){const h=hex.replace('#','');return [parseInt(h.slice(0,2),16)/255,parseInt(h.slice(2,4),16)/255,parseInt(h.slice(4,6),16)/255];}
 function clamp(v,a,b){return Math.min(b,Math.max(a,v));}
+
+function applyLifePreset(g, preset){
+  if(!g.life) g.life = { preset:'rebirth', deathMode:'age', respawnMode:'same_pos', velocityMode:'random', spawnRate:0.0 };
+  g.life.preset = preset;
+  if(preset==='rebirth'){
+    g.life.deathMode = 'age';
+    g.life.respawnMode = 'same_pos';
+    g.life.velocityMode = 'random';
+    g.life.spawnRate = 0.0;
+  }else if(preset==='stream'){
+    g.life.deathMode = 'age';
+    g.life.respawnMode = 'none';
+    g.life.velocityMode = 'emitter';
+    g.life.spawnRate = 0.015;
+  }else if(preset==='immortal'){
+    g.life.deathMode = 'none';
+    g.life.respawnMode = 'none';
+    g.life.velocityMode = 'emitter';
+    g.life.spawnRate = 0.0;
+  }else if(preset==='reincarnation'){
+    g.life.deathMode = 'age';
+    g.life.respawnMode = 'emitter';
+    g.life.velocityMode = 'emitter';
+    g.life.spawnRate = 0.0;
+  }
+}
 function fieldValueForMode(x,y,mode,bits){
   const p=1<<bits, m=p-1; const a=x&m, b=y&m;
   if(mode<=15) return ((mode&1)?((~a&m)&(~b&m)):0)|((mode&2)?((~a&m)&b):0)|((mode&4)?(a&(~b&m)):0)|((mode&8)?(a&b):0);
@@ -783,18 +809,21 @@ function writeLayerData(randomize=false){
     layerData[base+2]=clamp(g.body.threshold||0, 0, 100);
     layerData[base+3]=clamp((g.body.bodyRange||30)*SENSOR_UNIT_PX, 0, 9999);
     layerData[base+4]=r; layerData[base+5]=gc; layerData[base+6]=b; layerData[base+7]=1;
-    layerData[base+8]=0; layerData[base+9]=g.field.dna;
+    const life = g.life || { deathMode:'age', respawnMode:'same_pos', velocityMode:'random', spawnRate:0.0 };
+    const velocityModeIdx = life.velocityMode==='keep' ? 1 : life.velocityMode==='emitter' ? 2 : 0;
+    layerData[base+8]=velocityModeIdx; layerData[base+9]=g.field.dna;
     layerData[base+10]=g.field.bits; layerData[base+11]=SENSOR_PRESETS.findIndex(p=>p.id===g.sampler.preset);
     layerData[base+12]=g.dec.behavior; layerData[base+13]=clamp(g.body.stepFraction||1.0, 0.05, 5.0);
     const lifespan = g.motion.lifespan||0;
-    layerData[base+14]= lifespan===0 ? 1e9 : Math.max(1, lifespan); layerData[base+15]=clamp(g.body.traceMind||0,0,1);
+    layerData[base+14]= lifespan===0 ? 1e9 : Math.max(1, lifespan); layerData[base+15]=clamp(life.spawnRate||0,0,1);
     layerData[base+16]=g.sampler.wDna/100; layerData[base+17]=(g.lc.mode==='point') ? 1 : 0;
     layerData[base+18]=g.sampler.wTrail/100; layerData[base+19]=Math.max(0.05, g.sampler.sensorScale||1);
-    const trailModeIdx = g.sampler.trailMode==='territory' ? 1 : g.sampler.trailMode==='blend' ? 2 : 0;
+    const trailModeIdx = g.sampler.trailMode==='territory' ? 1 : g.sampler.trailMode==='blend' ? 2 : g.sampler.trailMode==='cosine' ? 3 : 0;
     layerData[base+20]=g.sampler.rel[0]; layerData[base+21]=g.sampler.rel[1]; layerData[base+22]=g.sampler.rel[2];
-    // rel.w pakuje dwie rzeczy: zeroSense (0 lub 1) + trailMode (0,1,2) × 10
-    // odczyt w shaderze: zeroSense = rel.w % 10,  trailMode = floor(rel.w / 10)
-    layerData[base+23] = ((g.sampler.zeroSense==='inertia') ? 1 : 0) + trailModeIdx * 10;
+    const deathModeIdx = life.deathMode==='none' ? 0 : 1;
+    const respawnModeIdx = life.respawnMode==='emitter' ? 1 : life.respawnMode==='same_pos' ? 2 : 0;
+    // rel.w pakuje: zeroSense + trailMode*10 + respawnMode*100 + deathMode*1000
+    layerData[base+23] = ((g.sampler.zeroSense==='inertia') ? 1 : 0) + trailModeIdx * 10 + respawnModeIdx * 100 + deathModeIdx * 1000;
   }
   if(device && layerBuffer){ device.queue.writeBuffer(layerBuffer, 0, layerData); }
   layersDirty = false;
@@ -1149,29 +1178,75 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
   // Wiek rośnie każdą klatkę
   p.age = p.age + sim.dt;
 
-  // FORWARD: normalna fizyka, energia, życie, respawn
-  // Energia naturalnie opada — metabolizm
+  // FORWARD: normalna fizyka, energia, życie
   p.energy = max(0.0, p.energy - sim.dt * 0.008);
-  p.life -= sim.dt * (60.0 / max(1.0, lp.motionInfo.z));
-  if (p.pos.x < 0.0) { p.pos.x += 1.0; }
+  let lifespan = max(1.0, lp.motionInfo.z);
+  let spawnRate = clamp(lp.motionInfo.w, 0.0, 0.10);
+  let packed = i32(lp.rel.w + 0.5);
+  let respawnMode = (packed / 100) % 10; // 0 none, 1 emitter, 2 same_pos
+  let deathMode = (packed / 1000) % 10;  // 0 none, 1 age
+  let velocityMode = i32(lp.fieldInfo.x + 0.5); // 0 random, 1 keep, 2 emitter
+
+  var isDead = p.pos.x < -0.5;
+  if (!isDead && deathMode > 0) {
+    p.life -= sim.dt * (60.0 / lifespan);
+  }
+  if (p.pos.x < 0.0 && p.pos.x > -0.5) { p.pos.x += 1.0; }
   if (p.pos.x > 1.0) { p.pos.x -= 1.0; }
-  if (p.pos.y < 0.0) { p.pos.y += 1.0; }
+  if (p.pos.y < 0.0 && p.pos.y > -0.5) { p.pos.y += 1.0; }
   if (p.pos.y > 1.0) { p.pos.y -= 1.0; }
-  if (p.life <= 0.0) {
+
+  if (!isDead && deathMode > 0 && p.life <= 0.0) {
     let ex = lp.emitter.x; let ey = lp.emitter.y;
     let a = hash11(p.seed + sim.time + f32(i)) * 6.2831853;
     let r = hash11(p.seed + 71.0 + f32(i) * 0.13) * 0.035;
-    if (lp.senseInfo.y > 0.5) {
-      p.pos = vec2f(ex + cos(a)*r, ey + sin(a)*r);
+    if (respawnMode == 0) {
+      p.pos = vec2f(-2.0, -2.0);
+      p.vel = vec2f(0.0, 0.0);
+      p.life = 0.0;
+      isDead = true;
     } else {
-      p.pos = vec2f(hash11(p.seed + sim.time * 0.37 + f32(i) * 0.11), hash11(p.seed + 91.0 + sim.time * 0.19 + f32(i) * 0.07));
+      if (respawnMode == 1) {
+        p.pos = vec2f(ex + cos(a)*r, ey + sin(a)*r);
+      } else {
+        p.pos = vec2f(wrap01(p.pos.x), wrap01(p.pos.y));
+      }
+      if (velocityMode == 2) {
+        let ev = vec2f(lp.emitter.z, lp.emitter.w);
+        p.vel = select(vec2f(cos(a), sin(a)) * 0.0015, normalize(ev) * 0.0015, length(ev) > 0.00001);
+      } else if (velocityMode == 0) {
+        p.vel = vec2f(cos(a), sin(a)) * 0.0015;
+      }
+      p.life = 1.0;
+      p.energy    = 0.5 + hash11(p.seed + 13.0) * 0.5;
+      p.age       = 0.0;
+      p.character = hash11(p.seed + 37.0 + sim.time) * 2.0 - 1.0;
+      p.memory    = 0.0;
+      isDead = false;
     }
-    p.vel = vec2f(cos(a), sin(a)) * 0.0015;
-    p.life = 1.0;
-    p.energy    = 0.5 + hash11(p.seed + 13.0) * 0.5;
-    p.age       = 0.0;
-    p.character = hash11(p.seed + 37.0 + sim.time) * 2.0 - 1.0;
-    p.memory    = 0.0;
+  }
+
+  // Continuous stream: martwe sloty zapalają się z emitera niezależnie od respawnu
+  if (isDead && spawnRate > 0.0) {
+    let rnd = hash11(p.seed + sim.time * 17.0 + f32(i) * 0.618);
+    if (rnd < spawnRate) {
+      let ex = lp.emitter.x; let ey = lp.emitter.y;
+      let a = hash11(p.seed + sim.time * 1.7 + f32(i)) * 6.2831853;
+      let r = hash11(p.seed + 19.0 + f32(i) * 0.07) * 0.035;
+      p.pos = vec2f(ex + cos(a)*r, ey + sin(a)*r);
+      if (velocityMode == 2) {
+        let ev = vec2f(lp.emitter.z, lp.emitter.w);
+        p.vel = select(vec2f(cos(a), sin(a)) * 0.0015, normalize(ev) * 0.0015, length(ev) > 0.00001);
+      } else {
+        p.vel = vec2f(cos(a), sin(a)) * 0.0015;
+      }
+      p.life = 1.0;
+      p.energy    = 0.5 + hash11(p.seed + 13.0) * 0.5;
+      p.age       = 0.0;
+      p.character = hash11(p.seed + 37.0 + sim.time) * 2.0 - 1.0;
+      p.memory    = 0.0;
+      isDead = false;
+    }
   }
   particles[i] = p;
 }`; }
@@ -1235,7 +1310,8 @@ fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) 
   let size = finalBase + select(0.0, 1.2, layerIndex == u32(sim.selectedLayer));
   let px = vec2f(size / sim.canvasSize.x, size / sim.canvasSize.y);
   var out:VSOut;
-  let ndc = vec2f(p.pos.x * 2.0 - 1.0, 1.0 - p.pos.y * 2.0);
+  let dead = p.pos.x < -0.5;
+  let ndc = select(vec2f(p.pos.x * 2.0 - 1.0, 1.0 - p.pos.y * 2.0), vec2f(-4.0, -4.0), dead);
   out.pos = vec4f(ndc + q * vec2f(px.x, -px.y), 0, 1);
   out.color = lp.color;
   out.local = q;
@@ -1501,6 +1577,26 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     fmt:v=>v===0?'∞':String(v),
     get:()=>g().motion.lifespan||0,
     set:v=>{g().motion.lifespan=Math.max(0,Math.round(v)); layersDirty=true; writeLayerData(false);}});
+  regParam({id:`g${gi}.life.preset`,label:'preset życia',type:'list',
+    opts:['REBIRTH · restart in place','STREAM · stale z emitera','IMMORTAL · bez śmierci','REINCARNATION · powrót do emitera'],
+    get:()=>['rebirth','stream','immortal','reincarnation'].indexOf((g().life&&g().life.preset)||'rebirth'),
+    set:v=>{ const preset=['rebirth','stream','immortal','reincarnation'][v]; applyLifePreset(g(), preset); layersDirty=true; writeLayerData(false); renderUI(); }});
+  regParam({id:`g${gi}.life.deathMode`,label:'death mode',type:'list',
+    opts:['NONE · immortal','AGE · po lifespanie'],
+    get:()=>((g().life&&g().life.deathMode)||'age')==='none'?0:1,
+    set:v=>{ if(!g().life) applyLifePreset(g(),'rebirth'); g().life.deathMode=v===0?'none':'age'; layersDirty=true; writeLayerData(false); }});
+  regParam({id:`g${gi}.life.respawnMode`,label:'po śmierci',type:'list',
+    opts:['NONE · gaśnie','EMITTER · wraca do źródła','SAME POS · reset w miejscu'],
+    get:()=>{ const m=(g().life&&g().life.respawnMode)||'same_pos'; return m==='none'?0:m==='emitter'?1:2; },
+    set:v=>{ if(!g().life) applyLifePreset(g(),'rebirth'); g().life.respawnMode=['none','emitter','same_pos'][v]; layersDirty=true; writeLayerData(false); }});
+  regParam({id:`g${gi}.life.velocityMode`,label:'prędkość po narodzinach',type:'list',
+    opts:['RANDOM','KEEP PREV','EMITTER HEADING'],
+    get:()=>{ const m=(g().life&&g().life.velocityMode)||'random'; return m==='random'?0:m==='keep'?1:2; },
+    set:v=>{ if(!g().life) applyLifePreset(g(),'rebirth'); g().life.velocityMode=['random','keep','emitter'][v]; layersDirty=true; writeLayerData(false); }});
+  regParam({id:`g${gi}.life.spawnRate`,label:'spawnRate [%/frame]',type:'number',min:0,max:10,step:0.1,
+    fmt:v=>Number(v).toFixed(1)+'%',
+    get:()=>Math.round((((g().life&&g().life.spawnRate)||0)*1000))/10,
+    set:v=>{ if(!g().life) applyLifePreset(g(),'rebirth'); g().life.spawnRate=Math.max(0,Math.min(0.10, Number(v)/100)); layersDirty=true; writeLayerData(false); }});
   regParam({id:`g${gi}.b.stepFraction`,label:'krok [× dist sensora]',type:'number',min:5,max:300,step:5,
     fmt:v=>(v/100).toFixed(2)+'×',
     get:()=>Math.round((g().body.stepFraction||1.0)*100),
@@ -1547,7 +1643,7 @@ function buildList(){
       pRow(`g${gi}.b.threshold`),
       pRow(`g${gi}.b.traceMind`),
       {type:'note',label:'body=skacze · mind=tylko score · threshold=grawitacja'}]);
-    push([{type:'head',label:'życie'}, pRow(`g${gi}.l.mode`), pRow(`g${gi}.m.lifespan`)]);
+    push([{type:'head',label:'życie'}, pRow(`g${gi}.life.preset`), pRow(`g${gi}.life.deathMode`), pRow(`g${gi}.life.respawnMode`), pRow(`g${gi}.life.velocityMode`), pRow(`g${gi}.life.spawnRate`), pRow(`g${gi}.m.lifespan`), pRow(`g${gi}.l.mode`)]);
     if(simState.gases[gi].lc.mode==='point') push([{type:'head',label:'emiter'}, pRow(`g${gi}.p.x`), pRow(`g${gi}.p.y`), {type:'action',label:'DRAG punkt na płótnie',key:'~',act:'noop'}]);
   }
   const flat=[]; for(const group of groups) for(const row of group) flat.push(row); return {flat,groups};
@@ -2051,6 +2147,8 @@ function randomizeEmitters(){
     g.sampler.trailMode = ['raw','territory','blend','cosine'][Math.floor(Math.random()*4)];
     g.sampler.rel = Array.from({length:3}, (_,ri)=>ri===i ? 1 : (Math.floor(Math.random()*21)-10)/10);
     g.motion.lifespan = Math.random() > 0.72 ? 0 : Math.floor(Math.random() * 2400);
+    applyLifePreset(g, ['rebirth','stream','immortal','reincarnation'][(Math.random()*4)|0]);
+    g.life.spawnRate = Math.round(g.life.spawnRate * 1000) / 1000;
     g.body.bodyRange = Math.floor(Math.random() * 121);
     g.body.stepFraction = 0.15 + Math.random() * 2.35;
     g.body.threshold = Math.random() > 0.55 ? 0 : Math.round(Math.random() * 80) / 4;
@@ -2118,23 +2216,3 @@ init().catch(err=>{ console.error(err); setStatus(String(err && err.message || e
 </script>
 </body>
 </html>
-
-
-// === LIFE PRESETS ===
-function applyLifePreset(g, mode) {
-  if (mode === 'rebirth') {
-    g.life.deathMode = 'age';
-    g.life.respawnMode = 'same_pos';
-    g.life.spawnRate = 0;
-  }
-  if (mode === 'stream') {
-    g.life.deathMode = 'age';
-    g.life.respawnMode = 'none';
-    g.life.spawnRate = 0.02;
-  }
-  if (mode === 'immortal') {
-    g.life.deathMode = 'none';
-    g.life.respawnMode = 'none';
-    g.life.spawnRate = 0.01;
-  }
-}
