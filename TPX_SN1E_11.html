@@ -1762,46 +1762,90 @@ function silenceLayerOsc(li){
   slot.env.gain.linearRampToValueAtTime(0, now + 0.06);
 }
 
+/* ── Trail snapshot engine ──────────────────────────────────────
+   Grab 16x16 thumbnail of display canvas each tick, compare to
+   previous frame. Delta per channel = swarm movement = THE SOUND.
+   R≈layer0  G≈layer1  B≈layer2  spatial thirds = layers 3-5.
+   Static = silent. Movement = pitch+volume. Chaos = loud+high.
+   ─────────────────────────────────────────────────────────────── */
+const SNAP_W = 16, SNAP_H = 16;
+const snapCanvas = document.createElement('canvas');
+snapCanvas.width = SNAP_W; snapCanvas.height = SNAP_H;
+const snapCtx = snapCanvas.getContext('2d', { willReadFrequently: true });
+let prevSnap = null;
+let deltaSmooth = new Float32Array(6).fill(0);
+let absSmooth   = new Float32Array(6).fill(0);
+
+function captureTrailDelta(){
+  const gpuCanvas = document.getElementById('gpuCanvas');
+  if(!gpuCanvas) return;
+  try { snapCtx.drawImage(gpuCanvas, 0, 0, SNAP_W, SNAP_H); }
+  catch(e){ return; }
+  const curr = snapCtx.getImageData(0, 0, SNAP_W, SNAP_H).data;
+  const chSum = [0,0,0,0,0,0];
+  const chDelta = [0,0,0,0,0,0];
+  for(let py=0; py<SNAP_H; py++){
+    for(let px=0; px<SNAP_W; px++){
+      const idx = (py*SNAP_W+px)*4;
+      const r=curr[idx], g=curr[idx+1], b=curr[idx+2];
+      chSum[0]+=r; chSum[1]+=g; chSum[2]+=b;
+      const zone = Math.floor(px/(SNAP_W/3));
+      const lum=(r+g+b)/3;
+      chSum[3+zone]+=lum;
+      if(prevSnap){
+        chDelta[0]+=Math.abs(r-prevSnap[idx]);
+        chDelta[1]+=Math.abs(g-prevSnap[idx+1]);
+        chDelta[2]+=Math.abs(b-prevSnap[idx+2]);
+        const prevLum=(prevSnap[idx]+prevSnap[idx+1]+prevSnap[idx+2])/3;
+        chDelta[3+zone]+=Math.abs(lum-prevLum);
+      }
+    }
+  }
+  const px = SNAP_W*SNAP_H;
+  for(let li=0; li<6; li++){
+    absSmooth[li]   = absSmooth[li]*0.85   + (chSum[li]  /(px*255))*0.15;
+    deltaSmooth[li] = deltaSmooth[li]*0.80 + (chDelta[li]/(px*255))*0.20;
+  }
+  prevSnap = curr.slice();
+}
+
 function tickAudio(dt){
   if(!audioState.enabled || !audioState.ctx) return;
   if(audioState.ctx.state === 'suspended') audioState.ctx.resume();
-
+  captureTrailDelta();
   const n = simState.layerCount;
   for(let li = 0; li < 6; li++){
     if(li >= n){ silenceLayerOsc(li); continue; }
     const g = simState.gases[li];
 
-    // ── Frequency ──────────────────────────────────────────────
+    // Frequency: delta drives pitch — more change = higher
     let freq;
     if(audioParams.freqFromSim){
-      const spinNorm = sampleFieldNormJS(g.emitter, li); // [-1,+1]
-      const t = (spinNorm + 1) * 0.5;                   // [0,1]
+      const t = Math.min(1, deltaSmooth[li] * 6);
       freq = audioParams.baseFreq + t * audioParams.freqRange;
     } else {
-      // manual: spread layers evenly across freqRange
-      const spread = n > 1 ? li / (n-1) : 0;
+      const spread = n > 1 ? li/(n-1) : 0;
       freq = audioParams.baseFreq + spread * audioParams.freqRange;
     }
 
-    // ── Waveform ───────────────────────────────────────────────
+    // Waveform: behavior-derived or manual
     const wave = audioParams.waveFromSim
       ? BEH_WAVE[(g.dec.behavior|0) % 4]
       : audioParams.waveType;
 
-    // ── Amplitude ──────────────────────────────────────────────
+    // Amplitude: motion = audible, static = near-silent
     let amp;
     if(audioParams.ampFromSim){
-      const spinAbs = Math.abs(sampleFieldNormJS(g.emitter, li));
-      amp = (0.15 + spinAbs * 0.85) * audioParams.amplitude;
+      const motion   = Math.min(1, deltaSmooth[li] * 8);
+      const presence = absSmooth[li] * 0.2;
+      amp = (presence + motion * 0.8) * audioParams.amplitude;
     } else {
-      amp = audioParams.amplitude / Math.max(1, n); // split equally
+      amp = audioParams.amplitude / Math.max(1, n);
     }
 
-    // ── Stereo pan: emitter.x → [-0.8, +0.8] ──────────────────
     const pan = (g.emitter.x - 0.5) * 1.6;
-
     setLayerOsc(li, freq, wave, amp, pan);
-    updateAudioLayerDisplay(li, freq, wave, amp);
+    updateAudioLayerDisplay(li, freq, wave, amp, deltaSmooth[li]);
   }
 }
 
@@ -1849,11 +1893,13 @@ function stopWaveformDraw(){
     ctx2.strokeStyle='#1a1a28'; ctx2.lineWidth=1; ctx2.beginPath(); ctx2.moveTo(0,c.height/2); ctx2.lineTo(c.width,c.height/2); ctx2.stroke(); }
 }
 
-function updateAudioLayerDisplay(li, freq, wave, amp){
+function updateAudioLayerDisplay(li, freq, wave, amp, delta){
   const el = document.getElementById(`auLayer${li}`);
   if(!el) return;
   const note = freqToNote(freq);
-  el.textContent = `L${li+1} ${freq.toFixed(0)}Hz ${note} [${wave[0].toUpperCase()}]`;
+  const d = delta !== undefined ? (delta*1000).toFixed(1) : '—';
+  const bar = delta !== undefined ? '█'.repeat(Math.round(Math.min(1,delta*8)*6)) : '';
+  el.innerHTML = `<span style="color:#555">L${li+1}</span> <span style="color:#aaa">${freq.toFixed(0)}Hz ${note}</span> <span style="color:#c8a227">${bar}</span> <span style="color:#444">Δ${d}</span>`;
 }
 
 const NOTE_NAMES2 = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
@@ -1893,9 +1939,9 @@ function auParamRow(id, label, defVal, unit, fromSimId, labelWidth='70px'){
       <span class="au-lbl" style="width:70px">Base Hz</span>
       <input class="au-num" type="number" id="auBaseFreq" value="220" step="10" min="20" max="4000">
       <span class="au-unit">Hz</span>
-      <label class="au-chk-lbl" title="Map DNA spin at emitter → frequency">
+      <label class="au-chk-lbl" title="trail delta → freq: more movement = higher pitch">
         <input type="checkbox" id="freqFromSim" checked onchange="audioParams.freqFromSim=this.checked">
-        <span>sim</span>
+        <span>Δ</span>
       </label>
     </div>
 
@@ -1924,9 +1970,9 @@ function auParamRow(id, label, defVal, unit, fromSimId, labelWidth='70px'){
       <span class="au-lbl" style="width:70px">Amplitude</span>
       <input class="au-num" type="number" id="auAmp" value="60" step="5" min="0" max="100">
       <span class="au-unit">%</span>
-      <label class="au-chk-lbl" title="|field spin| at emitter → loudness">
+      <label class="au-chk-lbl" title="trail delta → amplitude: static = silent, moving = loud">
         <input type="checkbox" id="ampFromSim" checked onchange="audioParams.ampFromSim=this.checked">
-        <span>sim</span>
+        <span>Δ</span>
       </label>
     </div>
 
