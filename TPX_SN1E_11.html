@@ -1341,9 +1341,35 @@ const audioVoices = Array.from({length:MAX_LAYERS}, ()=>({
   mainOsc:null, ghostOsc:null, mixGain:null, mainGain:null, ghostGain:null, filter:null, pan:null, ready:false,
   mainInstrumentKey:'', ghostInstrumentKey:''
 }));
+const audioEventState = Array.from({length:MAX_LAYERS}, ()=>({
+  lastWinnerKey:'', lastGhostKey:'', lastConflictAt:0, lastBlockedAt:0
+}));
 const audioWaveCache = new Map();
+let audioNoiseBuffer = null;
 function audioClamp(v,a,b){ return Math.min(b, Math.max(a, v)); }
 function audioLerp(a,b,t){ return a + (b-a) * t; }
+function audioNamedFreq(name){
+  const m = /^([A-G])([#b]?)(-?\d+)$/.exec(String(name||'C4').trim());
+  if(!m) return 261.625565;
+  const baseMap = {C:0,D:2,E:4,F:5,G:7,A:9,B:11};
+  let semi = baseMap[m[1]] || 0;
+  if(m[2] === '#') semi += 1;
+  if(m[2] === 'b') semi -= 1;
+  const octave = parseInt(m[3],10);
+  const midi = 12 * (octave + 1) + semi;
+  return 440 * Math.pow(2, (midi - 69) / 12);
+}
+function audioEnsureNoiseBuffer(){
+  const ctx = audioEnsure();
+  if(!ctx) return null;
+  if(audioNoiseBuffer) return audioNoiseBuffer;
+  const len = Math.max(1, Math.floor(ctx.sampleRate * 0.5));
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const data = buf.getChannelData(0);
+  for(let i=0;i<len;i++) data[i] = (Math.random() * 2 - 1) * (1 - i/len * 0.15);
+  audioNoiseBuffer = buf;
+  return buf;
+}
 function audioPresetForLayer(gi){
   return SENSOR_PRESETS.find(p=>p.id===simState.gases[gi].sampler.preset) || SENSOR_PRESETS[0];
 }
@@ -1370,12 +1396,48 @@ function audioSemitoneForSensor(gi, sensor){
   return audioClamp(angleSemi + distSemi, -12, 18);
 }
 function audioFreqForSensor(gi, sensor, baseHz){
-  const semi = audioSemitoneForSensor(gi, sensor);
-  return audioClamp(baseHz * Math.pow(2, semi / 12), 20, 12000);
+  const assign = audioSensorAssignment(gi, sensor);
+  const noteHz = assign.note ? audioNamedFreq(assign.note) : baseHz;
+  const driftSemi = assign.type === 'note' ? audioClamp(assign.semitone * 0.15, -3, 3) : 0;
+  return audioClamp(noteHz * Math.pow(2, driftSemi / 12), 20, 12000);
 }
 function audioObserverHear(){
   const z = Math.log2(Math.max(0.1, scale || 1));
   return audioClamp(0.18 + (z + 1.5) / 5.5, 0.12, 1.0);
+}
+function audioSensorAssignment(gi, sensor){
+  if(!sensor) return {type:'note', instrument:'choir', note:'C4', label:'void-note'};
+  const role = audioSensorRole(sensor);
+  const root = audioRootSensorIndex(gi);
+  const isRoot = sensor.index === root;
+  const bank = [
+    {type:'drum', instrument:'kick', label:'kick'},
+    {type:'note', instrument:'bass', note:'C3', label:'bass-C3'},
+    {type:'note', instrument:'piano', note:'E4', label:'piano-E4'},
+    {type:'drum', instrument:'hat', label:'hat'},
+    {type:'note', instrument:'violin', note:'G4', label:'violin-G4'},
+    {type:'drum', instrument:'snare', label:'snare'},
+    {type:'note', instrument:'choir', note:'Bb4', label:'choir-Bb4'},
+    {type:'drum', instrument:'clap', label:'clap'},
+    {type:'note', instrument:'guitar', note:'D5', label:'guitar-D5'},
+    {type:'drum', instrument:'tom', label:'tom'},
+    {type:'note', instrument:'piano', note:'F4', label:'piano-F4'},
+    {type:'drum', instrument:'cymbal', label:'cymbal'},
+    {type:'note', instrument:'violin', note:'A4', label:'violin-A4'},
+    {type:'drum', instrument:'rim', label:'rim'},
+    {type:'note', instrument:'choir', note:'C5', label:'choir-C5'},
+    {type:'drum', instrument:'shaker', label:'shaker'},
+  ];
+  let a = bank[(sensor.index + gi * 3) % bank.length];
+  if(isRoot) a = gi % 2 === 0
+    ? {type:'note', instrument:'bass', note:'C3', label:'root-bass-C3'}
+    : {type:'drum', instrument:'kick', label:'root-kick'};
+  else if(role === 'front' && sensor.index % 2 === 0) a = {type:'note', instrument:'piano', note:'C4', label:'front-piano-C4'};
+  else if(role === 'near' && sensor.index % 2 === 1) a = {type:'note', instrument:'violin', note:'E4', label:'near-violin-E4'};
+  else if(role === 'side' && sensor.index % 3 === 0) a = {type:'drum', instrument:'snare', label:'side-snare'};
+  else if(role === 'back' && sensor.index % 2 === 0) a = {type:'note', instrument:'choir', note:'G4', label:'back-choir-G4'};
+  const semitone = audioSemitoneForSensor(gi, sensor);
+  return {...a, key:`${a.type}:${a.instrument}:${a.note||'-'}:${sensor.index}`, semitone};
 }
 function audioSensorRole(sensor){
   if(!sensor) return 'void';
@@ -1386,49 +1448,35 @@ function audioSensorRole(sensor){
   return 'back';
 }
 function audioInstrumentDescriptor(gi, sensor, isGhost=false){
-  const role = audioSensorRole(sensor);
-  const family = gi % 4;
-  const rel = sensor && sensor.relative > 0.5;
+  const assign = audioSensorAssignment(gi, sensor);
   const tables = {
-    front: [
-      {name:'front-reed', harmonics:[1.00,0.42,0.22,0.12,0.07], q:2.3, bright:1.05, gain:1.00},
-      {name:'front-bell', harmonics:[1.00,0.16,0.31,0.08,0.15], q:3.2, bright:1.20, gain:0.95},
-      {name:'front-wood', harmonics:[1.00,0.52,0.18,0.05,0.02], q:1.6, bright:0.95, gain:1.00},
-      {name:'front-brass', harmonics:[1.00,0.48,0.28,0.14,0.07], q:2.0, bright:1.10, gain:1.00},
-    ],
-    near: [
-      {name:'near-pluck', harmonics:[1.00,0.35,0.11,0.04,0.02], q:1.4, bright:0.95, gain:0.86},
-      {name:'near-glass', harmonics:[1.00,0.08,0.22,0.05,0.09], q:2.8, bright:1.12, gain:0.82},
-      {name:'near-nasal', harmonics:[1.00,0.26,0.18,0.09,0.03], q:2.1, bright:1.00, gain:0.84},
-      {name:'near-wire', harmonics:[1.00,0.44,0.09,0.03,0.01], q:1.8, bright:0.92, gain:0.83},
-    ],
-    side: [
-      {name:'side-drum', harmonics:[1.00,0.62,0.07,0.01,0.00], q:0.9, bright:0.82, gain:0.72},
-      {name:'side-rim', harmonics:[1.00,0.21,0.04,0.19,0.03], q:1.0, bright:0.90, gain:0.70},
-      {name:'side-tom', harmonics:[1.00,0.33,0.06,0.02,0.00], q:1.1, bright:0.85, gain:0.74},
-      {name:'side-wood', harmonics:[1.00,0.28,0.12,0.01,0.00], q:1.0, bright:0.88, gain:0.72},
-    ],
-    back: [
-      {name:'back-ghost', harmonics:[1.00,0.12,0.05,0.02,0.01], q:0.7, bright:0.68, gain:0.58},
-      {name:'back-noir', harmonics:[1.00,0.07,0.14,0.03,0.02], q:0.8, bright:0.72, gain:0.55},
-      {name:'back-air', harmonics:[1.00,0.18,0.03,0.01,0.00], q:0.7, bright:0.64, gain:0.56},
-      {name:'back-soft', harmonics:[1.00,0.10,0.08,0.01,0.00], q:0.8, bright:0.70, gain:0.57},
-    ],
+    piano:{harmonics:[1.00,0.32,0.14,0.06,0.03], q:1.6, bright:0.98, gain:0.94},
+    violin:{harmonics:[1.00,0.58,0.26,0.14,0.07], q:2.3, bright:1.08, gain:0.90},
+    choir:{harmonics:[1.00,0.18,0.31,0.09,0.05], q:2.8, bright:0.92, gain:0.82},
+    bass:{harmonics:[1.00,0.48,0.12,0.04,0.02], q:1.2, bright:0.76, gain:1.00},
+    guitar:{harmonics:[1.00,0.36,0.17,0.07,0.03], q:1.8, bright:0.96, gain:0.88},
+    kick:{harmonics:[1.00,0.18,0.03,0.00,0.00], q:0.9, bright:0.55, gain:0.68},
+    snare:{harmonics:[1.00,0.10,0.06,0.03,0.01], q:0.9, bright:0.88, gain:0.64},
+    hat:{harmonics:[1.00,0.02,0.01,0.00,0.00], q:0.7, bright:1.25, gain:0.48},
+    clap:{harmonics:[1.00,0.08,0.04,0.01,0.00], q:0.8, bright:1.05, gain:0.54},
+    cymbal:{harmonics:[1.00,0.04,0.03,0.02,0.01], q:0.7, bright:1.32, gain:0.44},
+    tom:{harmonics:[1.00,0.28,0.05,0.01,0.00], q:1.0, bright:0.74, gain:0.60},
+    rim:{harmonics:[1.00,0.14,0.03,0.07,0.00], q:1.2, bright:1.00, gain:0.48},
+    shaker:{harmonics:[1.00,0.03,0.02,0.01,0.00], q:0.6, bright:1.18, gain:0.38},
   };
-  const roleTable = tables[role] || tables.front || [];
-  const base = roleTable[family] || roleTable[0] || tables.front[0];
+  const base = tables[assign.instrument] || tables.choir;
   const harm = (base.harmonics || [1,0,0,0,0]).slice();
-  if(rel){ harm[1] *= 1.08; harm[2] *= 1.06; }
   if(isGhost){
-    for(let i=1;i<harm.length;i++) harm[i] *= 0.72;
+    for(let i=1;i<harm.length;i++) harm[i] *= 0.88;
   }
   return {
-    key: base.name + (rel?'-rel':'-abs') + (isGhost?'-ghost':'-main'),
-    harmonics: harm,
-    q: base.q,
-    brightMul: base.bright * (isGhost ? 0.84 : 1.0),
-    gainMul: base.gain * (isGhost ? 0.62 : 1.0),
-    role,
+    key:`${assign.type}:${assign.instrument}:${assign.note||'-'}:${isGhost?'g':'m'}`,
+    role:assign.label,
+    assignment:assign,
+    harmonics:harm,
+    q:base.q,
+    brightMul:isGhost ? base.bright * 0.9 : base.bright,
+    gainMul:isGhost ? base.gain * 0.66 : base.gain,
   };
 }
 function audioPeriodicWaveFor(desc){
@@ -1473,6 +1521,82 @@ function audioStopAll(){
     if(v.ghostGain){ v.ghostGain.gain.cancelScheduledValues(now); v.ghostGain.gain.linearRampToValueAtTime(0.0001, now + 0.08); }
     if(v.mixGain){ v.mixGain.gain.cancelScheduledValues(now); v.mixGain.gain.linearRampToValueAtTime(0.0001, now + 0.08); }
   }
+}
+function audioTriggerPerc(gi, assign, sensor, amp=0.2, pan=0, reason='hit'){
+  const ctx = audioEnsure();
+  if(!ctx || !assign || assign.type !== 'drum' || !audioMaster) return;
+  const now = ctx.currentTime;
+  const out = ctx.createGain();
+  const filt = ctx.createBiquadFilter();
+  const panner = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+  const masterAmp = audioClamp(amp, 0.001, 0.8);
+  out.gain.value = 0.0001;
+  if(assign.instrument === 'kick' || assign.instrument === 'tom' || assign.instrument === 'rim'){
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    const base = assign.instrument === 'kick' ? 58 : (assign.instrument === 'tom' ? 120 : 420);
+    const endf = assign.instrument === 'kick' ? 32 : (assign.instrument === 'tom' ? 72 : 220);
+    osc.type = assign.instrument === 'rim' ? 'triangle' : 'sine';
+    osc.frequency.setValueAtTime(base, now);
+    osc.frequency.exponentialRampToValueAtTime(endf, now + (assign.instrument === 'kick' ? 0.12 : 0.06));
+    gain.gain.setValueAtTime(masterAmp, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + (assign.instrument === 'kick' ? 0.18 : 0.09));
+    osc.connect(gain);
+    gain.connect(filt);
+    osc.start(now);
+    osc.stop(now + 0.22);
+  }
+  if(assign.instrument !== 'kick'){
+    const src = ctx.createBufferSource();
+    src.buffer = audioEnsureNoiseBuffer();
+    const gain = ctx.createGain();
+    filt.type = 'bandpass';
+    const cf = ({snare:1800,hat:7800,clap:2200,cymbal:9200,shaker:6400,tom:900,rim:2600}[assign.instrument]) || 2400;
+    filt.frequency.value = cf;
+    filt.Q.value = assign.instrument === 'cymbal' ? 0.8 : 1.2;
+    const dur = ({snare:0.11,hat:0.03,clap:0.12,cymbal:0.22,shaker:0.06,tom:0.05,rim:0.025}[assign.instrument]) || 0.08;
+    gain.gain.setValueAtTime(masterAmp * (assign.instrument === 'hat' ? 0.55 : 0.8), now);
+    if(assign.instrument === 'clap'){
+      gain.gain.exponentialRampToValueAtTime(masterAmp * 0.15, now + 0.02);
+      gain.gain.exponentialRampToValueAtTime(masterAmp * 0.45, now + 0.035);
+    }
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    src.connect(gain);
+    gain.connect(filt);
+    src.start(now);
+    src.stop(now + dur + 0.03);
+  } else {
+    filt.type = 'lowpass';
+    filt.frequency.value = 240;
+    filt.Q.value = 0.7;
+  }
+  if(panner){ filt.connect(panner); panner.pan.value = audioClamp(pan, -1, 1); panner.connect(out); }
+  else filt.connect(out);
+  out.connect(audioMaster);
+  out.gain.setValueAtTime(1.0, now);
+  out.gain.exponentialRampToValueAtTime(0.0001, now + 0.28);
+}
+function audioTriggerNoteAccent(gi, assign, sensor, amp=0.12, pan=0){
+  const ctx = audioEnsure();
+  if(!ctx || !assign || assign.type !== 'note' || !audioMaster) return;
+  const now = ctx.currentTime;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  const filt = ctx.createBiquadFilter();
+  const panner = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+  const f = audioFreqForSensor(gi, sensor, 140);
+  osc.setPeriodicWave(audioPeriodicWaveFor(audioInstrumentDescriptor(gi, sensor, false)));
+  osc.frequency.setValueAtTime(f * 1.01, now);
+  osc.frequency.exponentialRampToValueAtTime(f, now + 0.03);
+  gain.gain.setValueAtTime(audioClamp(amp, 0.001, 0.4), now);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
+  filt.type = 'lowpass';
+  filt.frequency.value = 2600;
+  filt.Q.value = 1.0;
+  osc.connect(gain); gain.connect(filt);
+  if(panner){ filt.connect(panner); panner.pan.value = audioClamp(pan, -1, 1); panner.connect(audioMaster); }
+  else filt.connect(audioMaster);
+  osc.start(now); osc.stop(now + 0.22);
 }
 function audioReadUi(){
   audioState.enabled = !!audioEnabledEl.checked;
@@ -1596,6 +1720,8 @@ function audioFrame(dt){
     if(v.mainInstrumentKey !== mainDesc.key){ audioApplyInstrument(v.mainOsc, mainDesc); v.mainInstrumentKey = mainDesc.key; }
     if(v.ghostInstrumentKey !== ghostDesc.key){ audioApplyInstrument(v.ghostOsc, ghostDesc); v.ghostInstrumentKey = ghostDesc.key; }
 
+    const mainAssign = mainDesc.assignment || audioSensorAssignment(gi, feat.winner);
+    const ghostAssign = ghostDesc.assignment || audioSensorAssignment(gi, feat.ghost || feat.winner);
     const mainFreq = feat.winner ? audioFreqForSensor(gi, feat.winner, p.baseHz) : p.baseHz;
     const ghostFreq = feat.ghost ? audioFreqForSensor(gi, feat.ghost, p.baseHz) : mainFreq;
     const mainAmt = audioActivityNorm(feat.winner);
@@ -1603,13 +1729,41 @@ function audioFrame(dt){
     const conflictAmt = feat.conflict ? 1 : 0;
     const cutoff = audioClamp((p.brightness * mainDesc.brightMul) + conflictAmt * 900, 80, 12000);
 
-    let mainGain = active ? p.gain * mainDesc.gainMul * (0.14 + 0.86 * mainAmt) * (0.35 + 0.65 * feat.confidence) * feat.zoomHear : 0;
-    let ghostGain = active ? p.gain * ghostDesc.gainMul * (0.10 + 0.90 * ghostAmt) * (0.20 + 0.80 * (feat.conflict ? 1 : (1 - feat.confidence))) * feat.zoomHear : 0;
+    let mainGain = active && mainAssign.type === 'note' ? p.gain * mainDesc.gainMul * (0.14 + 0.86 * mainAmt) * (0.35 + 0.65 * feat.confidence) * feat.zoomHear : 0;
+    let ghostGain = active && ghostAssign.type === 'note' ? p.gain * ghostDesc.gainMul * (0.10 + 0.90 * ghostAmt) * (0.20 + 0.80 * (feat.conflict ? 1 : (1 - feat.confidence))) * feat.zoomHear : 0;
 
     if(feat.winnerFlip) mainGain *= 1.25;
     if(feat.blocked){ mainGain *= 0.72; ghostGain *= 0.84; }
     mainGain = audioClamp(mainGain, 0, 0.42);
     ghostGain = audioClamp(ghostGain, 0, 0.26);
+
+    const es = audioEventState[gi];
+    const winnerKey = feat.winner ? `${mainAssign.key}` : '';
+    const ghostKey = feat.ghost ? `${ghostAssign.key}` : '';
+    if(active && feat.winner){
+      if(mainAssign.type === 'drum' && (feat.winnerFlip || winnerKey !== es.lastWinnerKey || mainAmt > 0.82)){
+        audioTriggerPerc(gi, mainAssign, feat.winner, p.gain * (0.28 + 0.52 * mainAmt) * feat.zoomHear, feat.pan, feat.winnerFlip ? 'flip' : 'win');
+      } else if(mainAssign.type === 'note' && (feat.winnerFlip || winnerKey !== es.lastWinnerKey)){
+        audioTriggerNoteAccent(gi, mainAssign, feat.winner, p.gain * 0.22 * feat.zoomHear, feat.pan);
+      }
+    }
+    if(active && feat.ghost){
+      const ghostShouldFire = ghostKey !== es.lastGhostKey || (feat.conflict && (now - es.lastConflictAt) > 0.09);
+      if(ghostShouldFire){
+        if(ghostAssign.type === 'drum'){
+          audioTriggerPerc(gi, ghostAssign, feat.ghost, p.gain * (0.12 + 0.26 * ghostAmt) * feat.zoomHear, feat.pan * 0.85, 'ghost');
+        } else if(feat.conflict || feat.winnerFlip){
+          audioTriggerNoteAccent(gi, ghostAssign, feat.ghost, p.gain * 0.10 * feat.zoomHear, feat.pan * 0.85);
+        }
+      }
+    }
+    if(active && feat.blocked && (now - es.lastBlockedAt) > 0.12){
+      audioTriggerPerc(gi, {type:'drum', instrument:'rim', label:'blocked-rim'}, feat.winner || feat.ghost, p.gain * 0.12 * feat.zoomHear, feat.pan, 'blocked');
+      es.lastBlockedAt = now;
+    }
+    if(feat.conflict) es.lastConflictAt = now;
+    es.lastWinnerKey = winnerKey;
+    es.lastGhostKey = ghostKey;
 
     const freqLag = Math.max(0.02, dt * 1.2);
     v.mainOsc.frequency.cancelScheduledValues(now);
@@ -1635,7 +1789,7 @@ function audioFrame(dt){
 
     const wn = feat.winner ? feat.winner.index : '-';
     const gn = feat.ghost ? feat.ghost.index : '-';
-    lines.push(`g${gi+1} w${wn}→${mainDesc.role}  ghost ${gn}  z${feat.zoomHear.toFixed(2)} conf ${feat.confidence.toFixed(2)}`);
+    lines.push(`g${gi+1} w${wn}:${mainAssign.instrument}${mainAssign.note?'/'+mainAssign.note:''} ghost ${gn}:${ghostAssign.instrument}${ghostAssign.note?'/'+ghostAssign.note:''} z${feat.zoomHear.toFixed(2)}`);
   }
   updateAudioMini(lines.slice(0,5));
 }
