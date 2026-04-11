@@ -28,30 +28,6 @@ body{margin:0;background:#050505;color:#eee;font-family:'Courier New',monospace;
 .row--head .row__val{color:#2e2e38;font-size:.6rem}
 .swatch{width:26px;height:13px;border-radius:2px;border:1px solid #333;flex-shrink:0}
 .row--gas0{border-left:2px solid #7f1d1d}.row--gas1{border-left:2px solid #064e3b}.row--gas2{border-left:2px solid #1e3a8a}.row--gas3{border-left:2px solid #92400e}.row--gas4{border-left:2px solid #6b21a8}.row--gas5{border-left:2px solid #0f766e}
-/* COUBIT AUDIO PANEL */
-#coubit-panel{position:absolute;bottom:0;left:0;right:0;background:rgba(5,5,12,0.97);border-top:1px solid #1a1a2e;padding:6px 10px 8px;font-family:'Courier New',monospace;font-size:.58rem;color:#444;z-index:20;flex-shrink:0}
-#coubit-panel.active{color:#888}
-.coubit-header{display:flex;align-items:center;gap:8px;margin-bottom:4px;cursor:pointer;user-select:none}
-.coubit-title{color:#fbbf24;font-size:.62rem;font-weight:bold;letter-spacing:2px}
-.coubit-dot{width:6px;height:6px;border-radius:50%;background:#333;flex-shrink:0;transition:.3s}
-.coubit-dot.live{background:#fbbf24;box-shadow:0 0 4px #fbbf24}
-.coubit-dot.active{background:#ef4444;box-shadow:0 0 6px #ef4444;animation:coubit-pulse .6s ease infinite alternate}
-@keyframes coubit-pulse{from{opacity:.5}to{opacity:1}}
-.coubit-bars{display:flex;gap:3px;height:28px;align-items:flex-end;margin-bottom:3px}
-.coubit-bar-wrap{display:flex;flex-direction:column;align-items:center;gap:1px;flex:1}
-.coubit-bar{width:100%;border-radius:1px;transition:height .08s ease,background .1s ease;min-height:1px}
-.coubit-bar-lbl{font-size:.5rem;color:#333;letter-spacing:.5px}
-.coubit-params{display:flex;flex-wrap:wrap;gap:3px 8px;font-size:.52rem;color:#333;margin-top:2px}
-.coubit-params span{white-space:nowrap}
-.coubit-params .v{color:#fbbf24}
-.coubit-row{display:flex;align-items:center;gap:6px;margin-top:3px}
-.coubit-toggle{background:#111;border:1px solid #222;color:#555;font-family:'Courier New',monospace;font-size:.58rem;padding:2px 7px;border-radius:2px;cursor:pointer;letter-spacing:1px}
-.coubit-toggle.on{border-color:#fbbf24;color:#fbbf24;background:#1a1810}
-.coubit-slider{-webkit-appearance:none;appearance:none;width:70px;height:3px;background:#1a1a20;border-radius:2px;outline:none;cursor:pointer}
-.coubit-slider::-webkit-slider-thumb{-webkit-appearance:none;width:10px;height:10px;border-radius:50%;background:#fbbf24;cursor:pointer}
-.coubit-osc-row{display:grid;grid-template-columns:repeat(6,1fr);gap:2px;margin-top:3px}
-.coubit-osc{background:#0a0a10;border:1px solid #151520;border-radius:2px;padding:2px 3px;font-size:.48rem;color:#333;text-align:center;transition:.15s}
-.coubit-osc.hot{border-color:#fbbf2444;color:#fbbf24}
 .ui-foot{padding:7px 12px;border-top:1px solid #111118;flex-shrink:0;font-size:.6rem;color:#2e2e38;line-height:1.7}.ui-foot b{color:#555;font-weight:normal}
 #cv-wrap{flex:1;background:#000;position:relative;overflow:hidden;cursor:grab;touch-action:none}
 #cv-wrap.dragging-emitter{cursor:crosshair}
@@ -69,6 +45,24 @@ canvas#overlayCanvas{pointer-events:none}
 #sensorBigWrap{position:absolute;right:14px;bottom:14px;width:226px;height:226px;background:rgba(5,5,10,.9);border:1px solid #1a1a28;border-radius:8px;padding:8px;display:none;box-shadow:0 12px 32px rgba(0,0,0,.3)}
 #sensorBigWrap.show{display:block}
 #sensorBig{width:210px;height:210px;display:block;image-rendering:pixelated}
+
+#audioPanel{position:absolute;left:14px;bottom:14px;width:290px;background:rgba(5,5,10,.92);border:1px solid #1a1a28;border-radius:8px;padding:10px 10px 8px;box-shadow:0 12px 32px rgba(0,0,0,.28);color:#b8b8c8;z-index:25;pointer-events:auto}
+#audioPanel .ap-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+#audioPanel .ap-title{font-size:.72rem;letter-spacing:.12em;color:#fbbf24;text-transform:uppercase}
+#audioPanel .ap-dot{width:8px;height:8px;border-radius:50%;background:#303040;box-shadow:0 0 0 1px #11111a inset}
+#audioPanel.audio-on .ap-dot{background:#ef4444;animation:audioPulse .6s ease-in-out infinite alternate}
+@keyframes audioPulse{from{opacity:.55}to{opacity:1}}
+#audioPanel .ap-row{display:grid;grid-template-columns:58px 1fr 34px;gap:8px;align-items:center;margin:5px 0}
+#audioPanel .ap-row--compact{grid-template-columns:58px 1fr}
+#audioPanel .ap-lbl{font-size:.6rem;color:#7d7d8f;text-transform:uppercase;letter-spacing:.06em}
+#audioPanel .ap-val{font-size:.62rem;color:#fbbf24;text-align:right;font-family:'Courier New',monospace}
+#audioPanel input[type="number"],#audioPanel select{width:100%;background:#101016;border:1px solid #23232b;color:#ddd;padding:4px 6px;font:inherit;border-radius:4px}
+#audioPanel input[type="checkbox"]{accent-color:#fbbf24}
+#audioPanel .ap-dual{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center}
+#audioPanel .ap-auto{font-size:.58rem;color:#888;display:flex;align-items:center;gap:4px;white-space:nowrap}
+#audioPanel .ap-note{margin-top:6px;font-size:.55rem;color:#67677a;line-height:1.45}
+#audioPanel .ap-mini{margin-top:6px;font-size:.55rem;color:#5d5d72;line-height:1.35;font-family:'Courier New',monospace;white-space:pre-wrap;min-height:30px}
+
 @media (max-width: 768px) {
   body { flex-direction: column; height: 100vh; height: 100dvh; }
   #ui  { width: 100%; min-width: unset; height: 45vh; height: 45dvh; max-height: 45vh; max-height: 45dvh;
@@ -95,34 +89,6 @@ canvas#overlayCanvas{pointer-events:none}
   </div>
   <div class="ui-crumb" id="ui-crumb"></div>
   <div id="ui-rows"></div>
-  <div id="coubit-panel">
-    <div class="coubit-header" id="coubit-header">
-      <div class="coubit-dot" id="coubit-dot"></div>
-      <span class="coubit-title">COUBITS</span>
-      <span style="color:#333;font-size:.5rem;margin-left:auto">acoustic bits · click to start</span>
-    </div>
-    <div id="coubit-body" style="display:none">
-      <div class="coubit-bars" id="coubit-bars"></div>
-      <div class="coubit-osc-row" id="coubit-osc-row"></div>
-      <div class="coubit-row" style="margin-top:4px">
-        <button class="coubit-toggle" id="coubit-btn-onoff">OFF</button>
-        <span style="color:#333;font-size:.5rem">vol</span>
-        <input class="coubit-slider" type="range" id="coubit-vol" min="0" max="100" value="60">
-        <span style="color:#333;font-size:.5rem">base</span>
-        <input class="coubit-slider" type="range" id="coubit-base" min="20" max="880" value="110" style="width:55px">
-        <span style="color:#555;font-size:.5rem" id="coubit-base-lbl">110hz</span>
-      </div>
-      <div class="coubit-params" id="coubit-params">
-        <span>spin <span class="v" id="cp-spin">—</span></span>
-        <span>energy <span class="v" id="cp-energy">—</span></span>
-        <span>char <span class="v" id="cp-char">—</span></span>
-        <span>density <span class="v" id="cp-dens">—</span></span>
-        <span>dna <span class="v" id="cp-dna">—</span></span>
-        <span>bits <span class="v" id="cp-bits">—</span></span>
-        <span>freq <span class="v" id="cp-freq">—</span></span>
-      </div>
-    </div>
-  </div>
   <div class="ui-foot">
     <b id="backend">-</b> · <b id="particlesStat">-</b> cząstek · <b id="fpsStat">0</b> fps<br>
     <b id="msStat">0</b> ms · <b id="canvasStat">-</b> · arrows navigate
@@ -133,6 +99,52 @@ canvas#overlayCanvas{pointer-events:none}
   <canvas id="overlayCanvas"></canvas>
   <div id="overlayTop">Shift+drag emitter / drag empty space = pan / wheel = zoom / Q E = rotate / F = reset / V = sensor</div>
   <div id="sensorBigWrap"><canvas id="sensorBig" width="210" height="210"></canvas></div>
+
+  <div id="audioPanel">
+    <div class="ap-head">
+      <div class="ap-title">Audio Layers <span class="ap-dot"></span></div>
+      <label class="ap-auto"><input type="checkbox" id="audioEnabled"> ON</label>
+    </div>
+    <div class="ap-row ap-row--compact">
+      <div class="ap-lbl">Wave</div>
+      <select id="audioWaveform">
+        <option value="sine">sine</option>
+        <option value="triangle" selected>triangle</option>
+        <option value="sawtooth">saw</option>
+        <option value="square">square</option>
+      </select>
+    </div>
+    <div class="ap-row">
+      <div class="ap-lbl">Base</div>
+      <div class="ap-dual"><input id="audioBaseHz" type="number" min="20" max="2000" step="1" value="140"><label class="ap-auto"><input id="audioBaseAuto" type="checkbox" checked>model</label></div>
+      <div class="ap-val" id="audioBaseOut">140</div>
+    </div>
+    <div class="ap-row">
+      <div class="ap-lbl">Range</div>
+      <div class="ap-dual"><input id="audioPitchRange" type="number" min="0" max="2400" step="1" value="320"><label class="ap-auto"><input id="audioPitchAuto" type="checkbox" checked>model</label></div>
+      <div class="ap-val" id="audioPitchOut">320</div>
+    </div>
+    <div class="ap-row">
+      <div class="ap-lbl">Bright</div>
+      <div class="ap-dual"><input id="audioBrightness" type="number" min="50" max="12000" step="10" value="2200"><label class="ap-auto"><input id="audioBrightAuto" type="checkbox" checked>model</label></div>
+      <div class="ap-val" id="audioBrightOut">2200</div>
+    </div>
+    <div class="ap-row">
+      <div class="ap-lbl">Gain</div>
+      <div class="ap-dual"><input id="audioGain" type="number" min="0" max="1" step="0.01" value="0.18"><label class="ap-auto"><input id="audioGainAuto" type="checkbox" checked>model</label></div>
+      <div class="ap-val" id="audioGainOut">0.18</div>
+    </div>
+    <div class="ap-row ap-row--compact">
+      <div class="ap-lbl">Voices</div>
+      <select id="audioVoicesMode">
+        <option value="selected">selected gas</option>
+        <option value="layers" selected>all layers</option>
+      </select>
+    </div>
+    <div class="ap-mini" id="audioMini">audio off</div>
+    <div class="ap-note">pitch ← decyzja skrętu · filter ← percepcja pola · gain ← ruch · pan ← pozycja emitera X</div>
+  </div>
+
   <div class="hud"><span id="overlayInfo">gas 0</span><br><span id="statusHint">booting…</span></div>
 </div>
 <div id="previewStash" style="display:none"><canvas id="dnaMini" width="100" height="100"></canvas><canvas id="sensorMini" width="100" height="100"></canvas></div>
@@ -154,6 +166,33 @@ const canvasEl = document.getElementById('canvasStat');
 const overlayInfo = document.getElementById('overlayInfo');
 const statusHint = document.getElementById('statusHint');
 const uiRoot = document.getElementById('ui');
+
+const audioPanel = document.getElementById('audioPanel');
+const audioEnabledEl = document.getElementById('audioEnabled');
+const audioWaveformEl = document.getElementById('audioWaveform');
+const audioBaseHzEl = document.getElementById('audioBaseHz');
+const audioBaseAutoEl = document.getElementById('audioBaseAuto');
+const audioPitchRangeEl = document.getElementById('audioPitchRange');
+const audioPitchAutoEl = document.getElementById('audioPitchAuto');
+const audioBrightnessEl = document.getElementById('audioBrightness');
+const audioBrightAutoEl = document.getElementById('audioBrightAuto');
+const audioGainEl = document.getElementById('audioGain');
+const audioGainAutoEl = document.getElementById('audioGainAuto');
+const audioVoicesModeEl = document.getElementById('audioVoicesMode');
+const audioMiniEl = document.getElementById('audioMini');
+
+// keep canvas drag / pan from hijacking clicks inside audio panel
+['pointerdown','pointerup','click','dblclick','wheel','mousedown','mouseup'].forEach(type=>{
+  audioPanel.addEventListener(type, e=>{
+    e.stopPropagation();
+    if(type==='wheel') e.preventDefault();
+  }, {passive:false});
+});
+const audioBaseOutEl = document.getElementById('audioBaseOut');
+const audioPitchOutEl = document.getElementById('audioPitchOut');
+const audioBrightOutEl = document.getElementById('audioBrightOut');
+const audioGainOutEl = document.getElementById('audioGainOut');
+
 
 const MAX_LAYERS = 6;
 const MAX_SAMPLES = 64;
@@ -281,10 +320,6 @@ const simState = {
 
 let device, context, format;
 let simBuffer, layerBuffer, particleBuffer, sensorBuffer, presetBuffer, brownSensorBuffer;
-// COUBIT: per-layer acoustic accumulation (spinSum_i32, energySum_i32, charSum_i32, count_i32) × MAX_LAYERS
-const COUBIT_LAYER_INTS = 4;
-let coubitBuffer = null;      // GPU atomic i32 storage, COPY_SRC
-let coubitReadBuf = null;     // MAP_READ staging
 let trailSampler, trailTextures = [], trailViews = [];
 let computePipeline, pointPipeline, fadePipeline, displayPipeline;
 let computeBindGroups = [], renderBindGroup, fadeBindGroups = [], displayBindGroups = [];
@@ -350,11 +385,13 @@ function evaluateEmitterSamplerJS(gi, pos, heading, seed, timeSec){
   const wTrail = (g.sampler.wTrail||0)/100;
   const sensorScale = Math.max(0.05, g.sampler.sensorScale||1);
   if((g.sampler.zeroSense||'raw') === 'inertia' && (Math.abs(wDna) + Math.abs(wTrail)) <= 0.0001){
-    return {bestDir: hd, hasAny: true, fallbackAngle: Math.PI/8};
+    return {bestDir: hd, hasAny: true, fallbackAngle: Math.PI/8, sensors:[], winnerIndex:-1, secondIndex:-1, confidence:0, conflict:false};
   }
   const own = beh===3 ? sampleFieldAnyJS(pos, gi) * wDna : 0;
   let bestMetric = -1e9, bestDir = {x:0,y:0}, hasAny = false, fallbackAngle = 0;
-  for(const ss of preset.samples){
+  const sensors = [];
+  for(let si=0; si<preset.samples.length; si++){
+    const ss = preset.samples[si];
     const ang = ss[1], rel = ss[2] > 0.5;
     const aa = Math.abs(ang);
     if(aa > 1e-4 && (!fallbackAngle || aa < fallbackAngle)) fallbackAngle = aa;
@@ -366,12 +403,34 @@ function evaluateEmitterSamplerJS(gi, pos, heading, seed, timeSec){
     let metric = 0, valid = true;
     if(beh===0){ if(sc > 0){ valid = false; } metric = -sc; }
     else if(beh===1){ if(sc > 0){ valid = false; } metric = sc + 1000; }
-    else if(beh===2){ let eff=sc; const h=Math.sin((spos.x*97.13 + seed + timeSec)*127.1 + (spos.y*97.13 + timeSec)*311.7)*43758.5453; const tunnel=(h-Math.floor(h))<0.2; if(sc>0){ if(tunnel) eff=-0.01; else valid=false; } metric=-eff; }
-    else { metric = own - sc; }
+    else if(beh===2){
+      let eff=sc;
+      const h=Math.sin((spos.x*97.13 + seed + timeSec)*127.1 + (spos.y*97.13 + timeSec)*311.7)*43758.5453;
+      const tunnel=(h-Math.floor(h))<0.2;
+      if(sc>0){ if(tunnel) eff=-0.01; else valid=false; }
+      metric=-eff;
+    } else {
+      metric = own - sc;
+    }
+    const activity = Math.max(0, valid ? metric : 0);
+    sensors.push({index:si, angle:ang, rel, dist:ss[0], dir, pos:spos, field:sc, metric, valid, activity});
     if(valid && metric > bestMetric){ bestMetric = metric; bestDir = dir; hasAny = true; }
   }
   if(!fallbackAngle) fallbackAngle = Math.PI/8;
-  return {bestDir, hasAny, fallbackAngle};
+  const ranked = sensors.filter(s=>s.valid).sort((a,b)=>b.metric-a.metric);
+  const winner = ranked[0] || null;
+  const second = ranked[1] || null;
+  const winnerMetric = winner ? winner.metric : 0;
+  const secondMetric = second ? second.metric : 0;
+  const gap = winner ? (winnerMetric - secondMetric) : 0;
+  const confidence = winner ? (winnerMetric <= 0 ? 0 : gap / Math.max(0.0001, Math.abs(winnerMetric) + Math.abs(secondMetric) + 0.25)) : 0;
+  const conflict = !!(winner && second && gap < Math.max(0.06, Math.abs(winnerMetric) * 0.22));
+  return {
+    bestDir, hasAny, fallbackAngle, sensors,
+    winnerIndex: winner ? winner.index : -1,
+    secondIndex: second ? second.index : -1,
+    winnerMetric, secondMetric, confidence, conflict,
+  };
 }
 // COLONY: sort per-layer sensors by emitter heading each frame
 function updateBrownSensors(){
@@ -417,14 +476,20 @@ function stepAmandaEmitters(dt){  if(!simState.amandaMode) return false;
     const g = simState.gases[gi];
     if(g.lc.mode !== 'point') continue;
     const heading = {x: g.emitter.vx||0.001, y: g.emitter.vy||0};
+    const prevPos = {x:g.emitter.x, y:g.emitter.y};
+    const prevV = {x:g.emitter.vx||0.001, y:g.emitter.vy||0};
+    const am = audioMachineState[gi];
+    const prevWinner = am.winnerIndex;
     const ev = evaluateEmitterSamplerJS(gi, g.emitter, heading, (gi+1)*17.123, timeSec);
     const stepScale = 0.0015 * Math.max(0.25, dt * 60);
+    let blocked = false;
     if(ev.hasAny && Math.hypot(ev.bestDir.x, ev.bestDir.y) > 1e-6){
       g.emitter.vx = ev.bestDir.x * stepScale;
       g.emitter.vy = ev.bestDir.y * stepScale;
       g.emitter.x = wrap01js(g.emitter.x + g.emitter.vx);
       g.emitter.y = wrap01js(g.emitter.y + g.emitter.vy);
     } else {
+      blocked = true;
       const dirLen = Math.hypot(heading.x, heading.y) || 1;
       const side = Math.sin((g.emitter.x + gi*0.17 + timeSec*0.07)*127.1 + (g.emitter.y+1.37)*311.7) > 0 ? 1 : -1;
       const rot = ev.fallbackAngle * side;
@@ -433,6 +498,25 @@ function stepAmandaEmitters(dt){  if(!simState.amandaMode) return false;
       g.emitter.vx = (hx * cs - hy * sn) * stepScale;
       g.emitter.vy = (hx * sn + hy * cs) * stepScale;
     }
+    const motion = Math.hypot(g.emitter.x - prevPos.x, g.emitter.y - prevPos.y);
+    const prevLen = Math.hypot(prevV.x, prevV.y) || 1;
+    const newLen = Math.hypot(g.emitter.vx||0, g.emitter.vy||0) || 1;
+    const prevH = {x:prevV.x/prevLen, y:prevV.y/prevLen};
+    const newH = {x:(g.emitter.vx||0)/newLen, y:(g.emitter.vy||0)/newLen};
+    const dot = clamp(prevH.x*newH.x + prevH.y*newH.y, -1, 1);
+    const cross = prevH.x*newH.y - prevH.y*newH.x;
+    const turn = Math.atan2(cross, dot);
+    am.prevWinnerIndex = am.winnerIndex;
+    am.winnerIndex = ev.winnerIndex;
+    am.secondIndex = ev.secondIndex;
+    am.winnerFlip = prevWinner >= 0 && ev.winnerIndex >= 0 && prevWinner !== ev.winnerIndex;
+    am.conflict = !!ev.conflict;
+    am.blocked = blocked;
+    am.turn = turn;
+    am.motion = motion;
+    am.confidence = ev.confidence || 0;
+    am.sensors = ev.sensors || [];
+    am.time = timeSec;
     const base = gi * LAYER_FLOATS;
     layerData[base+0] = g.emitter.x;
     layerData[base+1] = g.emitter.y;
@@ -639,8 +723,6 @@ struct SensorSample { dist:f32, angle:f32, relative:f32, _pad:f32, };
 @group(0) @binding(5) var trailTex : texture_2d<f32>;
 // Colony brown: per-layer sorted sensor copies (MAX_LAYERS × MAX_SAMPLES)
 @group(0) @binding(6) var<storage, read> brownSensors : array<SensorSample>;
-// COUBIT: per-layer acoustic accumulator — 4×i32 per layer: spinSum, energySum, charSum, count
-@group(0) @binding(7) var<storage, read_write> coubitAcc : array<atomic<i32>>;
 fn hash11(x:f32)->f32{ return fract(sin(x*127.1)*43758.5453123); }
 fn hash21(p:vec2f)->f32{ return fract(sin(dot(p, vec2f(127.1,311.7)))*43758.5453123); }
 fn applyLogicTurbo(a:u32, b:u32, mask:u32, bits:u32) -> u32 {
@@ -912,15 +994,6 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
     p.character = hash11(p.seed + 37.0 + sim.time) * 2.0 - 1.0;  // nowy charakter przy narodzinach
     p.memory    = 0.0;
   }
-  // ── COUBIT: accumulate acoustic bits for this particle ──────────────
-  // spin = field value at current position (normalized to ±1 range × 1000 for i32 precision)
-  let coubitSpin  = sampleFieldAny(p.pos, layerIndex);          // float spin value
-  let layBase     = layerIndex * 4u;
-  atomicAdd(&coubitAcc[layBase + 0u], i32(coubitSpin * 1000.0));   // spinSum × 1000
-  atomicAdd(&coubitAcc[layBase + 1u], i32(p.energy  * 1000.0));   // energySum × 1000
-  atomicAdd(&coubitAcc[layBase + 2u], i32(p.character * 1000.0)); // charSum × 1000  (can be negative)
-  atomicAdd(&coubitAcc[layBase + 3u], 1);                          // particle count
-
   particles[i] = p;
 }`; }
 
@@ -1241,6 +1314,248 @@ function rowVal(row){
   if(row.type==='list'){ return row.opts[row.get()] || ''; }
   if(row.type==='number'){ const v=row.get(); return row.fmt ? row.fmt(v) : String(v); }
   return '';
+}
+
+
+
+// ---------- Audio layers ----------
+const audioState = {
+  enabled: false,
+  waveform: 'triangle',
+  voicesMode: 'layers',
+  baseHz: 140,
+  baseAuto: true,
+  pitchRange: 320,
+  pitchAuto: true,
+  brightness: 2200,
+  brightAuto: true,
+  gain: 0.18,
+  gainAuto: true,
+};
+let audioCtx = null, audioMaster = null;
+const audioMachineState = Array.from({length:MAX_LAYERS}, ()=>({
+  prevWinnerIndex:-1, winnerIndex:-1, secondIndex:-1, winnerFlip:false, conflict:false, blocked:false,
+  turn:0, motion:0, confidence:0, sensors:[], time:0,
+}));
+const audioVoices = Array.from({length:MAX_LAYERS}, ()=>({
+  mainOsc:null, ghostOsc:null, mixGain:null, mainGain:null, ghostGain:null, filter:null, pan:null, ready:false
+}));
+function audioClamp(v,a,b){ return Math.min(b, Math.max(a, v)); }
+function audioLerp(a,b,t){ return a + (b-a) * t; }
+function audioPresetForLayer(gi){
+  return SENSOR_PRESETS.find(p=>p.id===simState.gases[gi].sampler.preset) || SENSOR_PRESETS[0];
+}
+function audioRootSensorIndex(gi){
+  const samples = audioPresetForLayer(gi).samples || [];
+  if(!samples.length) return 0;
+  let best = 0, bestScore = 1e9;
+  for(let i=0; i<samples.length; i++){
+    const s = samples[i];
+    const score = Math.abs(s[1]) + (s[2] > 0.5 ? 0 : 0.12);
+    if(score < bestScore){ bestScore = score; best = i; }
+  }
+  return best;
+}
+function audioSemitoneForSensor(gi, sensor){
+  if(!sensor) return 0;
+  const root = audioRootSensorIndex(gi);
+  const samples = audioPresetForLayer(gi).samples || [];
+  const rootSample = samples[root] || [0,0,1];
+  const rootAng = rootSample[1] || 0;
+  const relAng = (sensor.angle||0) - rootAng;
+  const angleSemi = relAng / (Math.PI / 8);
+  const distSemi = Math.log2(1 + Math.max(0, sensor.dist||0)) * 2.5;
+  return audioClamp(angleSemi + distSemi, -12, 18);
+}
+function audioFreqForSensor(gi, sensor, baseHz){
+  const semi = audioSemitoneForSensor(gi, sensor);
+  return audioClamp(baseHz * Math.pow(2, semi / 12), 20, 12000);
+}
+function audioActivityNorm(sensor){
+  if(!sensor) return 0;
+  return audioClamp((sensor.activity || 0) / 1.4, 0, 1);
+}
+function audioEnsure(){
+  if(audioCtx) return audioCtx;
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if(!AC) return null;
+  audioCtx = new AC();
+  audioMaster = audioCtx.createGain();
+  audioMaster.gain.value = 0.0001;
+  audioMaster.connect(audioCtx.destination);
+  return audioCtx;
+}
+function audioStopAll(){
+  if(!audioCtx) return;
+  const now = audioCtx.currentTime;
+  if(audioMaster){
+    audioMaster.gain.cancelScheduledValues(now);
+    audioMaster.gain.linearRampToValueAtTime(0.0001, now + 0.08);
+  }
+  for(const v of audioVoices){
+    if(v.mainGain){ v.mainGain.gain.cancelScheduledValues(now); v.mainGain.gain.linearRampToValueAtTime(0.0001, now + 0.08); }
+    if(v.ghostGain){ v.ghostGain.gain.cancelScheduledValues(now); v.ghostGain.gain.linearRampToValueAtTime(0.0001, now + 0.08); }
+    if(v.mixGain){ v.mixGain.gain.cancelScheduledValues(now); v.mixGain.gain.linearRampToValueAtTime(0.0001, now + 0.08); }
+  }
+}
+function audioReadUi(){
+  audioState.enabled = !!audioEnabledEl.checked;
+  audioState.waveform = audioWaveformEl.value;
+  audioState.voicesMode = audioVoicesModeEl.value;
+  audioState.baseHz = audioClamp(parseFloat(audioBaseHzEl.value)||140, 20, 2000);
+  audioState.baseAuto = !!audioBaseAutoEl.checked;
+  audioState.pitchRange = audioClamp(parseFloat(audioPitchRangeEl.value)||320, 0, 2400);
+  audioState.pitchAuto = !!audioPitchAutoEl.checked;
+  audioState.brightness = audioClamp(parseFloat(audioBrightnessEl.value)||2200, 50, 12000);
+  audioState.brightAuto = !!audioBrightAutoEl.checked;
+  audioState.gain = audioClamp(parseFloat(audioGainEl.value)||0.18, 0, 1);
+  audioState.gainAuto = !!audioGainAutoEl.checked;
+  audioPanel.classList.toggle('audio-on', audioState.enabled);
+}
+function audioResolveParams(gi, feat){
+  const g = simState.gases[gi];
+  const autoBase = 70 + g.field.bits * 11 + g.field.dna * 4 + ((g.sampler.wDna||0) * 0.12);
+  const autoRange = 120 + (g.sampler.sensorScale||1) * 180 + Math.abs(feat.turnNorm) * 320 + (g.sampler.wTrail||0) * 0.6;
+  const autoBright = 280 + Math.abs(feat.fieldHere) * 900 + (feat.conflict ? 1200 : 0) + Math.abs(feat.turnNorm) * 900 + Math.abs(feat.motion) * 90000;
+  const autoGain = 0.03 + feat.confidence * 0.08 + Math.min(0.18, Math.abs(feat.motion) * 120) + (feat.winnerFlip ? 0.03 : 0);
+  return {
+    baseHz: audioState.baseAuto ? autoBase : audioState.baseHz,
+    pitchRange: audioState.pitchAuto ? autoRange : audioState.pitchRange,
+    brightness: audioState.brightAuto ? autoBright : audioState.brightness,
+    gain: audioState.gainAuto ? autoGain : audioState.gain,
+  };
+}
+function audioEnsureVoice(gi){
+  const ctx = audioEnsure();
+  if(!ctx) return null;
+  const v = audioVoices[gi];
+  if(v.ready) return v;
+  v.mainOsc = ctx.createOscillator();
+  v.ghostOsc = ctx.createOscillator();
+  v.mainGain = ctx.createGain();
+  v.ghostGain = ctx.createGain();
+  v.mixGain = ctx.createGain();
+  v.filter = ctx.createBiquadFilter();
+  v.pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+  v.mainOsc.type = audioState.waveform;
+  v.ghostOsc.type = audioState.waveform;
+  v.filter.type = 'lowpass';
+  v.filter.frequency.value = 1200;
+  v.filter.Q.value = 0.8;
+  v.mainGain.gain.value = 0.0001;
+  v.ghostGain.gain.value = 0.0001;
+  v.mixGain.gain.value = 0.0001;
+  v.mainOsc.connect(v.mainGain);
+  v.ghostOsc.connect(v.ghostGain);
+  v.mainGain.connect(v.filter);
+  v.ghostGain.connect(v.filter);
+  if(v.pan){ v.filter.connect(v.pan); v.pan.connect(v.mixGain); }
+  else { v.filter.connect(v.mixGain); }
+  v.mixGain.connect(audioMaster);
+  v.mainOsc.start();
+  v.ghostOsc.start();
+  v.ready = true;
+  return v;
+}
+function evaluateAudioFeaturesForLayer(gi){
+  const g = simState.gases[gi];
+  const pos = {x:g.emitter.x||0.5, y:g.emitter.y||0.5};
+  const heading = {x:g.emitter.vx||0.001, y:g.emitter.vy||0};
+  const timeSec = performance.now()/1000;
+  const machine = audioMachineState[gi];
+  if(!machine.sensors.length){
+    const ev = evaluateEmitterSamplerJS(gi, pos, heading, (gi+1)*17.123, timeSec);
+    machine.sensors = ev.sensors || [];
+    machine.winnerIndex = ev.winnerIndex;
+    machine.secondIndex = ev.secondIndex;
+    machine.conflict = !!ev.conflict;
+    machine.confidence = ev.confidence || 0;
+  }
+  const winner = machine.sensors.find(s=>s.index===machine.winnerIndex) || null;
+  const ghost = machine.sensors.find(s=>s.index===machine.secondIndex) || null;
+  const fieldHere = sampleFieldAnyJS(pos, gi);
+  return {
+    pos,
+    pan: audioClamp((pos.x - 0.5) * 2, -1, 1),
+    winner,
+    ghost,
+    confidence: machine.confidence || 0,
+    conflict: !!machine.conflict,
+    blocked: !!machine.blocked,
+    winnerFlip: !!machine.winnerFlip,
+    motion: machine.motion || Math.hypot(g.emitter.vx||0, g.emitter.vy||0),
+    turn: machine.turn || 0,
+    turnNorm: (machine.turn || 0) / Math.PI,
+    fieldHere,
+  };
+}
+function updateAudioMini(lines){
+  audioMiniEl.textContent = lines.join('\n');
+}
+function audioFrame(dt){
+  audioReadUi();
+  if(!audioState.enabled){ audioStopAll(); updateAudioMini(['audio off']); return; }
+  const ctx = audioEnsure();
+  if(!ctx){ updateAudioMini(['audio unsupported']); return; }
+  if(ctx.state === 'suspended') ctx.resume();
+  const now = ctx.currentTime;
+  audioMaster.gain.cancelScheduledValues(now);
+  audioMaster.gain.linearRampToValueAtTime(0.6, now + 0.05);
+  let lines = [];
+  for(let gi=0; gi<simState.layerCount; gi++){
+    const active = audioState.voicesMode === 'layers' ? true : gi === selectedLayer;
+    const v = audioEnsureVoice(gi);
+    if(!v) continue;
+    v.mainOsc.type = audioState.waveform;
+    v.ghostOsc.type = audioState.waveform;
+    const feat = evaluateAudioFeaturesForLayer(gi);
+    const p = audioResolveParams(gi, feat);
+    const mainFreq = feat.winner ? audioFreqForSensor(gi, feat.winner, p.baseHz) : p.baseHz;
+    const ghostFreq = feat.ghost ? audioFreqForSensor(gi, feat.ghost, p.baseHz) : mainFreq * 1.5;
+    const mainAmt = audioActivityNorm(feat.winner);
+    const ghostAmt = audioActivityNorm(feat.ghost);
+    const cutoff = audioClamp(p.brightness + (feat.conflict ? 1800 : 0) + Math.abs(feat.turnNorm) * 1200, 60, 16000);
+    let mainGain = active ? audioClamp(p.gain * (0.18 + 0.82 * mainAmt) * (0.55 + 0.45 * feat.confidence), 0, 0.45) : 0;
+    let ghostGain = active ? audioClamp(p.gain * ghostAmt * (feat.conflict ? 0.85 : 0.45), 0, 0.22) : 0;
+    if(feat.winnerFlip) mainGain = audioClamp(mainGain * 1.35, 0, 0.45);
+    if(feat.blocked){ mainGain *= 0.55; ghostGain *= 0.45; }
+    v.mainOsc.frequency.cancelScheduledValues(now);
+    v.mainOsc.frequency.linearRampToValueAtTime(mainFreq, now + Math.max(0.02, dt * 1.8));
+    v.ghostOsc.frequency.cancelScheduledValues(now);
+    v.ghostOsc.frequency.linearRampToValueAtTime(ghostFreq, now + Math.max(0.02, dt * 1.6));
+    v.filter.frequency.cancelScheduledValues(now);
+    v.filter.frequency.linearRampToValueAtTime(cutoff, now + Math.max(0.03, dt * 2.0));
+    v.filter.Q.cancelScheduledValues(now);
+    v.filter.Q.linearRampToValueAtTime(0.7 + (feat.conflict ? 6 : 0) + Math.abs(feat.turnNorm) * 4, now + 0.04);
+    if(v.pan){ v.pan.pan.cancelScheduledValues(now); v.pan.pan.linearRampToValueAtTime(feat.pan, now + 0.04); }
+    v.mainGain.gain.cancelScheduledValues(now);
+    v.mainGain.gain.linearRampToValueAtTime(Math.max(0.0001, mainGain), now + Math.max(0.02, dt * 1.4));
+    v.ghostGain.gain.cancelScheduledValues(now);
+    v.ghostGain.gain.linearRampToValueAtTime(Math.max(0.0001, ghostGain), now + Math.max(0.02, dt * 1.4));
+    v.mixGain.gain.cancelScheduledValues(now);
+    v.mixGain.gain.linearRampToValueAtTime(active ? 1 : 0.0001, now + 0.03);
+    if(gi === selectedLayer){
+      lines = [
+        `gas ${gi+1} · ${active ? 'live' : 'muted'} · ${audioState.voicesMode}`,
+        `win s${feat.winner ? feat.winner.index+1 : '-'} · ghost s${feat.ghost ? feat.ghost.index+1 : '-'} · conf ${feat.confidence.toFixed(2)}`,
+        `${Math.round(mainFreq)} Hz / ${Math.round(ghostFreq)} Hz · ${feat.conflict ? 'fight' : 'clear'}${feat.winnerFlip ? ' · flip' : ''}${feat.blocked ? ' · blocked' : ''}`
+      ];
+      audioBaseOutEl.textContent = Math.round(p.baseHz);
+      audioPitchOutEl.textContent = Math.round(p.pitchRange);
+      audioBrightOutEl.textContent = Math.round(p.brightness);
+      audioGainOutEl.textContent = p.gain.toFixed(2);
+    }
+  }
+  updateAudioMini(lines.length ? lines : ['no active voice']);
+}
+function setupAudioUi(){
+  const onInput = ()=>{ audioReadUi(); };
+  [audioEnabledEl,audioWaveformEl,audioBaseHzEl,audioBaseAutoEl,audioPitchRangeEl,audioPitchAutoEl,audioBrightnessEl,audioBrightAutoEl,audioGainEl,audioGainAutoEl,audioVoicesModeEl].forEach(el=>{
+    el.addEventListener('input', onInput);
+    el.addEventListener('change', onInput);
+  });
+  audioEnabledEl.addEventListener('change', ()=>{ if(!audioEnabledEl.checked) audioStopAll(); else { audioEnsure(); audioCtx?.resume?.(); } });
+  audioReadUi();
 }
 
 function renderUI(){
@@ -1568,8 +1883,7 @@ function rebuildTrailBindGroups(){
   computeBindGroups = [0,1].map(i=>device.createBindGroup({layout: computePipeline.getBindGroupLayout(0), entries:[
     {binding:0, resource:{buffer:particleBuffer}}, {binding:1, resource:{buffer:simBuffer}}, {binding:2, resource:{buffer:layerBuffer}},
     {binding:3, resource:{buffer:presetBuffer}}, {binding:4, resource:{buffer:sensorBuffer}}, {binding:5, resource: trailViews[i]},
-    {binding:6, resource:{buffer:brownSensorBuffer}},
-    {binding:7, resource:{buffer:coubitBuffer}}
+    {binding:6, resource:{buffer:brownSensorBuffer}}
   ]}));
   fadeBindGroups = [0,1].map(i=>device.createBindGroup({layout: fadePipeline.getBindGroupLayout(0), entries:[
     {binding:0, resource: trailSampler}, {binding:1, resource: trailViews[i]}, {binding:2, resource:{buffer:simBuffer}}
@@ -1605,10 +1919,6 @@ async function init(){
   presetBuffer = device.createBuffer({size: presetsData.byteLength, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
   sensorBuffer = device.createBuffer({size: sensorData.byteLength, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
   brownSensorBuffer = device.createBuffer({size: brownSensorData.byteLength, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
-  // COUBIT buffers
-  const coubitByteSize = MAX_LAYERS * COUBIT_LAYER_INTS * 4;
-  coubitBuffer  = device.createBuffer({size: coubitByteSize, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC|GPUBufferUsage.COPY_DST});
-  coubitReadBuf = device.createBuffer({size: coubitByteSize, usage: GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
 
   const computeModule = device.createShaderModule({code: makeComputeShader(WORKGROUP)});
   computeModule.getCompilationInfo().then(info=>{
@@ -1658,6 +1968,7 @@ async function init(){
   renderUI();
   updateSensorViz();
   renderOverlay();
+  setupAudioUi();
   requestAnimationFrame(frame);
 }
 
@@ -1723,14 +2034,11 @@ function frame(t){
   }
   if(_frameCount===60) console.log('[frame 60] fps=',fpsSmooth.toFixed(1),'canvas=',canvas.width+'×'+canvas.height);
   fpsEl.textContent = fpsSmooth.toFixed(1); msEl.textContent = (dt*1000).toFixed(2);
+  audioFrame(dt);
   if(layersDirty) writeLayerData(false);
   const emittersMoved = stepAmandaEmitters(dt);
   updateBrownSensors();
   writeSimData(dt);
-
-  // COUBIT: clear accumulator before compute pass
-  coubitClearBuffer();
-
   const encoder = device.createCommandEncoder();
   const writeTrailIndex = 1 - readTrailIndex;
   const cpass = encoder.beginComputePass();
@@ -1742,396 +2050,12 @@ function frame(t){
   const view = context.getCurrentTexture().createView();
   const displayPass = encoder.beginRenderPass({colorAttachments:[{view, clearValue:{r:0,g:0,b:0,a:1}, loadOp:'clear', storeOp:'store'}]});
   displayPass.setPipeline(displayPipeline); displayPass.setBindGroup(0, displayBindGroups[writeTrailIndex]); displayPass.draw(3,1,0,0); displayPass.end();
-
-  // COUBIT: schedule copy GPU→staging every READ_EVERY frames
-  COUBIT.frameAccum++;
-  if (COUBIT.frameAccum >= COUBIT.READ_EVERY) {
-    COUBIT.frameAccum = 0;
-    coubitScheduleReadback(encoder);
-  }
-
   device.queue.submit([encoder.finish()]);
   readTrailIndex = writeTrailIndex;
-
-  // COUBIT: only read back if a copy was actually scheduled this frame
-  if (COUBIT.frameAccum === 0 && COUBIT._copyScheduled) {
-    COUBIT._copyScheduled = false;
-    coubitDoReadback();
-  }
-
   if(emittersMoved) renderUI();
   renderOverlay();
   requestAnimationFrame(frame);
 }
-
-// ══════════════════════════════════════════════════════════════════════
-// COUBIT AUDIO ENGINE
-// Each particle layer = one acoustic bit channel.
-// Particle parameters → sound parameters:
-//   spinSum/count    → oscillator base frequency (opmap logic gate identity)
-//   energySum/count  → amplitude / volume (how alive/hungry the swarm is)
-//   charSum/count    → filter cutoff (character polarity = tone brightness)
-//   count/perLayer   → oscillator detune (population density = pitch drift)
-//   DNA mode         → waveform type (each opmap has a natural timbre)
-//   bits depth       → harmonic overtone mix (more bits = richer harmonics)
-//   stepFraction     → tremolo rate (movement speed = amplitude modulation)
-//   behavior         → spatial panning (Doliniarz=L, Krawędziarz=C, Kwantowy=R, DrM=wide)
-//   lifespan         → reverb decay / note length character
-// ══════════════════════════════════════════════════════════════════════
-
-const COUBIT = {
-  active: false,
-  audioCtx: null,
-  masterGain: null,
-  layers: [],           // per-layer audio nodes
-  lastData: null,       // last readback Int32Array
-  readPending: false,   // mapAsync in flight
-  _copyScheduled: false, // copyBufferToBuffer was added to encoder this frame
-  frameAccum: 0,        // frame counter for throttled readback
-  READ_EVERY: 4,        // readback every N frames
-  // UI state
-  volume: 0.6,
-  baseFreq: 110,
-};
-
-// DNA mode → waveform type mapping
-const DNA_WAVEFORM = {
-  0:'sawtooth',  // ZERO    — harsh edge (silence/wall)
-  1:'sawtooth',  // NOR     — aggressive
-  2:'square',    // B>A     — asymmetric square
-  3:'square',    // NOT-A   — hard flip
-  4:'square',    // A>B     — asymmetric square
-  5:'square',    // NOT-B   — hard flip
-  6:'sawtooth',  // XOR     — fractal → sawtooth rich harmonics
-  7:'triangle',  // NAND    — universal gate → triangle (balanced)
-  8:'sine',      // AND     — corners only → pure sine
-  9:'triangle',  // XNOR    — inv fractal → triangle
-  10:'square',   // B       — stripes → square
-  11:'sawtooth', // A->B    — implication → sawtooth
-  12:'square',   // A       — stripes → square
-  13:'sawtooth', // B->A    — impl reverse → sawtooth
-  14:'sine',     // OR      — corridors → sine (open)
-  15:'sine',     // ONE     — total freedom → pure sine
-  16:'sawtooth', // SUB     — difference → sawtooth
-  17:'triangle', // ABS     — absolute diff → triangle
-  18:'sawtooth', // ADD     — sum mod → sawtooth
-  19:'square',   // MUL     — product mod → square
-};
-
-// behavior index → stereo pan
-const BEH_PAN = [-.6, 0, .6, 0];  // Doliniarz=L, Krawędziarz=C, Kwantowy=R, DrM=C(wide)
-
-function coubitInit() {
-  if (COUBIT.audioCtx) return;
-  COUBIT.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-  COUBIT.masterGain = COUBIT.audioCtx.createGain();
-  COUBIT.masterGain.gain.value = COUBIT.volume;
-  COUBIT.masterGain.connect(COUBIT.audioCtx.destination);
-
-  // Build per-layer node graph
-  for (let li = 0; li < MAX_LAYERS; li++) {
-    const ctx = COUBIT.audioCtx;
-    // Main oscillator
-    const osc = ctx.createOscillator();
-    osc.type = 'triangle';
-    osc.frequency.value = COUBIT.baseFreq * (li + 1);
-
-    // Harmonic overtone oscillator (bits-driven)
-    const harm = ctx.createOscillator();
-    harm.type = 'sawtooth';
-    harm.frequency.value = COUBIT.baseFreq * (li + 1) * 2;
-
-    // Tremolo LFO (stepFraction-driven amplitude modulation)
-    const lfo = ctx.createOscillator();
-    lfo.type = 'sine';
-    lfo.frequency.value = 2;
-    const lfoGain = ctx.createGain();
-    lfoGain.gain.value = 0.3;
-    lfo.connect(lfoGain);
-
-    // Filter (character-driven cutoff)
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.value = 800;
-    filter.Q.value = 2;
-
-    // Harmonic gain (bits-driven mix)
-    const harmGain = ctx.createGain();
-    harmGain.gain.value = 0.1;
-
-    // Layer amplitude envelope
-    const layerGain = ctx.createGain();
-    layerGain.gain.value = 0;  // starts silent
-
-    // Panner
-    const panner = ctx.createStereoPanner();
-    panner.pan.value = 0;
-
-    // Wire: osc → filter → layerGain; harm → harmGain → layerGain
-    // lfoGain → layerGain.gain (AM modulation)
-    osc.connect(filter);
-    harm.connect(harmGain);
-    harmGain.connect(filter);
-    filter.connect(layerGain);
-    lfoGain.connect(layerGain.gain);  // AM
-    layerGain.connect(panner);
-    panner.connect(COUBIT.masterGain);
-
-    osc.start();
-    harm.start();
-    lfo.start();
-
-    COUBIT.layers.push({ osc, harm, lfo, lfoGain, filter, harmGain, layerGain, panner });
-  }
-}
-
-function coubitStart() {
-  if (!COUBIT.audioCtx) coubitInit();
-  if (COUBIT.audioCtx.state === 'suspended') COUBIT.audioCtx.resume();
-  COUBIT.active = true;
-  document.getElementById('coubit-btn-onoff').textContent = 'ON';
-  document.getElementById('coubit-btn-onoff').classList.add('on');
-  document.getElementById('coubit-dot').classList.remove('live');
-  document.getElementById('coubit-dot').classList.add('active');
-  document.getElementById('coubit-panel').classList.add('active');
-}
-
-function coubitStop() {
-  COUBIT.active = false;
-  if (COUBIT.layers.length) {
-    COUBIT.layers.forEach(l => {
-      const t = COUBIT.audioCtx.currentTime;
-      l.layerGain.gain.cancelScheduledValues(t);
-      l.layerGain.gain.setTargetAtTime(0, t, 0.1);
-    });
-  }
-  document.getElementById('coubit-btn-onoff').textContent = 'OFF';
-  document.getElementById('coubit-btn-onoff').classList.remove('on');
-  document.getElementById('coubit-dot').classList.remove('active');
-  document.getElementById('coubit-dot').classList.add('live');
-}
-
-function coubitApplyData(raw) {
-  // raw = Int32Array(MAX_LAYERS × 4): [spinSum, energySum, charSum, count] per layer
-  if (!COUBIT.active || !COUBIT.layers.length) return;
-  const ctx = COUBIT.audioCtx;
-  const now = ctx.currentTime;
-  const ramp = 0.08;  // smooth 80ms glide between values
-  const nLayers = simState.layerCount;
-  const base = COUBIT.baseFreq;
-
-  // Collect display values for UI
-  let dispSpin=0, dispEnergy=0, dispChar=0, dispDens=0;
-
-  for (let li = 0; li < MAX_LAYERS; li++) {
-    const L = COUBIT.layers[li];
-    const off = li * 4;
-    const count   = Math.max(1, raw[off+3]);
-    const spinN   = (raw[off+0] / 1000) / count;   // mean spin, normalized [-1,+1 roughly]
-    const energyN = (raw[off+1] / 1000) / count;   // mean energy [0,1]
-    const charN   = (raw[off+2] / 1000) / count;   // mean character [-1,+1]
-    const densN   = Math.min(1, count / Math.max(1, perLayerCount));  // density 0..1
-
-    if (li < nLayers) {
-      dispSpin   += spinN;
-      dispEnergy += energyN;
-      dispChar   += charN;
-      dispDens   += densN;
-    }
-
-    if (li >= nLayers) {
-      // Inactive layer — silence it
-      L.layerGain.gain.cancelScheduledValues(now);
-      L.layerGain.gain.setTargetAtTime(0, now, 0.05);
-      continue;
-    }
-
-    const g = simState.gases[li];
-    const dna    = g.field.dna | 0;
-    const bits   = Math.max(1, g.field.bits | 0);
-    const beh    = g.dec.behavior | 0;
-    const step   = Math.max(0.05, g.body.stepFraction || 1.0);
-
-    // ── FREQUENCY: base × harmonic series × spin modulation ──────────
-    // Each layer = harmonic partial (li+1), spin shifts pitch ±semitones
-    const harmonicBase = base * (li + 1);
-    // spin [-bits..+bits] normalized to [-1,+1], maps to ±200 cents detune
-    const spinCents = spinN * 200;
-    const freqHz = harmonicBase * Math.pow(2, spinCents / 1200);
-    L.osc.frequency.cancelScheduledValues(now);
-    L.osc.frequency.linearRampToValueAtTime(freqHz, now + ramp);
-
-    // Harmonic oscillator: bits depth → octave multiplier + detune
-    const harmMult = 1 + Math.floor(bits / 4);  // 1–7× depending on bits
-    L.harm.frequency.cancelScheduledValues(now);
-    L.harm.frequency.linearRampToValueAtTime(freqHz * harmMult, now + ramp);
-
-    // ── WAVEFORM: DNA mode → timbre ───────────────────────────────────
-    const wtype = DNA_WAVEFORM[dna] || 'triangle';
-    if (L.osc.type !== wtype) L.osc.type = wtype;
-
-    // ── HARMONIC MIX: bits depth → overtone richness ──────────────────
-    // More bits = more harmonics. Scale from subtle (0.02) to rich (0.4)
-    const harmLevel = 0.02 + (bits / 28) * 0.38;
-    L.harmGain.gain.cancelScheduledValues(now);
-    L.harmGain.gain.linearRampToValueAtTime(harmLevel, now + ramp);
-
-    // ── FILTER: character → cutoff brightness ────────────────────────
-    // charN [-1,+1]: aggressive (+1)=bright, passive (-1)=dark
-    // Map to 200Hz (dark) → 4000Hz (bright)
-    const filterFreq = 200 * Math.pow(20, (charN + 1) / 2);  // log sweep 200..4000
-    L.filter.frequency.cancelScheduledValues(now);
-    L.filter.frequency.linearRampToValueAtTime(filterFreq, now + ramp);
-    // DNA XOR/fractal modes → tighter Q (more resonant)
-    const qVal = (dna === 6 || dna === 9) ? 6 : 2;
-    L.filter.Q.value = qVal;
-
-    // ── AMPLITUDE: energy × density → layer volume ───────────────────
-    // Hungry (low energy) = quiet, sated (high energy) = loud
-    // Dense population = louder collective signal
-    const ampRaw = energyN * densN * 0.7;
-    // Normalize across layers so total stays reasonable
-    const amp = ampRaw / Math.max(1, nLayers) * 2.5;
-    L.layerGain.gain.cancelScheduledValues(now);
-    L.layerGain.gain.linearRampToValueAtTime(amp, now + ramp);
-
-    // ── TREMOLO: stepFraction → AM rate ──────────────────────────────
-    // Fast-moving particles (step>1) = fast tremolo, slow = slow pulse
-    const tremRate = 0.5 + step * 3;
-    L.lfo.frequency.cancelScheduledValues(now);
-    L.lfo.frequency.linearRampToValueAtTime(tremRate, now + ramp);
-    // LFO depth: high energy → deep tremolo, low → shallow
-    const tremDepth = energyN * 0.35 * amp;
-    L.lfoGain.gain.cancelScheduledValues(now);
-    L.lfoGain.gain.linearRampToValueAtTime(tremDepth, now + ramp);
-
-    // ── PANNING: behavior + character → stereo position ──────────────
-    const basePan = BEH_PAN[beh] || 0;
-    // Dr Levin behavior (3) = character drives wide pan
-    const panVal = beh === 3 ? charN * 0.9 : basePan + charN * 0.15;
-    L.panner.pan.cancelScheduledValues(now);
-    L.panner.pan.linearRampToValueAtTime(Math.max(-1, Math.min(1, panVal)), now + ramp);
-
-    // Update osc display cells
-    const cell = document.getElementById('coubit-osc-' + li);
-    if (cell) {
-      cell.textContent = `G${li+1} ${Math.round(freqHz)}hz`;
-      cell.classList.toggle('hot', amp > 0.05);
-    }
-  }
-
-  // Update bar visualization
-  for (let li = 0; li < MAX_LAYERS; li++) {
-    const bar = document.getElementById('coubit-bar-' + li);
-    if (!bar) continue;
-    const off = li * 4;
-    const count   = Math.max(1, raw[off+3]);
-    const energyN = (raw[off+1] / 1000) / count;
-    const spinN   = Math.abs((raw[off+0] / 1000) / count);
-    const h = li < nLayers ? Math.round((energyN * 0.6 + spinN * 0.4) * 26) : 1;
-    bar.style.height = h + 'px';
-    const g = li < nLayers ? simState.gases[li] : null;
-    bar.style.background = g ? g.color : '#222';
-    bar.style.opacity = li < nLayers ? '1' : '0.15';
-  }
-
-  // Update param display
-  if (nLayers > 0) {
-    const n = nLayers;
-    document.getElementById('cp-spin').textContent   = (dispSpin/n).toFixed(2);
-    document.getElementById('cp-energy').textContent = (dispEnergy/n).toFixed(2);
-    document.getElementById('cp-char').textContent   = (dispChar/n).toFixed(2);
-    document.getElementById('cp-dens').textContent   = (dispDens/n*100).toFixed(0)+'%';
-    document.getElementById('cp-dna').textContent    = DNA_OPTIONS[simState.gases[0].field.dna]?.lbl.split(' ')[1] || '?';
-    document.getElementById('cp-bits').textContent   = simState.gases[0].field.bits;
-    const f0 = COUBIT.layers[0]?.osc.frequency.value || 0;
-    document.getElementById('cp-freq').textContent   = Math.round(f0)+'hz';
-  }
-}
-
-function coubitClearBuffer() {
-  // Zero the coubit accumulator buffer each frame before compute shader runs
-  if (device && coubitBuffer) {
-    device.queue.writeBuffer(coubitBuffer, 0, new Int32Array(MAX_LAYERS * COUBIT_LAYER_INTS));
-  }
-}
-
-// ── Async readback: copy GPU→staging→CPU ─────────────────────────────
-function coubitScheduleReadback(encoder) {
-  if (!coubitBuffer || !coubitReadBuf) return;
-  // Guard: never copy into a mapped or pending buffer — causes WebGPU validation error
-  if (COUBIT.readPending || coubitReadBuf.mapState !== 'unmapped') return;
-  encoder.copyBufferToBuffer(coubitBuffer, 0, coubitReadBuf, 0, MAX_LAYERS * COUBIT_LAYER_INTS * 4);
-  COUBIT._copyScheduled = true;
-}
-
-function coubitDoReadback() {
-  if (COUBIT.readPending || !coubitReadBuf || coubitReadBuf.mapState !== 'unmapped') return;
-  COUBIT.readPending = true;
-  coubitReadBuf.mapAsync(GPUMapMode.READ).then(() => {
-    const raw = new Int32Array(coubitReadBuf.getMappedRange().slice(0));
-    coubitReadBuf.unmap();
-    COUBIT.readPending = false;
-    COUBIT.lastData = raw;
-    if (COUBIT.active) coubitApplyData(raw);
-  }).catch(() => { COUBIT.readPending = false; });
-}
-
-// ── UI wiring ──────────────────────────────────────────────────────────
-function coubitBuildUI() {
-  const bars = document.getElementById('coubit-bars');
-  const oscs = document.getElementById('coubit-osc-row');
-  if (!bars || !oscs) return;
-  bars.innerHTML = '';
-  oscs.innerHTML = '';
-  for (let li = 0; li < MAX_LAYERS; li++) {
-    const wrap = document.createElement('div');
-    wrap.className = 'coubit-bar-wrap';
-    const bar = document.createElement('div');
-    bar.className = 'coubit-bar';
-    bar.id = 'coubit-bar-' + li;
-    bar.style.height = '2px';
-    bar.style.background = simState.gases[li]?.color || '#333';
-    const lbl = document.createElement('div');
-    lbl.className = 'coubit-bar-lbl';
-    lbl.textContent = 'G'+(li+1);
-    wrap.appendChild(bar); wrap.appendChild(lbl);
-    bars.appendChild(wrap);
-
-    const cell = document.createElement('div');
-    cell.className = 'coubit-osc';
-    cell.id = 'coubit-osc-' + li;
-    cell.textContent = 'G'+(li+1)+' —';
-    oscs.appendChild(cell);
-  }
-}
-
-document.getElementById('coubit-header').addEventListener('click', () => {
-  const body = document.getElementById('coubit-body');
-  const isOpen = body.style.display !== 'none';
-  body.style.display = isOpen ? 'none' : 'block';
-  if (!isOpen) {
-    coubitBuildUI();
-    document.getElementById('coubit-dot').classList.add('live');
-  }
-});
-
-document.getElementById('coubit-btn-onoff').addEventListener('click', e => {
-  e.stopPropagation();
-  if (COUBIT.active) { coubitStop(); } else { coubitStart(); }
-});
-
-document.getElementById('coubit-vol').addEventListener('input', e => {
-  COUBIT.volume = e.target.value / 100;
-  if (COUBIT.masterGain) {
-    COUBIT.masterGain.gain.setTargetAtTime(COUBIT.volume, COUBIT.audioCtx.currentTime, 0.05);
-  }
-});
-
-document.getElementById('coubit-base').addEventListener('input', e => {
-  COUBIT.baseFreq = Number(e.target.value);
-  document.getElementById('coubit-base-lbl').textContent = COUBIT.baseFreq + 'hz';
-});
 
 init().catch(err=>{ console.error(err); setStatus(String(err && err.message || err)); });
 </script>
