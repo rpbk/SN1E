@@ -816,7 +816,6 @@ function writeSimData(dt=1/60){
   simData[11] = simState.observerLink ? (scale / Math.max(0.001, simState.observerBaseScale)) : 1.0;
   simData[12] = Math.max(0.05, simState.worldScale || 1.0);
   simData[13] = simState.trailBg || 0;
-  cvWrap.style.background = simState.trailBg ? '#fff' : '#111';
   device.queue.writeBuffer(simBuffer, 0, simData);
 }
 
@@ -1415,7 +1414,12 @@ regParam({id:'sim.simRes',label:'ROZDZIELCZOŚĆ SYMULACJI',type:'list',
 regParam({id:'sim.trailBg',label:'TŁO ŚLADU',type:'list',
   opts:['CZARNE · emisja / kosmos','BIAŁE · absorpcja / papier'],
   get:()=>simState.trailBg||0,
-  set:v=>{simState.trailBg=v; if(device) writeSimData(); renderUI();}});
+  set:v=>{
+    simState.trailBg=v;
+    cvWrap.style.background = v ? '#ffffff' : '#111111';
+    if(device) writeSimData();
+    renderUI();
+  }});
 for(let gi=0; gi<MAX_LAYERS; gi++){
   const g=()=>simState.gases[gi];
   regParam({id:`g${gi}.color`,label:'kolor bytu',type:'color',
