@@ -480,11 +480,6 @@ const SPAWN_OPTIONS = [
   {v:'chaos', lbl:'Chaos - wszędzie'},
   {v:'point', lbl:'Punkt - emiter'},
 ];
-const LIFE_OPTIONS = [
-  {v:'rebirth', lbl:'Hard rebirth · jak teraz'},
-  {v:'continuous', lbl:'Continuous · stale z emitera'},
-  {v:'immortal', lbl:'Immortal · bez śmierci'},
-];
 
 const simState = {
   blurDecay: 30,
@@ -510,10 +505,11 @@ const simState = {
                trailMode: 'raw',
                rel: (()=>{const r=[0,0,0]; r[i%3]=1; return r;})() },
     dec: { behavior: i===1 ? 1 : 0 },
-    motion: { speed: 110, lifespan: 0, lifeMode: 'rebirth' },
+    motion: { speed: 110, lifespan: 0 },
     body:   { bodyRange: 30, threshold: 0, traceMind: 0, traceBody: 0, stepFraction: 1.0 },
     lc: { mode:'chaos' },
     emitter: { x: 0.5, y: 0.5, vx: 0.001, vy: 0 },
+    life: { deathMode: 'age', respawnMode: 'emitter', spawnRate: 0.0 },
   })),
 };
 
@@ -791,7 +787,6 @@ function writeLayerData(randomize=false){
     layerData[base+10]=g.field.bits; layerData[base+11]=SENSOR_PRESETS.findIndex(p=>p.id===g.sampler.preset);
     layerData[base+12]=g.dec.behavior; layerData[base+13]=clamp(g.body.stepFraction||1.0, 0.05, 5.0);
     const lifespan = g.motion.lifespan||0;
-    layerData[base+8]=g.motion.lifeMode==='continuous' ? 1 : g.motion.lifeMode==='immortal' ? 2 : 0;
     layerData[base+14]= lifespan===0 ? 1e9 : Math.max(1, lifespan); layerData[base+15]=clamp(g.body.traceMind||0,0,1);
     layerData[base+16]=g.sampler.wDna/100; layerData[base+17]=(g.lc.mode==='point') ? 1 : 0;
     layerData[base+18]=g.sampler.wTrail/100; layerData[base+19]=Math.max(0.05, g.sampler.sensorScale||1);
@@ -1155,15 +1150,9 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
   p.age = p.age + sim.dt;
 
   // FORWARD: normalna fizyka, energia, życie, respawn
-  // fieldInfo.y = lifeMode: 0 rebirth, 1 continuous, 2 immortal
-  let lifeMode = u32(max(0.0, lp.fieldInfo.y) + 0.5);
   // Energia naturalnie opada — metabolizm
   p.energy = max(0.0, p.energy - sim.dt * 0.008);
-  if(lifeMode != 2u){
-    p.life -= sim.dt * (60.0 / max(1.0, lp.motionInfo.z));
-  } else {
-    p.life = 1.0;
-  }
+  p.life -= sim.dt * (60.0 / max(1.0, lp.motionInfo.z));
   if (p.pos.x < 0.0) { p.pos.x += 1.0; }
   if (p.pos.x > 1.0) { p.pos.x -= 1.0; }
   if (p.pos.y < 0.0) { p.pos.y += 1.0; }
@@ -1172,17 +1161,14 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
     let ex = lp.emitter.x; let ey = lp.emitter.y;
     let a = hash11(p.seed + sim.time + f32(i)) * 6.2831853;
     let r = hash11(p.seed + 71.0 + f32(i) * 0.13) * 0.035;
-    if (lifeMode == 1u) {
-      p.pos = vec2f(wrap01(ex + cos(a)*r), wrap01(ey + sin(a)*r));
-    } else if (lp.senseInfo.y > 0.5) {
-      p.pos = vec2f(wrap01(ex + cos(a)*r), wrap01(ey + sin(a)*r));
+    if (lp.senseInfo.y > 0.5) {
+      p.pos = vec2f(ex + cos(a)*r, ey + sin(a)*r);
     } else {
       p.pos = vec2f(hash11(p.seed + sim.time * 0.37 + f32(i) * 0.11), hash11(p.seed + 91.0 + sim.time * 0.19 + f32(i) * 0.07));
     }
-    let emitDir = normalize(select(vec2f(cos(a), sin(a)), p.vel, length(p.vel) > 0.00001));
-    p.vel = emitDir * 0.0015;
+    p.vel = vec2f(cos(a), sin(a)) * 0.0015;
     p.life = 1.0;
-    p.energy    = select(0.5 + hash11(p.seed + 13.0) * 0.5, 0.9, lifeMode == 1u);
+    p.energy    = 0.5 + hash11(p.seed + 13.0) * 0.5;
     p.age       = 0.0;
     p.character = hash11(p.seed + 37.0 + sim.time) * 2.0 - 1.0;
     p.memory    = 0.0;
@@ -1511,9 +1497,6 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
   regParam({id:`g${gi}.s.relG`,label:'relacja -> G',type:'number',min:-10,max:10,step:1,fmt:v=>(v/10).toFixed(1),get:()=>Math.round((g().sampler.rel[1]||0)*10),set:v=>{g().sampler.rel[1]=v/10; layersDirty=true; writeLayerData(false); updateSensorViz(); renderUI();}});
   regParam({id:`g${gi}.s.relB`,label:'relacja -> B',type:'number',min:-10,max:10,step:1,fmt:v=>(v/10).toFixed(1),get:()=>Math.round((g().sampler.rel[2]||0)*10),set:v=>{g().sampler.rel[2]=v/10; layersDirty=true; writeLayerData(false); updateSensorViz(); renderUI();}});
   regParam({id:`g${gi}.d.beh`,label:'zachowanie',type:'list',opts:BEH_OPTIONS.map(o=>o.lbl),get:()=>g().dec.behavior,set:v=>{g().dec.behavior=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
-  regParam({id:`g${gi}.m.lifeMode`,label:'cykl życia',type:'list',opts:LIFE_OPTIONS.map(o=>o.lbl),
-    get:()=>Math.max(0, LIFE_OPTIONS.findIndex(o=>o.v===(g().motion.lifeMode||'rebirth'))),
-    set:v=>{g().motion.lifeMode=LIFE_OPTIONS[v]?.v || 'rebirth'; layersDirty=true; writeLayerData(false); renderUI();}});
   regParam({id:`g${gi}.m.lifespan`,label:'lifespan [0=∞]',type:'number',min:0,max:6000,step:30,
     fmt:v=>v===0?'∞':String(v),
     get:()=>g().motion.lifespan||0,
@@ -1564,7 +1547,7 @@ function buildList(){
       pRow(`g${gi}.b.threshold`),
       pRow(`g${gi}.b.traceMind`),
       {type:'note',label:'body=skacze · mind=tylko score · threshold=grawitacja'}]);
-    push([{type:'head',label:'życie'}, pRow(`g${gi}.l.mode`), pRow(`g${gi}.m.lifeMode`), pRow(`g${gi}.m.lifespan`), {type:'note',label:'rebirth = twardy reset · continuous = nowy strumień z emitera · immortal = brak śmierci'}]);
+    push([{type:'head',label:'życie'}, pRow(`g${gi}.l.mode`), pRow(`g${gi}.m.lifespan`)]);
     if(simState.gases[gi].lc.mode==='point') push([{type:'head',label:'emiter'}, pRow(`g${gi}.p.x`), pRow(`g${gi}.p.y`), {type:'action',label:'DRAG punkt na płótnie',key:'~',act:'noop'}]);
   }
   const flat=[]; for(const group of groups) for(const row of group) flat.push(row); return {flat,groups};
@@ -2067,8 +2050,7 @@ function randomizeEmitters(){
     g.sampler.zeroSense = Math.random() > 0.5 ? 'inertia' : 'raw';
     g.sampler.trailMode = ['raw','territory','blend','cosine'][Math.floor(Math.random()*4)];
     g.sampler.rel = Array.from({length:3}, (_,ri)=>ri===i ? 1 : (Math.floor(Math.random()*21)-10)/10);
-    g.motion.lifeMode = ['rebirth','continuous','immortal'][Math.floor(Math.random()*3)];
-    g.motion.lifespan = g.motion.lifeMode==='immortal' ? 0 : (Math.random() > 0.72 ? 0 : Math.floor(Math.random() * 2400));
+    g.motion.lifespan = Math.random() > 0.72 ? 0 : Math.floor(Math.random() * 2400);
     g.body.bodyRange = Math.floor(Math.random() * 121);
     g.body.stepFraction = 0.15 + Math.random() * 2.35;
     g.body.threshold = Math.random() > 0.55 ? 0 : Math.round(Math.random() * 80) / 4;
@@ -2136,3 +2118,23 @@ init().catch(err=>{ console.error(err); setStatus(String(err && err.message || e
 </script>
 </body>
 </html>
+
+
+// === LIFE PRESETS ===
+function applyLifePreset(g, mode) {
+  if (mode === 'rebirth') {
+    g.life.deathMode = 'age';
+    g.life.respawnMode = 'same_pos';
+    g.life.spawnRate = 0;
+  }
+  if (mode === 'stream') {
+    g.life.deathMode = 'age';
+    g.life.respawnMode = 'none';
+    g.life.spawnRate = 0.02;
+  }
+  if (mode === 'immortal') {
+    g.life.deathMode = 'none';
+    g.life.respawnMode = 'none';
+    g.life.spawnRate = 0.01;
+  }
+}
