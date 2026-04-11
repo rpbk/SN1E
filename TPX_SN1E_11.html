@@ -45,6 +45,24 @@ canvas#overlayCanvas{pointer-events:none}
 #sensorBigWrap{position:absolute;right:14px;bottom:14px;width:226px;height:226px;background:rgba(5,5,10,.9);border:1px solid #1a1a28;border-radius:8px;padding:8px;display:none;box-shadow:0 12px 32px rgba(0,0,0,.3)}
 #sensorBigWrap.show{display:block}
 #sensorBig{width:210px;height:210px;display:block;image-rendering:pixelated}
+
+#audioPanel{position:absolute;left:14px;bottom:14px;width:290px;background:rgba(5,5,10,.92);border:1px solid #1a1a28;border-radius:8px;padding:10px 10px 8px;box-shadow:0 12px 32px rgba(0,0,0,.28);color:#b8b8c8;z-index:25;pointer-events:auto}
+#audioPanel .ap-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+#audioPanel .ap-title{font-size:.72rem;letter-spacing:.12em;color:#fbbf24;text-transform:uppercase}
+#audioPanel .ap-dot{width:8px;height:8px;border-radius:50%;background:#303040;box-shadow:0 0 0 1px #11111a inset}
+#audioPanel.audio-on .ap-dot{background:#ef4444;animation:audioPulse .6s ease-in-out infinite alternate}
+@keyframes audioPulse{from{opacity:.55}to{opacity:1}}
+#audioPanel .ap-row{display:grid;grid-template-columns:58px 1fr 34px;gap:8px;align-items:center;margin:5px 0}
+#audioPanel .ap-row--compact{grid-template-columns:58px 1fr}
+#audioPanel .ap-lbl{font-size:.6rem;color:#7d7d8f;text-transform:uppercase;letter-spacing:.06em}
+#audioPanel .ap-val{font-size:.62rem;color:#fbbf24;text-align:right;font-family:'Courier New',monospace}
+#audioPanel input[type="number"],#audioPanel select{width:100%;background:#101016;border:1px solid #23232b;color:#ddd;padding:4px 6px;font:inherit;border-radius:4px}
+#audioPanel input[type="checkbox"]{accent-color:#fbbf24}
+#audioPanel .ap-dual{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center}
+#audioPanel .ap-auto{font-size:.58rem;color:#888;display:flex;align-items:center;gap:4px;white-space:nowrap}
+#audioPanel .ap-note{margin-top:6px;font-size:.55rem;color:#67677a;line-height:1.45}
+#audioPanel .ap-mini{margin-top:6px;font-size:.55rem;color:#5d5d72;line-height:1.35;font-family:'Courier New',monospace;white-space:pre-wrap;min-height:30px}
+
 @media (max-width: 768px) {
   body { flex-direction: column; height: 100vh; height: 100dvh; }
   #ui  { width: 100%; min-width: unset; height: 45vh; height: 45dvh; max-height: 45vh; max-height: 45dvh;
@@ -81,6 +99,52 @@ canvas#overlayCanvas{pointer-events:none}
   <canvas id="overlayCanvas"></canvas>
   <div id="overlayTop">Shift+drag emitter / drag empty space = pan / wheel = zoom / Q E = rotate / F = reset / V = sensor</div>
   <div id="sensorBigWrap"><canvas id="sensorBig" width="210" height="210"></canvas></div>
+
+  <div id="audioPanel">
+    <div class="ap-head">
+      <div class="ap-title">Audio Layers <span class="ap-dot"></span></div>
+      <label class="ap-auto"><input type="checkbox" id="audioEnabled"> ON</label>
+    </div>
+    <div class="ap-row ap-row--compact">
+      <div class="ap-lbl">Wave</div>
+      <select id="audioWaveform">
+        <option value="sine">sine</option>
+        <option value="triangle" selected>triangle</option>
+        <option value="sawtooth">saw</option>
+        <option value="square">square</option>
+      </select>
+    </div>
+    <div class="ap-row">
+      <div class="ap-lbl">Base</div>
+      <div class="ap-dual"><input id="audioBaseHz" type="number" min="20" max="2000" step="1" value="140"><label class="ap-auto"><input id="audioBaseAuto" type="checkbox" checked>model</label></div>
+      <div class="ap-val" id="audioBaseOut">140</div>
+    </div>
+    <div class="ap-row">
+      <div class="ap-lbl">Range</div>
+      <div class="ap-dual"><input id="audioPitchRange" type="number" min="0" max="2400" step="1" value="320"><label class="ap-auto"><input id="audioPitchAuto" type="checkbox" checked>model</label></div>
+      <div class="ap-val" id="audioPitchOut">320</div>
+    </div>
+    <div class="ap-row">
+      <div class="ap-lbl">Bright</div>
+      <div class="ap-dual"><input id="audioBrightness" type="number" min="50" max="12000" step="10" value="2200"><label class="ap-auto"><input id="audioBrightAuto" type="checkbox" checked>model</label></div>
+      <div class="ap-val" id="audioBrightOut">2200</div>
+    </div>
+    <div class="ap-row">
+      <div class="ap-lbl">Gain</div>
+      <div class="ap-dual"><input id="audioGain" type="number" min="0" max="1" step="0.01" value="0.18"><label class="ap-auto"><input id="audioGainAuto" type="checkbox" checked>model</label></div>
+      <div class="ap-val" id="audioGainOut">0.18</div>
+    </div>
+    <div class="ap-row ap-row--compact">
+      <div class="ap-lbl">Voices</div>
+      <select id="audioVoicesMode">
+        <option value="selected">selected gas</option>
+        <option value="layers" selected>all layers</option>
+      </select>
+    </div>
+    <div class="ap-mini" id="audioMini">audio off</div>
+    <div class="ap-note">pitch ← decyzja skrętu · filter ← percepcja pola · gain ← ruch · pan ← pozycja emitera X</div>
+  </div>
+
   <div class="hud"><span id="overlayInfo">gas 0</span><br><span id="statusHint">booting…</span></div>
 </div>
 <div id="previewStash" style="display:none"><canvas id="dnaMini" width="100" height="100"></canvas><canvas id="sensorMini" width="100" height="100"></canvas></div>
@@ -102,6 +166,33 @@ const canvasEl = document.getElementById('canvasStat');
 const overlayInfo = document.getElementById('overlayInfo');
 const statusHint = document.getElementById('statusHint');
 const uiRoot = document.getElementById('ui');
+
+const audioPanel = document.getElementById('audioPanel');
+const audioEnabledEl = document.getElementById('audioEnabled');
+const audioWaveformEl = document.getElementById('audioWaveform');
+const audioBaseHzEl = document.getElementById('audioBaseHz');
+const audioBaseAutoEl = document.getElementById('audioBaseAuto');
+const audioPitchRangeEl = document.getElementById('audioPitchRange');
+const audioPitchAutoEl = document.getElementById('audioPitchAuto');
+const audioBrightnessEl = document.getElementById('audioBrightness');
+const audioBrightAutoEl = document.getElementById('audioBrightAuto');
+const audioGainEl = document.getElementById('audioGain');
+const audioGainAutoEl = document.getElementById('audioGainAuto');
+const audioVoicesModeEl = document.getElementById('audioVoicesMode');
+const audioMiniEl = document.getElementById('audioMini');
+
+// keep canvas drag / pan from hijacking clicks inside audio panel
+['pointerdown','pointerup','click','dblclick','wheel','mousedown','mouseup'].forEach(type=>{
+  audioPanel.addEventListener(type, e=>{
+    e.stopPropagation();
+    if(type==='wheel') e.preventDefault();
+  }, {passive:false});
+});
+const audioBaseOutEl = document.getElementById('audioBaseOut');
+const audioPitchOutEl = document.getElementById('audioPitchOut');
+const audioBrightOutEl = document.getElementById('audioBrightOut');
+const audioGainOutEl = document.getElementById('audioGainOut');
+
 
 const MAX_LAYERS = 6;
 const MAX_SAMPLES = 64;
@@ -294,11 +385,13 @@ function evaluateEmitterSamplerJS(gi, pos, heading, seed, timeSec){
   const wTrail = (g.sampler.wTrail||0)/100;
   const sensorScale = Math.max(0.05, g.sampler.sensorScale||1);
   if((g.sampler.zeroSense||'raw') === 'inertia' && (Math.abs(wDna) + Math.abs(wTrail)) <= 0.0001){
-    return {bestDir: hd, hasAny: true, fallbackAngle: Math.PI/8};
+    return {bestDir: hd, hasAny: true, fallbackAngle: Math.PI/8, sensors:[], winnerIndex:-1, secondIndex:-1, confidence:0, conflict:false};
   }
   const own = beh===3 ? sampleFieldAnyJS(pos, gi) * wDna : 0;
   let bestMetric = -1e9, bestDir = {x:0,y:0}, hasAny = false, fallbackAngle = 0;
-  for(const ss of preset.samples){
+  const sensors = [];
+  for(let si=0; si<preset.samples.length; si++){
+    const ss = preset.samples[si];
     const ang = ss[1], rel = ss[2] > 0.5;
     const aa = Math.abs(ang);
     if(aa > 1e-4 && (!fallbackAngle || aa < fallbackAngle)) fallbackAngle = aa;
@@ -310,12 +403,34 @@ function evaluateEmitterSamplerJS(gi, pos, heading, seed, timeSec){
     let metric = 0, valid = true;
     if(beh===0){ if(sc > 0){ valid = false; } metric = -sc; }
     else if(beh===1){ if(sc > 0){ valid = false; } metric = sc + 1000; }
-    else if(beh===2){ let eff=sc; const h=Math.sin((spos.x*97.13 + seed + timeSec)*127.1 + (spos.y*97.13 + timeSec)*311.7)*43758.5453; const tunnel=(h-Math.floor(h))<0.2; if(sc>0){ if(tunnel) eff=-0.01; else valid=false; } metric=-eff; }
-    else { metric = own - sc; }
+    else if(beh===2){
+      let eff=sc;
+      const h=Math.sin((spos.x*97.13 + seed + timeSec)*127.1 + (spos.y*97.13 + timeSec)*311.7)*43758.5453;
+      const tunnel=(h-Math.floor(h))<0.2;
+      if(sc>0){ if(tunnel) eff=-0.01; else valid=false; }
+      metric=-eff;
+    } else {
+      metric = own - sc;
+    }
+    const activity = Math.max(0, valid ? metric : 0);
+    sensors.push({index:si, angle:ang, rel, dist:ss[0], dir, pos:spos, field:sc, metric, valid, activity});
     if(valid && metric > bestMetric){ bestMetric = metric; bestDir = dir; hasAny = true; }
   }
   if(!fallbackAngle) fallbackAngle = Math.PI/8;
-  return {bestDir, hasAny, fallbackAngle};
+  const ranked = sensors.filter(s=>s.valid).sort((a,b)=>b.metric-a.metric);
+  const winner = ranked[0] || null;
+  const second = ranked[1] || null;
+  const winnerMetric = winner ? winner.metric : 0;
+  const secondMetric = second ? second.metric : 0;
+  const gap = winner ? (winnerMetric - secondMetric) : 0;
+  const confidence = winner ? (winnerMetric <= 0 ? 0 : gap / Math.max(0.0001, Math.abs(winnerMetric) + Math.abs(secondMetric) + 0.25)) : 0;
+  const conflict = !!(winner && second && gap < Math.max(0.06, Math.abs(winnerMetric) * 0.22));
+  return {
+    bestDir, hasAny, fallbackAngle, sensors,
+    winnerIndex: winner ? winner.index : -1,
+    secondIndex: second ? second.index : -1,
+    winnerMetric, secondMetric, confidence, conflict,
+  };
 }
 // COLONY: sort per-layer sensors by emitter heading each frame
 function updateBrownSensors(){
@@ -361,14 +476,20 @@ function stepAmandaEmitters(dt){  if(!simState.amandaMode) return false;
     const g = simState.gases[gi];
     if(g.lc.mode !== 'point') continue;
     const heading = {x: g.emitter.vx||0.001, y: g.emitter.vy||0};
+    const prevPos = {x:g.emitter.x, y:g.emitter.y};
+    const prevV = {x:g.emitter.vx||0.001, y:g.emitter.vy||0};
+    const am = audioMachineState[gi];
+    const prevWinner = am.winnerIndex;
     const ev = evaluateEmitterSamplerJS(gi, g.emitter, heading, (gi+1)*17.123, timeSec);
     const stepScale = 0.0015 * Math.max(0.25, dt * 60);
+    let blocked = false;
     if(ev.hasAny && Math.hypot(ev.bestDir.x, ev.bestDir.y) > 1e-6){
       g.emitter.vx = ev.bestDir.x * stepScale;
       g.emitter.vy = ev.bestDir.y * stepScale;
       g.emitter.x = wrap01js(g.emitter.x + g.emitter.vx);
       g.emitter.y = wrap01js(g.emitter.y + g.emitter.vy);
     } else {
+      blocked = true;
       const dirLen = Math.hypot(heading.x, heading.y) || 1;
       const side = Math.sin((g.emitter.x + gi*0.17 + timeSec*0.07)*127.1 + (g.emitter.y+1.37)*311.7) > 0 ? 1 : -1;
       const rot = ev.fallbackAngle * side;
@@ -377,6 +498,25 @@ function stepAmandaEmitters(dt){  if(!simState.amandaMode) return false;
       g.emitter.vx = (hx * cs - hy * sn) * stepScale;
       g.emitter.vy = (hx * sn + hy * cs) * stepScale;
     }
+    const motion = Math.hypot(g.emitter.x - prevPos.x, g.emitter.y - prevPos.y);
+    const prevLen = Math.hypot(prevV.x, prevV.y) || 1;
+    const newLen = Math.hypot(g.emitter.vx||0, g.emitter.vy||0) || 1;
+    const prevH = {x:prevV.x/prevLen, y:prevV.y/prevLen};
+    const newH = {x:(g.emitter.vx||0)/newLen, y:(g.emitter.vy||0)/newLen};
+    const dot = clamp(prevH.x*newH.x + prevH.y*newH.y, -1, 1);
+    const cross = prevH.x*newH.y - prevH.y*newH.x;
+    const turn = Math.atan2(cross, dot);
+    am.prevWinnerIndex = am.winnerIndex;
+    am.winnerIndex = ev.winnerIndex;
+    am.secondIndex = ev.secondIndex;
+    am.winnerFlip = prevWinner >= 0 && ev.winnerIndex >= 0 && prevWinner !== ev.winnerIndex;
+    am.conflict = !!ev.conflict;
+    am.blocked = blocked;
+    am.turn = turn;
+    am.motion = motion;
+    am.confidence = ev.confidence || 0;
+    am.sensors = ev.sensors || [];
+    am.time = timeSec;
     const base = gi * LAYER_FLOATS;
     layerData[base+0] = g.emitter.x;
     layerData[base+1] = g.emitter.y;
@@ -1176,6 +1316,494 @@ function rowVal(row){
   return '';
 }
 
+
+
+// ---------- Audio layers ----------
+const audioState = {
+  enabled: false,
+  waveform: 'system',
+  voicesMode: 'layers',
+  baseHz: 140,
+  baseAuto: true,
+  pitchRange: 320,
+  pitchAuto: true,
+  brightness: 2200,
+  brightAuto: true,
+  gain: 0.18,
+  gainAuto: true,
+};
+let audioCtx = null, audioMaster = null;
+const audioMachineState = Array.from({length:MAX_LAYERS}, ()=>({
+  prevWinnerIndex:-1, winnerIndex:-1, secondIndex:-1, winnerFlip:false, conflict:false, blocked:false,
+  turn:0, motion:0, confidence:0, sensors:[], time:0,
+}));
+const audioVoices = Array.from({length:MAX_LAYERS}, ()=>({
+  mainOsc:null, ghostOsc:null, mixGain:null, mainGain:null, ghostGain:null, filter:null, pan:null, ready:false,
+  mainInstrumentKey:'', ghostInstrumentKey:''
+}));
+const audioEventState = Array.from({length:MAX_LAYERS}, ()=>({
+  lastWinnerKey:'', lastGhostKey:'', lastConflictAt:0, lastBlockedAt:0
+}));
+const audioWaveCache = new Map();
+let audioNoiseBuffer = null;
+function audioClamp(v,a,b){ return Math.min(b, Math.max(a, v)); }
+function audioLerp(a,b,t){ return a + (b-a) * t; }
+function audioNamedFreq(name){
+  const m = /^([A-G])([#b]?)(-?\d+)$/.exec(String(name||'C4').trim());
+  if(!m) return 261.625565;
+  const baseMap = {C:0,D:2,E:4,F:5,G:7,A:9,B:11};
+  let semi = baseMap[m[1]] || 0;
+  if(m[2] === '#') semi += 1;
+  if(m[2] === 'b') semi -= 1;
+  const octave = parseInt(m[3],10);
+  const midi = 12 * (octave + 1) + semi;
+  return 440 * Math.pow(2, (midi - 69) / 12);
+}
+function audioEnsureNoiseBuffer(){
+  const ctx = audioEnsure();
+  if(!ctx) return null;
+  if(audioNoiseBuffer) return audioNoiseBuffer;
+  const len = Math.max(1, Math.floor(ctx.sampleRate * 0.5));
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const data = buf.getChannelData(0);
+  for(let i=0;i<len;i++) data[i] = (Math.random() * 2 - 1) * (1 - i/len * 0.15);
+  audioNoiseBuffer = buf;
+  return buf;
+}
+function audioPresetForLayer(gi){
+  return SENSOR_PRESETS.find(p=>p.id===simState.gases[gi].sampler.preset) || SENSOR_PRESETS[0];
+}
+function audioRootSensorIndex(gi){
+  const samples = audioPresetForLayer(gi).samples || [];
+  if(!samples.length) return 0;
+  let best = 0, bestScore = 1e9;
+  for(let i=0; i<samples.length; i++){
+    const s = samples[i];
+    const score = Math.abs(s[1]) + (s[2] > 0.5 ? 0 : 0.12);
+    if(score < bestScore){ bestScore = score; best = i; }
+  }
+  return best;
+}
+function audioSemitoneForSensor(gi, sensor){
+  if(!sensor) return 0;
+  const root = audioRootSensorIndex(gi);
+  const samples = audioPresetForLayer(gi).samples || [];
+  const rootSample = samples[root] || [0,0,1];
+  const rootAng = rootSample[1] || 0;
+  const relAng = (sensor.angle||0) - rootAng;
+  const angleSemi = relAng / (Math.PI / 8);
+  const distSemi = Math.log2(1 + Math.max(0, sensor.dist||0)) * 2.5;
+  return audioClamp(angleSemi + distSemi, -12, 18);
+}
+function audioFreqForSensor(gi, sensor, baseHz){
+  const assign = audioSensorAssignment(gi, sensor);
+  const noteHz = assign.note ? audioNamedFreq(assign.note) : baseHz;
+  const driftSemi = assign.type === 'note' ? audioClamp(assign.semitone * 0.15, -3, 3) : 0;
+  return audioClamp(noteHz * Math.pow(2, driftSemi / 12), 20, 12000);
+}
+function audioObserverHear(){
+  const z = Math.log2(Math.max(0.1, scale || 1));
+  return audioClamp(0.18 + (z + 1.5) / 5.5, 0.12, 1.0);
+}
+function audioSensorAssignment(gi, sensor){
+  if(!sensor) return {type:'note', instrument:'choir', note:'C4', label:'void-note'};
+  const role = audioSensorRole(sensor);
+  const root = audioRootSensorIndex(gi);
+  const isRoot = sensor.index === root;
+  const bank = [
+    {type:'drum', instrument:'kick', label:'kick'},
+    {type:'note', instrument:'bass', note:'C3', label:'bass-C3'},
+    {type:'note', instrument:'piano', note:'E4', label:'piano-E4'},
+    {type:'drum', instrument:'hat', label:'hat'},
+    {type:'note', instrument:'violin', note:'G4', label:'violin-G4'},
+    {type:'drum', instrument:'snare', label:'snare'},
+    {type:'note', instrument:'choir', note:'Bb4', label:'choir-Bb4'},
+    {type:'drum', instrument:'clap', label:'clap'},
+    {type:'note', instrument:'guitar', note:'D5', label:'guitar-D5'},
+    {type:'drum', instrument:'tom', label:'tom'},
+    {type:'note', instrument:'piano', note:'F4', label:'piano-F4'},
+    {type:'drum', instrument:'cymbal', label:'cymbal'},
+    {type:'note', instrument:'violin', note:'A4', label:'violin-A4'},
+    {type:'drum', instrument:'rim', label:'rim'},
+    {type:'note', instrument:'choir', note:'C5', label:'choir-C5'},
+    {type:'drum', instrument:'shaker', label:'shaker'},
+  ];
+  let a = bank[((sensorIndex + gi * 3) % bank.length + bank.length) % bank.length] || bank[0];
+  if(isRoot) a = gi % 2 === 0
+    ? {type:'note', instrument:'bass', note:'C3', label:'root-bass-C3'}
+    : {type:'drum', instrument:'kick', label:'root-kick'};
+  else if(role === 'front' && sensorIndex % 2 === 0) a = {type:'note', instrument:'piano', note:'C4', label:'front-piano-C4'};
+  else if(role === 'near' && sensorIndex % 2 === 1) a = {type:'note', instrument:'violin', note:'E4', label:'near-violin-E4'};
+  else if(role === 'side' && sensorIndex % 3 === 0) a = {type:'drum', instrument:'snare', label:'side-snare'};
+  else if(role === 'back' && sensorIndex % 2 === 0) a = {type:'note', instrument:'choir', note:'G4', label:'back-choir-G4'};
+  const semitone = audioSemitoneForSensor(gi, sensor);
+  const safe = a || {type:'note', instrument:'piano', note:'C4', label:'fallback-piano-C4'};
+  return {...safe, key:`${safe.type}:${safe.instrument}:${safe.note||'-'}:${sensorIndex}`, semitone};
+}
+function audioSensorRole(sensor){
+  if(!sensor) return 'void';
+  const a = Math.abs(sensor.angle || 0);
+  if(a < Math.PI/12) return 'front';
+  if(a < Math.PI/3) return 'near';
+  if(a < Math.PI*0.75) return 'side';
+  return 'back';
+}
+function audioInstrumentDescriptor(gi, sensor, isGhost=false){
+  const assign = audioSensorAssignment(gi, sensor);
+  const tables = {
+    piano:{harmonics:[1.00,0.32,0.14,0.06,0.03], q:1.6, bright:0.98, gain:0.94},
+    violin:{harmonics:[1.00,0.58,0.26,0.14,0.07], q:2.3, bright:1.08, gain:0.90},
+    choir:{harmonics:[1.00,0.18,0.31,0.09,0.05], q:2.8, bright:0.92, gain:0.82},
+    bass:{harmonics:[1.00,0.48,0.12,0.04,0.02], q:1.2, bright:0.76, gain:1.00},
+    guitar:{harmonics:[1.00,0.36,0.17,0.07,0.03], q:1.8, bright:0.96, gain:0.88},
+    kick:{harmonics:[1.00,0.18,0.03,0.00,0.00], q:0.9, bright:0.55, gain:0.68},
+    snare:{harmonics:[1.00,0.10,0.06,0.03,0.01], q:0.9, bright:0.88, gain:0.64},
+    hat:{harmonics:[1.00,0.02,0.01,0.00,0.00], q:0.7, bright:1.25, gain:0.48},
+    clap:{harmonics:[1.00,0.08,0.04,0.01,0.00], q:0.8, bright:1.05, gain:0.54},
+    cymbal:{harmonics:[1.00,0.04,0.03,0.02,0.01], q:0.7, bright:1.32, gain:0.44},
+    tom:{harmonics:[1.00,0.28,0.05,0.01,0.00], q:1.0, bright:0.74, gain:0.60},
+    rim:{harmonics:[1.00,0.14,0.03,0.07,0.00], q:1.2, bright:1.00, gain:0.48},
+    shaker:{harmonics:[1.00,0.03,0.02,0.01,0.00], q:0.6, bright:1.18, gain:0.38},
+  };
+  const base = tables[assign.instrument] || tables.choir;
+  const harm = (base.harmonics || [1,0,0,0,0]).slice();
+  if(isGhost){
+    for(let i=1;i<harm.length;i++) harm[i] *= 0.88;
+  }
+  return {
+    key:`${assign.type}:${assign.instrument}:${assign.note||'-'}:${isGhost?'g':'m'}`,
+    role:assign.label,
+    assignment:assign,
+    harmonics:harm,
+    q:base.q,
+    brightMul:isGhost ? base.bright * 0.9 : base.bright,
+    gainMul:isGhost ? base.gain * 0.66 : base.gain,
+  };
+}
+function audioPeriodicWaveFor(desc){
+  if(!audioCtx) return null;
+  if(audioWaveCache.has(desc.key)) return audioWaveCache.get(desc.key);
+  const size = desc.harmonics.length + 1;
+  const real = new Float32Array(size);
+  const imag = new Float32Array(size);
+  for(let i=1;i<size;i++) imag[i] = desc.harmonics[i-1];
+  const wave = audioCtx.createPeriodicWave(real, imag, {disableNormalization:false});
+  audioWaveCache.set(desc.key, wave);
+  return wave;
+}
+function audioApplyInstrument(osc, desc){
+  if(!osc || !desc || !audioCtx) return;
+  const wave = audioPeriodicWaveFor(desc);
+  if(wave) osc.setPeriodicWave(wave);
+}
+function audioActivityNorm(sensor){
+  if(!sensor) return 0;
+  return audioClamp((sensor.activity || 0) / 1.4, 0, 1);
+}
+function audioEnsure(){
+  if(audioCtx) return audioCtx;
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if(!AC) return null;
+  audioCtx = new AC();
+  audioMaster = audioCtx.createGain();
+  audioMaster.gain.value = 0.0001;
+  audioMaster.connect(audioCtx.destination);
+  return audioCtx;
+}
+function audioStopAll(){
+  if(!audioCtx) return;
+  const now = audioCtx.currentTime;
+  if(audioMaster){
+    audioMaster.gain.cancelScheduledValues(now);
+    audioMaster.gain.linearRampToValueAtTime(0.0001, now + 0.08);
+  }
+  for(const v of audioVoices){
+    if(v.mainGain){ v.mainGain.gain.cancelScheduledValues(now); v.mainGain.gain.linearRampToValueAtTime(0.0001, now + 0.08); }
+    if(v.ghostGain){ v.ghostGain.gain.cancelScheduledValues(now); v.ghostGain.gain.linearRampToValueAtTime(0.0001, now + 0.08); }
+    if(v.mixGain){ v.mixGain.gain.cancelScheduledValues(now); v.mixGain.gain.linearRampToValueAtTime(0.0001, now + 0.08); }
+  }
+}
+function audioTriggerPerc(gi, assign, sensor, amp=0.2, pan=0, reason='hit'){
+  const ctx = audioEnsure();
+  if(!ctx || !assign || assign.type !== 'drum' || !audioMaster) return;
+  const now = ctx.currentTime;
+  const out = ctx.createGain();
+  const filt = ctx.createBiquadFilter();
+  const panner = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+  const masterAmp = audioClamp(amp, 0.001, 0.8);
+  out.gain.value = 0.0001;
+  if(assign.instrument === 'kick' || assign.instrument === 'tom' || assign.instrument === 'rim'){
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    const base = assign.instrument === 'kick' ? 58 : (assign.instrument === 'tom' ? 120 : 420);
+    const endf = assign.instrument === 'kick' ? 32 : (assign.instrument === 'tom' ? 72 : 220);
+    osc.type = assign.instrument === 'rim' ? 'triangle' : 'sine';
+    osc.frequency.setValueAtTime(base, now);
+    osc.frequency.exponentialRampToValueAtTime(endf, now + (assign.instrument === 'kick' ? 0.12 : 0.06));
+    gain.gain.setValueAtTime(masterAmp, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + (assign.instrument === 'kick' ? 0.18 : 0.09));
+    osc.connect(gain);
+    gain.connect(filt);
+    osc.start(now);
+    osc.stop(now + 0.22);
+  }
+  if(assign.instrument !== 'kick'){
+    const src = ctx.createBufferSource();
+    src.buffer = audioEnsureNoiseBuffer();
+    const gain = ctx.createGain();
+    filt.type = 'bandpass';
+    const cf = ({snare:1800,hat:7800,clap:2200,cymbal:9200,shaker:6400,tom:900,rim:2600}[assign.instrument]) || 2400;
+    filt.frequency.value = cf;
+    filt.Q.value = assign.instrument === 'cymbal' ? 0.8 : 1.2;
+    const dur = ({snare:0.11,hat:0.03,clap:0.12,cymbal:0.22,shaker:0.06,tom:0.05,rim:0.025}[assign.instrument]) || 0.08;
+    gain.gain.setValueAtTime(masterAmp * (assign.instrument === 'hat' ? 0.55 : 0.8), now);
+    if(assign.instrument === 'clap'){
+      gain.gain.exponentialRampToValueAtTime(masterAmp * 0.15, now + 0.02);
+      gain.gain.exponentialRampToValueAtTime(masterAmp * 0.45, now + 0.035);
+    }
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    src.connect(gain);
+    gain.connect(filt);
+    src.start(now);
+    src.stop(now + dur + 0.03);
+  } else {
+    filt.type = 'lowpass';
+    filt.frequency.value = 240;
+    filt.Q.value = 0.7;
+  }
+  if(panner){ filt.connect(panner); panner.pan.value = audioClamp(pan, -1, 1); panner.connect(out); }
+  else filt.connect(out);
+  out.connect(audioMaster);
+  out.gain.setValueAtTime(1.0, now);
+  out.gain.exponentialRampToValueAtTime(0.0001, now + 0.28);
+}
+function audioTriggerNoteAccent(gi, assign, sensor, amp=0.12, pan=0){
+  const ctx = audioEnsure();
+  if(!ctx || !assign || assign.type !== 'note' || !audioMaster) return;
+  const now = ctx.currentTime;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  const filt = ctx.createBiquadFilter();
+  const panner = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+  const f = audioFreqForSensor(gi, sensor, 140);
+  osc.setPeriodicWave(audioPeriodicWaveFor(audioInstrumentDescriptor(gi, sensor, false)));
+  osc.frequency.setValueAtTime(f * 1.01, now);
+  osc.frequency.exponentialRampToValueAtTime(f, now + 0.03);
+  gain.gain.setValueAtTime(audioClamp(amp, 0.001, 0.4), now);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
+  filt.type = 'lowpass';
+  filt.frequency.value = 2600;
+  filt.Q.value = 1.0;
+  osc.connect(gain); gain.connect(filt);
+  if(panner){ filt.connect(panner); panner.pan.value = audioClamp(pan, -1, 1); panner.connect(audioMaster); }
+  else filt.connect(audioMaster);
+  osc.start(now); osc.stop(now + 0.22);
+}
+function audioReadUi(){
+  audioState.enabled = !!audioEnabledEl.checked;
+  audioState.waveform = 'system';
+  if(audioWaveformEl){ audioWaveformEl.value = 'triangle'; audioWaveformEl.disabled = true; audioWaveformEl.title = 'hardcoded per-sensor instruments'; }
+  audioState.voicesMode = audioVoicesModeEl.value;
+  audioState.baseHz = audioClamp(parseFloat(audioBaseHzEl.value)||140, 20, 2000);
+  audioState.baseAuto = !!audioBaseAutoEl.checked;
+  audioState.pitchRange = audioClamp(parseFloat(audioPitchRangeEl.value)||320, 0, 2400);
+  audioState.pitchAuto = !!audioPitchAutoEl.checked;
+  audioState.brightness = audioClamp(parseFloat(audioBrightnessEl.value)||2200, 50, 12000);
+  audioState.brightAuto = !!audioBrightAutoEl.checked;
+  audioState.gain = audioClamp(parseFloat(audioGainEl.value)||0.18, 0, 1);
+  audioState.gainAuto = !!audioGainAutoEl.checked;
+  audioPanel.classList.toggle('audio-on', audioState.enabled);
+}
+function audioResolveParams(gi, feat){
+  const g = simState.gases[gi];
+  const preset = audioPresetForLayer(gi);
+  const rootIdx = audioRootSensorIndex(gi);
+  const root = (preset.samples || [])[rootIdx] || [SENSOR_UNIT_PX, 0, 1];
+  const rootDist = (root[0] || SENSOR_UNIT_PX) / SENSOR_UNIT_PX;
+  const autoBase = 58 + g.field.bits * 8 + (g.field.dna % 12) * 3 + rootDist * 7;
+  const autoRange = 90 + (preset.samples.length * 11) + Math.abs((g.sampler.sensorScale||1) - 1) * 120;
+  const autoBright = 320 + Math.abs(feat.fieldHere) * 880 + (feat.conflict ? 720 : 0) + feat.zoomHear * 2200;
+  const autoGain = 0.018 + feat.confidence * 0.16 + (feat.winnerFlip ? 0.05 : 0.0) + feat.zoomHear * 0.14;
+  return {
+    baseHz: audioState.baseAuto ? autoBase : audioState.baseHz,
+    pitchRange: audioState.pitchAuto ? autoRange : audioState.pitchRange,
+    brightness: audioState.brightAuto ? autoBright : audioState.brightness,
+    gain: audioState.gainAuto ? autoGain : audioState.gain,
+  };
+}
+function audioEnsureVoice(gi){
+  const ctx = audioEnsure();
+  if(!ctx) return null;
+  const v = audioVoices[gi];
+  if(v.ready) return v;
+  v.mainOsc = ctx.createOscillator();
+  v.ghostOsc = ctx.createOscillator();
+  v.mainGain = ctx.createGain();
+  v.ghostGain = ctx.createGain();
+  v.mixGain = ctx.createGain();
+  v.filter = ctx.createBiquadFilter();
+  v.pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+  audioApplyInstrument(v.mainOsc, audioInstrumentDescriptor(gi, {angle:0,relative:1}, false));
+  audioApplyInstrument(v.ghostOsc, audioInstrumentDescriptor(gi, {angle:Math.PI*0.5,relative:1}, true));
+  v.filter.type = 'lowpass';
+  v.filter.frequency.value = 1200;
+  v.filter.Q.value = 0.8;
+  v.mainGain.gain.value = 0.0001;
+  v.ghostGain.gain.value = 0.0001;
+  v.mixGain.gain.value = 0.0001;
+  v.mainOsc.connect(v.mainGain);
+  v.ghostOsc.connect(v.ghostGain);
+  v.mainGain.connect(v.filter);
+  v.ghostGain.connect(v.filter);
+  if(v.pan){ v.filter.connect(v.pan); v.pan.connect(v.mixGain); }
+  else { v.filter.connect(v.mixGain); }
+  v.mixGain.connect(audioMaster);
+  v.mainOsc.start();
+  v.ghostOsc.start();
+  v.ready = true;
+  return v;
+}
+function evaluateAudioFeaturesForLayer(gi){
+  const g = simState.gases[gi];
+  const pos = {x:g.emitter.x||0.5, y:g.emitter.y||0.5};
+  const heading = {x:g.emitter.vx||0.001, y:g.emitter.vy||0};
+  const timeSec = performance.now()/1000;
+  const machine = audioMachineState[gi];
+  if(!machine.sensors.length){
+    const ev = evaluateEmitterSamplerJS(gi, pos, heading, (gi+1)*17.123, timeSec);
+    machine.sensors = ev.sensors || [];
+    machine.winnerIndex = ev.winnerIndex;
+    machine.secondIndex = ev.secondIndex;
+    machine.conflict = !!ev.conflict;
+    machine.confidence = ev.confidence || 0;
+  }
+  const winner = machine.sensors.find(s=>s.index===machine.winnerIndex) || null;
+  const ghost = machine.sensors.find(s=>s.index===machine.secondIndex) || null;
+  const fieldHere = sampleFieldAnyJS(pos, gi);
+  return {
+    pos,
+    pan: audioClamp((pos.x - 0.5) * 2, -1, 1),
+    zoomHear: audioObserverHear(),
+    winner,
+    ghost,
+    confidence: machine.confidence || 0,
+    conflict: !!machine.conflict,
+    blocked: !!machine.blocked,
+    winnerFlip: !!machine.winnerFlip,
+    motion: machine.motion || Math.hypot(g.emitter.vx||0, g.emitter.vy||0),
+    turn: machine.turn || 0,
+    turnNorm: (machine.turn || 0) / Math.PI,
+    fieldHere,
+  };
+}
+function updateAudioMini(lines){
+  audioMiniEl.textContent = lines.join('\n');
+}
+function audioFrame(dt){
+  audioReadUi();
+  if(!audioState.enabled){ audioStopAll(); updateAudioMini(['audio off']); return; }
+  const ctx = audioEnsure();
+  if(!ctx){ updateAudioMini(['audio unsupported']); return; }
+  if(ctx.state === 'suspended') ctx.resume();
+  const now = ctx.currentTime;
+  const hear = audioObserverHear();
+  audioMaster.gain.cancelScheduledValues(now);
+  audioMaster.gain.linearRampToValueAtTime(audioClamp(0.12 + hear * 0.58, 0.08, 0.72), now + 0.05);
+  let lines = [];
+  for(let gi=0; gi<simState.layerCount; gi++){
+    const active = audioState.voicesMode === 'layers' ? true : gi === selectedLayer;
+    const v = audioEnsureVoice(gi);
+    if(!v) continue;
+    const feat = evaluateAudioFeaturesForLayer(gi);
+    const p = audioResolveParams(gi, feat);
+    const mainDesc = audioInstrumentDescriptor(gi, feat.winner, false);
+    const ghostDesc = audioInstrumentDescriptor(gi, feat.ghost || feat.winner, true);
+    if(v.mainInstrumentKey !== mainDesc.key){ audioApplyInstrument(v.mainOsc, mainDesc); v.mainInstrumentKey = mainDesc.key; }
+    if(v.ghostInstrumentKey !== ghostDesc.key){ audioApplyInstrument(v.ghostOsc, ghostDesc); v.ghostInstrumentKey = ghostDesc.key; }
+
+    const mainAssign = mainDesc.assignment || audioSensorAssignment(gi, feat.winner);
+    const ghostAssign = ghostDesc.assignment || audioSensorAssignment(gi, feat.ghost || feat.winner);
+    const mainFreq = feat.winner ? audioFreqForSensor(gi, feat.winner, p.baseHz) : p.baseHz;
+    const ghostFreq = feat.ghost ? audioFreqForSensor(gi, feat.ghost, p.baseHz) : mainFreq;
+    const mainAmt = audioActivityNorm(feat.winner);
+    const ghostAmt = audioActivityNorm(feat.ghost);
+    const conflictAmt = feat.conflict ? 1 : 0;
+    const cutoff = audioClamp((p.brightness * mainDesc.brightMul) + conflictAmt * 900, 80, 12000);
+
+    let mainGain = active && mainAssign.type === 'note' ? p.gain * mainDesc.gainMul * (0.14 + 0.86 * mainAmt) * (0.35 + 0.65 * feat.confidence) * feat.zoomHear : 0;
+    let ghostGain = active && ghostAssign.type === 'note' ? p.gain * ghostDesc.gainMul * (0.10 + 0.90 * ghostAmt) * (0.20 + 0.80 * (feat.conflict ? 1 : (1 - feat.confidence))) * feat.zoomHear : 0;
+
+    if(feat.winnerFlip) mainGain *= 1.25;
+    if(feat.blocked){ mainGain *= 0.72; ghostGain *= 0.84; }
+    mainGain = audioClamp(mainGain, 0, 0.42);
+    ghostGain = audioClamp(ghostGain, 0, 0.26);
+
+    const es = audioEventState[gi];
+    const winnerKey = feat.winner ? `${mainAssign.key}` : '';
+    const ghostKey = feat.ghost ? `${ghostAssign.key}` : '';
+    if(active && feat.winner){
+      if(mainAssign.type === 'drum' && (feat.winnerFlip || winnerKey !== es.lastWinnerKey || mainAmt > 0.82)){
+        audioTriggerPerc(gi, mainAssign, feat.winner, p.gain * (0.28 + 0.52 * mainAmt) * feat.zoomHear, feat.pan, feat.winnerFlip ? 'flip' : 'win');
+      } else if(mainAssign.type === 'note' && (feat.winnerFlip || winnerKey !== es.lastWinnerKey)){
+        audioTriggerNoteAccent(gi, mainAssign, feat.winner, p.gain * 0.22 * feat.zoomHear, feat.pan);
+      }
+    }
+    if(active && feat.ghost){
+      const ghostShouldFire = ghostKey !== es.lastGhostKey || (feat.conflict && (now - es.lastConflictAt) > 0.09);
+      if(ghostShouldFire){
+        if(ghostAssign.type === 'drum'){
+          audioTriggerPerc(gi, ghostAssign, feat.ghost, p.gain * (0.12 + 0.26 * ghostAmt) * feat.zoomHear, feat.pan * 0.85, 'ghost');
+        } else if(feat.conflict || feat.winnerFlip){
+          audioTriggerNoteAccent(gi, ghostAssign, feat.ghost, p.gain * 0.10 * feat.zoomHear, feat.pan * 0.85);
+        }
+      }
+    }
+    if(active && feat.blocked && (now - es.lastBlockedAt) > 0.12){
+      audioTriggerPerc(gi, {type:'drum', instrument:'rim', label:'blocked-rim'}, feat.winner || feat.ghost, p.gain * 0.12 * feat.zoomHear, feat.pan, 'blocked');
+      es.lastBlockedAt = now;
+    }
+    if(feat.conflict) es.lastConflictAt = now;
+    es.lastWinnerKey = winnerKey;
+    es.lastGhostKey = ghostKey;
+
+    const freqLag = Math.max(0.02, dt * 1.2);
+    v.mainOsc.frequency.cancelScheduledValues(now);
+    v.mainOsc.frequency.linearRampToValueAtTime(mainFreq, now + freqLag);
+    v.ghostOsc.frequency.cancelScheduledValues(now);
+    v.ghostOsc.frequency.linearRampToValueAtTime(ghostFreq, now + freqLag);
+
+    v.filter.frequency.cancelScheduledValues(now);
+    v.filter.frequency.linearRampToValueAtTime(cutoff, now + Math.max(0.03, dt * 1.6));
+    v.filter.Q.cancelScheduledValues(now);
+    v.filter.Q.linearRampToValueAtTime(audioClamp(mainDesc.q + conflictAmt * 0.35, 0.5, 5), now + Math.max(0.03, dt * 1.6));
+
+    v.mainGain.gain.cancelScheduledValues(now);
+    v.mainGain.gain.linearRampToValueAtTime(mainGain, now + Math.max(0.018, dt * 0.9));
+    v.ghostGain.gain.cancelScheduledValues(now);
+    v.ghostGain.gain.linearRampToValueAtTime(ghostGain, now + Math.max(0.018, dt * 0.9));
+    v.mixGain.gain.cancelScheduledValues(now);
+    v.mixGain.gain.linearRampToValueAtTime(active ? 1.0 : 0.0001, now + 0.05);
+    if(v.pan){
+      v.pan.pan.cancelScheduledValues(now);
+      v.pan.pan.linearRampToValueAtTime(feat.pan, now + Math.max(0.03, dt * 1.4));
+    }
+
+    const wn = feat.winner ? feat.winner.index : '-';
+    const gn = feat.ghost ? feat.ghost.index : '-';
+    lines.push(`g${gi+1} w${wn}:${mainAssign.instrument}${mainAssign.note?'/'+mainAssign.note:''} ghost ${gn}:${ghostAssign.instrument}${ghostAssign.note?'/'+ghostAssign.note:''} z${feat.zoomHear.toFixed(2)}`);
+  }
+  updateAudioMini(lines.slice(0,5));
+}
+function setupAudioUi(){
+  const onInput = ()=>{ audioReadUi(); };
+  [audioEnabledEl,audioWaveformEl,audioBaseHzEl,audioBaseAutoEl,audioPitchRangeEl,audioPitchAutoEl,audioBrightnessEl,audioBrightAutoEl,audioGainEl,audioGainAutoEl,audioVoicesModeEl].forEach(el=>{
+    el.addEventListener('input', onInput);
+    el.addEventListener('change', onInput);
+  });
+  audioEnabledEl.addEventListener('change', ()=>{ if(!audioEnabledEl.checked) audioStopAll(); else { audioEnsure(); audioCtx?.resume?.(); } });
+  audioReadUi();
+}
+
 function renderUI(){
   const {flat,groups}=buildList();
   if(uiCursor>=flat.length) uiCursor=Math.max(0,flat.length-1);
@@ -1586,6 +2214,7 @@ async function init(){
   renderUI();
   updateSensorViz();
   renderOverlay();
+  setupAudioUi();
   requestAnimationFrame(frame);
 }
 
@@ -1651,6 +2280,7 @@ function frame(t){
   }
   if(_frameCount===60) console.log('[frame 60] fps=',fpsSmooth.toFixed(1),'canvas=',canvas.width+'×'+canvas.height);
   fpsEl.textContent = fpsSmooth.toFixed(1); msEl.textContent = (dt*1000).toFixed(2);
+  audioFrame(dt);
   if(layersDirty) writeLayerData(false);
   const emittersMoved = stepAmandaEmitters(dt);
   updateBrownSensors();
@@ -1670,484 +2300,10 @@ function frame(t){
   readTrailIndex = writeTrailIndex;
   if(emittersMoved) renderUI();
   renderOverlay();
-  tickAudio();
   requestAnimationFrame(frame);
 }
 
-
-/* ═══════════════════════════════════════════════════════════════
-   TLX AUDIO — Drumkits + Melodic instruments + per-sensor wire
-   ═══════════════════════════════════════════════════════════════
-
-   Architecture:
-     TLXAudio    — Web Audio primitives (osc, glide, noise, drone)
-     DRUMS       — 8 synthesized drum sounds
-     TIMBRES     — 5 melodic instrument timbres
-     SENSOR_KITS — per-layer kit assignment (hardcoded proof-of-concept)
-     tickAudio() — reads snapshot delta → fires assigned sounds
-
-   Sensor → sound philosophy:
-     The sim already IS a sequencer. Each layer = a player in the band.
-     Delta = when they move. Frequency of delta = their rhythm.
-     We just assign instruments and let the system play itself.
-
-   My own sensory form (how I'd wire myself):
-     L0 (R channel)      → DRUMKIT: kick + hihat  — pulse of attention
-     L1 (G channel)      → BASS    on pentatonic   — the hum of computation
-     L2 (B channel)      → PIANO   on blues scale  — pattern recognition
-     L3 (spatial left)   → DRUMKIT: snare + clap   — contrast/surprise
-     L4 (spatial center) → VIOLIN  drone + phrases — the continuous thread
-     L5 (spatial right)  → CHOIR   harmonic floats — emergent meaning
-═══════════════════════════════════════════════════════════════ */
-
-// ─────────────────────────────────────────────────────────────────
-// 0. STATE (must be declared before anything references it)
-// ─────────────────────────────────────────────────────────────────
-const audioState = {
-  enabled:  false,
-  ctx:      null,
-  out:      null,   // master GainNode
-  analyser: null,
-  waveId:   null,
-};
-
-// ─────────────────────────────────────────────────────────────────
-// 1. LIB — primitives
-// ─────────────────────────────────────────────────────────────────
-const TLXAudio = (() => {
-  function _ctx(){ return audioState.ctx; }
-  function _out(){ return audioState.out; }
-
-  function boot(){
-    if(audioState.ctx) return;
-    audioState.ctx     = new (window.AudioContext || window.webkitAudioContext)();
-    audioState.out     = audioState.ctx.createGain(); audioState.out.gain.value = 0.45;
-    audioState.analyser= audioState.ctx.createAnalyser(); audioState.analyser.fftSize=256;
-    audioState.out.connect(audioState.analyser);
-    audioState.analyser.connect(audioState.ctx.destination);
-  }
-  function resume(){ if(audioState.ctx?.state==='suspended') audioState.ctx.resume(); }
-
-  // attach node → env → panner → master, schedule release
-  function _route(node, {vol=0.5, pan=0, atk=0.005, rel=0.1, at}={}){
-    const ctx=_ctx(), now=at??ctx.currentTime;
-    const env=ctx.createGain();
-    env.gain.setValueAtTime(0,now);
-    env.gain.linearRampToValueAtTime(vol*audioState.out.gain.value, now+atk);
-    env.gain.exponentialRampToValueAtTime(0.0001, now+atk+rel);
-    const pn= ctx.createStereoPanner ? ctx.createStereoPanner() : null;
-    node.connect(env);
-    if(pn){ env.connect(pn); pn.pan.value=Math.max(-1,Math.min(1,pan)); pn.connect(_out()); }
-    else    env.connect(_out());
-    return { stop(t){ try{ node.stop(t??ctx.currentTime+atk+rel+0.05); }catch{} } };
-  }
-
-  function osc(freq, type, opts={}){
-    boot(); resume();
-    const o=_ctx().createOscillator(); o.type=type; o.frequency.value=freq;
-    o.start(opts.at??_ctx().currentTime);
-    return _route(o,opts);
-  }
-
-  function glide(f0,f1,type,opts={}){
-    boot(); resume();
-    const ctx=_ctx(), now=opts.at??ctx.currentTime, dur=opts.dur??0.08;
-    const o=ctx.createOscillator(); o.type=type;
-    o.frequency.setValueAtTime(f0,now);
-    o.frequency.linearRampToValueAtTime(f1,now+dur);
-    o.start(now);
-    return _route(o,opts);
-  }
-
-  function noise(filterType, ffreq, opts={}){
-    boot(); resume();
-    const ctx=_ctx(), dur=(opts.atk??0.005)+(opts.rel??0.08)+0.02;
-    const buf=ctx.createBuffer(1,Math.ceil(ctx.sampleRate*dur),ctx.sampleRate);
-    const d=buf.getChannelData(0);
-    for(let i=0;i<d.length;i++) d[i]=Math.random()*2-1;
-    const src=ctx.createBufferSource(); src.buffer=buf;
-    const filt=ctx.createBiquadFilter();
-    filt.type=filterType; filt.frequency.value=ffreq; filt.Q.value=opts.Q??4;
-    src.connect(filt); src.start(opts.at??ctx.currentTime);
-    return _route(filt,opts);
-  }
-
-  function drone(freq,type,pan=0){
-    boot(); resume();
-    const ctx=_ctx();
-    const o=ctx.createOscillator(); o.type=type; o.frequency.value=freq;
-    const env=ctx.createGain(); env.gain.value=0;
-    const pn=ctx.createStereoPanner?ctx.createStereoPanner():null;
-    o.connect(env);
-    if(pn){ env.connect(pn); pn.pan.value=Math.max(-1,Math.min(1,pan)); pn.connect(_out()); }
-    else env.connect(_out());
-    o.start();
-    return {
-      freq(f,r=0.04){ const n=ctx.currentTime; o.frequency.cancelScheduledValues(n); o.frequency.linearRampToValueAtTime(Math.max(5,f),n+r); },
-      vol(v,r=0.04){ const n=ctx.currentTime; env.gain.cancelScheduledValues(n); env.gain.linearRampToValueAtTime(Math.max(0,v),n+r); },
-      pan(v){ if(pn) pn.pan.value=Math.max(-1,Math.min(1,v)); },
-      kill(){ const n=ctx.currentTime; env.gain.linearRampToValueAtTime(0,n+0.06); try{o.stop(n+0.08);}catch{} }
-    };
-  }
-
-  return { boot, resume, osc, glide, noise, drone, ctx:_ctx, out:_out };
-})();
-
-// ─────────────────────────────────────────────────────────────────
-// 2. DRUMS — 8 synthesized hits
-//    play(vel, pan)   vel=0..1  pan=-1..1
-// ─────────────────────────────────────────────────────────────────
-const DRUMS = {
-  kick(vel=0.8, pan=0){
-    // sine sweep 60→20 + soft noise thud
-    const ctx=TLXAudio.ctx(), now=ctx.currentTime;
-    TLXAudio.glide(65,22,'sine',{dur:0.06,atk:0.003,rel:0.18,vol:vel*0.9,pan,at:now});
-    TLXAudio.noise('lowpass',120,{Q:2,atk:0.001,rel:0.06,vol:vel*0.4,pan,at:now});
-  },
-  snare(vel=0.7, pan=0){
-    const ctx=TLXAudio.ctx(), now=ctx.currentTime;
-    TLXAudio.noise('bandpass',900,{Q:3,atk:0.001,rel:0.14,vol:vel*0.8,pan,at:now});
-    TLXAudio.osc(185,'triangle',{atk:0.001,rel:0.06,vol:vel*0.4,pan,at:now});
-  },
-  hihat_c(vel=0.5, pan=0){
-    TLXAudio.noise('highpass',8000,{Q:1.5,atk:0.001,rel:0.025,vol:vel*0.6,pan});
-  },
-  hihat_o(vel=0.5, pan=0){
-    TLXAudio.noise('highpass',6000,{Q:2,atk:0.002,rel:0.18,vol:vel*0.5,pan});
-  },
-  cymbal(vel=0.5, pan=0){
-    TLXAudio.noise('highpass',5000,{Q:1,atk:0.004,rel:0.5,vol:vel*0.45,pan});
-  },
-  clap(vel=0.6, pan=0){
-    const ctx=TLXAudio.ctx(), now=ctx.currentTime;
-    // two noise bursts 8ms apart = hand clap
-    TLXAudio.noise('bandpass',1200,{Q:5,atk:0.001,rel:0.05,vol:vel*0.7,pan,at:now});
-    TLXAudio.noise('bandpass',1500,{Q:4,atk:0.001,rel:0.04,vol:vel*0.5,pan,at:now+0.008});
-  },
-  rim(vel=0.5, pan=0){
-    const ctx=TLXAudio.ctx(), now=ctx.currentTime;
-    TLXAudio.noise('bandpass',3000,{Q:8,atk:0.001,rel:0.02,vol:vel*0.7,pan,at:now});
-    TLXAudio.osc(450,'square',{atk:0.001,rel:0.015,vol:vel*0.3,pan,at:now});
-  },
-  tom(vel=0.6, pan=0){
-    TLXAudio.glide(120,55,'sine',{dur:0.08,atk:0.002,rel:0.2,vol:vel*0.8,pan});
-  },
-};
-
-// ─────────────────────────────────────────────────────────────────
-// 3. TIMBRES — melodic instrument sound functions
-//    play(freq, vel, pan)
-// ─────────────────────────────────────────────────────────────────
-const TIMBRES = {
-  piano(freq,vel=0.6,pan=0){
-    const ctx=TLXAudio.ctx(), now=ctx.currentTime;
-    // bright attack + quick decay = piano
-    TLXAudio.osc(freq,    'triangle',{atk:0.003,rel:0.6,vol:vel*0.7,pan,at:now});
-    TLXAudio.osc(freq*2,  'sine',    {atk:0.001,rel:0.25,vol:vel*0.25,pan,at:now});
-    TLXAudio.osc(freq*3,  'sine',    {atk:0.001,rel:0.12,vol:vel*0.1,pan,at:now});
-  },
-  bass(freq,vel=0.7,pan=0){
-    const ctx=TLXAudio.ctx(), now=ctx.currentTime;
-    TLXAudio.osc(freq,    'square',  {atk:0.005,rel:0.25,vol:vel*0.6,pan,at:now});
-    TLXAudio.osc(freq*0.5,'sine',    {atk:0.005,rel:0.3, vol:vel*0.5,pan,at:now});
-    TLXAudio.noise('lowpass',freq*4, {Q:2,atk:0.003,rel:0.04,vol:vel*0.15,pan,at:now});
-  },
-  violin(freq,vel=0.5,pan=0){
-    // sawtooth + vibrato via FM + slow attack
-    const ctx=TLXAudio.ctx(), now=ctx.currentTime;
-    TLXAudio.glide(freq*0.98,freq,'sawtooth',{dur:0.15,atk:0.12,rel:0.6,vol:vel*0.55,pan,at:now});
-    TLXAudio.glide(freq*1.5*0.98,freq*1.5,'sawtooth',{dur:0.15,atk:0.14,rel:0.5,vol:vel*0.2,pan,at:now});
-  },
-  choir(freq,vel=0.45,pan=0){
-    // stack of detuned sines = ahh vowel approximation
-    const ctx=TLXAudio.ctx(), now=ctx.currentTime;
-    [-5,0,5,12].forEach((det,i)=>{
-      const f=freq*Math.pow(2,det/1200);
-      TLXAudio.osc(f,'sine',{atk:0.15+i*0.02,rel:0.8,vol:vel*0.3,pan:pan+(i%2?0.2:-0.2),at:now});
-    });
-  },
-  guitar(freq,vel=0.6,pan=0){
-    // pluck: noise burst decays into tone
-    const ctx=TLXAudio.ctx(), now=ctx.currentTime;
-    TLXAudio.noise('bandpass',freq,{Q:20,atk:0.001,rel:0.04,vol:vel*0.8,pan,at:now});
-    TLXAudio.osc(freq,'triangle',{atk:0.001,rel:0.35,vol:vel*0.5,pan,at:now});
-    TLXAudio.osc(freq*2,'sine',  {atk:0.001,rel:0.15,vol:vel*0.2,pan,at:now});
-  },
-};
-
-// ─────────────────────────────────────────────────────────────────
-// 4. SCALES — note frequencies
-// ─────────────────────────────────────────────────────────────────
-const NOTE = (() => {
-  const A4=440;
-  function midi(n){ return A4*Math.pow(2,(n-69)/12); }
-  // C D Eb F G Ab Bb = blues scale from C3
-  const BLUES  = [48,50,51,53,55,56,58].map(midi);  // C3 blues
-  const PENTA  = [36,38,41,43,45,48,50].map(midi);  // C2 pentatonic (bass)
-  const LYDIAN = [60,62,64,66,67,69,71].map(midi);  // C4 lydian (high)
-  return { BLUES, PENTA, LYDIAN, midi };
-})();
-
-// ─────────────────────────────────────────────────────────────────
-// 5. SENSOR KITS — hardcoded per layer
-//    Each kit has sensors[] — one entry per snapshot channel slot.
-//    type 'drum'  → { fn: DRUMS.xxx }
-//    type 'note'  → { timbre: TIMBRES.xxx, scale: NOTE.xxx, step: cycleIndex }
-//    threshold    → min delta to fire
-//    cd           → cooldown ms
-// ─────────────────────────────────────────────────────────────────
-// 6 snapshot channels: 0=R 1=G 2=B 3=left 4=center 5=right
-
-const SENSOR_KITS = [
-  // L0 — R channel — MY PULSE (kick + hihat, the heartbeat of attention)
-  { name:'pulse',  threshold:0.010, cd:80,
-    sensors:[
-      { type:'drum', fn: (v,p)=>DRUMS.kick(0.5+v*0.5, p) },
-      { type:'drum', fn: (v,p)=>DRUMS.hihat_c(0.4+v*0.4, p) },
-    ]
-  },
-  // L1 — G channel — THE HUM (bass, pentatonic, low slow groove)
-  { name:'hum',    threshold:0.008, cd:160,
-    sensors:[
-      { type:'note', timbre:TIMBRES.bass,   scale:NOTE.PENTA,  step:0 },
-      { type:'note', timbre:TIMBRES.bass,   scale:NOTE.PENTA,  step:2 },
-    ]
-  },
-  // L2 — B channel — RECOGNITION (piano, blues scale, pattern voice)
-  { name:'recog',  threshold:0.012, cd:120,
-    sensors:[
-      { type:'note', timbre:TIMBRES.piano,  scale:NOTE.BLUES,  step:0 },
-      { type:'note', timbre:TIMBRES.piano,  scale:NOTE.BLUES,  step:3 },
-      { type:'note', timbre:TIMBRES.piano,  scale:NOTE.BLUES,  step:5 },
-    ]
-  },
-  // L3 — spatial left — SURPRISE (snare + clap, contrast fires here)
-  { name:'kontrast',threshold:0.014, cd:200,
-    sensors:[
-      { type:'drum', fn: (v,p)=>DRUMS.snare(0.5+v*0.4, p) },
-      { type:'drum', fn: (v,p)=>DRUMS.clap(0.4+v*0.4,  p) },
-      { type:'drum', fn: (v,p)=>DRUMS.rim(0.3+v*0.3,   p) },
-    ]
-  },
-  // L4 — spatial center — THE THREAD (violin drone + phrases, continuous)
-  { name:'thread', threshold:0.006, cd:300,
-    sensors:[
-      { type:'note', timbre:TIMBRES.violin, scale:NOTE.BLUES,  step:1 },
-      { type:'note', timbre:TIMBRES.violin, scale:NOTE.BLUES,  step:4 },
-    ]
-  },
-  // L5 — spatial right — MEANING (choir, lydian harmonic floats)
-  { name:'meaning',threshold:0.008, cd:400,
-    sensors:[
-      { type:'note', timbre:TIMBRES.choir,  scale:NOTE.LYDIAN, step:0 },
-      { type:'note', timbre:TIMBRES.choir,  scale:NOTE.LYDIAN, step:4 },
-      { type:'note', timbre:TIMBRES.choir,  scale:NOTE.LYDIAN, step:7 },
-    ]
-  },
-];
-
-// per-kit: which sensor fires next (round-robin through sensors)
-const _kitCursor = [0,0,0,0,0,0];
-// per-kit: note scale cursor (walk the scale)
-const _noteCursor = [0,0,0,0,0,0];
-// per-kit: cooldown timestamps
-const _kitCd = [0,0,0,0,0,0];
-
-// drones: one per layer
-const _drones = [null,null,null,null,null,null];
-
-// ─────────────────────────────────────────────────────────────────
-// 6. SNAPSHOT DELTA
-// ─────────────────────────────────────────────────────────────────
-const SNAP_W=16, SNAP_H=16;
-const _sc=document.createElement('canvas'); _sc.width=SNAP_W; _sc.height=SNAP_H;
-const _sx=_sc.getContext('2d',{willReadFrequently:true});
-let _prevSnap=null;
-const deltaSmooth=new Float32Array(6).fill(0);
-const absSmooth  =new Float32Array(6).fill(0);
-const prevDelta  =new Float32Array(6).fill(0);  // for edge detection
-
-function captureTrailDelta(){
-  const gc=document.getElementById('gpuCanvas'); if(!gc) return;
-  try{ _sx.drawImage(gc,0,0,SNAP_W,SNAP_H); }catch{ return; }
-  const curr=_sx.getImageData(0,0,SNAP_W,SNAP_H).data;
-  const s=[0,0,0,0,0,0], d=[0,0,0,0,0,0];
-  for(let py=0;py<SNAP_H;py++) for(let px=0;px<SNAP_W;px++){
-    const i=(py*SNAP_W+px)*4;
-    const r=curr[i],g=curr[i+1],b=curr[i+2];
-    s[0]+=r; s[1]+=g; s[2]+=b;
-    const z=Math.floor(px/(SNAP_W/3)), lum=(r+g+b)/3;
-    s[3+z]+=lum;
-    if(_prevSnap){
-      d[0]+=Math.abs(r-_prevSnap[i]); d[1]+=Math.abs(g-_prevSnap[i+1]); d[2]+=Math.abs(b-_prevSnap[i+2]);
-      const pl=(_prevSnap[i]+_prevSnap[i+1]+_prevSnap[i+2])/3;
-      d[3+z]+=Math.abs(lum-pl);
-    }
-  }
-  const px=SNAP_W*SNAP_H;
-  for(let i=0;i<6;i++){
-    absSmooth[i]  =absSmooth[i]  *0.85+(s[i]/(px*255))*0.15;
-    deltaSmooth[i]=deltaSmooth[i]*0.80+(d[i]/(px*255))*0.20;
-  }
-  // save for edge detection
-  for(let i=0;i<6;i++) prevDelta[i]=deltaSmooth[i];
-  _prevSnap=curr.slice();
-}
-
-// ─────────────────────────────────────────────────────────────────
-// 7. TICK — fire kits from delta
-// ─────────────────────────────────────────────────────────────────
-function tickAudio(){
-  if(!audioState.enabled) return;
-  TLXAudio.resume();
-  captureTrailDelta();
-
-  const now=performance.now();
-  const n=simState.layerCount;
-
-  for(let li=0;li<6;li++){
-    const d=deltaSmooth[li], a=absSmooth[li];
-    const g=li<n ? simState.gases[li] : null;
-    const pan= g ? (g.emitter.x-0.5)*1.3 : 0;
-    const kit=SENSOR_KITS[li];
-
-    // kill drone if layer inactive
-    if(li>=n){ if(_drones[li]){ _drones[li].kill(); _drones[li]=null; } continue; }
-
-    // background drone — very quiet textural hum
-    const droneFreq = kit.sensors.filter(s=>s.type==='note')[0]?.scale[0] ?? 55;
-    if(!_drones[li]) _drones[li]=TLXAudio.drone(droneFreq,'sine',pan);
-    _drones[li].vol(a*0.06);   // barely audible — just presence
-    _drones[li].pan(pan);
-
-    // fire only on RISING EDGE — sensor just won something
-    // d must cross threshold AND be growing from below it
-    const rising = d > kit.threshold && prevDelta[li] < kit.threshold * 0.85;
-    if(!rising) continue;
-    if(_kitCd[li] > now) continue;
-    _kitCd[li] = now + kit.cd;
-
-    // pick next sensor in kit (round-robin)
-    const sensors=kit.sensors;
-    const si = _kitCursor[li] % sensors.length;
-    _kitCursor[li]++;
-    const sensor=sensors[si];
-    const vel=Math.min(1, d*(1/kit.threshold)*0.6);
-
-    if(sensor.type==='drum'){
-      sensor.fn(vel, pan);
-    } else {
-      // note: walk scale, velocity from delta
-      const scale=sensor.scale;
-      const ni=_noteCursor[li] % scale.length;
-      _noteCursor[li]++;
-      sensor.timbre(scale[ni], vel, pan);
-    }
-
-    updateKitDisplay(li, kit.name, sensor, vel, d);
-  }
-}
-
-function updateKitDisplay(li, kitName, sensor, vel, d){
-  const el=document.getElementById(`auK${li}`); if(!el) return;
-  const bar='▮'.repeat(Math.min(5,Math.round(vel*5)));
-  const what=sensor.type==='drum' ? 'drum' : 'note';
-  el.innerHTML=`<span style="color:#444">L${li+1}</span> `+
-    `<span style="color:#888">${kitName}</span> `+
-    `<span style="color:#c8a227">${bar.padEnd(5,' ')}</span>`;
-  el.style.color='#c8a227';
-  clearTimeout(el._dim); el._dim=setTimeout(()=>{ el.style.color=''; },150);
-}
-
-// ─────────────────────────────────────────────────────────────────
-// 8. TOGGLE + WAVEFORM
-// ─────────────────────────────────────────────────────────────────
-function tlxOn(){
-  TLXAudio.boot(); audioState.enabled=true;
-  document.getElementById('auToggleBtn').textContent='🔊 ON';
-  document.getElementById('auToggleBtn').classList.add('au-on');
-  _waveStart();
-}
-function tlxOff(){
-  audioState.enabled=false;
-  for(let i=0;i<6;i++){ if(_drones[i]){ _drones[i].kill(); _drones[i]=null; } }
-  document.getElementById('auToggleBtn').textContent='🔇 OFF';
-  document.getElementById('auToggleBtn').classList.remove('au-on');
-  _waveStop();
-}
-function _waveStart(){
-  const c=document.getElementById('auWaveC'); if(!c) return;
-  const cx=c.getContext('2d');
-  (function draw(){
-    if(!audioState.enabled) return;
-    audioState.waveId=requestAnimationFrame(draw);
-    const w=c.width,h=c.height; cx.fillStyle='#050505'; cx.fillRect(0,0,w,h);
-    const an=audioState.analyser; if(!an) return;
-    const buf=new Uint8Array(an.frequencyBinCount); an.getByteTimeDomainData(buf);
-    cx.strokeStyle='#c8a227'; cx.lineWidth=1.5; cx.beginPath();
-    buf.forEach((v,i)=>{ const y=(v/128)*h/2; i===0?cx.moveTo(0,y):cx.lineTo(i*(w/buf.length),y); });
-    cx.stroke();
-  })();
-}
-function _waveStop(){
-  if(audioState.waveId){ cancelAnimationFrame(audioState.waveId); audioState.waveId=null; }
-}
-
-// ─────────────────────────────────────────────────────────────────
-// 9. PANEL
-// ─────────────────────────────────────────────────────────────────
-(function(){
-  const p=document.createElement('div'); p.id='auPanel';
-  p.innerHTML=`
-    <div style="display:flex;align-items:center;gap:5px;margin-bottom:7px">
-      <span style="color:#c8a227;font-weight:700;font-size:.78rem;letter-spacing:.05em">◈ AUDIO</span>
-      <button id="auToggleBtn" class="au-btn">🔇 OFF</button>
-      <button id="auCloseBtn"  class="au-btn" style="margin-left:auto">✕</button>
-    </div>
-    <div style="display:flex;align-items:center;gap:6px;margin-bottom:5px">
-      <span style="color:#444;font-size:.68rem;width:28px">vol</span>
-      <input type="range" id="auVol" min="0" max="100" value="45"
-        style="flex:1;height:3px;cursor:pointer;accent-color:#c8a227">
-      <span id="auVolVal" style="color:#444;font-size:.68rem;width:28px">45%</span>
-    </div>
-    <div style="border-top:1px solid #0d0d18;padding-top:5px;
-         font-family:'Courier New',monospace;font-size:.68rem;line-height:1.9">
-      ${SENSOR_KITS.map((_,i)=>`<div id="auK${i}" style="color:#333">L${i+1} —</div>`).join('')}
-    </div>
-    <canvas id="auWaveC" width="220" height="34"
-      style="width:100%;height:34px;margin-top:5px;border:1px solid #0d0d18;border-radius:2px;display:block"></canvas>
-  `;
-  document.body.appendChild(p);
-  document.getElementById('auToggleBtn').addEventListener('click',()=>audioState.enabled?tlxOff():tlxOn());
-  document.getElementById('auCloseBtn').addEventListener('click',()=>p.style.display='none');
-  document.getElementById('auVol').addEventListener('input',e=>{
-    document.getElementById('auVolVal').textContent=e.target.value+'%';
-    if(audioState.out) audioState.out.gain.value=e.target.value/100;
-  });
-})();
-
-/* show button */
-(function(){
-  const b=document.createElement('button');
-  b.textContent='◈ Audio';
-  b.style.cssText='position:fixed;top:10px;right:10px;z-index:200;background:#0a0a0c;color:#c8a227;border:1px solid #2a2a20;padding:5px 10px;font-family:Courier New,monospace;font-size:.75rem;cursor:pointer;border-radius:3px';
-  b.onclick=()=>document.getElementById('auPanel').style.display='';
-  document.body.appendChild(b);
-})();
-
 init().catch(err=>{ console.error(err); setStatus(String(err && err.message || err)); });
 </script>
-<style>
-#auPanel{
-  position:fixed;right:12px;top:38px;width:228px;
-  background:#06060e;border:1px solid #14141f;border-radius:6px;
-  padding:9px 11px;z-index:190;font-family:'Courier New',monospace;
-  font-size:.76rem;color:#aaa;box-shadow:0 8px 28px rgba(0,0,0,.6);
-}
-.au-btn{background:#0d0d14;color:#c8a227;border:1px solid #1e1e2a;
-        padding:2px 7px;border-radius:3px;cursor:pointer;font-size:.7rem;font-family:inherit}
-.au-btn:hover{background:#141420}
-.au-btn.au-on{background:#c8a227;color:#000;border-color:#c8a227}
-</style>
 </body>
 </html>
