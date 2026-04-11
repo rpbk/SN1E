@@ -1145,16 +1145,19 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
 
 const renderShader = /* wgsl */`
 struct SimParams {
-  canvasSize : vec2f,
-  dt : f32,
+  canvasSize    : vec2f,
+  dt            : f32,
   particleCount : f32,
-  layerCount : f32,
+  layerCount    : f32,
   selectedLayer : f32,
-  time : f32,
-  trailFade : f32,
-  commonMap : f32,
-  pad1 : vec4f,
-  pad2 : vec4f,
+  time          : f32,
+  trailFade     : f32,
+  commonMap     : f32,
+  pad1          : vec4f,
+  pad2          : f32,
+  pad3          : f32,
+  pad4          : f32,
+  trailBg       : f32,   // 0=black/additive  1=white/paper
 };
 struct LayerParams {
   emitter   : vec2f,
@@ -1210,17 +1213,29 @@ fn fsParticles(in:VSOut) -> @location(0) vec4f {
   let d = length(in.local);
   let alpha = max(0.0, 1.2 - d*0.9);
   let boost = 1.0 + in.sel * 0.35;
-  // energy: głodna cząstka (0) = 15% jasności, syta (1) = 100%
-  // efekt jest celowo mocny — żeby emergencja "głodu" była widoczna
   let energyBright = 0.15 + in.energy * 0.85;
-  // character: +1 (agresywny) = cieplejszy, -1 (pasywny) = chłodniejszy
   let charShift = in.character * 0.12;
   let col = vec3f(
     clamp(in.color.r + charShift, 0.0, 1.0),
     in.color.g,
     clamp(in.color.b - charShift, 0.0, 1.0)
   );
-  return vec4f(col * alpha * boost * energyBright, alpha * 0.72);
+  // BLACK mode: additive emission — cząstki świecą (jasne na ciemnym)
+  let darkAlpha = alpha * 0.72;
+  let emitColor = col * alpha * boost * energyBright;
+
+  // WHITE mode: subtractive ink — ciemna wersja koloru na białym papierze
+  // im ciemniejszy kolor warstwy, tym ciemniejszy atrament
+  // energyBright wciąż kontroluje "głód" — głodna cząstka = bladszy ślad
+  let inkStrength = alpha * boost * energyBright * 0.55;
+  let inkColor = col * inkStrength;   // barwa atramentu (nie-biała = nie zeruje bieli)
+  let inkAlpha = alpha * 0.68;
+
+  return mix(
+    vec4f(emitColor, darkAlpha),
+    vec4f(inkColor, inkAlpha),
+    sim.trailBg
+  );
 }`;
 
 const fullscreenShader = /* wgsl */`
@@ -1900,15 +1915,16 @@ async function init(){
     }]},
     primitive:{topology:'triangle-list'}
   });
-  // WHITE mode: reverse-subtract — cząstki pochłaniają światło (tusz na papierze)
-  // dst - src*alpha  →  białe tło minus kolor = kolorowe ciemne ślady
+  // WHITE mode: normal alpha blend on white trail texture — "akwarela na papierze"
+  // src*alpha + dst*(1-alpha) → kolor atramentu zastępuje biel stopniowo
+  // Fade-to-white = "papier wysucha"
   pointPipelineWhite = device.createRenderPipeline({
     layout: renderLayout,
     vertex:{module:renderModule, entryPoint:'vsParticles'},
     fragment:{module:renderModule, entryPoint:'fsParticles', targets:[{format:TRAIL_FORMAT,
       blend:{
-        color:{srcFactor:'src-alpha', dstFactor:'one', operation:'reverse-subtract'},
-        alpha:{srcFactor:'zero', dstFactor:'one', operation:'add'}
+        color:{srcFactor:'src-alpha', dstFactor:'one-minus-src-alpha', operation:'add'},
+        alpha:{srcFactor:'one', dstFactor:'one-minus-src-alpha', operation:'add'}
       }
     }]},
     primitive:{topology:'triangle-list'}
