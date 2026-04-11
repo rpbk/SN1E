@@ -949,38 +949,43 @@ fn sampleTrail(pos:vec2f) -> vec3f {
   let sy = min(u32(wrap01(pos.y) * f32(h)), h - 1u);
   return textureLoad(trailTex, vec2i(i32(sx), i32(sy)), 0).rgb;
 }
+fn trailDecisionVec(pos:vec2f) -> vec3f {
+  let bg = vec3f(sim.bgR, sim.bgG, sim.bgB) * sim.bgAlpha;
+  let raw = sampleTrail(pos);
+  return raw - bg;
+}
+fn trailDecisionSignal(trailVec:vec3f, rel:vec3f, wTrail:f32, trailMode:i32) -> f32 {
+  let relAbs = abs(rel);
+  let trailAbs = max(abs(trailVec) - vec3f(0.002), vec3f(0.0));
+  var trailSignal: f32;
+  if (trailMode == 1) {
+    let myChannel  = dot(trailAbs, relAbs);
+    let totalTrail = trailAbs.r + trailAbs.g + trailAbs.b + 0.001;
+    let dominance  = myChannel / totalTrail;
+    trailSignal = dominance * wTrail;
+  } else if (trailMode == 2) {
+    let myChannel  = dot(trailAbs, relAbs);
+    let totalTrail = trailAbs.r + trailAbs.g + trailAbs.b + 0.001;
+    let dominance  = myChannel / totalTrail;
+    trailSignal = (1.0 - dominance) * wTrail;
+  } else if (trailMode == 3) {
+    let myVec   = rel;
+    let trLen   = length(trailVec) + 0.0001;
+    let myLen   = length(myVec)    + 0.0001;
+    let cosine  = dot(myVec, trailVec) / (myLen * trLen);
+    trailSignal = cosine * wTrail;
+  } else {
+    trailSignal = dot(trailVec, rel) * wTrail;
+  }
+  return trailSignal;
+}
 // --- helper: evaluate one sensor sample given resolved dir + rawDist ---
 fn evalOneSensor(pos:vec2f, hd:vec2f, dir:vec2f, scaledDist:f32,
                  wDna:f32, wTrail:f32, rel:vec3f, beh:i32, own:f32,
                  layerIndex:u32, seed:f32, trailMode:i32) -> vec4f { // xy=spos, z=metric, w=valid01
   let spos = pos + dir * (scaledDist / (max(sim.canvasSize.x, sim.canvasSize.y) * sim.worldScale));
-  let trailRaw = sampleTrail(spos);
-  // TRYB ŚLADU — jak interpretujemy trail
-  // trailMode 0: RAW — absolutna wartość kanału (jak dotąd)
-  // trailMode 1: TERYTORIUM — dominacja mojego kanału (szukam gdzie jestem u siebie)
-  // trailMode 2: MIESZANINA — odwrotność dominacji (szukam gdzie jest mieszanka)
-  var trailSignal: f32;
-  if (trailMode == 1) {
-    let myChannel  = dot(trailRaw, rel);
-    let totalTrail = trailRaw.r + trailRaw.g + trailRaw.b + 0.001;
-    let dominance  = myChannel / totalTrail;   // 0..1, ile z pixela jest "moje"
-    trailSignal = dominance * wTrail;
-  } else if (trailMode == 2) {
-    let myChannel  = dot(trailRaw, rel);
-    let totalTrail = trailRaw.r + trailRaw.g + trailRaw.b + 0.001;
-    let dominance  = myChannel / totalTrail;
-    trailSignal = (1.0 - dominance) * wTrail; // szukam mieszanin, nie czystości
-  } else if (trailMode == 3) {
-    // KOSINUS — podobieństwo kąta między kolorem śladu a kolorem gazu (rel jako kolor)
-    // wysoki wynik = trail wygląda "jak ja", niezależnie od jasności
-    let myVec   = rel;
-    let trLen   = length(trailRaw) + 0.0001;
-    let myLen   = length(myVec)    + 0.0001;
-    let cosine  = dot(myVec, trailRaw) / (myLen * trLen);  // -1..1, 1=identyczny kolor
-    trailSignal = cosine * wTrail;
-  } else {
-    trailSignal = dot(trailRaw, rel) * wTrail; // raw: dotychczasowe zachowanie
-  }
+  let trailVec = trailDecisionVec(spos);
+  let trailSignal = trailDecisionSignal(trailVec, rel, wTrail, trailMode);
   let sc = sampleFieldAny(spos, layerIndex)*wDna + trailSignal;
   var metric = 0.0; var valid = true;
   if(beh==0){      if(sc>0.0){valid=false;} metric=-sc; }
@@ -1010,7 +1015,8 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32)->vec4f{
   if(zeroSenseMode > 0.5 && (abs(wDna) + abs(wTrail)) <= 0.0001){
     return vec4f(hd, 0.0, 2.3926991);
   }
-  let own = select(0.0, sampleFieldAny(pos,layerIndex)*wDna + dot(sampleTrail(pos),rel)*wTrail, beh==3);
+  let ownTrail = trailDecisionSignal(trailDecisionVec(pos), rel, wTrail, trailMode);
+  let own = select(0.0, sampleFieldAny(pos,layerIndex)*wDna + ownTrail, beh==3);
   var bestBodyMetric = -1e9; var bestBodyPos = vec2f(0.0,0.0); var hasBody = false;
   var bestMindMetric = -1e9; var bestMindDir = vec2f(0.0,0.0); var hasMind = false;
   var fallbackAngle = 0.3926991;
@@ -1091,6 +1097,14 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
   var p = particles[i];
   let layerIndex = u32(p.layer) % max(1u, u32(sim.layerCount));
   let lp = layers[layerIndex];
+
+  if(sim.reversed > 0.5){
+    p.pos = vec2f(wrap01(p.pos.x - p.vel.x), wrap01(p.pos.y - p.vel.y));
+    p.age = max(0.0, p.age - abs(sim.dt));
+    particles[i] = p;
+    return;
+  }
+
   let eval = evaluateSampler(p.pos, p.vel, layerIndex, p.seed + f32(i));
   let stepFraction = max(0.05, lp.motionInfo.y);
   let baseStep     = 0.0015;
@@ -1131,26 +1145,18 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
     p.energy = max(0.0, p.energy - 0.001);
   }
 
-  // Wiek rośnie każdą klatkę (lub maleje przy cofaniu)
+  // Wiek rośnie każdą klatkę
   p.age = p.age + sim.dt;
 
-  if(sim.reversed > 0.5){
-    // COFANIE: ignorujemy nową decyzję sensora, cofamy pozycję o poprzedni vel
-    p.pos = p.pos - p.vel;
-    p.pos = vec2f(wrap01(p.pos.x), wrap01(p.pos.y));
-    // life i energia nie zmieniają się przy cofaniu
-  } else {
-
-  } else {
-    // FORWARD: normalna fizyka, energia, życie, respawn
-    // Energia naturalnie opada — metabolizm
-    p.energy = max(0.0, p.energy - sim.dt * 0.008);
-    p.life -= sim.dt * (60.0 / max(1.0, lp.motionInfo.z));
-    if (p.pos.x < 0.0) { p.pos.x += 1.0; }
-    if (p.pos.x > 1.0) { p.pos.x -= 1.0; }
-    if (p.pos.y < 0.0) { p.pos.y += 1.0; }
-    if (p.pos.y > 1.0) { p.pos.y -= 1.0; }
-    if (p.life <= 0.0) {
+  // FORWARD: normalna fizyka, energia, życie, respawn
+  // Energia naturalnie opada — metabolizm
+  p.energy = max(0.0, p.energy - sim.dt * 0.008);
+  p.life -= sim.dt * (60.0 / max(1.0, lp.motionInfo.z));
+  if (p.pos.x < 0.0) { p.pos.x += 1.0; }
+  if (p.pos.x > 1.0) { p.pos.x -= 1.0; }
+  if (p.pos.y < 0.0) { p.pos.y += 1.0; }
+  if (p.pos.y > 1.0) { p.pos.y -= 1.0; }
+  if (p.life <= 0.0) {
     let ex = lp.emitter.x; let ey = lp.emitter.y;
     let a = hash11(p.seed + sim.time + f32(i)) * 6.2831853;
     let r = hash11(p.seed + 71.0 + f32(i) * 0.13) * 0.035;
@@ -1166,7 +1172,6 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
     p.character = hash11(p.seed + 37.0 + sim.time) * 2.0 - 1.0;
     p.memory    = 0.0;
   }
-  } // end forward-only block
   particles[i] = p;
 }`; }
 
