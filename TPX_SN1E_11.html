@@ -1235,7 +1235,7 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
       let r = hash11(p.seed + 19.0 + f32(i) * 0.07) * 0.035;
       p.pos = vec2f(ex + cos(a)*r, ey + sin(a)*r);
       if (velocityMode == 2) {
-        let ev = vec2f(lp.emitter.z, lp.emitter.w);
+        let ev = p.vel;
         p.vel = select(vec2f(cos(a), sin(a)) * 0.0015, normalize(ev) * 0.0015, length(ev) > 0.00001);
       } else {
         p.vel = vec2f(cos(a), sin(a)) * 0.0015;
