@@ -1321,7 +1321,7 @@ function rowVal(row){
 // ---------- Audio layers ----------
 const audioState = {
   enabled: false,
-  waveform: 'triangle',
+  waveform: 'system',
   voicesMode: 'layers',
   baseHz: 140,
   baseAuto: true,
@@ -1338,8 +1338,10 @@ const audioMachineState = Array.from({length:MAX_LAYERS}, ()=>({
   turn:0, motion:0, confidence:0, sensors:[], time:0,
 }));
 const audioVoices = Array.from({length:MAX_LAYERS}, ()=>({
-  mainOsc:null, ghostOsc:null, mixGain:null, mainGain:null, ghostGain:null, filter:null, pan:null, ready:false
+  mainOsc:null, ghostOsc:null, mixGain:null, mainGain:null, ghostGain:null, filter:null, pan:null, ready:false,
+  mainInstrumentKey:'', ghostInstrumentKey:''
 }));
+const audioWaveCache = new Map();
 function audioClamp(v,a,b){ return Math.min(b, Math.max(a, v)); }
 function audioLerp(a,b,t){ return a + (b-a) * t; }
 function audioPresetForLayer(gi){
@@ -1371,6 +1373,79 @@ function audioFreqForSensor(gi, sensor, baseHz){
   const semi = audioSemitoneForSensor(gi, sensor);
   return audioClamp(baseHz * Math.pow(2, semi / 12), 20, 12000);
 }
+function audioObserverHear(){
+  const z = Math.log2(Math.max(0.1, scale || 1));
+  return audioClamp(0.18 + (z + 1.5) / 5.5, 0.12, 1.0);
+}
+function audioSensorRole(sensor){
+  if(!sensor) return 'void';
+  const a = Math.abs(sensor.angle || 0);
+  if(a < Math.PI/12) return 'front';
+  if(a < Math.PI/3) return 'near';
+  if(a < Math.PI*0.75) return 'side';
+  return 'back';
+}
+function audioInstrumentDescriptor(gi, sensor, isGhost=false){
+  const role = audioSensorRole(sensor);
+  const family = gi % 4;
+  const rel = sensor && sensor.relative > 0.5;
+  const tables = {
+    front: [
+      {name:'front-reed', harmonics:[1.00,0.42,0.22,0.12,0.07], q:2.3, bright:1.05, gain:1.00},
+      {name:'front-bell', harmonics:[1.00,0.16,0.31,0.08,0.15], q:3.2, bright:1.20, gain:0.95},
+      {name:'front-wood', harmonics:[1.00,0.52,0.18,0.05,0.02], q:1.6, bright:0.95, gain:1.00},
+      {name:'front-brass', harmonics:[1.00,0.48,0.28,0.14,0.07], q:2.0, bright:1.10, gain:1.00},
+    ],
+    near: [
+      {name:'near-pluck', harmonics:[1.00,0.35,0.11,0.04,0.02], q:1.4, bright:0.95, gain:0.86},
+      {name:'near-glass', harmonics:[1.00,0.08,0.22,0.05,0.09], q:2.8, bright:1.12, gain:0.82},
+      {name:'near-nasal', harmonics:[1.00,0.26,0.18,0.09,0.03], q:2.1, bright:1.00, gain:0.84},
+      {name:'near-wire', harmonics:[1.00,0.44,0.09,0.03,0.01], q:1.8, bright:0.92, gain:0.83},
+    ],
+    side: [
+      {name:'side-drum', harmonics:[1.00,0.62,0.07,0.01,0.00], q:0.9, bright:0.82, gain:0.72},
+      {name:'side-rim', harmonics:[1.00,0.21,0.04,0.19,0.03], q:1.0, bright:0.90, gain:0.70},
+      {name:'side-tom', harmonics:[1.00,0.33,0.06,0.02,0.00], q:1.1, bright:0.85, gain:0.74},
+      {name:'side-wood', harmonics:[1.00,0.28,0.12,0.01,0.00], q:1.0, bright:0.88, gain:0.72},
+    ],
+    back: [
+      {name:'back-ghost', harmonics:[1.00,0.12,0.05,0.02,0.01], q:0.7, bright:0.68, gain:0.58},
+      {name:'back-noir', harmonics:[1.00,0.07,0.14,0.03,0.02], q:0.8, bright:0.72, gain:0.55},
+      {name:'back-air', harmonics:[1.00,0.18,0.03,0.01,0.00], q:0.7, bright:0.64, gain:0.56},
+      {name:'back-soft', harmonics:[1.00,0.10,0.08,0.01,0.00], q:0.8, bright:0.70, gain:0.57},
+    ],
+  };
+  const base = tables[role][family];
+  const harm = base.harmonics.slice();
+  if(rel){ harm[1] *= 1.08; harm[2] *= 1.06; }
+  if(isGhost){
+    for(let i=1;i<harm.length;i++) harm[i] *= 0.72;
+  }
+  return {
+    key: base.name + (rel?'-rel':'-abs') + (isGhost?'-ghost':'-main'),
+    harmonics: harm,
+    q: base.q,
+    brightMul: base.bright * (isGhost ? 0.84 : 1.0),
+    gainMul: base.gain * (isGhost ? 0.62 : 1.0),
+    role,
+  };
+}
+function audioPeriodicWaveFor(desc){
+  if(!audioCtx) return null;
+  if(audioWaveCache.has(desc.key)) return audioWaveCache.get(desc.key);
+  const size = desc.harmonics.length + 1;
+  const real = new Float32Array(size);
+  const imag = new Float32Array(size);
+  for(let i=1;i<size;i++) imag[i] = desc.harmonics[i-1];
+  const wave = audioCtx.createPeriodicWave(real, imag, {disableNormalization:false});
+  audioWaveCache.set(desc.key, wave);
+  return wave;
+}
+function audioApplyInstrument(osc, desc){
+  if(!osc || !desc || !audioCtx) return;
+  const wave = audioPeriodicWaveFor(desc);
+  if(wave) osc.setPeriodicWave(wave);
+}
 function audioActivityNorm(sensor){
   if(!sensor) return 0;
   return audioClamp((sensor.activity || 0) / 1.4, 0, 1);
@@ -1400,7 +1475,8 @@ function audioStopAll(){
 }
 function audioReadUi(){
   audioState.enabled = !!audioEnabledEl.checked;
-  audioState.waveform = audioWaveformEl.value;
+  audioState.waveform = 'system';
+  if(audioWaveformEl){ audioWaveformEl.value = 'triangle'; audioWaveformEl.disabled = true; audioWaveformEl.title = 'hardcoded per-sensor instruments'; }
   audioState.voicesMode = audioVoicesModeEl.value;
   audioState.baseHz = audioClamp(parseFloat(audioBaseHzEl.value)||140, 20, 2000);
   audioState.baseAuto = !!audioBaseAutoEl.checked;
@@ -1414,10 +1490,14 @@ function audioReadUi(){
 }
 function audioResolveParams(gi, feat){
   const g = simState.gases[gi];
-  const autoBase = 70 + g.field.bits * 11 + g.field.dna * 4 + ((g.sampler.wDna||0) * 0.12);
-  const autoRange = 120 + (g.sampler.sensorScale||1) * 180 + Math.abs(feat.turnNorm) * 320 + (g.sampler.wTrail||0) * 0.6;
-  const autoBright = 280 + Math.abs(feat.fieldHere) * 900 + (feat.conflict ? 1200 : 0) + Math.abs(feat.turnNorm) * 900 + Math.abs(feat.motion) * 90000;
-  const autoGain = 0.03 + feat.confidence * 0.08 + Math.min(0.18, Math.abs(feat.motion) * 120) + (feat.winnerFlip ? 0.03 : 0);
+  const preset = audioPresetForLayer(gi);
+  const rootIdx = audioRootSensorIndex(gi);
+  const root = (preset.samples || [])[rootIdx] || [SENSOR_UNIT_PX, 0, 1];
+  const rootDist = (root[0] || SENSOR_UNIT_PX) / SENSOR_UNIT_PX;
+  const autoBase = 58 + g.field.bits * 8 + (g.field.dna % 12) * 3 + rootDist * 7;
+  const autoRange = 90 + (preset.samples.length * 11) + Math.abs((g.sampler.sensorScale||1) - 1) * 120;
+  const autoBright = 320 + Math.abs(feat.fieldHere) * 880 + (feat.conflict ? 720 : 0) + feat.zoomHear * 2200;
+  const autoGain = 0.018 + feat.confidence * 0.16 + (feat.winnerFlip ? 0.05 : 0.0) + feat.zoomHear * 0.14;
   return {
     baseHz: audioState.baseAuto ? autoBase : audioState.baseHz,
     pitchRange: audioState.pitchAuto ? autoRange : audioState.pitchRange,
@@ -1437,8 +1517,8 @@ function audioEnsureVoice(gi){
   v.mixGain = ctx.createGain();
   v.filter = ctx.createBiquadFilter();
   v.pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
-  v.mainOsc.type = audioState.waveform;
-  v.ghostOsc.type = audioState.waveform;
+  audioApplyInstrument(v.mainOsc, audioInstrumentDescriptor(gi, {angle:0,relative:1}, false));
+  audioApplyInstrument(v.ghostOsc, audioInstrumentDescriptor(gi, {angle:Math.PI*0.5,relative:1}, true));
   v.filter.type = 'lowpass';
   v.filter.frequency.value = 1200;
   v.filter.Q.value = 0.8;
@@ -1477,6 +1557,7 @@ function evaluateAudioFeaturesForLayer(gi){
   return {
     pos,
     pan: audioClamp((pos.x - 0.5) * 2, -1, 1),
+    zoomHear: audioObserverHear(),
     winner,
     ghost,
     confidence: machine.confidence || 0,
@@ -1499,54 +1580,63 @@ function audioFrame(dt){
   if(!ctx){ updateAudioMini(['audio unsupported']); return; }
   if(ctx.state === 'suspended') ctx.resume();
   const now = ctx.currentTime;
+  const hear = audioObserverHear();
   audioMaster.gain.cancelScheduledValues(now);
-  audioMaster.gain.linearRampToValueAtTime(0.6, now + 0.05);
+  audioMaster.gain.linearRampToValueAtTime(audioClamp(0.12 + hear * 0.58, 0.08, 0.72), now + 0.05);
   let lines = [];
   for(let gi=0; gi<simState.layerCount; gi++){
     const active = audioState.voicesMode === 'layers' ? true : gi === selectedLayer;
     const v = audioEnsureVoice(gi);
     if(!v) continue;
-    v.mainOsc.type = audioState.waveform;
-    v.ghostOsc.type = audioState.waveform;
     const feat = evaluateAudioFeaturesForLayer(gi);
     const p = audioResolveParams(gi, feat);
+    const mainDesc = audioInstrumentDescriptor(gi, feat.winner, false);
+    const ghostDesc = audioInstrumentDescriptor(gi, feat.ghost || feat.winner, true);
+    if(v.mainInstrumentKey !== mainDesc.key){ audioApplyInstrument(v.mainOsc, mainDesc); v.mainInstrumentKey = mainDesc.key; }
+    if(v.ghostInstrumentKey !== ghostDesc.key){ audioApplyInstrument(v.ghostOsc, ghostDesc); v.ghostInstrumentKey = ghostDesc.key; }
+
     const mainFreq = feat.winner ? audioFreqForSensor(gi, feat.winner, p.baseHz) : p.baseHz;
-    const ghostFreq = feat.ghost ? audioFreqForSensor(gi, feat.ghost, p.baseHz) : mainFreq * 1.5;
+    const ghostFreq = feat.ghost ? audioFreqForSensor(gi, feat.ghost, p.baseHz) : mainFreq;
     const mainAmt = audioActivityNorm(feat.winner);
     const ghostAmt = audioActivityNorm(feat.ghost);
-    const cutoff = audioClamp(p.brightness + (feat.conflict ? 1800 : 0) + Math.abs(feat.turnNorm) * 1200, 60, 16000);
-    let mainGain = active ? audioClamp(p.gain * (0.18 + 0.82 * mainAmt) * (0.55 + 0.45 * feat.confidence), 0, 0.45) : 0;
-    let ghostGain = active ? audioClamp(p.gain * ghostAmt * (feat.conflict ? 0.85 : 0.45), 0, 0.22) : 0;
-    if(feat.winnerFlip) mainGain = audioClamp(mainGain * 1.35, 0, 0.45);
-    if(feat.blocked){ mainGain *= 0.55; ghostGain *= 0.45; }
+    const conflictAmt = feat.conflict ? 1 : 0;
+    const cutoff = audioClamp((p.brightness * mainDesc.brightMul) + conflictAmt * 900, 80, 12000);
+
+    let mainGain = active ? p.gain * mainDesc.gainMul * (0.14 + 0.86 * mainAmt) * (0.35 + 0.65 * feat.confidence) * feat.zoomHear : 0;
+    let ghostGain = active ? p.gain * ghostDesc.gainMul * (0.10 + 0.90 * ghostAmt) * (0.20 + 0.80 * (feat.conflict ? 1 : (1 - feat.confidence))) * feat.zoomHear : 0;
+
+    if(feat.winnerFlip) mainGain *= 1.25;
+    if(feat.blocked){ mainGain *= 0.72; ghostGain *= 0.84; }
+    mainGain = audioClamp(mainGain, 0, 0.42);
+    ghostGain = audioClamp(ghostGain, 0, 0.26);
+
+    const freqLag = Math.max(0.02, dt * 1.2);
     v.mainOsc.frequency.cancelScheduledValues(now);
-    v.mainOsc.frequency.linearRampToValueAtTime(mainFreq, now + Math.max(0.02, dt * 1.8));
+    v.mainOsc.frequency.linearRampToValueAtTime(mainFreq, now + freqLag);
     v.ghostOsc.frequency.cancelScheduledValues(now);
-    v.ghostOsc.frequency.linearRampToValueAtTime(ghostFreq, now + Math.max(0.02, dt * 1.6));
+    v.ghostOsc.frequency.linearRampToValueAtTime(ghostFreq, now + freqLag);
+
     v.filter.frequency.cancelScheduledValues(now);
-    v.filter.frequency.linearRampToValueAtTime(cutoff, now + Math.max(0.03, dt * 2.0));
+    v.filter.frequency.linearRampToValueAtTime(cutoff, now + Math.max(0.03, dt * 1.6));
     v.filter.Q.cancelScheduledValues(now);
-    v.filter.Q.linearRampToValueAtTime(0.7 + (feat.conflict ? 6 : 0) + Math.abs(feat.turnNorm) * 4, now + 0.04);
-    if(v.pan){ v.pan.pan.cancelScheduledValues(now); v.pan.pan.linearRampToValueAtTime(feat.pan, now + 0.04); }
+    v.filter.Q.linearRampToValueAtTime(audioClamp(mainDesc.q + conflictAmt * 0.35, 0.5, 5), now + Math.max(0.03, dt * 1.6));
+
     v.mainGain.gain.cancelScheduledValues(now);
-    v.mainGain.gain.linearRampToValueAtTime(Math.max(0.0001, mainGain), now + Math.max(0.02, dt * 1.4));
+    v.mainGain.gain.linearRampToValueAtTime(mainGain, now + Math.max(0.018, dt * 0.9));
     v.ghostGain.gain.cancelScheduledValues(now);
-    v.ghostGain.gain.linearRampToValueAtTime(Math.max(0.0001, ghostGain), now + Math.max(0.02, dt * 1.4));
+    v.ghostGain.gain.linearRampToValueAtTime(ghostGain, now + Math.max(0.018, dt * 0.9));
     v.mixGain.gain.cancelScheduledValues(now);
-    v.mixGain.gain.linearRampToValueAtTime(active ? 1 : 0.0001, now + 0.03);
-    if(gi === selectedLayer){
-      lines = [
-        `gas ${gi+1} · ${active ? 'live' : 'muted'} · ${audioState.voicesMode}`,
-        `win s${feat.winner ? feat.winner.index+1 : '-'} · ghost s${feat.ghost ? feat.ghost.index+1 : '-'} · conf ${feat.confidence.toFixed(2)}`,
-        `${Math.round(mainFreq)} Hz / ${Math.round(ghostFreq)} Hz · ${feat.conflict ? 'fight' : 'clear'}${feat.winnerFlip ? ' · flip' : ''}${feat.blocked ? ' · blocked' : ''}`
-      ];
-      audioBaseOutEl.textContent = Math.round(p.baseHz);
-      audioPitchOutEl.textContent = Math.round(p.pitchRange);
-      audioBrightOutEl.textContent = Math.round(p.brightness);
-      audioGainOutEl.textContent = p.gain.toFixed(2);
+    v.mixGain.gain.linearRampToValueAtTime(active ? 1.0 : 0.0001, now + 0.05);
+    if(v.pan){
+      v.pan.pan.cancelScheduledValues(now);
+      v.pan.pan.linearRampToValueAtTime(feat.pan, now + Math.max(0.03, dt * 1.4));
     }
+
+    const wn = feat.winner ? feat.winner.index : '-';
+    const gn = feat.ghost ? feat.ghost.index : '-';
+    lines.push(`g${gi+1} w${wn}→${mainDesc.role}  ghost ${gn}  z${feat.zoomHear.toFixed(2)} conf ${feat.confidence.toFixed(2)}`);
   }
-  updateAudioMini(lines.length ? lines : ['no active voice']);
+  updateAudioMini(lines.slice(0,5));
 }
 function setupAudioUi(){
   const onInput = ()=>{ audioReadUi(); };
