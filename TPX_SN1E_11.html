@@ -1415,8 +1415,9 @@ function audioInstrumentDescriptor(gi, sensor, isGhost=false){
       {name:'back-soft', harmonics:[1.00,0.10,0.08,0.01,0.00], q:0.8, bright:0.70, gain:0.57},
     ],
   };
-  const base = tables[role][family];
-  const harm = base.harmonics.slice();
+  const roleTable = tables[role] || tables.front || [];
+  const base = roleTable[family] || roleTable[0] || tables.front[0];
+  const harm = (base.harmonics || [1,0,0,0,0]).slice();
   if(rel){ harm[1] *= 1.08; harm[2] *= 1.06; }
   if(isGhost){
     for(let i=1;i<harm.length;i++) harm[i] *= 0.72;
