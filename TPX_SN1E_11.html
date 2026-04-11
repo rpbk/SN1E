@@ -490,8 +490,10 @@ const simState = {
   observerLink: false,   // czy zoom kamery moduluje bits (observer zoom)
   observerBaseScale: 1.0,// captured zoom baseline
   worldScale: 1.0,       // rozmiar świata symulacji względem canvasu: <1 = sensory dalej sięgają, >1 = bliżej
-  simRes: 'auto',        // rozdzielczość tekstury symulacji: 'auto'=ekran, '1K', '2K', '4K'
-  trailBg: 0,            // 0=black (additive/emission), 1=white (subtractive/paper)
+  simRes: 'auto',
+  bgColor: [0, 0, 0],   // [r,g,b] 0-1 — kolor tła trail (steruje fade + blend mode)
+  bgAlpha: 1.0,          // 0=przezroczyste 1=pełne — Amanda mode
+  reversed: false,       // cofanie czasu
   layerCount: 1,
   perLayer: 200000,
   gases: Array.from({length:MAX_LAYERS}, (_,i)=>({
@@ -804,10 +806,14 @@ function getSimSize(){
   return {w: canvas.width, h: canvas.height};  // auto = rozmiar ekranu
 }
 
+function bgLuma(){ const [r,g,b]=simState.bgColor; return 0.299*r+0.587*g+0.114*b; }
+function bgHex(){ return '#'+simState.bgColor.map(v=>Math.round(v*255).toString(16).padStart(2,'0')).join(''); }
+
 function writeSimData(dt=1/60){
   const ss = getSimSize();
+  const realDt = simState.reversed ? -Math.abs(dt) : Math.abs(dt);
   simData[0]=ss.w; simData[1]=ss.h;
-  simData[2]=dt; simData[3]=particleCount;
+  simData[2]=realDt; simData[3]=particleCount;
   simData[4]=simState.layerCount; simData[5]=selectedLayer;
   simState.blurDecay = saneDecay(simState.blurDecay);
   simData[6]=performance.now()/1000; simData[7]=simState.blurDecay/255; simData[8]=simState.commonMap?1:0;
@@ -815,7 +821,14 @@ function writeSimData(dt=1/60){
   simData[10] = simState.brownFirst==='right'?1:0;
   simData[11] = simState.observerLink ? (scale / Math.max(0.001, simState.observerBaseScale)) : 1.0;
   simData[12] = Math.max(0.05, simState.worldScale || 1.0);
-  simData[13] = simState.trailBg || 0;
+  const [br,bg,bb] = simState.bgColor;
+  simData[13] = br; simData[14] = bg; simData[15] = bb;
+  simData[16] = simState.bgAlpha ?? 1.0;
+  simData[17] = simState.reversed ? 1 : 0;
+  // update canvas bg
+  const a = simState.bgAlpha ?? 1.0;
+  cvWrap.style.background = a < 0.01 ? 'transparent'
+    : `rgba(${Math.round(br*255)},${Math.round(bg*255)},${Math.round(bb*255)},${a})`;
   device.queue.writeBuffer(simBuffer, 0, simData);
 }
 
@@ -832,9 +845,14 @@ struct SimParams {
   brownMode    : f32,
   brownFirst   : f32,
   observerZoom : f32,
-  worldScale   : f32,
-  trailBg      : f32,   // 0=black, 1=white paper mode
-  pad2 : vec3f,
+  worldScale   : f32,   // slot 12
+  bgR          : f32,   // slot 13
+  bgG          : f32,   // slot 14
+  bgB          : f32,   // slot 15
+  bgAlpha      : f32,   // slot 16
+  reversed     : f32,   // slot 17
+  pad18        : f32,
+  pad19        : f32,
 };
 struct LayerParams {
   emitter   : vec2f,
@@ -1156,7 +1174,10 @@ struct SimParams {
   pad2          : f32,   // slot 10 offset 40
   pad3          : f32,   // slot 11 offset 44
   pad4          : f32,   // slot 12 offset 48
-  trailBg       : f32,   // slot 13 offset 52
+  bgR           : f32,   // slot 13
+  bgG           : f32,   // slot 14
+  bgB           : f32,   // slot 15
+  bgAlpha       : f32,   // slot 16
 };
 struct LayerParams {
   emitter   : vec2f,
@@ -1233,7 +1254,7 @@ fn fsParticles(in:VSOut) -> @location(0) vec4f {
   return mix(
     vec4f(emitColor, darkAlpha),
     vec4f(inkColor, inkAlpha),
-    sim.trailBg
+    clamp(sim.bgR*0.299 + sim.bgG*0.587 + sim.bgB*0.114, 0.0, 1.0)  // luma(bgColor)
   );
 }`;
 
@@ -1247,11 +1268,14 @@ struct SimParams {
   time : f32,
   trailFade : f32,
   commonMap : f32,
-  pad1 : f32,   // slot 9  offset 36
-  pad2 : f32,   // slot 10 offset 40
-  pad3 : f32,   // slot 11 offset 44
-  pad4 : f32,   // slot 12 offset 48
-  trailBg : f32, // slot 13 offset 52
+  pad1 : f32,   // slot 9
+  pad2 : f32,   // slot 10
+  pad3 : f32,   // slot 11
+  pad4 : f32,   // slot 12
+  bgR  : f32,   // slot 13
+  bgG  : f32,   // slot 14
+  bgB  : f32,   // slot 15
+  bgAlpha : f32, // slot 16
 };
 @group(0) @binding(0) var texSamp : sampler;
 @group(0) @binding(1) var texIn : texture_2d<f32>;
@@ -1269,18 +1293,23 @@ fn vsFullscreen(@builtin(vertex_index) v:u32) -> FSOut {
 @fragment
 fn fsFade(in:FSOut) -> @location(0) vec4f {
   let c = textureSampleLevel(texIn, texSamp, in.uv, 0.0);
-  // black mode: fade toward black (emission / glow)
-  // white mode: fade toward white (absorption / paper ink)
+  let bg = vec3f(sim.bgR, sim.bgG, sim.bgB);
   let f = sim.trailFade;
-  let black = vec4f(c.rgb * f, 1.0);
-  // invert → fade toward white: white + (color-white)*fade = 1 + (c-1)*f = f*c + (1-f)
-  let white = vec4f(c.rgb * f + (1.0 - f), 1.0);
-  return mix(black, white, sim.trailBg);
+  // fade toward bgColor — works for any background
+  // formula: bg + (c - bg) * f  →  when f=1 no change, f=0 → pure bg
+  let faded = bg + (c.rgb - bg) * f;
+  return vec4f(clamp(faded, vec3f(0.0), vec3f(1.0)), 1.0);
 }
 @fragment
 fn fsDisplay(in:FSOut) -> @location(0) vec4f {
   let c = textureSampleLevel(texIn, texSamp, in.uv, 0.0);
-  return vec4f(c.rgb, 1.0);
+  let bg = vec3f(sim.bgR, sim.bgG, sim.bgB);
+  // transparency: alpha = how different from bg color
+  // near bg = transparent, far from bg = opaque
+  let dist = length(c.rgb - bg);
+  let rawAlpha = clamp(dist * 3.0, 0.0, 1.0);
+  let alpha = mix(1.0, rawAlpha, 1.0 - sim.bgAlpha);
+  return vec4f(c.rgb * alpha, alpha);  // premultiplied
 }`;
 
 function drawSensorVizInto(canvasEl, gi, size=64){
@@ -1411,15 +1440,20 @@ regParam({id:'sim.simRes',label:'ROZDZIELCZOŚĆ SYMULACJI',type:'list',
   opts:['AUTO · ekran','1K · 1024²','2K · 2048²','4K · 4096² (test)'],
   get:()=>['auto','1K','2K','4K'].indexOf(simState.simRes||'auto'),
   set:v=>{simState.simRes=['auto','1K','2K','4K'][v]; createTrailTargets(); rebuildTrailBindGroups(); writeSimData(); renderUI();}});
-regParam({id:'sim.trailBg',label:'TŁO ŚLADU',type:'list',
-  opts:['CZARNE · emisja / kosmos','BIAŁE · absorpcja / papier'],
-  get:()=>simState.trailBg||0,
+regParam({id:'sim.bgColor',label:'KOLOR TŁA',type:'color',
+  get:()=>bgHex(),
   set:v=>{
-    simState.trailBg=v;
-    cvWrap.style.background = v ? '#ffffff' : '#111111';
-    if(device) writeSimData();
-    renderUI();
+    const h=v.replace('#','');
+    simState.bgColor=[parseInt(h.slice(0,2),16)/255,parseInt(h.slice(2,4),16)/255,parseInt(h.slice(4,6),16)/255];
+    if(device) writeSimData(); renderUI();
   }});
+regParam({id:'sim.bgAlpha',label:'PRZEZROCZYSTOŚĆ TŁA',type:'number',min:0,max:100,step:5,
+  fmt:v=>v===0?'PEŁNA':v===100?'BRAK':(100-v)+'%',
+  get:()=>Math.round((simState.bgAlpha??1)*100),
+  set:v=>{simState.bgAlpha=v/100; if(device) writeSimData(); renderUI();}});
+regParam({id:'sim.reversed',label:'KIERUNEK CZASU',type:'list',opts:['→ PRZÓD','← TYŁ'],
+  get:()=>simState.reversed?1:0,
+  set:v=>{simState.reversed=!!v; renderUI();}});
 for(let gi=0; gi<MAX_LAYERS; gi++){
   const g=()=>simState.gases[gi];
   regParam({id:`g${gi}.color`,label:'kolor bytu',type:'color',
@@ -1477,7 +1511,7 @@ function buildList(){
   const groups=[]; const push=rows=>{const v=rows.filter(Boolean); if(v.length) groups.push(v);};
   if(ctx.type==='root'){
     push([{type:'title',label:'LATENT SPACE WEBGPU'}]);
-    push([pRow('sim.layers'), pRow('sim.perLayer'), pRow('sim.decay'), pRow('sim.trailBg'), pRow('sim.commonMap'), pRow('sim.amanda'),
+    push([pRow('sim.layers'), pRow('sim.perLayer'), pRow('sim.decay'), pRow('sim.bgColor'), pRow('sim.bgAlpha'), pRow('sim.reversed'), pRow('sim.commonMap'), pRow('sim.amanda'),
           pRow('sim.brownMode'), pRow('sim.brownFirst'), pRow('sim.observerLink'), pRow('sim.worldScale'), pRow('sim.simRes')]);
     push([{type:'head',label:'akcje'}, {type:'action',label:'REBUILD BUFFERS',key:'r',act:'rebuild'}, {type:'action',label:'RANDOMIZE EMITTERS',key:'~',act:'randomize'}]);
     push(Array.from({length:simState.layerCount}, (_,i)=>({type:'nav',label:'GAS '+GAS_NAMES[i],key:String((i+1)%10),ctx:{type:'gas',gi:i},gas:i})));
@@ -1942,7 +1976,12 @@ async function init(){
   displayPipeline = device.createRenderPipeline({
     layout: device.createPipelineLayout({bindGroupLayouts:[fullscreenBGL]}),
     vertex:{module:fullscreenModule, entryPoint:'vsFullscreen'},
-    fragment:{module:fullscreenModule, entryPoint:'fsDisplay', targets:[{format}]},
+    fragment:{module:fullscreenModule, entryPoint:'fsDisplay', targets:[{format,
+      blend:{
+        color:{srcFactor:'one', dstFactor:'one-minus-src-alpha', operation:'add'},
+        alpha:{srcFactor:'one', dstFactor:'one-minus-src-alpha', operation:'add'}
+      }
+    }]},
     primitive:{topology:'triangle-list'}
   });
   createTrailTargets();
@@ -2027,12 +2066,13 @@ function frame(t){
   const writeTrailIndex = 1 - readTrailIndex;
   const cpass = encoder.beginComputePass();
   cpass.setPipeline(computePipeline); cpass.setBindGroup(0, computeBindGroups[readTrailIndex]); cpass.dispatchWorkgroups(Math.ceil(particleCount / WORKGROUP)); cpass.end();
-  const isWhite = (simState.trailBg||0) > 0.5;
-  const clearCol = isWhite ? {r:1,g:1,b:1,a:1} : {r:0,g:0,b:0,a:1};
+  const isLight = bgLuma() > 0.5;
+  const [br,bg_,bb] = simState.bgColor;
+  const clearCol = {r:br,g:bg_,b:bb,a:1};
   const fadePass = encoder.beginRenderPass({colorAttachments:[{view:trailViews[writeTrailIndex], clearValue:clearCol, loadOp:'clear', storeOp:'store'}]});
   fadePass.setPipeline(fadePipeline); fadePass.setBindGroup(0, fadeBindGroups[readTrailIndex]); fadePass.draw(3,1,0,0); fadePass.end();
   const trailPass = encoder.beginRenderPass({colorAttachments:[{view:trailViews[writeTrailIndex], loadOp:'load', storeOp:'store'}]});
-  trailPass.setPipeline(isWhite ? pointPipelineWhite : pointPipeline);
+  trailPass.setPipeline(isLight ? pointPipelineWhite : pointPipeline);
   trailPass.setBindGroup(0, renderBindGroup); trailPass.draw(6, particleCount, 0, 0); trailPass.end();
   const view = context.getCurrentTexture().createView();
   const displayPass = encoder.beginRenderPass({colorAttachments:[{view, clearValue:{r:0,g:0,b:0,a:1}, loadOp:'clear', storeOp:'store'}]});
