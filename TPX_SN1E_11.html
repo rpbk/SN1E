@@ -720,7 +720,7 @@ function stepAmandaEmitters(dt){  if(!simState.amandaMode) return false;
 function amandaScheduleReadback(encoder){
   // copy amandaOut → staging (inside encoder, before submit)
   if(!amandaReadBuf || amandaGPU.readPending || amandaReadBuf.mapState !== 'unmapped') return;
-  encoder.copyBufferToBuffer(amandaOutBuffer, 0, amandaReadBuf, 0, 6 * 4 * 4);
+  encoder.copyBufferToBuffer(amandaOutBuffer, 0, amandaReadBuf, 0, 6 * 2 * 4 * 4);
   amandaGPU.copyScheduled = true;
   // sensor readout — every 8 frames
   _amandaSensorFrame++;
@@ -776,7 +776,17 @@ function amandaApplyPending(){
       dnaDirty = true;
     }
   }
+  // sync JS overlay positions from GPU particle 0 actual pos
+  for(let li=0; li<simState.layerCount; li++){
+    const g = simState.gases[li];
+    const base2 = (6 + li) * 4;
+    if(raw[base2] !== undefined){
+      g.emitter.x = raw[base2+0];
+      g.emitter.y = raw[base2+1];
+    }
+  }
   if(dnaDirty){ writeLayerData(false); updateSensorViz(); }
+  renderOverlay();
 }
 
 function saneDecay(v){ const n = Number(v); return Number.isFinite(n) ? clamp(Math.round(n), 0, 255) : 244; }
@@ -1514,6 +1524,7 @@ fn amandaStep(@builtin(global_invocation_id) gid: vec3u) {
   let heading = emitter.vel;
   let result  = evaluateSampler(pos, heading, li, f32(li) * 17.123);
   amandaOut[li] = result;
+  amandaOut[li + 6u] = vec4f(pos.x, pos.y, 0.0, 0.0);  // actual emitter pos for overlay sync
 
   // ── sensor readout for CPU visualization ─────────────────────────────
   let lp         = layers[li];
@@ -2361,8 +2372,8 @@ async function init(){
 
   // ── AMANDA GPU buffers ────────────────────────────────────────────────
   amandaStateBuffer = device.createBuffer({size: 6 * 4 * 4, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
-  amandaOutBuffer   = device.createBuffer({size: 6 * 4 * 4, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC});
-  amandaReadBuf     = device.createBuffer({size: 6 * 4 * 4, usage: GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
+  amandaOutBuffer   = device.createBuffer({size: 6 * 2 * 4 * 4, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC});
+  amandaReadBuf     = device.createBuffer({size: 6 * 2 * 4 * 4, usage: GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
   amandaSensorReadoutBuffer = device.createBuffer({size: 6 * 64 * 4 * 4, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC});
   amandaSensorReadBuf = device.createBuffer({size: 6 * 64 * 4 * 4, usage: GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
 
