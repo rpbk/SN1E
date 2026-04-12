@@ -712,25 +712,50 @@ function stepAmandaEmitters(dt){  if(!simState.amandaMode) return false;
 }
 
 // ── AMANDA GPU readback ──────────────────────────────────────────────────
+// All GPU writes happen inside frame() — never from async callbacks.
+// Callbacks only write to JS state. frame() applies them at the right moment.
+
 function amandaWriteState(){
   for(let li=0; li<6; li++){
     const g = simState.gases[li];
     const base = li * 4;
     amandaStateData[base+0] = g.emitter.vx || 0.001;
     amandaStateData[base+1] = g.emitter.vy || 0;
-    amandaStateData[base+2] = (simState.amandaMode && g.lc.mode==='point') ? 1.0 : 0.0; // isActive
+    amandaStateData[base+2] = (simState.amandaMode && g.lc.mode==='point') ? 1.0 : 0.0;
     amandaStateData[base+3] = 0;
   }
   device.queue.writeBuffer(amandaStateBuffer, 0, amandaStateData);
 }
 
 function amandaScheduleReadback(encoder){
+  // copy amandaOut → staging (inside encoder, before submit)
   if(!amandaReadBuf || amandaGPU.readPending || amandaReadBuf.mapState !== 'unmapped') return;
   encoder.copyBufferToBuffer(amandaOutBuffer, 0, amandaReadBuf, 0, 6 * 4 * 4);
-  // sensor readout — every 8 frames (for viz, no rush)
+  amandaGPU.copyScheduled = true;
+  // sensor readout — every 8 frames
   _amandaSensorFrame++;
   if((_amandaSensorFrame & 7) === 0 && amandaSensorReadBuf && amandaSensorReadBuf.mapState === 'unmapped'){
     encoder.copyBufferToBuffer(amandaSensorReadoutBuffer, 0, amandaSensorReadBuf, 0, 6 * 64 * 4 * 4);
+    amandaGPU.sensorCopyScheduled = true;
+  }
+}
+
+function amandaStartMapAsync(){
+  // called AFTER submit() — map the staging buffer that was just filled
+  if(amandaGPU.copyScheduled && !amandaGPU.readPending
+     && amandaReadBuf && amandaReadBuf.mapState === 'unmapped'){
+    amandaGPU.copyScheduled = false;
+    amandaGPU.readPending = true;
+    amandaReadBuf.mapAsync(GPUMapMode.READ).then(()=>{
+      const raw = new Float32Array(amandaReadBuf.getMappedRange().slice(0));
+      amandaReadBuf.unmap();
+      amandaGPU.readPending = false;
+      if(simState.amandaMode) amandaGPU.pending = raw; // hand off to frame()
+    }).catch(()=>{ amandaGPU.readPending = false; });
+  }
+  if(amandaGPU.sensorCopyScheduled && amandaSensorReadBuf
+     && amandaSensorReadBuf.mapState === 'unmapped'){
+    amandaGPU.sensorCopyScheduled = false;
     amandaSensorReadBuf.mapAsync(GPUMapMode.READ).then(()=>{
       amandaGPU.sensorReadout = new Float32Array(amandaSensorReadBuf.getMappedRange().slice(0));
       amandaSensorReadBuf.unmap();
@@ -739,77 +764,56 @@ function amandaScheduleReadback(encoder){
   }
 }
 
-function amandaDoReadback(){
-  if(amandaGPU.readPending || !amandaReadBuf || amandaReadBuf.mapState !== 'unmapped') return;
-  amandaGPU.readPending = true;
-  amandaReadBuf.mapAsync(GPUMapMode.READ).then(()=>{
-    const raw = new Float32Array(amandaReadBuf.getMappedRange().slice(0));
-    amandaReadBuf.unmap();
-    amandaGPU.readPending = false;
-    amandaGPU.lastOut = raw;
-    if(!simState.amandaMode) return;
-    // CPU is source of truth for positions. GPU eval result drives movement.
-    // Lerp smoothing eliminates ping-pong flicker between sensor attractors.
-    const MOVE_ALPHA = 0.18;  // how fast emitter commits to new direction
-    const STEP = 0.0015;
-    let posDirty = false;
-    let dnaDirty = false;
-    for(let li=0; li<simState.layerCount; li++){
-      const g = simState.gases[li];
-      if(g.lc.mode !== 'point') continue;
-      const base    = li * 4;
-      const evalX   = raw[base+0];   // best pos x (body) or dir x (mind)
-      const evalY   = raw[base+1];
-      const evalMode= raw[base+2];
-      const flags   = raw[base+3];
-      // ── Compute target velocity from eval result ──────────────────────
-      let targetVx = g.emitter.vx || 0.001;
-      let targetVy = g.emitter.vy || 0;
-      if(evalMode > 0.5){
-        // body hit — steer toward attractor position
-        const dx = evalX - g.emitter.x, dy = evalY - g.emitter.y;
-        const len = Math.hypot(dx, dy);
-        if(len > 1e-6){ targetVx = (dx/len)*STEP; targetVy = (dy/len)*STEP; }
-      } else if(evalMode > -0.5){
-        // mind hit — move in best direction
-        const len = Math.hypot(evalX, evalY);
-        if(len > 1e-6){ targetVx = (evalX/len)*STEP; targetVy = (evalY/len)*STEP; }
-      } else {
-        // fallback — rotate slightly
-        const fallbackAngle = (flags % 1) / 0.0001 || 0.3926991;
-        const side = Math.sin((g.emitter.x*127.1 + li*0.17)*311.7) > 0 ? 1 : -1;
-        const rot = fallbackAngle * side;
-        const vx = g.emitter.vx||0.001, vy = g.emitter.vy||0;
-        const l = Math.hypot(vx,vy)||STEP;
-        const cs = Math.cos(rot), sn = Math.sin(rot);
-        targetVx = (vx/l*cs - vy/l*sn)*STEP;
-        targetVy = (vx/l*sn + vy/l*cs)*STEP;
-      }
-      // ── Lerp velocity → smooth direction changes, no ping-pong ────────
-      g.emitter.vx = g.emitter.vx*(1-MOVE_ALPHA) + targetVx*MOVE_ALPHA;
-      g.emitter.vy = g.emitter.vy*(1-MOVE_ALPHA) + targetVy*MOVE_ALPHA;
-      // ── Apply to position — CPU writes, layerBuffer stays consistent ──
-      g.emitter.x = ((g.emitter.x + g.emitter.vx) % 1 + 1) % 1;
-      g.emitter.y = ((g.emitter.y + g.emitter.vy) % 1 + 1) % 1;
-      const layBase = li * 24;
-      layerData[layBase+0] = g.emitter.x;
-      layerData[layBase+1] = g.emitter.y;
-      posDirty = true;
-      // ── DNA mutation: bit-depth first ─────────────────────────────────
-      const bits = g.field.bits|0;
-      if(evalMode < -0.5 && bits > 1){
-        g.field.bits = bits - 1;   // lost → simplify field
-        dnaDirty = true;
-      } else if(evalMode > 0.5 && bits < 16){
-        g.field.bits = bits + 1;   // strong attractor → go deeper
-        dnaDirty = true;
-      }
+function amandaApplyPending(){
+  // called at START of frame() — applies last readback result to JS state + GPU writes
+  if(!amandaGPU.pending || !simState.amandaMode) return;
+  const raw = amandaGPU.pending;
+  amandaGPU.pending = null;
+  const MOVE_ALPHA = 0.18;
+  const STEP = 0.0015;
+  let dnaDirty = false;
+  for(let li=0; li<simState.layerCount; li++){
+    const g = simState.gases[li];
+    if(g.lc.mode !== 'point') continue;
+    const base    = li * 4;
+    const evalX   = raw[base+0];
+    const evalY   = raw[base+1];
+    const evalMode= raw[base+2];
+    const flags   = raw[base+3];
+    let targetVx = g.emitter.vx || 0.001;
+    let targetVy = g.emitter.vy || 0;
+    if(evalMode > 0.5){
+      const dx = evalX - g.emitter.x, dy = evalY - g.emitter.y;
+      const len = Math.hypot(dx, dy);
+      if(len > 1e-6){ targetVx = (dx/len)*STEP; targetVy = (dy/len)*STEP; }
+    } else if(evalMode > -0.5){
+      const len = Math.hypot(evalX, evalY);
+      if(len > 1e-6){ targetVx = (evalX/len)*STEP; targetVy = (evalY/len)*STEP; }
+    } else {
+      const fallbackAngle = (flags % 1) / 0.0001 || 0.3926991;
+      const side = Math.sin((g.emitter.x*127.1 + li*0.17)*311.7) > 0 ? 1 : -1;
+      const rot = fallbackAngle * side;
+      const vx = g.emitter.vx||0.001, vy = g.emitter.vy||0;
+      const l = Math.hypot(vx,vy)||STEP;
+      const cs = Math.cos(rot), sn = Math.sin(rot);
+      targetVx = (vx/l*cs - vy/l*sn)*STEP;
+      targetVy = (vx/l*sn + vy/l*cs)*STEP;
     }
-    if(posDirty && device && layerBuffer){
-      device.queue.writeBuffer(layerBuffer, 0, layerData);
-    }
-    if(dnaDirty){ writeLayerData(false); updateSensorViz(); }
-  }).catch(()=>{ amandaGPU.readPending = false; });
+    g.emitter.vx = g.emitter.vx*(1-MOVE_ALPHA) + targetVx*MOVE_ALPHA;
+    g.emitter.vy = g.emitter.vy*(1-MOVE_ALPHA) + targetVy*MOVE_ALPHA;
+    g.emitter.x  = ((g.emitter.x + g.emitter.vx) % 1 + 1) % 1;
+    g.emitter.y  = ((g.emitter.y + g.emitter.vy) % 1 + 1) % 1;
+    const layBase = li * 24;
+    layerData[layBase+0] = g.emitter.x;
+    layerData[layBase+1] = g.emitter.y;
+    // DNA: bit-depth mutation
+    const bits = g.field.bits|0;
+    if(evalMode < -0.5 && bits > 1){ g.field.bits = bits - 1; dnaDirty = true; }
+    else if(evalMode > 0.5 && bits < 16){ g.field.bits = bits + 1; dnaDirty = true; }
+  }
+  // single writeLayerData covers both position + DNA changes
+  writeLayerData(false);
+  if(dnaDirty) updateSensorViz();
 }
 
 function saneDecay(v){ const n = Number(v); return Number.isFinite(n) ? clamp(Math.round(n), 0, 255) : 244; }
@@ -2560,6 +2564,8 @@ function frame(t){
   fpsEl.textContent = fpsSmooth.toFixed(1); msEl.textContent = (dt*1000).toFixed(2);
   document.getElementById('seedStat').textContent = SESSION_SEED.toString(16).toUpperCase();
   document.getElementById('logStat').textContent = sessionLog.events.length;
+  // Apply Amanda readback results first — before any GPU writes this frame
+  if(simState.amandaMode) amandaApplyPending();
   if(layersDirty) writeLayerData(false);
   // JS Amanda only runs when GPU Amanda is NOT active
   const emittersMoved = simState.amandaMode ? false : stepAmandaEmitters(dt);
@@ -2589,12 +2595,11 @@ function frame(t){
   const view = context.getCurrentTexture().createView();
   const displayPass = encoder.beginRenderPass({colorAttachments:[{view, clearValue:{r:0,g:0,b:0,a:1}, loadOp:'clear', storeOp:'store'}]});
   displayPass.setPipeline(displayPipeline); displayPass.setBindGroup(0, displayBindGroups[writeTrailIndex]); displayPass.draw(3,1,0,0); displayPass.end();
-  // Schedule Amanda readback
   if(simState.amandaMode && amandaOutBuffer) amandaScheduleReadback(encoder);
   device.queue.submit([encoder.finish()]);
   readTrailIndex = writeTrailIndex;
-  // Process Amanda readback (async, will call on next available frame)
-  if(simState.amandaMode) amandaDoReadback();
+  // After submit: start mapAsync for the copy we just scheduled
+  if(simState.amandaMode) amandaStartMapAsync();
   if(emittersMoved) renderUI();
   renderOverlay();
   requestAnimationFrame(frame);
