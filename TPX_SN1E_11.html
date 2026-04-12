@@ -1283,8 +1283,8 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
       var bestMatch = -1.0;
       for (var li = 0u; li < u32(sim.layerCount); li = li + 1u) {
         let lc = layers[li].color.rgb;
-        let match = dot(normalize(lc + vec3f(0.001)), normalize(signal + vec3f(0.001)));
-        if (match > bestMatch) { bestMatch = match; bestLayer = li; }
+        let colorMatch = dot(normalize(lc + vec3f(0.001)), normalize(signal + vec3f(0.001)));
+        if (colorMatch > bestMatch) { bestMatch = colorMatch; bestLayer = li; }
       }
       if (bestMatch > 0.6) {
         // Reincarnate: become that gas layer
@@ -1685,10 +1685,9 @@ fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) 
   let px = vec2f(size / sim.canvasSize.x, size / sim.canvasSize.y);
   var out:VSOut;
   let dead = p.pos.x < -0.5;
-  let ghostP = p.layer > 250.0;
-  let ndc = select(vec2f(p.pos.x * 2.0 - 1.0, 1.0 - p.pos.y * 2.0), vec2f(-4.0, -4.0), dead || ghostP);
+  let ndc = select(vec2f(p.pos.x * 2.0 - 1.0, 1.0 - p.pos.y * 2.0), vec2f(-4.0, -4.0), dead);
   out.pos = vec4f(ndc + q * vec2f(px.x, -px.y), 0, 1);
-  out.color = lp.color;
+  out.color = select(lp.color, vec4f(1.0, 1.0, 1.0, 1.0), p.layer > 250.0);
   out.local = q;
   out.sel = select(0.0, 1.0, layerIndex == u32(sim.selectedLayer));
   out.energy    = p.energy;
@@ -2555,7 +2554,8 @@ function rebuild(){
   writePresetBuffers();
   writeLayerData(false);
   writeSimData();
-  device.queue.writeBuffer(particleBuffer, 0, buildParticles(particleCount, simState.layerCount));
+  const allParticles = buildParticles(particleCount, simState.layerCount);
+  device.queue.writeBuffer(particleBuffer, 0, allParticles);
   renderBindGroup = device.createBindGroup({layout: pointPipeline.getBindGroupLayout(0), entries:[
     {binding:0, resource:{buffer:particleBuffer}}, {binding:1, resource:{buffer:simBuffer}}, {binding:2, resource:{buffer:layerBuffer}}
   ]});
