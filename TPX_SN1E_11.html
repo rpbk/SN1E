@@ -515,6 +515,17 @@ const simState = {
 
 let device, context, format;
 let simBuffer, layerBuffer, particleBuffer, sensorBuffer, presetBuffer, brownSensorBuffer;
+// ── AMANDA GPU buffers ──────────────────────────────────────────────────
+let amandaStateBuffer = null;        // [vx,vy,active,pad] × MAX_LAYERS — CPU→GPU
+let amandaOutBuffer   = null;        // [dirX,dirY,metric,flags] × MAX_LAYERS — GPU→CPU
+let amandaReadBuf     = null;        // staging MAP_READ
+let amandaSensorReadoutBuffer = null;
+let amandaSensorReadBuf = null;
+let _amandaSensorFrame = 0; // [sx,sy,metric,valid] × MAX_LAYERS×MAX_SAMPLES
+let amandaPipeline    = null;
+let amandaBindGroups  = [];
+const amandaStateData = new Float32Array(6 * 4); // MAX_LAYERS=6, 4 floats each
+const amandaGPU = { readPending: false, lastOut: null };
 let trailSampler, trailTextures = [], trailViews = [];
 let computePipeline, pointPipeline, pointPipelineWhite, fadePipeline, displayPipeline;
 let computeBindGroups = [], renderBindGroup, fadeBindGroups = [], displayBindGroups = [];
@@ -698,6 +709,94 @@ function stepAmandaEmitters(dt){  if(!simState.amandaMode) return false;
     device.queue.writeBuffer(layerBuffer, 0, layerData);
   }
   return changed;
+}
+
+// ── AMANDA GPU readback ──────────────────────────────────────────────────
+function amandaWriteState(){
+  for(let li=0; li<6; li++){
+    const g = simState.gases[li];
+    const base = li * 4;
+    amandaStateData[base+0] = g.emitter.vx || 0.001;
+    amandaStateData[base+1] = g.emitter.vy || 0;
+    amandaStateData[base+2] = (simState.amandaMode && g.lc.mode==='point') ? 1.0 : 0.0;
+    amandaStateData[base+3] = 0;
+  }
+  device.queue.writeBuffer(amandaStateBuffer, 0, amandaStateData);
+}
+
+function amandaScheduleReadback(encoder){
+  if(!amandaReadBuf || amandaGPU.readPending || amandaReadBuf.mapState !== 'unmapped') return;
+  encoder.copyBufferToBuffer(amandaOutBuffer, 0, amandaReadBuf, 0, 6 * 4 * 4);
+  // sensor readout — every 8 frames (for viz, no rush)
+  _amandaSensorFrame++;
+  if((_amandaSensorFrame & 7) === 0 && amandaSensorReadBuf && amandaSensorReadBuf.mapState === 'unmapped'){
+    encoder.copyBufferToBuffer(amandaSensorReadoutBuffer, 0, amandaSensorReadBuf, 0, 6 * 64 * 4 * 4);
+    amandaSensorReadBuf.mapAsync(GPUMapMode.READ).then(()=>{
+      amandaGPU.sensorReadout = new Float32Array(amandaSensorReadBuf.getMappedRange().slice(0));
+      amandaSensorReadBuf.unmap();
+      updateSensorViz();
+    }).catch(()=>{});
+  }
+}
+
+function amandaDoReadback(){
+  if(amandaGPU.readPending || !amandaReadBuf || amandaReadBuf.mapState !== 'unmapped') return;
+  amandaGPU.readPending = true;
+  amandaReadBuf.mapAsync(GPUMapMode.READ).then(()=>{
+    const raw = new Float32Array(amandaReadBuf.getMappedRange().slice(0));
+    amandaReadBuf.unmap();
+    amandaGPU.readPending = false;
+    amandaGPU.lastOut = raw;
+    if(!simState.amandaMode) return;
+    const alpha = 0.25;
+    let changed = false;
+    for(let li=0; li<simState.layerCount; li++){
+      const g = simState.gases[li];
+      if(g.lc.mode !== 'point') continue;
+      const base = li * 4;
+      const evalMode = raw[base+2]; // z = evalMode (1=body, 0=mind, -1=fallback)
+      const newX = raw[base+0];
+      const newY = raw[base+1];
+      const stepScale = 0.0015;
+      if(evalMode > 0.5){
+        // body hit — move toward exact position
+        const dx = newX - g.emitter.x;
+        const dy = newY - g.emitter.y;
+        const len = Math.hypot(dx,dy);
+        if(len > 1e-6){
+          g.emitter.vx = (dx/len) * stepScale;
+          g.emitter.vy = (dy/len) * stepScale;
+        }
+      } else if(evalMode > -0.5){
+        // mind — move in direction
+        const len = Math.hypot(newX, newY);
+        if(len > 1e-6){
+          g.emitter.vx = (newX/len) * stepScale;
+          g.emitter.vy = (newY/len) * stepScale;
+        }
+      } else {
+        // fallback — keep going, small rotation
+        const flags = raw[base+3];
+        const fallbackAngle = (flags % 1) / 0.0001;
+        const side = Math.sin((g.emitter.x*127.1 + li*0.17)*311.7) > 0 ? 1 : -1;
+        const rot = (fallbackAngle || 0.3926991) * side;
+        const vx = g.emitter.vx || 0.001, vy = g.emitter.vy || 0;
+        const l = Math.hypot(vx,vy) || stepScale;
+        const cs = Math.cos(rot), sn = Math.sin(rot);
+        g.emitter.vx = (vx/l*cs - vy/l*sn) * stepScale;
+        g.emitter.vy = (vx/l*sn + vy/l*cs) * stepScale;
+      }
+      g.emitter.x = ((g.emitter.x + g.emitter.vx) % 1 + 1) % 1;
+      g.emitter.y = ((g.emitter.y + g.emitter.vy) % 1 + 1) % 1;
+      const layBase = li * 24;
+      layerData[layBase+0] = g.emitter.x;
+      layerData[layBase+1] = g.emitter.y;
+      changed = true;
+    }
+    if(changed && device && layerBuffer){
+      device.queue.writeBuffer(layerBuffer, 0, layerData);
+    }
+  }).catch(()=>{ amandaGPU.readPending = false; });
 }
 
 function saneDecay(v){ const n = Number(v); return Number.isFinite(n) ? clamp(Math.round(n), 0, 255) : 244; }
@@ -1251,6 +1350,213 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
   particles[i] = p;
 }`; }
 
+// ── AMANDA GPU SHADER ─────────────────────────────────────────────────────
+// Evaluates emitter sensors exactly like particles do — same DNA+trail logic.
+// Per-layer output: bestPos/Dir, metric, flags → CPU drives emitter position.
+// Also writes per-sensor readout for sensorMini visualization.
+function makeAmandaShader(){ return /* wgsl */`
+struct SimParams {
+  canvasSize   : vec2f,
+  dt           : f32,
+  particleCount: f32,
+  layerCount   : f32,
+  selectedLayer: f32,
+  time         : f32,
+  trailFade    : f32,
+  commonMap    : f32,
+  brownMode    : f32,
+  brownFirst   : f32,
+  observerZoom : f32,
+  worldScale   : f32,
+  bgR          : f32,
+  bgG          : f32,
+  bgB          : f32,
+  bgAlpha      : f32,
+  reversed     : f32,
+  pad18        : f32,
+  pad19        : f32,
+};
+struct LayerParams {
+  emitter   : vec2f,
+  threshold : f32,
+  bodyRange : f32,
+  color     : vec4f,
+  fieldInfo : vec4f,
+  motionInfo: vec4f,
+  senseInfo : vec4f,
+  rel       : vec4f,
+};
+struct PresetMeta { offset:u32, count:u32, _a:u32, _b:u32, };
+struct SensorSample { dist:f32, angle:f32, relative:f32, _pad:f32, };
+struct AmandaEntry { vx:f32, vy:f32, active:f32, pad:f32, };
+
+@group(0) @binding(0) var<uniform>           sim          : SimParams;
+@group(0) @binding(1) var<storage, read>     layers       : array<LayerParams>;
+@group(0) @binding(2) var<storage, read>     presets      : array<PresetMeta>;
+@group(0) @binding(3) var<storage, read>     sensorSamples: array<SensorSample>;
+@group(0) @binding(4) var                    trailTex     : texture_2d<f32>;
+@group(0) @binding(5) var<storage, read>     amandaState  : array<AmandaEntry>;
+@group(0) @binding(6) var<storage, read_write> amandaOut  : array<vec4f>;
+@group(0) @binding(7) var<storage, read_write> sensorReadout : array<vec4f>;
+
+fn hash11(x:f32)->f32{ return fract(sin(x*127.1)*43758.5453123); }
+fn hash21(p:vec2f)->f32{ return fract(sin(dot(p, vec2f(127.1,311.7)))*43758.5453123); }
+fn applyLogicTurbo(a:u32, b:u32, mask:u32, bits:u32) -> u32 {
+  let bm = (1u << bits) - 1u;
+  return select(0u, ((~a & bm) & (~b & bm)), (mask & 1u) != 0u)
+       | select(0u, ((~a & bm) & b), ((mask >> 1u) & 1u) != 0u)
+       | select(0u, (a & (~b & bm)), ((mask >> 2u) & 1u) != 0u)
+       | select(0u, (a & b), ((mask >> 3u) & 1u) != 0u);
+}
+fn wrap01(v:f32) -> f32 { return fract(fract(v) + 1.0); }
+fn sampleFieldDNA(pos:vec2f, layerIndex:u32) -> f32 {
+  let lp = layers[layerIndex];
+  let rawBits = max(1u, u32(lp.fieldInfo.z));
+  let zoomBias = i32(round(log2(max(0.01, sim.observerZoom))));
+  let bits = u32(clamp(i32(rawBits) + zoomBias, 1, 28));
+  let p = 1u << bits; let mask = p - 1u;
+  let wx = min(u32(wrap01(pos.x) * f32(p)), p - 1u);
+  let wy = min(u32(wrap01(pos.y) * f32(p)), p - 1u);
+  let mode = u32(lp.fieldInfo.y);
+  var res:u32 = 0u;
+  if(mode <= 15u){ res = applyLogicTurbo(wx, wy, mode, bits); }
+  else if(mode == 16u){ res = (wx - wy) & mask; }
+  else if(mode == 17u){ res = select(wy - wx, wx - wy, wx >= wy) & mask; }
+  else if(mode == 18u){ res = (wx + wy) & mask; }
+  else { res = (wx * wy) & mask; }
+  let pc = countOneBits(res);
+  return f32(i32(pc) - i32(bits - pc));
+}
+fn sampleFieldNorm(pos:vec2f, layerIndex:u32) -> f32 {
+  let bits = max(1.0, layers[layerIndex].fieldInfo.z);
+  return sampleFieldDNA(pos, layerIndex) / bits;
+}
+fn sampleFieldAny(pos:vec2f, layerIndex:u32) -> f32 {
+  if(sim.commonMap > 0.5){
+    var sum = 0.0;
+    for(var li:u32=0u; li<max(1u, u32(sim.layerCount)); li=li+1u){ sum += sampleFieldNorm(pos, li); }
+    return sum;
+  }
+  return sampleFieldDNA(pos, layerIndex);
+}
+fn sampleTrail(pos:vec2f) -> vec3f {
+  let dim = textureDimensions(trailTex);
+  let w = max(dim.x, 1u); let h = max(dim.y, 1u);
+  let sx = min(u32(wrap01(pos.x) * f32(w)), w - 1u);
+  let sy = min(u32(wrap01(pos.y) * f32(h)), h - 1u);
+  return textureLoad(trailTex, vec2i(i32(sx), i32(sy)), 0).rgb;
+}
+fn trailDecisionVec(pos:vec2f) -> vec3f {
+  let bg = vec3f(sim.bgR, sim.bgG, sim.bgB) * sim.bgAlpha;
+  return sampleTrail(pos) - bg;
+}
+fn trailDecisionSignal(trailVec:vec3f, rel:vec3f, wTrail:f32, trailMode:i32) -> f32 {
+  let relAbs = abs(rel);
+  let trailAbs = max(abs(trailVec) - vec3f(0.002), vec3f(0.0));
+  var s: f32;
+  if(trailMode==1){ let mc=dot(trailAbs,relAbs); let tot=trailAbs.r+trailAbs.g+trailAbs.b+0.001; s=(mc/tot)*wTrail; }
+  else if(trailMode==2){ let mc=dot(trailAbs,relAbs); let tot=trailAbs.r+trailAbs.g+trailAbs.b+0.001; s=(1.0-(mc/tot))*wTrail; }
+  else if(trailMode==3){ let tl=length(trailVec)+0.0001; let ml=length(rel)+0.0001; s=(dot(rel,trailVec)/(ml*tl))*wTrail; }
+  else { s=dot(trailVec,rel)*wTrail; }
+  return s;
+}
+fn evalOneSensor(pos:vec2f, hd:vec2f, dir:vec2f, scaledDist:f32,
+                 wDna:f32, wTrail:f32, rel:vec3f, beh:i32, own:f32,
+                 layerIndex:u32, seed:f32, trailMode:i32) -> vec4f {
+  let spos = pos + dir * (scaledDist / (max(sim.canvasSize.x, sim.canvasSize.y) * sim.worldScale));
+  let tv = trailDecisionVec(spos);
+  let ts = trailDecisionSignal(tv, rel, wTrail, trailMode);
+  let sc = sampleFieldAny(spos, layerIndex)*wDna + ts;
+  var metric = 0.0; var valid = true;
+  if(beh==0){      if(sc>0.0){valid=false;} metric=-sc; }
+  else if(beh==1){ if(sc>0.0){valid=false;} metric=sc+1000.0; }
+  else if(beh==2){
+    var eff=sc;
+    let tunnel=hash21(spos*97.13+vec2f(seed,sim.time))<0.2;
+    if(sc>0.0){ if(tunnel){eff=-0.01;}else{valid=false;} }
+    metric=-eff;
+  } else { metric=own-sc; }
+  return vec4f(spos, metric, select(0.0,1.0,valid));
+}
+fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32) -> vec4f {
+  let lp = layers[layerIndex];
+  let preset     = presets[u32(lp.fieldInfo.w)];
+  let bodyRange  = lp.bodyRange;
+  let threshold  = lp.threshold;
+  let sensorScale= max(lp.senseInfo.w, 0.05);
+  let beh        = i32(lp.motionInfo.x + 0.5);
+  let wDna       = lp.senseInfo.x;
+  let wTrail     = lp.senseInfo.z;
+  let rel        = lp.rel.rgb;
+  let trailMode  = i32(lp.rel.a / 10.0);
+  let zeroSense  = lp.rel.a % 10.0;
+  let hd = normalize(select(vec2f(1.0,0.0), heading, length(heading) > 0.00001));
+  if(zeroSense > 0.5 && (abs(wDna)+abs(wTrail)) <= 0.0001){ return vec4f(hd, 0.0, 2.3926991); }
+  let ownTrail = trailDecisionSignal(trailDecisionVec(pos), rel, wTrail, trailMode);
+  let own      = select(0.0, sampleFieldAny(pos,layerIndex)*wDna + ownTrail, beh==3);
+  var bestBodyM = -1e9; var bestBodyPos = vec2f(0.0); var hasBody = false;
+  var bestMindM = -1e9; var bestMindDir = vec2f(0.0); var hasMind = false;
+  var fallback  = 0.3926991;
+  let n = min(preset.count, ${MAX_SAMPLES}u);
+  for(var k:u32=0u; k<n; k=k+1u){
+    let ss = sensorSamples[preset.offset + k];
+    let aa = abs(ss.angle);
+    if(aa>0.0001&&aa<fallback){ fallback=aa; }
+    let ca=cos(ss.angle); let sa=sin(ss.angle);
+    let dir=select(vec2f(ca,sa), vec2f(hd.x*ca-hd.y*sa,hd.x*sa+hd.y*ca), ss.relative>0.5);
+    let rawDist=ss.dist; let isBody=rawDist<=bodyRange;
+    let ev=evalOneSensor(pos,hd,dir,rawDist*sensorScale,wDna,wTrail,rel,beh,own,layerIndex,seed,trailMode);
+    if(ev.w > 0.5){
+      if(isBody && ev.z > bestBodyM){ bestBodyM=ev.z; bestBodyPos=ev.xy; hasBody=true; if(threshold>0.0&&ev.z>=threshold){break;} }
+      else if(!isBody && ev.z > bestMindM){ bestMindM=ev.z; bestMindDir=dir; hasMind=true; }
+    }
+  }
+  let flags = select(0.0,1.0,hasBody) + select(0.0,2.0,hasMind) + fallback*0.0001;
+  if(hasBody){ return vec4f(bestBodyPos, 1.0, flags); }
+  if(hasMind){ return vec4f(bestMindDir, 0.0, flags); }
+  return vec4f(0.0, 0.0, -1.0, flags);
+}
+
+@compute @workgroup_size(${MAX_LAYERS})
+fn amandaStep(@builtin(global_invocation_id) gid: vec3u) {
+  let li = gid.x;
+  if (f32(li) >= sim.layerCount) { amandaOut[li] = vec4f(0.0); return; }
+  let entry = amandaState[li];
+  // only move in point-mode layers (senseInfo.y > 0.5 = isPoint)
+  if (entry.active < 0.5 || layers[li].senseInfo.y < 0.5) {
+    amandaOut[li] = vec4f(0.0, 0.0, -1.0, 0.0);
+    return;
+  }
+  let pos     = layers[li].emitter;
+  let heading = vec2f(entry.vx, entry.vy);
+  let result  = evaluateSampler(pos, heading, li, f32(li) * 17.123);
+  amandaOut[li] = result;
+
+  // ── sensor readout for CPU visualization ─────────────────────────────
+  let lp         = layers[li];
+  let preset     = presets[u32(lp.fieldInfo.w)];
+  let sensorScale= max(lp.senseInfo.w, 0.05);
+  let wDna       = lp.senseInfo.x;
+  let wTrail     = lp.senseInfo.z;
+  let rel        = lp.rel.rgb;
+  let trailMode  = i32(lp.rel.a / 10.0);
+  let beh        = i32(lp.motionInfo.x + 0.5);
+  let ownTrail   = trailDecisionSignal(trailDecisionVec(pos), rel, wTrail, trailMode);
+  let own        = select(0.0, sampleFieldAny(pos,li)*wDna + ownTrail, beh==3);
+  let hd         = normalize(select(vec2f(1.0,0.0), heading, length(heading) > 0.00001));
+  let n          = min(preset.count, ${MAX_SAMPLES}u);
+  let base       = li * ${MAX_SAMPLES}u;
+  for(var k:u32=0u; k<n; k=k+1u){
+    let ss  = sensorSamples[preset.offset + k];
+    let ca  = cos(ss.angle); let sa = sin(ss.angle);
+    let dir = select(vec2f(ca,sa), vec2f(hd.x*ca-hd.y*sa,hd.x*sa+hd.y*ca), ss.relative>0.5);
+    let ev  = evalOneSensor(pos,hd,dir,ss.dist*sensorScale,wDna,wTrail,rel,beh,own,li,f32(li)*17.123,trailMode);
+    sensorReadout[base + k] = ev;
+  }
+  for(var k:u32=n; k<${MAX_SAMPLES}u; k=k+1u){ sensorReadout[base+k] = vec4f(0.0); }
+}
+`; }
+
 const renderShader = /* wgsl */`
 struct SimParams {
   canvasSize    : vec2f,
@@ -1449,6 +1755,31 @@ function drawSensorVizInto(canvasEl, gi, size=64){
       ctx.font=`${Math.max(6,size/20)}px 'Courier New',monospace`;
       const nx=rawX===0?3:rawX>0?3:-3-Math.max(6,size/20)*0.6;
       ctx.fillText(String(si+1), sx+nx, sy-Math.max(3,size/28)); ctx.restore();
+    }
+  }
+  // ── Amanda GPU sensor readout overlay ───────────────────────────────────
+  // If we have GPU readout data for this layer, draw actual metric values as heat
+  if(simState.amandaMode && amandaGPU.sensorReadout){
+    const sensorData = amandaGPU.sensorReadout;
+    const n = preset.samples.length;
+    for(let si=0; si<n; si++){
+      const base = gi * 64 + si;
+      if(base >= sensorData.length/4) break;
+      const mx = sensorData[base*4+0], my = sensorData[base*4+1];
+      const metric = sensorData[base*4+2], valid = sensorData[base*4+3];
+      if(valid < 0.5) continue;
+      const s = preset.samples[si];
+      const dist=s[0]*sensorScale, ang=s[1];
+      const rawX=Math.cos(ang)*dist*sc, rawY=Math.sin(ang)*dist*sc;
+      const sx=CX+rawX, sy=CY+rawY;
+      // metric → hue: negative=blue(cold), positive=red(hot)
+      const t = Math.max(0, Math.min(1, (metric + 5) / 10));
+      const r = Math.round(t * 255), bl = Math.round((1-t) * 180);
+      ctx.save();
+      ctx.globalAlpha = 0.65;
+      ctx.fillStyle = `rgb(${r},${Math.round(t*80)},${bl})`;
+      ctx.beginPath(); ctx.arc(sx, sy, Math.max(3, size/16), 0, Math.PI*2); ctx.fill();
+      ctx.restore();
     }
   }
   ctx.fillStyle='rgba(255,255,255,.92)'; ctx.beginPath(); ctx.arc(CX,CY,Math.max(2,size/26),0,Math.PI*2); ctx.fill();
@@ -1990,6 +2321,19 @@ function createTrailTargets(){
   }
   device.queue.submit([encoder.finish()]);
 }
+function rebuildAmandaBindGroups(){
+  if(!amandaPipeline || !trailViews[0]) return;
+  amandaBindGroups = [0,1].map(i=>device.createBindGroup({layout: amandaPipeline.getBindGroupLayout(0), entries:[
+    {binding:0, resource:{buffer:simBuffer}},
+    {binding:1, resource:{buffer:layerBuffer}},
+    {binding:2, resource:{buffer:presetBuffer}},
+    {binding:3, resource:{buffer:sensorBuffer}},
+    {binding:4, resource: trailViews[i]},
+    {binding:5, resource:{buffer:amandaStateBuffer}},
+    {binding:6, resource:{buffer:amandaOutBuffer}},
+    {binding:7, resource:{buffer:amandaSensorReadoutBuffer}}
+  ]}));
+}
 function rebuildTrailBindGroups(){
   computeBindGroups = [0,1].map(i=>device.createBindGroup({layout: computePipeline.getBindGroupLayout(0), entries:[
     {binding:0, resource:{buffer:particleBuffer}}, {binding:1, resource:{buffer:simBuffer}}, {binding:2, resource:{buffer:layerBuffer}},
@@ -2002,6 +2346,7 @@ function rebuildTrailBindGroups(){
   displayBindGroups = [0,1].map(i=>device.createBindGroup({layout: displayPipeline.getBindGroupLayout(0), entries:[
     {binding:0, resource: trailSampler}, {binding:1, resource: trailViews[i]}, {binding:2, resource:{buffer:simBuffer}}
   ]}));
+  rebuildAmandaBindGroups();
 }
 
 async function init(){
@@ -2031,6 +2376,13 @@ async function init(){
   sensorBuffer = device.createBuffer({size: sensorData.byteLength, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
   brownSensorBuffer = device.createBuffer({size: brownSensorData.byteLength, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
 
+  // ── AMANDA GPU buffers ────────────────────────────────────────────────
+  amandaStateBuffer = device.createBuffer({size: 6 * 4 * 4, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
+  amandaOutBuffer   = device.createBuffer({size: 6 * 4 * 4, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC});
+  amandaReadBuf     = device.createBuffer({size: 6 * 4 * 4, usage: GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
+  amandaSensorReadoutBuffer = device.createBuffer({size: 6 * 64 * 4 * 4, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC});
+  amandaSensorReadBuf = device.createBuffer({size: 6 * 64 * 4 * 4, usage: GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
+
   const computeModule = device.createShaderModule({code: makeComputeShader(WORKGROUP)});
   computeModule.getCompilationInfo().then(info=>{
     const errs = info.messages.filter(m=>m.type==='error');
@@ -2045,6 +2397,14 @@ async function init(){
   });
   const fullscreenModule = device.createShaderModule({code: fullscreenShader});
   computePipeline = device.createComputePipeline({layout:'auto', compute:{module:computeModule, entryPoint:'updateParticles'}});
+  // ── AMANDA pipeline ───────────────────────────────────────────────────
+  const amandaModule = device.createShaderModule({code: makeAmandaShader()});
+  amandaModule.getCompilationInfo().then(info=>{
+    const errs=info.messages.filter(m=>m.type==='error');
+    if(errs.length) console.error('[shader amanda ERRORS]', errs.map(e=>e.lineNum+': '+e.message));
+    else console.log('[shader amanda] OK, warnings:', info.messages.filter(m=>m.type==='warning').length);
+  });
+  amandaPipeline = device.createComputePipeline({layout:'auto', compute:{module:amandaModule, entryPoint:'amandaStep'}});
   const renderBGL = device.createBindGroupLayout({entries:[
     {binding:0, visibility:GPUShaderStage.VERTEX,                       buffer:{type:'read-only-storage'}},
     {binding:1, visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT, buffer:{type:'uniform'}},
@@ -2187,13 +2547,23 @@ function frame(t){
   document.getElementById('seedStat').textContent = SESSION_SEED.toString(16).toUpperCase();
   document.getElementById('logStat').textContent = sessionLog.events.length;
   if(layersDirty) writeLayerData(false);
-  const emittersMoved = stepAmandaEmitters(dt);
+  // JS Amanda only runs when GPU Amanda is NOT active
+  const emittersMoved = simState.amandaMode ? false : stepAmandaEmitters(dt);
+  // GPU Amanda: write state before dispatch
+  if(simState.amandaMode && amandaStateBuffer) amandaWriteState();
   updateBrownSensors();
   writeSimData(dt);
   const encoder = device.createCommandEncoder();
   const writeTrailIndex = 1 - readTrailIndex;
   const cpass = encoder.beginComputePass();
-  cpass.setPipeline(computePipeline); cpass.setBindGroup(0, computeBindGroups[readTrailIndex]); cpass.dispatchWorkgroups(Math.ceil(particleCount / WORKGROUP)); cpass.end();
+  cpass.setPipeline(computePipeline); cpass.setBindGroup(0, computeBindGroups[readTrailIndex]); cpass.dispatchWorkgroups(Math.ceil(particleCount / WORKGROUP));
+  // ── AMANDA GPU dispatch (reads trail from PREVIOUS frame via readTrailIndex) ──
+  if(simState.amandaMode && amandaBindGroups[readTrailIndex]){
+    cpass.setPipeline(amandaPipeline);
+    cpass.setBindGroup(0, amandaBindGroups[readTrailIndex]);
+    cpass.dispatchWorkgroups(1);  // 1 workgroup × workgroup_size(MAX_LAYERS=6)
+  }
+  cpass.end();
   const isLight = bgLuma() > 0.5;
   const [br,bg_,bb] = simState.bgColor;
   const clearCol = {r:br,g:bg_,b:bb,a:1};
@@ -2205,8 +2575,12 @@ function frame(t){
   const view = context.getCurrentTexture().createView();
   const displayPass = encoder.beginRenderPass({colorAttachments:[{view, clearValue:{r:0,g:0,b:0,a:1}, loadOp:'clear', storeOp:'store'}]});
   displayPass.setPipeline(displayPipeline); displayPass.setBindGroup(0, displayBindGroups[writeTrailIndex]); displayPass.draw(3,1,0,0); displayPass.end();
+  // Schedule Amanda readback
+  if(simState.amandaMode && amandaOutBuffer) amandaScheduleReadback(encoder);
   device.queue.submit([encoder.finish()]);
   readTrailIndex = writeTrailIndex;
+  // Process Amanda readback (async, will call on next available frame)
+  if(simState.amandaMode) amandaDoReadback();
   if(emittersMoved) renderUI();
   renderOverlay();
   requestAnimationFrame(frame);
