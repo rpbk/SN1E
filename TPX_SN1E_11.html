@@ -496,9 +496,9 @@ const simState = {
   reversed: false,       // cofanie czasu
   layerCount: 1,
   perLayer: 200000,
+  ghostCount: 50,
   gases: Array.from({length:MAX_LAYERS}, (_,i)=>({
     color: palette[i%palette.length],
-    alpha: 1.0,
     field: { dna: [6,8,14,9,7,11,1,4,3,10,15,2,5,12,13,0][i%16], bits: 8 },
     sampler: { preset: ['ortho','v_nrw','blob8','radar','diag','pelne','fwd1','v_wide','wasy','loong','fwd_sides','fwd_wide','blob8','ortho','diag','v_nrw'][i%16], wDna: 100, wTrail: 40 + (i%3)*10, sensorScale: 1, zeroSense: 'raw',
                // trailMode: 'raw' = absolutny (jak dotąd) | 'territory' = szukaj swojego koloru (dominance) | 'blend' = szukaj mieszanin (1-dominance)
@@ -511,12 +511,29 @@ const simState = {
     lc: { mode:'chaos' },
     emitter: { x: 0.5, y: 0.5, vx: 0.001, vy: 0 },
     life: { preset: 'rebirth', deathMode: 'age', respawnMode: 'same_pos', velocityMode: 'random', spawnRate: 0.0 },
+      isGhost: false,
   })),
 };
 
 let device, context, format;
 let simBuffer, layerBuffer, particleBuffer, sensorBuffer, presetBuffer, brownSensorBuffer;
 // ── AMANDA GPU buffers ──────────────────────────────────────────────────
+// Initialize ghost gas (last slot)
+(function initGhostGas(){
+  const g = simState.gases[GHOST_GAS_IDX];
+  g.isGhost = true;
+  g.color = [1.0, 1.0, 1.0];  // white
+  g.field.dna = 6;             // XOR
+  g.field.bits = 4;
+  g.sampler.preset = 'ortho';  // cross sensors
+  g.sampler.wDna = 50;
+  g.sampler.wTrail = 80;       // follows trail strongly
+  g.lc.mode = 'point';
+  g.emitter.x = 0.5; g.emitter.y = 0.5;
+  if(!g.life) g.life = {deathMode:'none', respawnMode:'same_pos', velocityMode:'random', spawnRate:0};
+  g.life.deathMode = 'none';   // ghosts don't die naturally
+  g.life.spawnRate = 0;
+})();
 let amandaStateBuffer = null;        // [vx,vy,active,pad] × MAX_LAYERS — CPU→GPU
 let amandaOutBuffer   = null;        // [dirX,dirY,metric,flags] × MAX_LAYERS — GPU→CPU
 let amandaReadBuf     = null;        // staging MAP_READ
@@ -542,6 +559,7 @@ let lastUiTouchTs = -1;
 
 const simData = new Float32Array(20);
 const LAYER_FLOATS = 24;
+const GHOST_GAS_IDX = MAX_LAYERS - 1;  // last gas slot = ghost layer
 const layerData = new Float32Array(MAX_LAYERS * LAYER_FLOATS);
 const presetsData = new Uint32Array(MAX_PRESETS * 4);
 const sensorData = new Float32Array(MAX_PRESETS * MAX_SAMPLES * 4);
@@ -882,7 +900,30 @@ function buildParticles(count, layers){
     out[base+10]= (Math.random()*2)-1;         // character [-1,+1] — kybalion gender, losowy na start
     out[base+11]= 0;                           // memory — ostatnia wartość sensora
   }
-  return out;
+  // ── Ghost particles ──────────────────────────────────────────────────
+  const ghostCount = simState.ghostCount || 50;
+  const ghostOut = new Float32Array(ghostCount * PARTICLE_FLOATS);
+  for(let i=0; i<ghostCount; i++){
+    const base = i * PARTICLE_FLOATS;
+    const a = Math.random() * Math.PI * 2;
+    ghostOut[base+0] = Math.random();   // pos x
+    ghostOut[base+1] = Math.random();   // pos y
+    ghostOut[base+2] = Math.cos(a) * 0.0015;  // vel x
+    ghostOut[base+3] = Math.sin(a) * 0.0015;  // vel y
+    ghostOut[base+4] = 1.0;            // life
+    ghostOut[base+5] = Math.random() * 1000;  // seed
+    ghostOut[base+6] = GHOST_GAS_IDX;  // layer = last gas slot = ghost
+    ghostOut[base+7] = 0;
+    ghostOut[base+8] = 0.5 + Math.random() * 0.5;  // energy
+    ghostOut[base+9] = 0;   // age
+    ghostOut[base+10]= (Math.random()*2)-1;  // character
+    ghostOut[base+11]= 0;   // memory
+  }
+  // Merge: regular particles + ghosts
+  const merged = new Float32Array(out.length + ghostOut.length);
+  merged.set(out);
+  merged.set(ghostOut, out.length);
+  return merged;
 }
 
 function writeLayerData(randomize=false){
@@ -898,7 +939,7 @@ function writeLayerData(randomize=false){
     layerData[base+0]=g.emitter.x; layerData[base+1]=g.emitter.y;
     layerData[base+2]=clamp(g.body.threshold||0, 0, 100);
     layerData[base+3]=clamp((g.body.bodyRange||30)*SENSOR_UNIT_PX, 0, 9999);
-    layerData[base+4]=r; layerData[base+5]=gc; layerData[base+6]=b; layerData[base+7]=clamp(g.alpha??1,0,1);
+    layerData[base+4]=r; layerData[base+5]=gc; layerData[base+6]=b; layerData[base+7]=1;
     const life = g.life || { deathMode:'age', respawnMode:'same_pos', velocityMode:'random', spawnRate:0.0 };
     const velocityModeIdx = life.velocityMode==='keep' ? 1 : life.velocityMode==='emitter' ? 2 : 0;
     layerData[base+8]=velocityModeIdx; layerData[base+9]=g.field.dna;
@@ -912,9 +953,10 @@ function writeLayerData(randomize=false){
     layerData[base+20]=g.sampler.rel[0]; layerData[base+21]=g.sampler.rel[1]; layerData[base+22]=g.sampler.rel[2];
     const deathModeIdx = life.deathMode==='none' ? 0 : 1;
     const respawnModeIdx = life.respawnMode==='emitter' ? 1 : life.respawnMode==='same_pos' ? 2 : 0;
-    // rel.w pakuje: zeroSense + trailMode*10 + respawnMode*100 + deathMode*1000
-    layerData[base+23] = ((g.sampler.zeroSense==='inertia') ? 1 : 0) + trailModeIdx * 10 + respawnModeIdx * 100 + deathModeIdx * 1000;
+    // rel.w pakuje: zeroSense + trailMode*10 + respawnMode*100 + deathMode*1000 + isGhost*10000
+    layerData[base+23] = ((g.sampler.zeroSense==='inertia') ? 1 : 0) + trailModeIdx * 10 + respawnModeIdx * 100 + deathModeIdx * 1000 + (g.isGhost ? 10000 : 0);
   }
+  // Ghost gas params written by normal writeLayerData loop — it IS a regular gas
   if(device && layerBuffer){ device.queue.writeBuffer(layerBuffer, 0, layerData); }
   layersDirty = false;
 }
@@ -1216,6 +1258,7 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
   if (f32(i) >= sim.particleCount) { return; }
   var p = particles[i];
   let layerIndex = u32(p.layer) % max(1u, u32(sim.layerCount));
+  let isGhost = (layers[layerIndex].rel.a / 10000.0) >= 1.0;
   let lp = layers[layerIndex];
 
   if(sim.reversed > 0.5){
@@ -1228,6 +1271,39 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
   let eval = evaluateSampler(p.pos, p.vel, layerIndex, p.seed + f32(i));
   let stepFraction = max(0.05, lp.motionInfo.y);
   let baseStep     = 0.0015;
+
+  // ── Ghost reincarnation ───────────────────────────────────────────────
+  // Ghost body-hits → read trail at that position → find dominant gas → become that gas
+  if (isGhost && eval.z > 0.5) {
+    let hitPos  = eval.xy;
+    let trail   = sampleTrail(hitPos);
+    let bg      = vec3f(sim.bgR, sim.bgG, sim.bgB) * sim.bgAlpha;
+    let signal  = trail - bg;
+    let strength = max(signal.r, max(signal.g, signal.b));
+    if (strength > 0.05) {
+      // Find which gas owns this color (match r/g/b channel to layer color)
+      var bestLayer = 0u;
+      var bestMatch = -1.0;
+      for (var li = 0u; li < u32(sim.layerCount); li = li + 1u) {
+        let lc = layers[li].color.rgb;
+        let colorMatch = dot(normalize(lc + vec3f(0.001)), normalize(signal + vec3f(0.001)));
+        if (colorMatch > bestMatch) { bestMatch = colorMatch; bestLayer = li; }
+      }
+      if (bestMatch > 0.6) {
+        // Reincarnate: become that gas layer
+        p.layer     = f32(bestLayer);
+        p.pos       = hitPos;
+        p.vel       = vec2f(cos(p.seed), sin(p.seed)) * 0.0015;
+        p.life      = 1.0;
+        p.energy    = 0.5 + hash11(p.seed + 7.3) * 0.5;
+        p.age       = 0.0;
+        p.character = hash11(p.seed + 3.1) * 2.0 - 1.0;
+        p.memory    = 0.0;
+        particles[i] = p;
+        return;  // done this tick
+      }
+    }
+  }
 
   // Charakter moduluje decyzję — agresywny (+1) preferuje silniejszy sygnał, pasywny (-1) słabszy
   let charBias = p.character * 0.3;   // ±30% wpływ na próg decyzji
@@ -1614,7 +1690,7 @@ fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) 
   let dead = p.pos.x < -0.5;
   let ndc = select(vec2f(p.pos.x * 2.0 - 1.0, 1.0 - p.pos.y * 2.0), vec2f(-4.0, -4.0), dead);
   out.pos = vec4f(ndc + q * vec2f(px.x, -px.y), 0, 1);
-  out.color = lp.color;
+  out.color = lp.color;  // ghost gas color set to white via normal gas color param
   out.local = q;
   out.sel = select(0.0, 1.0, layerIndex == u32(sim.selectedLayer));
   out.energy    = p.energy;
@@ -1634,16 +1710,15 @@ fn fsParticles(in:VSOut) -> @location(0) vec4f {
     clamp(in.color.b - charShift, 0.0, 1.0)
   );
   // BLACK mode: additive emission — cząstki świecą (jasne na ciemnym)
-  let layerA = in.color.a;
-  let darkAlpha = alpha * 0.72 * layerA;
-  let emitColor = col * alpha * boost * energyBright * layerA;
+  let darkAlpha = alpha * 0.72;
+  let emitColor = col * alpha * boost * energyBright;
 
   // WHITE mode: subtractive ink — ciemna wersja koloru na białym papierze
   // im ciemniejszy kolor warstwy, tym ciemniejszy atrament
   // energyBright wciąż kontroluje "głód" — głodna cząstka = bladszy ślad
-  let inkStrength = alpha * boost * energyBright * 0.55 * layerA;
-  let inkColor = col * inkStrength;
-  let inkAlpha = alpha * 0.68 * layerA;
+  let inkStrength = alpha * boost * energyBright * 0.55;
+  let inkColor = col * inkStrength;   // barwa atramentu (nie-biała = nie zeruje bieli)
+  let inkAlpha = alpha * 0.68;
 
   return mix(
     vec4f(emitColor, darkAlpha),
@@ -1838,7 +1913,10 @@ regParam({id:'sim.layers',label:'warstwy',type:'number',min:1,max:MAX_LAYERS,ste
 regParam({id:'sim.perLayer',label:'cząstki / warstwę',type:'number',min:1,max:()=>getMaxPerLayerByApi(simState.layerCount),step:10000,get:()=>simState.perLayer,set:v=>{simState.perLayer=clamp(Math.round(v),1,getMaxPerLayerByApi(simState.layerCount)); rebuildDebounced(180); renderUI();}});
 regParam({id:'sim.decay',label:'zanikanie śladu [0..255]',type:'number',min:0,max:255,step:1,fmt:v=>saneDecay(v)+' · '+(saneDecay(v)/255).toFixed(3),get:()=>simState.blurDecay,set:v=>{simState.blurDecay=saneDecay(v);}});
 regParam({id:'sim.commonMap',label:'THE COMMONMAP',type:'list',opts:['OFF','ON'],get:()=>simState.commonMap?1:0,set:v=>{simState.commonMap=!!v; updateSensorViz(); renderUI();}});
-regParam({id:'sim.amanda',label:'TRYB AMANDY',type:'list',opts:['OFF','ON'],get:()=>simState.amandaMode?1:0,set:v=>{simState.amandaMode=!!v; renderUI();}});
+regParam({id:'sim.ghost',label:'DUSZNIKI [count]',type:'number',min:0,max:500,step:10,
+    get:()=>simState.ghostCount||50,
+    set:v=>{simState.ghostCount=v; rebuild();}});
+  regParam({id:'sim.amanda',label:'TRYB AMANDY',type:'list',opts:['OFF','ON'],get:()=>simState.amandaMode?1:0,set:v=>{simState.amandaMode=!!v; renderUI();}});
 regParam({id:'sim.brownMode',label:'BROWN MODE',type:'list',opts:['off','colony','individual'],
   get:()=>['off','colony','individual'].indexOf(simState.brownMode),
   set:v=>{simState.brownMode=['off','colony','individual'][v]; renderUI();}});
@@ -1876,12 +1954,12 @@ regParam({id:'sim.reversed',label:'KIERUNEK CZASU',type:'list',opts:['→ PRZÓD
   set:v=>{simState.reversed=!!v; renderUI();}});
 for(let gi=0; gi<MAX_LAYERS; gi++){
   const g=()=>simState.gases[gi];
+  regParam({id:`g${gi}.isGhost`,label:'DUSZNIK [reinkarnacja]',type:'list',opts:['NIE','TAK'],
+    get:()=>g().isGhost?1:0,
+    set:v=>{g().isGhost=!!v; layersDirty=true; writeLayerData(false);}});
   regParam({id:`g${gi}.color`,label:'kolor bytu',type:'color',
     get:()=>g().color,
     set:v=>{g().color=v; layersDirty=true; writeLayerData(false); renderUI();}});
-  regParam({id:`g${gi}.alpha`,label:'przezroczystość [%]',type:'number',min:0,max:100,step:5,
-    get:()=>Math.round((g().alpha??1)*100),
-    set:v=>{g().alpha=clamp(v/100,0,1); layersDirty=true; writeLayerData(false);}});
   regParam({id:`g${gi}.f.dna`,label:'DNA regula',type:'list',opts:DNA_OPTIONS.map(o=>o.lbl),get:()=>g().field.dna,set:v=>{g().field.dna=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
   regParam({id:`g${gi}.f.bits`,label:'glębia [bits]',type:'number',min:1,max:28,step:1,get:()=>g().field.bits,set:v=>{g().field.bits=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
   regParam({id:`g${gi}.s.preset`,label:'sensor preset',type:'list',opts:SENSOR_PRESETS.map(p=>p.lbl),get:()=>SENSOR_PRESETS.findIndex(p=>p.id===g().sampler.preset),set:v=>{g().sampler.preset=SENSOR_PRESETS[v].id; layersDirty=true; writeLayerData(false); updateSensorViz(); renderUI();}});
@@ -1955,16 +2033,19 @@ function buildList(){
   if(ctx.type==='root'){
     push([{type:'title',label:'LATENT SPACE WEBGPU'}]);
     push([pRow('sim.layers'), pRow('sim.perLayer'), pRow('sim.decay'), pRow('sim.bgColor'), pRow('sim.bgAlpha'), pRow('sim.reversed'), pRow('sim.commonMap'), pRow('sim.amanda'),
-          pRow('sim.brownMode'), pRow('sim.brownFirst'), pRow('sim.observerLink'), pRow('sim.worldScale'), pRow('sim.simRes')]);
+          pRow('sim.brownMode'), pRow('sim.brownFirst'), pRow('sim.observerLink'), pRow('sim.worldScale'), pRow('sim.simRes'), pRow('sim.ghost')]);
     push([{type:'head',label:'akcje'}, {type:'action',label:'REBUILD BUFFERS',key:'r',act:'rebuild'}, {type:'action',label:'RANDOMIZE LAYERS',key:'~',act:'randomize'}]);
+    push([{type:'nav',label:'DUSZNIKI ☭',key:'0',ctx:{type:'gas',gi:GHOST_GAS_IDX},gas:GHOST_GAS_IDX}]);
     push(Array.from({length:simState.layerCount}, (_,i)=>({type:'nav',label:'GAS '+GAS_NAMES[i],key:String((i+1)%10),ctx:{type:'gas',gi:i},gas:i})));
     push([{type:'head',label:'status modelu'}, {type:'note',label:'DNA + preset sampler + RGB trail sense · 0-sense RAW / INERTIA · trail mode RAW / TERYTORIUM / MIESZANINA'}]);
   }
+  
   if(ctx.type==='gas'){
     const gi=ctx.gi;
     push([{type:'action',label:'WRÓĆ',key:'ESC',act:'back'},{type:'title',label:'GAS '+GAS_NAMES[gi],gas:gi,swatch:simState.gases[gi].color}]);
     const relRows = Array.from({length:Math.min(simState.layerCount,3)}, (_,ri)=>pRow(`g${gi}.s.rel${['R','G','B'][ri]}`));
-    push([{type:'head',label:'byt · tożsamość'}, pRow(`g${gi}.color`), pRow(`g${gi}.alpha`), pRow(`g${gi}.f.dna`), pRow(`g${gi}.f.bits`)]);
+    const ghostLabel = gi===GHOST_GAS_IDX ? ' ☭ DUSZNIK' : '';
+    push([{type:'head',label:'byt · tożsamość'+ghostLabel}, pRow(`g${gi}.color`), pRow(`g${gi}.f.dna`), pRow(`g${gi}.f.bits`)]);
     push([{type:'head',label:'sampler · preset geometrii'}, {type:'preview',kind:'sensor'}, pRow(`g${gi}.s.preset`), pRow(`g${gi}.s.wDna`), pRow(`g${gi}.s.wTrail`), pRow(`g${gi}.s.zeroSense`), pRow(`g${gi}.s.trailMode`), pRow(`g${gi}.s.scale`), ...relRows]);
     push([{type:'head',label:'decyzja - moralny kompas'}, pRow(`g${gi}.d.beh`)]);
     push([{type:'head',label:'ruch'}, pRow(`g${gi}.b.stepFraction`), {type:'note',label:'1.0=pełny skok · <1=ślizg · >1=overshoot'}]);
@@ -2370,7 +2451,7 @@ async function init(){
   console.log('[init] WebGPU OK, format=', format, 'canvas=', canvas.width+'×'+canvas.height);
 
   simBuffer = device.createBuffer({size: simData.byteLength, usage: GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
-  layerBuffer = device.createBuffer({size: layerData.byteLength, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
+  layerBuffer = device.createBuffer({size: layerData.byteLength, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST}); // includes ghost slot
   presetBuffer = device.createBuffer({size: presetsData.byteLength, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
   sensorBuffer = device.createBuffer({size: sensorData.byteLength, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
   brownSensorBuffer = device.createBuffer({size: brownSensorData.byteLength, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
@@ -2470,8 +2551,10 @@ async function init(){
 function rebuild(){
   resize();
   sanitizeParticleConfig();
-  particleCount = Math.min(simState.layerCount * simState.perLayer, getMaxParticlesByApi());
-  perLayerCount = Math.floor(particleCount / Math.max(1, simState.layerCount));
+  const baseCount = Math.min(simState.layerCount * simState.perLayer, getMaxParticlesByApi());
+  const ghostCount = simState.ghostCount || 50;
+  particleCount = Math.min(baseCount + ghostCount, getMaxParticlesByApi());
+  perLayerCount = Math.floor(baseCount / Math.max(1, simState.layerCount));
   simState.perLayer = perLayerCount;
   particlesEl.textContent = particleCount.toLocaleString();
   setStatus(`Running. Trail RGB sense live · ${particleCount.toLocaleString()} particles · max API ${maxParticlesByApi.toLocaleString()} · WG ${WORKGROUP}`);
@@ -2480,7 +2563,8 @@ function rebuild(){
   writePresetBuffers();
   writeLayerData(false);
   writeSimData();
-  device.queue.writeBuffer(particleBuffer, 0, buildParticles(particleCount, simState.layerCount));
+  const allParticles = buildParticles(particleCount, simState.layerCount);
+  device.queue.writeBuffer(particleBuffer, 0, allParticles);
   renderBindGroup = device.createBindGroup({layout: pointPipeline.getBindGroupLayout(0), entries:[
     {binding:0, resource:{buffer:particleBuffer}}, {binding:1, resource:{buffer:simBuffer}}, {binding:2, resource:{buffer:layerBuffer}}
   ]});
@@ -2597,6 +2681,8 @@ function updateDnaDots(){
     const col = hot ? palette[li] : '#222';
     return `<span style="color:${col};transition:color .4s">●</span>`;
   }).join('');
+  const gs = document.getElementById('ghostStat');
+  if(gs) gs.textContent = simState.ghostCount || 50;
 }
 
 init().catch(err=>{ console.error(err); setStatus(String(err && err.message || err)); });
