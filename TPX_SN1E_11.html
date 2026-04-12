@@ -1504,7 +1504,7 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32) -> vec4f 
 fn amandaStep(@builtin(global_invocation_id) gid: vec3u) {
   let li = gid.x;
   if (f32(li) >= sim.layerCount) { amandaOut[li] = vec4f(0.0); return; }
-  let entry = amandaState[li];
+
   if (entry.isActive < 0.5 || layers[li].senseInfo.y < 0.5) {
     amandaOut[li] = vec4f(0.0, 0.0, -1.0, 0.0);
     return;
@@ -2536,7 +2536,7 @@ function frame(t){
   // JS Amanda only runs when GPU Amanda is NOT active
   const emittersMoved = simState.amandaMode ? false : stepAmandaEmitters(dt);
   // GPU Amanda: write state before dispatch
-  if(simState.amandaMode && amandaStateBuffer) amandaWriteState();
+
   updateBrownSensors();
   writeSimData(dt);
   const encoder = device.createCommandEncoder();
