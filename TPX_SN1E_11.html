@@ -2027,10 +2027,16 @@ function buildList(){
   if(ctx.type==='root'){
     push([{type:'title',label:'LATENT SPACE WEBGPU'}]);
     push([pRow('sim.layers'), pRow('sim.perLayer'), pRow('sim.decay'), pRow('sim.bgColor'), pRow('sim.bgAlpha'), pRow('sim.reversed'), pRow('sim.commonMap'), pRow('sim.amanda'),
-          pRow('sim.brownMode'), pRow('sim.brownFirst'), pRow('sim.observerLink'), pRow('sim.worldScale'), pRow('sim.simRes')]);
+          pRow('sim.brownMode'), pRow('sim.brownFirst'), pRow('sim.observerLink'), pRow('sim.worldScale'), pRow('sim.simRes'), pRow('sim.ghost')]);
     push([{type:'head',label:'akcje'}, {type:'action',label:'REBUILD BUFFERS',key:'r',act:'rebuild'}, {type:'action',label:'RANDOMIZE LAYERS',key:'~',act:'randomize'}]);
+    push([{type:'nav',label:'DUSZNIKI ☭',key:'0',ctx:{type:'ghost'},gas:null,style:'ghost'}]);
     push(Array.from({length:simState.layerCount}, (_,i)=>({type:'nav',label:'GAS '+GAS_NAMES[i],key:String((i+1)%10),ctx:{type:'gas',gi:i},gas:i})));
     push([{type:'head',label:'status modelu'}, {type:'note',label:'DNA + preset sampler + RGB trail sense · 0-sense RAW / INERTIA · trail mode RAW / TERYTORIUM / MIESZANINA'}]);
+  }
+  if(ctx.type==='ghost'){
+    push([{type:'action',label:'WRÓĆ',key:'ESC',act:'back'},{type:'title',label:'DUSZNIKI ☭'}]);
+    push([{type:'head',label:'czarna materia'}, pRow('sim.ghost')]);
+    push([{type:'note',label:'duszniki startuja wszędzie · białe · XOR · krzyżowe sensory · wcielają się gdy wyczują trac innego gazu'}]);
   }
   if(ctx.type==='gas'){
     const gi=ctx.gi;
