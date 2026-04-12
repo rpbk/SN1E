@@ -525,7 +525,7 @@ let _amandaSensorFrame = 0; // [sx,sy,metric,valid] × MAX_LAYERS×MAX_SAMPLES
 let amandaPipeline    = null;
 let amandaBindGroups  = [];
 const amandaStateData = new Float32Array(6 * 4); // MAX_LAYERS=6, 4 floats each
-const amandaGPU = { readPending: false, lastOut: null };
+const amandaGPU = { readPending: false, lastOut: null, pending: null, copyScheduled: false, sensorCopyScheduled: false, sensorReadout: null, dnaChangedAt: new Array(6).fill(0) };
 let trailSampler, trailTextures = [], trailViews = [];
 let computePipeline, pointPipeline, pointPipelineWhite, fadePipeline, displayPipeline;
 let computeBindGroups = [], renderBindGroup, fadeBindGroups = [], displayBindGroups = [];
@@ -715,17 +715,7 @@ function stepAmandaEmitters(dt){  if(!simState.amandaMode) return false;
 // All GPU writes happen inside frame() — never from async callbacks.
 // Callbacks only write to JS state. frame() applies them at the right moment.
 
-function amandaWriteState(){
-  for(let li=0; li<6; li++){
-    const g = simState.gases[li];
-    const base = li * 4;
-    amandaStateData[base+0] = g.emitter.vx || 0.001;
-    amandaStateData[base+1] = g.emitter.vy || 0;
-    amandaStateData[base+2] = (simState.amandaMode && g.lc.mode==='point') ? 1.0 : 0.0;
-    amandaStateData[base+3] = 0;
-  }
-  device.queue.writeBuffer(amandaStateBuffer, 0, amandaStateData);
-}
+// amandaWriteState removed — particle 0 IS the emitter, no state buffer needed
 
 function amandaScheduleReadback(encoder){
   // copy amandaOut → staging (inside encoder, before submit)
@@ -765,55 +755,28 @@ function amandaStartMapAsync(){
 }
 
 function amandaApplyPending(){
-  // called at START of frame() — applies last readback result to JS state + GPU writes
+  // particle 0..layerCount-1 ARE the emitters — GPU moves them, no position sync needed
+  // CPU only handles DNA state changes based on what the emitter sensed
   if(!amandaGPU.pending || !simState.amandaMode) return;
   const raw = amandaGPU.pending;
   amandaGPU.pending = null;
-  const MOVE_ALPHA = 0.18;
-  const STEP = 0.0015;
   let dnaDirty = false;
   for(let li=0; li<simState.layerCount; li++){
     const g = simState.gases[li];
     if(g.lc.mode !== 'point') continue;
-    const base    = li * 4;
-    const evalX   = raw[base+0];
-    const evalY   = raw[base+1];
-    const evalMode= raw[base+2];
-    const flags   = raw[base+3];
-    let targetVx = g.emitter.vx || 0.001;
-    let targetVy = g.emitter.vy || 0;
-    if(evalMode > 0.5){
-      const dx = evalX - g.emitter.x, dy = evalY - g.emitter.y;
-      const len = Math.hypot(dx, dy);
-      if(len > 1e-6){ targetVx = (dx/len)*STEP; targetVy = (dy/len)*STEP; }
-    } else if(evalMode > -0.5){
-      const len = Math.hypot(evalX, evalY);
-      if(len > 1e-6){ targetVx = (evalX/len)*STEP; targetVy = (evalY/len)*STEP; }
-    } else {
-      const fallbackAngle = (flags % 1) / 0.0001 || 0.3926991;
-      const side = Math.sin((g.emitter.x*127.1 + li*0.17)*311.7) > 0 ? 1 : -1;
-      const rot = fallbackAngle * side;
-      const vx = g.emitter.vx||0.001, vy = g.emitter.vy||0;
-      const l = Math.hypot(vx,vy)||STEP;
-      const cs = Math.cos(rot), sn = Math.sin(rot);
-      targetVx = (vx/l*cs - vy/l*sn)*STEP;
-      targetVy = (vx/l*sn + vy/l*cs)*STEP;
-    }
-    g.emitter.vx = g.emitter.vx*(1-MOVE_ALPHA) + targetVx*MOVE_ALPHA;
-    g.emitter.vy = g.emitter.vy*(1-MOVE_ALPHA) + targetVy*MOVE_ALPHA;
-    g.emitter.x  = ((g.emitter.x + g.emitter.vx) % 1 + 1) % 1;
-    g.emitter.y  = ((g.emitter.y + g.emitter.vy) % 1 + 1) % 1;
-    const layBase = li * 24;
-    layerData[layBase+0] = g.emitter.x;
-    layerData[layBase+1] = g.emitter.y;
-    // DNA: bit-depth mutation
+    const evalMode = raw[li * 4 + 2];
     const bits = g.field.bits|0;
-    if(evalMode < -0.5 && bits > 1){ g.field.bits = bits - 1; dnaDirty = true; }
-    else if(evalMode > 0.5 && bits < 16){ g.field.bits = bits + 1; dnaDirty = true; }
+    if(evalMode < -0.5 && bits > 1){
+      g.field.bits = bits - 1;  // emiter się zgubił → uprość pole
+      amandaGPU.dnaChangedAt[li] = performance.now();
+      dnaDirty = true;
+    } else if(evalMode > 0.5 && bits < 16){
+      g.field.bits = bits + 1;  // emiter trafił w coś konkretnego → idź głębiej
+      amandaGPU.dnaChangedAt[li] = performance.now();
+      dnaDirty = true;
+    }
   }
-  // single writeLayerData covers both position + DNA changes
-  writeLayerData(false);
-  if(dnaDirty) updateSensorViz();
+  if(dnaDirty){ writeLayerData(false); updateSensorViz(); }
 }
 
 function saneDecay(v){ const n = Number(v); return Number.isFinite(n) ? clamp(Math.round(n), 0, 255) : 244; }
@@ -1312,8 +1275,10 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
   if (p.pos.y < 0.0 && p.pos.y > -0.5) { p.pos.y += 1.0; }
   if (p.pos.y > 1.0) { p.pos.y -= 1.0; }
 
-  if (!isDead && deathMode > 0 && p.life <= 0.0) {
-    let ex = lp.emitter.x; let ey = lp.emitter.y;
+  let isEmitter = i < u32(sim.layerCount);
+  if (!isDead && !isEmitter && deathMode > 0 && p.life <= 0.0) {
+    let emPos = particles[layerIndex].pos;
+    let ex = emPos.x; let ey = emPos.y;
     let a = hash11(p.seed + sim.time + f32(i)) * 6.2831853;
     let r = hash11(p.seed + 71.0 + f32(i) * 0.13) * 0.035;
     if (respawnMode == 0) {
@@ -1343,10 +1308,11 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
   }
 
   // Continuous stream: martwe sloty zapalają się z emitera niezależnie od respawnu
-  if (isDead && spawnRate > 0.0) {
+  if (isDead && !isEmitter && spawnRate > 0.0) {
     let rnd = hash11(p.seed + sim.time * 17.0 + f32(i) * 0.618);
     if (rnd < spawnRate) {
-      let ex = lp.emitter.x; let ey = lp.emitter.y;
+      let emPos = particles[layerIndex].pos;
+      let ex = emPos.x; let ey = emPos.y;
       let a = hash11(p.seed + sim.time * 1.7 + f32(i)) * 6.2831853;
       let r = hash11(p.seed + 19.0 + f32(i) * 0.07) * 0.035;
       p.pos = vec2f(ex + cos(a)*r, ey + sin(a)*r);
@@ -1405,14 +1371,14 @@ struct LayerParams {
 };
 struct PresetMeta { offset:u32, count:u32, _a:u32, _b:u32, };
 struct SensorSample { dist:f32, angle:f32, relative:f32, _pad:f32, };
-struct AmandaEntry { vx:f32, vy:f32, isActive:f32, pad:f32, };
+struct Particle { pos:vec2f, vel:vec2f, life:f32, seed:f32, layer:f32, _pad:f32, energy:f32, age:f32, character:f32, memory:f32, };
 
 @group(0) @binding(0) var<uniform>           sim          : SimParams;
 @group(0) @binding(1) var<storage, read>     layers       : array<LayerParams>;
 @group(0) @binding(2) var<storage, read>     presets      : array<PresetMeta>;
 @group(0) @binding(3) var<storage, read>     sensorSamples: array<SensorSample>;
 @group(0) @binding(4) var                    trailTex     : texture_2d<f32>;
-@group(0) @binding(5) var<storage, read>     amandaState  : array<AmandaEntry>;
+@group(0) @binding(5) var<storage, read>     particles    : array<Particle>;
 @group(0) @binding(6) var<storage, read_write> amandaOut  : array<vec4f>;
 @group(0) @binding(7) var<storage, read_write> sensorReadout : array<vec4f>;
 
@@ -2347,7 +2313,7 @@ function rebuildAmandaBindGroups(){
     {binding:2, resource:{buffer:presetBuffer}},
     {binding:3, resource:{buffer:sensorBuffer}},
     {binding:4, resource: trailViews[i]},
-    {binding:5, resource:{buffer:amandaStateBuffer}},
+    {binding:5, resource:{buffer:particleBuffer}},
     {binding:6, resource:{buffer:amandaOutBuffer}},
     {binding:7, resource:{buffer:amandaSensorReadoutBuffer}}
   ]}));
@@ -2601,8 +2567,21 @@ function frame(t){
   // After submit: start mapAsync for the copy we just scheduled
   if(simState.amandaMode) amandaStartMapAsync();
   if(emittersMoved) renderUI();
+  if(simState.amandaMode) updateDnaDots();
   renderOverlay();
   requestAnimationFrame(frame);
+}
+
+function updateDnaDots(){
+  const el = document.getElementById('dna-dots');
+  if(!el) return;
+  const now = performance.now();
+  el.innerHTML = Array.from({length: simState.layerCount}, (_,li) => {
+    const age = now - (amandaGPU.dnaChangedAt[li]||0);
+    const hot = age < 800;
+    const col = hot ? palette[li] : '#222';
+    return `<span style="color:${col};transition:color .4s">●</span>`;
+  }).join('');
 }
 
 init().catch(err=>{ console.error(err); setStatus(String(err && err.message || err)); });
