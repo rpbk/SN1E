@@ -748,54 +748,67 @@ function amandaDoReadback(){
     amandaGPU.readPending = false;
     amandaGPU.lastOut = raw;
     if(!simState.amandaMode) return;
-    const alpha = 0.25;
-    let changed = false;
+    // CPU is source of truth for positions. GPU eval result drives movement.
+    // Lerp smoothing eliminates ping-pong flicker between sensor attractors.
+    const MOVE_ALPHA = 0.18;  // how fast emitter commits to new direction
+    const STEP = 0.0015;
+    let posDirty = false;
+    let dnaDirty = false;
     for(let li=0; li<simState.layerCount; li++){
       const g = simState.gases[li];
       if(g.lc.mode !== 'point') continue;
-      const base = li * 4;
-      const evalMode = raw[base+2]; // z = evalMode (1=body, 0=mind, -1=fallback)
-      const newX = raw[base+0];
-      const newY = raw[base+1];
-      const stepScale = 0.0015;
+      const base    = li * 4;
+      const evalX   = raw[base+0];   // best pos x (body) or dir x (mind)
+      const evalY   = raw[base+1];
+      const evalMode= raw[base+2];
+      const flags   = raw[base+3];
+      // ── Compute target velocity from eval result ──────────────────────
+      let targetVx = g.emitter.vx || 0.001;
+      let targetVy = g.emitter.vy || 0;
       if(evalMode > 0.5){
-        // body hit — move toward exact position
-        const dx = newX - g.emitter.x;
-        const dy = newY - g.emitter.y;
-        const len = Math.hypot(dx,dy);
-        if(len > 1e-6){
-          g.emitter.vx = (dx/len) * stepScale;
-          g.emitter.vy = (dy/len) * stepScale;
-        }
+        // body hit — steer toward attractor position
+        const dx = evalX - g.emitter.x, dy = evalY - g.emitter.y;
+        const len = Math.hypot(dx, dy);
+        if(len > 1e-6){ targetVx = (dx/len)*STEP; targetVy = (dy/len)*STEP; }
       } else if(evalMode > -0.5){
-        // mind — move in direction
-        const len = Math.hypot(newX, newY);
-        if(len > 1e-6){
-          g.emitter.vx = (newX/len) * stepScale;
-          g.emitter.vy = (newY/len) * stepScale;
-        }
+        // mind hit — move in best direction
+        const len = Math.hypot(evalX, evalY);
+        if(len > 1e-6){ targetVx = (evalX/len)*STEP; targetVy = (evalY/len)*STEP; }
       } else {
-        // fallback — keep going, small rotation
-        const flags = raw[base+3];
-        const fallbackAngle = (flags % 1) / 0.0001;
+        // fallback — rotate slightly
+        const fallbackAngle = (flags % 1) / 0.0001 || 0.3926991;
         const side = Math.sin((g.emitter.x*127.1 + li*0.17)*311.7) > 0 ? 1 : -1;
-        const rot = (fallbackAngle || 0.3926991) * side;
-        const vx = g.emitter.vx || 0.001, vy = g.emitter.vy || 0;
-        const l = Math.hypot(vx,vy) || stepScale;
+        const rot = fallbackAngle * side;
+        const vx = g.emitter.vx||0.001, vy = g.emitter.vy||0;
+        const l = Math.hypot(vx,vy)||STEP;
         const cs = Math.cos(rot), sn = Math.sin(rot);
-        g.emitter.vx = (vx/l*cs - vy/l*sn) * stepScale;
-        g.emitter.vy = (vx/l*sn + vy/l*cs) * stepScale;
+        targetVx = (vx/l*cs - vy/l*sn)*STEP;
+        targetVy = (vx/l*sn + vy/l*cs)*STEP;
       }
+      // ── Lerp velocity → smooth direction changes, no ping-pong ────────
+      g.emitter.vx = g.emitter.vx*(1-MOVE_ALPHA) + targetVx*MOVE_ALPHA;
+      g.emitter.vy = g.emitter.vy*(1-MOVE_ALPHA) + targetVy*MOVE_ALPHA;
+      // ── Apply to position — CPU writes, layerBuffer stays consistent ──
       g.emitter.x = ((g.emitter.x + g.emitter.vx) % 1 + 1) % 1;
       g.emitter.y = ((g.emitter.y + g.emitter.vy) % 1 + 1) % 1;
       const layBase = li * 24;
       layerData[layBase+0] = g.emitter.x;
       layerData[layBase+1] = g.emitter.y;
-      changed = true;
+      posDirty = true;
+      // ── DNA mutation: bit-depth first ─────────────────────────────────
+      const bits = g.field.bits|0;
+      if(evalMode < -0.5 && bits > 1){
+        g.field.bits = bits - 1;   // lost → simplify field
+        dnaDirty = true;
+      } else if(evalMode > 0.5 && bits < 16){
+        g.field.bits = bits + 1;   // strong attractor → go deeper
+        dnaDirty = true;
+      }
     }
-    if(changed && device && layerBuffer){
+    if(posDirty && device && layerBuffer){
       device.queue.writeBuffer(layerBuffer, 0, layerData);
     }
+    if(dnaDirty){ writeLayerData(false); updateSensorViz(); }
   }).catch(()=>{ amandaGPU.readPending = false; });
 }
 
@@ -1522,7 +1535,6 @@ fn amandaStep(@builtin(global_invocation_id) gid: vec3u) {
   let li = gid.x;
   if (f32(li) >= sim.layerCount) { amandaOut[li] = vec4f(0.0); return; }
   let entry = amandaState[li];
-  // only move in point-mode layers (senseInfo.y > 0.5 = isPoint)
   if (entry.isActive < 0.5 || layers[li].senseInfo.y < 0.5) {
     amandaOut[li] = vec4f(0.0, 0.0, -1.0, 0.0);
     return;
@@ -1530,6 +1542,8 @@ fn amandaStep(@builtin(global_invocation_id) gid: vec3u) {
   let pos     = layers[li].emitter;
   let heading = vec2f(entry.vx, entry.vy);
   let result  = evaluateSampler(pos, heading, li, f32(li) * 17.123);
+
+  // Send eval result to CPU — CPU owns positions and moves emitter
   amandaOut[li] = result;
 
   // ── sensor readout for CPU visualization ─────────────────────────────
