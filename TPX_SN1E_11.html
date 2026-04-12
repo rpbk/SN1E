@@ -518,6 +518,7 @@ const simState = {
 let device, context, format;
 let simBuffer, layerBuffer, particleBuffer, sensorBuffer, presetBuffer, brownSensorBuffer;
 // ── AMANDA GPU buffers ──────────────────────────────────────────────────
+const GHOST_GAS_IDX = MAX_LAYERS - 1;  // last gas slot = ghost layer
 // Initialize ghost gas (last slot)
 (function initGhostGas(){
   const g = simState.gases[GHOST_GAS_IDX];
@@ -559,7 +560,6 @@ let lastUiTouchTs = -1;
 
 const simData = new Float32Array(20);
 const LAYER_FLOATS = 24;
-const GHOST_GAS_IDX = MAX_LAYERS - 1;  // last gas slot = ghost layer
 const layerData = new Float32Array(MAX_LAYERS * LAYER_FLOATS);
 const presetsData = new Uint32Array(MAX_PRESETS * 4);
 const sensorData = new Float32Array(MAX_PRESETS * MAX_SAMPLES * 4);
