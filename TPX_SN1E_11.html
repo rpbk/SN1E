@@ -718,7 +718,7 @@ function amandaWriteState(){
     const base = li * 4;
     amandaStateData[base+0] = g.emitter.vx || 0.001;
     amandaStateData[base+1] = g.emitter.vy || 0;
-    amandaStateData[base+2] = (simState.amandaMode && g.lc.mode==='point') ? 1.0 : 0.0;
+    amandaStateData[base+2] = (simState.amandaMode && g.lc.mode==='point') ? 1.0 : 0.0; // isActive
     amandaStateData[base+3] = 0;
   }
   device.queue.writeBuffer(amandaStateBuffer, 0, amandaStateData);
@@ -1388,7 +1388,7 @@ struct LayerParams {
 };
 struct PresetMeta { offset:u32, count:u32, _a:u32, _b:u32, };
 struct SensorSample { dist:f32, angle:f32, relative:f32, _pad:f32, };
-struct AmandaEntry { vx:f32, vy:f32, active:f32, pad:f32, };
+struct AmandaEntry { vx:f32, vy:f32, isActive:f32, pad:f32, };
 
 @group(0) @binding(0) var<uniform>           sim          : SimParams;
 @group(0) @binding(1) var<storage, read>     layers       : array<LayerParams>;
@@ -1523,7 +1523,7 @@ fn amandaStep(@builtin(global_invocation_id) gid: vec3u) {
   if (f32(li) >= sim.layerCount) { amandaOut[li] = vec4f(0.0); return; }
   let entry = amandaState[li];
   // only move in point-mode layers (senseInfo.y > 0.5 = isPoint)
-  if (entry.active < 0.5 || layers[li].senseInfo.y < 0.5) {
+  if (entry.isActive < 0.5 || layers[li].senseInfo.y < 0.5) {
     amandaOut[li] = vec4f(0.0, 0.0, -1.0, 0.0);
     return;
   }
