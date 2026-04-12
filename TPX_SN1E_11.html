@@ -1505,15 +1505,14 @@ fn amandaStep(@builtin(global_invocation_id) gid: vec3u) {
   let li = gid.x;
   if (f32(li) >= sim.layerCount) { amandaOut[li] = vec4f(0.0); return; }
 
-  if (entry.isActive < 0.5 || layers[li].senseInfo.y < 0.5) {
+  if (layers[li].senseInfo.y < 0.5) {
     amandaOut[li] = vec4f(0.0, 0.0, -1.0, 0.0);
     return;
   }
-  let pos     = layers[li].emitter;
-  let heading = vec2f(entry.vx, entry.vy);
+  let emitter = particles[li];
+  let pos     = emitter.pos;
+  let heading = emitter.vel;
   let result  = evaluateSampler(pos, heading, li, f32(li) * 17.123);
-
-  // Send eval result to CPU — CPU owns positions and moves emitter
   amandaOut[li] = result;
 
   // ── sensor readout for CPU visualization ─────────────────────────────
