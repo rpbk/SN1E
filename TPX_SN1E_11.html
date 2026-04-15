@@ -2724,7 +2724,7 @@ function frame(t){
   document.getElementById('seedStat').textContent = SESSION_SEED.toString(16).toUpperCase();
   document.getElementById('logStat').textContent = sessionLog.events.length;
   // Apply Amanda readback results first — before any GPU writes this frame
-  if((simState.particleTopology||0) >= 1 || (simState.sensorTopology||0) >= 1){mandaApplyPending();
+  if(simState.amandaMode) amandaApplyPending();
   if(layersDirty) writeLayerData(false);
   // JS Amanda only runs when GPU Amanda is NOT active
   const emittersMoved = stepAmandaEmitters(dt);
