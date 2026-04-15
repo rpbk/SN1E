@@ -724,53 +724,6 @@ function updateBrownSensors(){
   if(device&&brownSensorBuffer) device.queue.writeBuffer(brownSensorBuffer,0,brownSensorData);
 }
 
-function stepAmandaEmitters(dt){  if(!simState.amandaMode) return false;
-  let changed = false;
-  const timeSec = performance.now()/1000;
-  for(let gi=0; gi<simState.layerCount; gi++){
-    const g = simState.gases[gi];
-    if(g.lc.mode !== 'point') continue;
-    const heading = {x: g.emitter.vx||0.001, y: g.emitter.vy||0};
-    const ev = evaluateEmitterSamplerJS(gi, g.emitter, heading, (gi+1)*17.123, timeSec);
-    const stepScale = 0.0015 * Math.max(0.25, dt * 60);
-    if(ev.hasAny && Math.hypot(ev.bestDir.x, ev.bestDir.y) > 1e-6){
-      g.emitter.vx = ev.bestDir.x * stepScale;
-      g.emitter.vy = ev.bestDir.y * stepScale;
-      const _tp = applyTopologyJS(g.emitter.x + g.emitter.vx, g.emitter.y + g.emitter.vy, g.emitter.vx, g.emitter.vy);
-      g.emitter.x = _tp.x; g.emitter.y = _tp.y;
-    } else {
-      const dirLen = Math.hypot(heading.x, heading.y) || 1;
-      const side = Math.sin((g.emitter.x + gi*0.17 + timeSec*0.07)*127.1 + (g.emitter.y+1.37)*311.7) > 0 ? 1 : -1;
-      const rot = ev.fallbackAngle * side;
-      const hx = heading.x/dirLen, hy = heading.y/dirLen;
-      const cs = Math.cos(rot), sn = Math.sin(rot);
-      g.emitter.vx = (hx * cs - hy * sn) * stepScale;
-      g.emitter.vy = (hx * sn + hy * cs) * stepScale;
-    }
-    const base = gi * LAYER_FLOATS;
-    layerData[base+0] = g.emitter.x;
-    layerData[base+1] = g.emitter.y;
-    changed = true;
-  }
-  if(changed && device && layerBuffer){
-    device.queue.writeBuffer(layerBuffer, 0, layerData);
-  }
-  // sync emitter particle positions on GPU so Amanda shader reads correct pos
-  if(simState.amandaMode && device && particleBuffer){
-    for(let li = 0; li < simState.layerCount; li++){
-      const g2 = simState.gases[li];
-      const posData = new Float32Array([g2.emitter.x, g2.emitter.y]);
-      device.queue.writeBuffer(particleBuffer, li * PARTICLE_FLOATS * 4, posData);
-    }
-  }
-  return changed;
-}
-
-// ── AMANDA GPU readback ──────────────────────────────────────────────────
-// All GPU writes happen inside frame() — never from async callbacks.
-// Callbacks only write to JS state. frame() applies them at the right moment.
-
-// amandaWriteState removed — particle 0 IS the emitter, no state buffer needed
 
 function amandaScheduleReadback(encoder){
   // copy amandaOut → staging (inside encoder, before submit)
@@ -2726,8 +2679,7 @@ function frame(t){
   // Apply Amanda readback results first — before any GPU writes this frame
   if(simState.amandaMode) amandaApplyPending();
   if(layersDirty) writeLayerData(false);
-  // JS Amanda only runs when GPU Amanda is NOT active
-  const emittersMoved = stepAmandaEmitters(dt);
+  const emittersMoved = false; // emitter movement fully on GPU (particle[0])
   // GPU Amanda: write state before dispatch
 
   updateBrownSensors();
@@ -2737,7 +2689,9 @@ function frame(t){
   const cpass = encoder.beginComputePass();
   cpass.setPipeline(computePipeline); cpass.setBindGroup(0, computeBindGroups[readTrailIndex]); cpass.dispatchWorkgroups(Math.ceil(particleCount / WORKGROUP));
   // ── AMANDA GPU dispatch (reads trail from PREVIOUS frame via readTrailIndex) ──
-  if(simState.amandaMode && amandaBindGroups[readTrailIndex]){
+  // Amanda GPU: emitter movement always on GPU for point-mode layers
+  const hasPointLayers = simState.gases.slice(0,simState.layerCount).some(g=>g.lc.mode==='point');
+  if(hasPointLayers && amandaBindGroups[readTrailIndex]){
     cpass.setPipeline(amandaPipeline);
     cpass.setBindGroup(0, amandaBindGroups[readTrailIndex]);
     cpass.dispatchWorkgroups(1);  // 1 workgroup × workgroup_size(MAX_LAYERS=6)
@@ -2754,13 +2708,13 @@ function frame(t){
   const view = context.getCurrentTexture().createView();
   const displayPass = encoder.beginRenderPass({colorAttachments:[{view, clearValue:{r:0,g:0,b:0,a:1}, loadOp:'clear', storeOp:'store'}]});
   displayPass.setPipeline(displayPipeline); displayPass.setBindGroup(0, displayBindGroups[writeTrailIndex]); displayPass.draw(3,1,0,0); displayPass.end();
-  if(simState.amandaMode && amandaOutBuffer) amandaScheduleReadback(encoder);
+  if(hasPointLayers && amandaOutBuffer) amandaScheduleReadback(encoder);
   device.queue.submit([encoder.finish()]);
   readTrailIndex = writeTrailIndex;
   // After submit: start mapAsync for the copy we just scheduled
-  if(simState.amandaMode) amandaStartMapAsync();
+  if(hasPointLayers) amandaStartMapAsync();
   if(emittersMoved) renderUI();
-  if(simState.amandaMode) updateDnaDots();
+  if(simState.amandaMode) updateDnaDots(); // DNA dots only in Amanda mode
   renderOverlay();
   requestAnimationFrame(frame);
 }
