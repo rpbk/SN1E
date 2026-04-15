@@ -2059,8 +2059,8 @@ function rebuildDebounced(delay=180){
 regParam({id:'sim.layers',label:'warstwy',type:'number',min:1,max:MAX_LAYERS,step:1,get:()=>simState.layerCount,set:v=>{simState.layerCount=clamp(Math.round(v),1,MAX_LAYERS); simState.perLayer=Math.min(simState.perLayer,getMaxPerLayerByApi(simState.layerCount)); if(selectedLayer>=simState.layerCount) selectedLayer=simState.layerCount-1; invalidateCommonGpuCache(); rebuildDebounced(120); renderUI();}});
 regParam({id:'sim.perLayer',label:'cząstki / warstwę',type:'number',min:1,max:()=>getMaxPerLayerByApi(simState.layerCount),step:10000,get:()=>simState.perLayer,set:v=>{simState.perLayer=clamp(Math.round(v),1,getMaxPerLayerByApi(simState.layerCount)); rebuildDebounced(180); renderUI();}});
 regParam({id:'sim.decay',label:'zanikanie śladu [0..255]',type:'number',min:0,max:255,step:1,fmt:v=>saneDecay(v)+' · '+(saneDecay(v)/255).toFixed(3),get:()=>simState.blurDecay,set:v=>{simState.blurDecay=saneDecay(v);}});
-regParam({id:'sim.commonMap',label:'THE COMMONMAP',type:'list',opts:['OFF','ON'],get:()=>simState.commonMap?1:0,set:v=>{simState.commonMap=!!v; invalidateCommonGpuCache(); updateSensorViz(); renderUI();}});
-regParam({id:'sim.amanda',label:'TRYB AMANDY',type:'list',opts:['OFF','ON'],get:()=>simState.amandaMode?1:0,set:v=>{simState.amandaMode=!!v; renderUI();}});
+regParam({id:'sim.commonMap',label:'THE COMMONMAP',type:'toggle',get:()=>!!simState.commonMap,set:v=>{simState.commonMap=!!v; invalidateCommonGpuCache(); updateSensorViz(); renderUI();}});
+regParam({id:'sim.amanda',label:'TRYB AMANDY',type:'toggle',get:()=>!!simState.amandaMode,set:v=>{simState.amandaMode=!!v; renderUI();}});
 regParam({id:'sim.brownMode',label:'BROWN MODE',type:'list',opts:['off','colony','individual'],
   get:()=>['off','colony','individual'].indexOf(simState.brownMode),
   set:v=>{simState.brownMode=['off','colony','individual'][v]; renderUI();}});
@@ -2088,7 +2088,7 @@ regParam({id:'sim.substeps',label:'SUBSTEPS / FRAME',type:'number',min:1,max:16,
   set:v=>{simState.simSubsteps=clamp(Math.round(v),1,16); renderUI();}});
 regParam({id:'sim.hideHud',label:'HUD',type:'list',opts:['POKAŻ','SCHOWAJ'],
   get:()=>simState.hideHud?1:0,
-  set:v=>{simState.hideHud=!!v; applyHudVisibility(); renderUI();}});
+  set:v=>{simState.hideHud=!v; applyHudVisibility(); renderUI();}});
 regParam({id:'sim.bgColor',label:'KOLOR TŁA',type:'color',
   get:()=>bgHex(),
   set:v=>{
@@ -2130,7 +2130,7 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
   regParam({id:`g${gi}.s.preset`,label:'sensor preset',type:'list',opts:SENSOR_PRESETS.map(p=>p.lbl),get:()=>SENSOR_PRESETS.findIndex(p=>p.id===g().sampler.preset),set:v=>{g().sampler.preset=SENSOR_PRESETS[v].id; layersDirty=true; writeLayerData(false); updateSensorViz(); renderUI();}});
   regParam({id:`g${gi}.s.wDna`,label:'waga DNA [%]',type:'number',min:0,max:200,step:5,get:()=>g().sampler.wDna,set:v=>{g().sampler.wDna=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
   regParam({id:`g${gi}.s.wTrail`,label:'waga śladów [%]',type:'number',min:0,max:200,step:5,get:()=>g().sampler.wTrail,set:v=>{g().sampler.wTrail=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
-  regParam({id:`g${gi}.s.zeroSense`,label:'0-sense mode',type:'list',opts:['RAW','INERTIA'],get:()=>g().sampler.zeroSense==='inertia'?1:0,set:v=>{g().sampler.zeroSense=v?'inertia':'raw'; layersDirty=true; writeLayerData(false); renderUI();}});
+  regParam({id:`g${gi}.s.zeroSense`,label:'0-sense inertia',type:'toggle',get:()=>g().sampler.zeroSense==='inertia',set:v=>{g().sampler.zeroSense=v?'inertia':'raw'; layersDirty=true; writeLayerData(false); renderUI();}});
   // TRYB ŚLADU — jak interpretuję cudzą obecność w trail
   // raw: absolutna wartość kanału (dotychczasowe zachowanie, nigdy nie usuwać)
   // territory: dominacja mojego kanału — szukam gdzie jestem u siebie (moje terytorium)
@@ -2366,7 +2366,7 @@ window.addEventListener('pointercancel', e=>{
 });
 
 function getFlat(){ return buildList().flat; }
-function isInteractive(row){ return ['nav','action','list','number','color','section'].includes(row.type); }
+function isInteractive(row){ return ['nav','action','list','number','color','section','toggle'].includes(row.type); }
 function activateCurrent(){
   const row=getFlat()[uiCursor]; if(!row) return;
   if(row.type==='section'){ toggleSection(row); renderUI(); return; }
@@ -2400,6 +2400,7 @@ function moveCursor(dir){
   let pos=inter.findIndex(x=>x.i===uiCursor); if(pos<0) pos=0; const next=pos+dir; if(next>=0&&next<inter.length){ uiCursor=inter[next].i; renderUI(); }
 }
 window.addEventListener('keydown', e=>{
+  if(document.getElementById('hudDock')) return;
   if(e.target && ['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName)) return;
   const k=e.key;
   if(k==='ArrowUp'){ e.preventDefault(); moveCursor(-1); return; }
@@ -2994,6 +2995,15 @@ function updateDnaDots(){
     .hud-panel .row__val--list{cursor:pointer; position:relative; padding-right:20px}
     .hud-panel .row__val--list::after{content:'▾'; position:absolute; right:7px; top:50%; transform:translateY(-52%); color:rgba(255,255,255,.72); font-size:11px}
     .hud-panel .row__val--btn{cursor:pointer}
+    .hud-panel .ctrl{display:flex; align-items:center; gap:6px; margin-left:auto}
+    .hud-panel .ctrl-btn{min-width:26px; height:24px; border:1px solid rgba(255,255,255,.18); background:rgba(255,255,255,.08); color:#f5f5f2; border-radius:6px; cursor:pointer; font:600 14px 'Courier New',monospace; line-height:1}
+    .hud-panel .ctrl-btn:hover{background:rgba(255,255,255,.14)}
+    .hud-panel .ctrl-num{width:92px; height:24px; border:1px solid rgba(255,255,255,.18); background:rgba(255,255,255,.08); color:#ffd773; border-radius:6px; padding:2px 8px; font:600 12px 'Courier New',monospace}
+    .hud-panel .ctrl-select{min-width:160px; height:26px; border:1px solid rgba(255,255,255,.18); background:rgba(255,255,255,.08); color:#f5f5f2; border-radius:6px; padding:2px 8px; font:500 12px 'Courier New',monospace}
+    .hud-panel .ctrl-toggle{position:relative; width:46px; height:24px; border-radius:999px; border:1px solid rgba(255,255,255,.18); background:rgba(255,255,255,.10); cursor:pointer; flex:0 0 auto}
+    .hud-panel .ctrl-toggle.is-on{background:rgba(255,215,115,.25); border-color:rgba(255,215,115,.45)}
+    .hud-panel .ctrl-toggle::after{content:''; position:absolute; top:2px; left:2px; width:18px; height:18px; border-radius:50%; background:#f5f5f2; transition:left .08s ease}
+    .hud-panel .ctrl-toggle.is-on::after{left:24px; background:#ffd773}
     .hud-panel .row--nav .row__lbl{color:rgba(255,255,255,.92)}
     .hud-panel .kb{background:rgba(255,255,255,.05); border-color:rgba(255,255,255,.18); color:rgba(255,255,255,.72)}
     .hud-panel .row--cur .kb{background:rgba(255,241,199,.10); border-color:rgba(255,241,199,.28); color:#ffdc7d}
@@ -3072,6 +3082,60 @@ function updateDnaDots(){
     ensurePreviewCopy('commonPreviewHostR','commonMini');
   }
 
+  function fmtRowNumberValue(row){
+    const v = row.get();
+    return row.fmt ? row.fmt(v) : String(v);
+  }
+  function renderRowControl(row, side, idx){
+    if(row.type==='number'){
+      return '<div class="ctrl">'
+        +'<button class="ctrl-btn" data-role="minus" data-side="'+side+'" data-i="'+idx+'">−</button>'
+        +'<input class="ctrl-num" data-role="num" data-side="'+side+'" data-i="'+idx+'" type="number" step="'+(row.step||1)+'" value="'+String(row.get()).replace(/"/g,'&quot;')+'">'
+        +'<button class="ctrl-btn" data-role="plus" data-side="'+side+'" data-i="'+idx+'">+</button>'
+        +'</div>';
+    }
+    if(row.type==='list'){
+      return '<div class="ctrl"><select class="ctrl-select" data-role="select" data-side="'+side+'" data-i="'+idx+'">'
+        + row.opts.map((opt,i)=>'<option value="'+i+'"'+(i===row.get()?' selected':'')+'>'+String(opt).replace(/</g,'&lt;')+'</option>').join('')
+        +'</select></div>';
+    }
+    if(row.type==='toggle'){
+      return '<div class="ctrl"><button class="ctrl-toggle'+(row.get()?' is-on':'')+'" data-role="toggle" data-side="'+side+'" data-i="'+idx+'" aria-label="'+row.label+'"></button></div>';
+    }
+    if(row.type==='action'){
+      return '<div class="ctrl"><button class="ctrl-btn" data-role="action" data-side="'+side+'" data-i="'+idx+'">OK</button></div>';
+    }
+    if(row.type==='nav'){
+      const val = row.value!==undefined ? row.value : '';
+      return '<div class="ctrl"><button class="ctrl-btn" data-role="nav" data-side="'+side+'" data-i="'+idx+'">→</button>' + (val?'<span class="row__val">'+val+'</span>':'') + '</div>';
+    }
+    return '<span class="row__val">'+rowVal(row)+'</span>';
+  }
+  function adjustDualNumber(side, idx, dir){
+    const flat = side==='left' ? dualFlatLeft : dualFlatRight;
+    const row = flat[idx]; if(!row || row.type!=='number') return;
+    const min=typeof row.min==='function'?row.min():row.min;
+    const max=typeof row.max==='function'?row.max():row.max;
+    const v=(Number(row.get())||0)+dir*(row.step||1);
+    row.set(clamp(v,min,max));
+    renderDualHUD();
+  }
+  function attachHoldRepeater(btn, side, idx, dir){
+    let raf=0, last=0, active=false;
+    const step=(ts)=>{
+      if(!active) return;
+      if(!last || ts-last>=90){ adjustDualNumber(side, idx, dir); last=ts; }
+      raf=requestAnimationFrame(step);
+    };
+    const stop=()=>{ active=false; last=0; if(raf) cancelAnimationFrame(raf); raf=0; };
+    btn.addEventListener('mousedown',(e)=>{ e.preventDefault(); active=true; adjustDualNumber(side, idx, dir); raf=requestAnimationFrame(step); });
+    btn.addEventListener('mouseleave', stop);
+    window.addEventListener('mouseup', stop);
+    btn.addEventListener('touchstart',(e)=>{ e.preventDefault(); active=true; adjustDualNumber(side, idx, dir); raf=requestAnimationFrame(step); }, {passive:false});
+    window.addEventListener('touchend', stop);
+    window.addEventListener('touchcancel', stop);
+  }
+
   function renderPanel(containerId, side, ctx, titleText){
     const {flat,groups} = buildListForCtx(ctx);
     let c = cursorFor(side);
@@ -3087,16 +3151,14 @@ function updateDnaDots(){
         if(row.type==='note'){ html += '<div class="row row--note"><span class="kb"></span><span class="row__lbl" style="text-transform:none;white-space:normal;overflow:visible">'+row.label+'</span></div>'; idx++; continue; }
         if(row.type==='info'){ const val=row.get?row.get():''; html += '<div class="row row--note"><span class="kb"></span><span class="row__lbl" style="text-transform:none;white-space:normal;overflow:visible">'+val+'</span></div>'; idx++; continue; }
         if(row.type==='title'){ const extra=row.swatch?'<span class="swatch" style="background:'+row.swatch+'"></span>':''; html += '<div class="row row--title'+cur+gas+'" data-side="'+side+'" data-i="'+idx+'"><span class="kb"></span>'+extra+'<span class="row__lbl">'+row.label+'</span></div>'; idx++; continue; }
-        if(row.type==='color'){ const col=row.get(); html += '<div class="row row--interactive'+cur+gas+'" data-side="'+side+'" data-i="'+idx+'"><span class="kb"></span><span class="row__lbl">'+row.label+'</span><span class="swatch" style="background:'+col+'"></span><span class="row__val" style="font-size:.66rem;min-width:72px">'+col+'</span></div>'; idx++; continue; }
+        if(row.type==='color'){ const col=row.get(); html += '<div class="row row--interactive'+cur+gas+'" data-side="'+side+'" data-i="'+idx+'"><span class="kb"></span><span class="row__lbl">'+row.label+'</span><div class="ctrl"><span class="swatch" style="background:'+col+'"></span><button class="ctrl-btn" data-role="color" data-side="'+side+'" data-i="'+idx+'">'+col+'</button></div></div>'; idx++; continue; }
         if(row.type==='preview'){
           const hid = row.kind==='dna' ? 'dnaPreviewHostR' : row.kind==='common' ? ('commonPreviewHost'+(side==='left'?'L':'R')) : 'sensorPreviewHostR';
           const lbl = row.kind==='dna'?'DNA MAPA':row.kind==='common'?'COMMONMAP':'SENSOR';
           html += '<div class="row row--preview"><div class="row__preview" id="'+hid+'"><div class="previewLbl">'+lbl+'</div></div></div>'; idx++; continue;
         }
         const classes='row'+cur+gas+(row.type==='nav'?' row--nav':'')+' '+(isInteractive(row)?'row--interactive':'');
-        const val = row.type==='nav' && row.value!==undefined ? row.value : rowVal(row);
-        const vcls = 'row__val'+(row.type==='list'?' row__val--list':'')+(row.type==='action'?' row__val--btn':'');
-        html += '<div class="'+classes+'" data-side="'+side+'" data-i="'+idx+'"><span class="kb"></span><span class="row__lbl">'+row.label+'</span><span class="'+vcls+'" data-role="val" data-side="'+side+'" data-i="'+idx+'">'+val+'</span></div>';
+        html += '<div class="'+classes+'" data-side="'+side+'" data-i="'+idx+'"><span class="kb"></span><span class="row__lbl">'+row.label+'</span>'+renderRowControl(row, side, idx)+'</div>';
         idx++;
       }
       html += '</div>';
@@ -3104,40 +3166,34 @@ function updateDnaDots(){
     const wrap = document.getElementById(containerId);
     wrap.innerHTML = html;
     if(titleText) document.getElementById('hudRightTitle').textContent = titleText;
+
     wrap.querySelectorAll('.row[data-i]').forEach(el=>{
-      el.addEventListener('click', ()=>{
-        if(Date.now()-lastValueDragAt<220) return;
+      el.addEventListener('click', (e)=>{
+        if(e.target.closest('input,select,button')) return;
         const i = Number(el.dataset.i);
         const s = el.dataset.side;
         hudState.focus = s;
         setCursor(s,i);
         const row = flat[i];
-        if(row && ['nav','action','color','section','list'].includes(row.type)){ activateDual(s,ctx,row,el); return; }
+        if(row && ['nav','action','color','section'].includes(row.type)){ activateDual(s,ctx,row,el); return; }
         renderDualHUD();
       });
     });
-    wrap.querySelectorAll('.row__val[data-role="val"]').forEach(el=>{
-      el.addEventListener('pointerdown', e=>startValueDragDual(e, el.dataset.side, Number(el.dataset.i), ctx));
+    wrap.querySelectorAll('button[data-role="action"]').forEach(el=> el.addEventListener('click', ()=>{ const i=Number(el.dataset.i); setCursor(el.dataset.side,i); activateDual(el.dataset.side,ctx,flat[i],el); }));
+    wrap.querySelectorAll('button[data-role="nav"]').forEach(el=> el.addEventListener('click', ()=>{ const i=Number(el.dataset.i); setCursor(el.dataset.side,i); activateDual(el.dataset.side,ctx,flat[i],el); }));
+    wrap.querySelectorAll('button[data-role="color"]').forEach(el=> el.addEventListener('click', ()=>{ const i=Number(el.dataset.i); setCursor(el.dataset.side,i); activateDual(el.dataset.side,ctx,flat[i],el); }));
+    wrap.querySelectorAll('button[data-role="toggle"]').forEach(el=> el.addEventListener('click', ()=>{ const i=Number(el.dataset.i); const row=flat[i]; if(row&&row.type==='toggle'){ row.set(!row.get()); renderDualHUD(); } }));
+    wrap.querySelectorAll('select[data-role="select"]').forEach(el=> el.addEventListener('change', ()=>{ const i=Number(el.dataset.i); const row=flat[i]; if(row&&row.type==='list'){ row.set(Number(el.value)); renderDualHUD(); } }));
+    wrap.querySelectorAll('input[data-role="num"]').forEach(el=>{
+      el.addEventListener('change', ()=>{ const i=Number(el.dataset.i); const row=flat[i]; if(row&&row.type==='number'){ const min=typeof row.min==='function'?row.min():row.min; const max=typeof row.max==='function'?row.max():row.max; const num=Number(el.value); row.set(clamp(Number.isFinite(num)?num:row.get(), min, max)); renderDualHUD(); } });
+      el.addEventListener('click', e=> e.stopPropagation());
     });
+    wrap.querySelectorAll('button[data-role="minus"]').forEach(el=> attachHoldRepeater(el, el.dataset.side, Number(el.dataset.i), -1));
+    wrap.querySelectorAll('button[data-role="plus"]').forEach(el=> attachHoldRepeater(el, el.dataset.side, Number(el.dataset.i), 1));
     return flat;
   }
 
   let dualFlatLeft = [], dualFlatRight = [];
-
-  function closeHudSelect(){ hudSelect.style.display='none'; hudSelect.onchange=null; hudSelect.onblur=null; hudSelect.innerHTML=''; }
-  function openDualSelect(anchorEl, row){
-    if(!row || row.type!=='list') return;
-    const rect = anchorEl.getBoundingClientRect();
-    hudSelect.innerHTML = row.opts.map((opt,i)=>'<option value="'+i+'">'+String(opt).replace(/</g,'&lt;')+'</option>').join('');
-    hudSelect.value = String(row.get());
-    hudSelect.style.left = Math.max(8, rect.left)+'px';
-    hudSelect.style.top = Math.max(8, rect.top)+'px';
-    hudSelect.style.minWidth = Math.max(160, rect.width)+'px';
-    hudSelect.style.display = 'block';
-    hudSelect.onchange = ()=>{ row.set(Number(hudSelect.value)); closeHudSelect(); renderDualHUD(); };
-    hudSelect.onblur = ()=> setTimeout(closeHudSelect, 80);
-    hudSelect.focus();
-  }
 
   function activateDual(side, ctx, row, anchorEl){
     if(!row) return;
@@ -3154,7 +3210,6 @@ function updateDnaDots(){
       if(row.act==='gasNext'){ selectedLayer=(selectedLayer+1)%simState.layerCount; renderDualHUD(); return; }
       return;
     }
-    if(row.type==='list'){ const c=row.get(),m=row.opts.length-1; row.set(c>=m?0:c+1); renderDualHUD(); return; }
     if(row.type==='color'){
       const proxy=document.getElementById('col-proxy');
       proxy.value=row.get();
@@ -3165,42 +3220,11 @@ function updateDnaDots(){
     }
   }
 
-  function adjustDual(side, dir){
-    const flat = side==='left' ? dualFlatLeft : dualFlatRight;
-    const row = flat[cursorFor(side)]; if(!row) return;
-    if(row.type==='list'){ const c=row.get(),m=row.opts.length-1; let n=c+dir; if(n<0)n=m; if(n>m)n=0; row.set(n); renderDualHUD(); return; }
-    if(row.type==='number'){ const min=typeof row.min==='function'?row.min():row.min; const max=typeof row.max==='function'?row.max():row.max; const v=row.get()+dir*row.step; row.set(clamp(v,min,max)); renderDualHUD(); return; }
-  }
-
-  function moveCursorDual(side, dir){
-    const flat = side==='left' ? dualFlatLeft : dualFlatRight; const inter=[];
-    for(let i=0;i<flat.length;i++) if(isInteractive(flat[i])) inter.push(i);
-    let pos = inter.indexOf(cursorFor(side)); if(pos<0) pos=0; const next=pos+dir;
-    if(next>=0 && next<inter.length){ setCursor(side, inter[next]); renderDualHUD(); }
-  }
+  function adjustDual(side, dir){ return; }
+  function moveCursorDual(side, dir){ return; }
 
   let dualValueDrag=null;
-  function startValueDragDual(e, side, idx, ctx){
-    const flat = side==='left' ? dualFlatLeft : dualFlatRight;
-    const row=flat[idx]; if(!row || row.type!=='number') return;
-    dualValueDrag={pointerId:e.pointerId, side, idx, lastX:e.clientX, accum:0, moved:false};
-    hudState.focus=side; setCursor(side, idx);
-    e.preventDefault(); e.stopPropagation();
-    if(e.currentTarget && e.currentTarget.setPointerCapture){ try{ e.currentTarget.setPointerCapture(e.pointerId); }catch(_){} }
-  }
-  window.addEventListener('pointermove', e=>{
-    if(!dualValueDrag || e.pointerId!==dualValueDrag.pointerId) return;
-    const flat = dualValueDrag.side==='left' ? dualFlatLeft : dualFlatRight;
-    const row=flat[dualValueDrag.idx]; if(!row) return;
-    const pxPerStep=row.type==='list'?22:18;
-    dualValueDrag.accum += e.clientX-dualValueDrag.lastX; dualValueDrag.lastX=e.clientX;
-    while(Math.abs(dualValueDrag.accum)>=pxPerStep){ const dir=dualValueDrag.accum>0?1:-1; if(row.type==='list'){ const c=row.get(),m=row.opts.length-1; let n=c+dir; if(n<0)n=m; if(n>m)n=0; row.set(n); } else if(row.type==='number'){ const min=typeof row.min==='function'?row.min():row.min; const max=typeof row.max==='function'?row.max():row.max; row.set(clamp(row.get()+dir*row.step,min,max)); } dualValueDrag.accum -= dir*pxPerStep; dualValueDrag.moved=true; }
-    renderDualHUD();
-    if(dualValueDrag.moved) e.preventDefault();
-  }, {passive:false});
-  window.addEventListener('pointerup', e=>{ if(dualValueDrag && e.pointerId===dualValueDrag.pointerId){ if(dualValueDrag.moved) lastValueDragAt=Date.now(); dualValueDrag=null; } });
-  window.addEventListener('pointercancel', e=>{ if(dualValueDrag && e.pointerId===dualValueDrag.pointerId) dualValueDrag=null; });
-
+  function startValueDragDual(e, side, idx, ctx){ return; }
   function renderDualHUD(){
     dualFlatLeft = renderPanel('hudLeftRows','left',{type:'root'}, null);
     dualFlatRight = renderPanel('hudRightRows','right',{type:'gas',gi:selectedLayer}, 'GAS '+GAS_NAMES[selectedLayer]);
@@ -3220,7 +3244,7 @@ function updateDnaDots(){
   const hudHideBtn = document.getElementById('hudHideBtn');
   if(hudHideBtn){ hudHideBtn.addEventListener('click', ()=>{ simState.hideHud = true; applyHudVisibility(); }); }
 
-  const BLOCKED_UI_KEYS = new Set(['Tab','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Enter','Escape','[',']','q','Q','e','E','f','F','v','V','h','H','r','R','1','2','3','4','5','6','7','8','9']);
+  const BLOCKED_UI_KEYS = new Set();
   window.addEventListener('keydown', function(e){
     if(!BLOCKED_UI_KEYS.has(e.key)) return;
     if(e.target && ['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName)) return;
