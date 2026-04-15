@@ -497,6 +497,8 @@ const simState = {
   bgColor: [0, 0, 0],   // [r,g,b] 0-1 — kolor tła trail (steruje fade + blend mode)
   bgAlpha: 1.0,          // 0=przezroczyste 1=pełne — Amanda mode
   reversed: false,       // cofanie czasu
+  centerToroid: false,   // wormhole w środku canvasu
+  wormholeR: 0.04,       // promień wormhole [0..0.5]
   layerCount: 1,
   perLayer: 200000,
   gases: Array.from({length:MAX_LAYERS}, (_,i)=>({
@@ -955,6 +957,8 @@ function writeSimData(dt=1/60){
   simData[13] = br; simData[14] = bg; simData[15] = bb;
   simData[16] = simState.bgAlpha ?? 1.0;
   simData[17] = simState.reversed ? 1 : 0;
+  simData[18] = simState.centerToroid ? 1 : 0;
+  simData[19] = clamp(simState.wormholeR ?? 0.04, 0.005, 0.49);
   // update canvas bg
   const a = simState.bgAlpha ?? 1.0;
   cvWrap.style.background = a < 0.01 ? 'transparent'
@@ -981,8 +985,8 @@ struct SimParams {
   bgB          : f32,   // slot 15
   bgAlpha      : f32,   // slot 16
   reversed     : f32,   // slot 17
-  pad18        : f32,
-  pad19        : f32,
+  centerToroid : f32,   // slot 18 — 1=wormhole w środku aktywny
+  wormholeR    : f32,   // slot 19 — promień wormhole (0..0.5)
 };
 struct LayerParams {
   emitter   : vec2f,
@@ -1351,6 +1355,25 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
       isDead = false;
     }
   }
+    // ── CENTER-TOROID wormhole ──────────────────────────────────────────
+  if (sim.centerToroid > 0.5 && !isDead && !isEmitter) {
+    let r = sim.wormholeR;
+    let d = p.pos - vec2f(0.5, 0.5);
+    if (dot(d, d) < r * r) {
+      let dir = normalize(select(vec2f(1.0, 0.0), p.vel, length(p.vel) > 0.00001));
+      var t = 9999.0;
+      if (abs(dir.x) > 0.00001) {
+        let tx = select(0.5 / dir.x, -0.5 / dir.x, dir.x < 0.0);
+        if (tx > 0.0) { t = min(t, tx); }
+      }
+      if (abs(dir.y) > 0.00001) {
+        let ty = select(0.5 / dir.y, -0.5 / dir.y, dir.y < 0.0);
+        if (ty > 0.0) { t = min(t, ty); }
+      }
+      p.pos = clamp(vec2f(0.5, 0.5) + dir * (t - 0.001), vec2f(0.001), vec2f(0.999));
+    }
+  }
+
   particles[i] = p;
 }`; }
 
@@ -1377,8 +1400,8 @@ struct SimParams {
   bgB          : f32,
   bgAlpha      : f32,
   reversed     : f32,
-  pad18        : f32,
-  pad19        : f32,
+  centerToroid : f32,
+  wormholeR    : f32,
 };
 struct LayerParams {
   emitter   : vec2f,
@@ -1883,6 +1906,13 @@ regParam({id:'sim.bgAlpha',label:'PRZEZROCZYSTOŚĆ TŁA',type:'number',min:0,ma
 regParam({id:'sim.reversed',label:'KIERUNEK CZASU',type:'list',opts:['→ PRZÓD','← TYŁ'],
   get:()=>simState.reversed?1:0,
   set:v=>{simState.reversed=!!v; renderUI();}});
+regParam({id:'sim.centerToroid',label:'CENTER-TOROID',type:'list',opts:['OFF','ON'],
+  get:()=>simState.centerToroid?1:0,
+  set:v=>{simState.centerToroid=!!v; renderUI();}});
+regParam({id:'sim.wormholeR',label:'wormhole promień',type:'number',min:1,max:49,step:1,
+  fmt:v=>(v/100).toFixed(2),
+  get:()=>Math.round((simState.wormholeR??0.04)*100),
+  set:v=>{simState.wormholeR=v/100;}});
 for(let gi=0; gi<MAX_LAYERS; gi++){
   const g=()=>simState.gases[gi];
   regParam({id:`g${gi}.color`,label:'kolor bytu',type:'color',
@@ -1960,7 +1990,7 @@ function buildList(){
   const groups=[]; const push=rows=>{const v=rows.filter(Boolean); if(v.length) groups.push(v);};
   if(ctx.type==='root'){
     push([{type:'title',label:'LATENT SPACE WEBGPU'}]);
-    push([pRow('sim.layers'), pRow('sim.perLayer'), pRow('sim.decay'), pRow('sim.bgColor'), pRow('sim.bgAlpha'), pRow('sim.reversed'), pRow('sim.commonMap'), pRow('sim.amanda'),
+    push([pRow('sim.layers'), pRow('sim.perLayer'), pRow('sim.decay'), pRow('sim.bgColor'), pRow('sim.bgAlpha'), pRow('sim.reversed'), pRow('sim.centerToroid'), pRow('sim.wormholeR'), pRow('sim.commonMap'), pRow('sim.amanda'),
           pRow('sim.brownMode'), pRow('sim.brownFirst'), pRow('sim.observerLink'), pRow('sim.worldScale'), pRow('sim.simRes')]);
     push([{type:'head',label:'akcje'}, {type:'action',label:'REBUILD BUFFERS',key:'r',act:'rebuild'}, {type:'action',label:'RANDOMIZE LAYERS',key:'~',act:'randomize'}]);
     push(Array.from({length:simState.layerCount}, (_,i)=>({type:'nav',label:'GAS '+GAS_NAMES[i],key:String((i+1)%10),ctx:{type:'gas',gi:i},gas:i})));
