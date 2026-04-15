@@ -499,6 +499,8 @@ const simState = {
   reversed: false,       // cofanie czasu
   centerToroid: false,   // wormhole w środku canvasu
   wormholeR: 0.04,       // promień wormhole [0..0.5]
+  circleWorld: false,    // circular world topology (RP² boundary)
+  circleRadius: 0.45,    // promień świata w canvas coords
   layerCount: 1,
   perLayer: 200000,
   gases: Array.from({length:MAX_LAYERS}, (_,i)=>({
@@ -544,7 +546,7 @@ let showBigSensor=false;
 let activeUiTouchPointers = new Set();
 let lastUiTouchTs = -1;
 
-const simData = new Float32Array(20);
+const simData = new Float32Array(24);
 const LAYER_FLOATS = 24;
 const layerData = new Float32Array(MAX_LAYERS * LAYER_FLOATS);
 const presetsData = new Uint32Array(MAX_PRESETS * 4);
@@ -959,6 +961,8 @@ function writeSimData(dt=1/60){
   simData[17] = simState.reversed ? 1 : 0;
   simData[18] = simState.centerToroid ? 1 : 0;
   simData[19] = clamp(simState.wormholeR ?? 0.04, 0.005, 0.49);
+  simData[20] = simState.circleWorld ? 1 : 0;
+  simData[21] = clamp(simState.circleRadius ?? 0.45, 0.1, 0.499);
   // update canvas bg
   const a = simState.bgAlpha ?? 1.0;
   cvWrap.style.background = a < 0.01 ? 'transparent'
@@ -987,6 +991,10 @@ struct SimParams {
   reversed     : f32,   // slot 17
   centerToroid : f32,   // slot 18 — 1=wormhole w środku aktywny
   wormholeR    : f32,   // slot 19 — promień wormhole (0..0.5)
+  circleWorld  : f32,   // slot 20 — 1=circular world topology
+  circleRadius : f32,   // slot 21 — promień świata (0.1..0.5)
+  pad22        : f32,
+  pad23        : f32,
 };
 struct LayerParams {
   emitter   : vec2f,
@@ -1295,10 +1303,22 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
   if (!isDead && deathMode > 0) {
     p.life -= sim.dt * (60.0 / lifespan);
   }
-  if (p.pos.x < 0.0 && p.pos.x > -0.5) { p.pos.x += 1.0; }
-  if (p.pos.x > 1.0) { p.pos.x -= 1.0; }
-  if (p.pos.y < 0.0 && p.pos.y > -0.5) { p.pos.y += 1.0; }
-  if (p.pos.y > 1.0) { p.pos.y -= 1.0; }
+  // ── granica świata: toroid prostokątny LUB okrąg (RP² — antipodal) ─────
+  if (sim.circleWorld > 0.5) {
+    let cr = sim.circleRadius;
+    let d = p.pos - vec2f(0.5, 0.5);
+    let dist = length(d);
+    if (dist > cr && dist > 0.0001) {
+      // antipodal wrap: pojawia się po przeciwnej stronie okręgu, ten sam wektor
+      let overshoot = dist - cr;
+      p.pos = vec2f(0.5, 0.5) - normalize(d) * (cr - overshoot);
+    }
+  } else {
+    if (p.pos.x < 0.0 && p.pos.x > -0.5) { p.pos.x += 1.0; }
+    if (p.pos.x > 1.0) { p.pos.x -= 1.0; }
+    if (p.pos.y < 0.0 && p.pos.y > -0.5) { p.pos.y += 1.0; }
+    if (p.pos.y > 1.0) { p.pos.y -= 1.0; }
+  }
 
   let isEmitter = i < u32(sim.layerCount);
   if (!isDead && !isEmitter && deathMode > 0 && p.life <= 0.0) {
@@ -1402,6 +1422,10 @@ struct SimParams {
   reversed     : f32,
   centerToroid : f32,
   wormholeR    : f32,
+  circleWorld  : f32,
+  circleRadius : f32,
+  pad22        : f32,
+  pad23        : f32,
 };
 struct LayerParams {
   emitter   : vec2f,
@@ -1603,6 +1627,13 @@ struct SimParams {
   bgG           : f32,   // slot 14
   bgB           : f32,   // slot 15
   bgAlpha       : f32,   // slot 16
+  pad17 : f32,
+  pad18 : f32,
+  pad19 : f32,
+  circleWorld  : f32,   // slot 20
+  circleRadius : f32,   // slot 21
+  pad22 : f32,
+  pad23 : f32,
 };
 struct LayerParams {
   emitter   : vec2f,
@@ -1906,6 +1937,13 @@ regParam({id:'sim.bgAlpha',label:'PRZEZROCZYSTOŚĆ TŁA',type:'number',min:0,ma
 regParam({id:'sim.reversed',label:'KIERUNEK CZASU',type:'list',opts:['→ PRZÓD','← TYŁ'],
   get:()=>simState.reversed?1:0,
   set:v=>{simState.reversed=!!v; renderUI();}});
+regParam({id:'sim.circleWorld',label:'CIRCULAR WORLD',type:'list',opts:['OFF','ON'],
+  get:()=>simState.circleWorld?1:0,
+  set:v=>{simState.circleWorld=!!v; renderUI();}});
+regParam({id:'sim.circleRadius',label:'promień świata',type:'number',min:10,max:49,step:1,
+  fmt:v=>(v/100).toFixed(2),
+  get:()=>Math.round((simState.circleRadius??0.45)*100),
+  set:v=>{simState.circleRadius=v/100;}});
 regParam({id:'sim.centerToroid',label:'CENTER-TOROID',type:'list',opts:['OFF','ON'],
   get:()=>simState.centerToroid?1:0,
   set:v=>{simState.centerToroid=!!v; renderUI();}});
@@ -1990,7 +2028,7 @@ function buildList(){
   const groups=[]; const push=rows=>{const v=rows.filter(Boolean); if(v.length) groups.push(v);};
   if(ctx.type==='root'){
     push([{type:'title',label:'LATENT SPACE WEBGPU'}]);
-    push([pRow('sim.layers'), pRow('sim.perLayer'), pRow('sim.decay'), pRow('sim.bgColor'), pRow('sim.bgAlpha'), pRow('sim.reversed'), pRow('sim.centerToroid'), pRow('sim.wormholeR'), pRow('sim.commonMap'), pRow('sim.amanda'),
+    push([pRow('sim.layers'), pRow('sim.perLayer'), pRow('sim.decay'), pRow('sim.bgColor'), pRow('sim.bgAlpha'), pRow('sim.reversed'), pRow('sim.circleWorld'), pRow('sim.circleRadius'), pRow('sim.centerToroid'), pRow('sim.wormholeR'), pRow('sim.commonMap'), pRow('sim.amanda'),
           pRow('sim.brownMode'), pRow('sim.brownFirst'), pRow('sim.observerLink'), pRow('sim.worldScale'), pRow('sim.simRes')]);
     push([{type:'head',label:'akcje'}, {type:'action',label:'REBUILD BUFFERS',key:'r',act:'rebuild'}, {type:'action',label:'RANDOMIZE LAYERS',key:'~',act:'randomize'}]);
     push(Array.from({length:simState.layerCount}, (_,i)=>({type:'nav',label:'GAS '+GAS_NAMES[i],key:String((i+1)%10),ctx:{type:'gas',gi:i},gas:i})));
@@ -2178,6 +2216,20 @@ function moveEmitter(e){ const gi=dragEmitGi>=0?dragEmitGi:selectedLayer; const 
 function renderOverlay(){
   overlayCtx.clearRect(0,0,overlayCanvas.width,overlayCanvas.height);
   const dpr=Math.min(devicePixelRatio||1,2);
+  // circular world boundary viz
+  if(simState.circleWorld){
+    const r = simState.circleRadius ?? 0.45;
+    const cx = overlayCanvas.width/2, cy = overlayCanvas.height/2;
+    const px = r * overlayCanvas.width;
+    overlayCtx.save();
+    overlayCtx.strokeStyle = 'rgba(255,255,255,0.12)';
+    overlayCtx.lineWidth = 1;
+    overlayCtx.setLineDash([4,8]);
+    overlayCtx.beginPath();
+    overlayCtx.arc(cx, cy, px, 0, Math.PI*2);
+    overlayCtx.stroke();
+    overlayCtx.restore();
+  }
   for(let gi=0; gi<simState.layerCount; gi++){
     const g=simState.gases[gi];
     if(g.lc.mode!=='point') continue;
