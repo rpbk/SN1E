@@ -2556,10 +2556,6 @@ function clearCvDrag(){
   pinchState=null;
   cvWrap.classList.remove('dragging-emitter');
 }
-uiRoot.addEventListener('pointerdown', e=>{
-window.addEventListener('pointerup', e=>{
-  if(activeUiTouchPointers.has(e.pointerId)) activeUiTouchPointers.delete(e.pointerId);
-},{passive:true});
 window.addEventListener('pointercancel', e=>{
   if(activeUiTouchPointers.has(e.pointerId)) activeUiTouchPointers.delete(e.pointerId);
 },{passive:true});
