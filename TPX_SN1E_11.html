@@ -877,8 +877,16 @@ function buildParticles(count, layers){
     const base = i * PARTICLE_FLOATS;
     const a = Math.random() * Math.PI * 2;
     if(g.lc.mode==='chaos'){
-      out[base+0] = Math.random() * 0.9999;
-      out[base+1] = Math.random() * 0.9999;
+      // circular world: spawn w kole żeby uniknąć rogowych artefaktów
+      if(simState.circleWorld){
+        const cr = simState.circleRadius ?? 0.45;
+        const r2 = Math.sqrt(Math.random()) * cr * 0.98;
+        out[base+0] = 0.5 + Math.cos(a) * r2;
+        out[base+1] = 0.5 + Math.sin(a) * r2;
+      } else {
+        out[base+0] = Math.random() * 0.9999;
+        out[base+1] = Math.random() * 0.9999;
+      }
     } else {
       const r = Math.random() * 0.04;
       out[base+0] = clamp(g.emitter.x + Math.cos(a)*r, 0, 0.9999);
@@ -1040,6 +1048,58 @@ fn applyLogicTurbo(a:u32, b:u32, mask:u32, bits:u32) -> u32 {
 fn wrap01(v:f32) -> f32 {
   return fract(fract(v) + 1.0);
 }
+// ── TOPOLOGY FUNCTIONS ────────────────────────────────────────────────
+// applyTopologyPos: dla sensor samplowania (tylko pozycja, bez wektora)
+// — przechodzi przez tę samą granicę co cząstka
+fn applyTopologyPos(pos: vec2f) -> vec2f {
+  if (sim.circleWorld > 0.5) {
+    let cr = sim.circleRadius;
+    let wr = sim.wormholeR;
+    let d  = pos - vec2f(0.5, 0.5);
+    let dist = length(d);
+    if (dist > cr && dist > 0.0001) {
+      let overshoot = dist - cr;
+      return vec2f(0.5, 0.5) - normalize(d) * max(0.001, cr - overshoot);
+    }
+    if (sim.centerToroid > 0.5 && wr > 0.0 && dist < wr && dist > 0.0001) {
+      // sensor wchodzi w wormhole → wychodzi na krawędzi okręgu w tym samym kącie
+      return vec2f(0.5, 0.5) + normalize(d) * (cr - 0.001);
+    }
+    return pos;
+  }
+  return vec2f(wrap01(pos.x), wrap01(pos.y));
+}
+
+// applyTopologyFull: dla ruchu cząstki (zna kierunek ruchu)
+fn applyTopologyFull(pos: vec2f, vel: vec2f) -> vec2f {
+  if (sim.circleWorld > 0.5) {
+    let cr = sim.circleRadius;
+    let wr = sim.wormholeR;
+    let d  = pos - vec2f(0.5, 0.5);
+    let dist = length(d);
+    if (dist > cr && dist > 0.0001) {
+      let overshoot = dist - cr;
+      return clamp(vec2f(0.5, 0.5) - normalize(d) * max(0.001, cr - overshoot),
+                   vec2f(0.001), vec2f(0.999));
+    }
+    if (sim.centerToroid > 0.5 && wr > 0.0 && dist < wr) {
+      let dir = normalize(select(vec2f(1.0, 0.0), vel, length(vel) > 0.00001));
+      var t = 9999.0;
+      if (abs(dir.x) > 0.00001) {
+        let tx = select(0.5 / dir.x, -0.5 / dir.x, dir.x < 0.0);
+        if (tx > 0.0) { t = min(t, tx); }
+      }
+      if (abs(dir.y) > 0.00001) {
+        let ty = select(0.5 / dir.y, -0.5 / dir.y, dir.y < 0.0);
+        if (ty > 0.0) { t = min(t, ty); }
+      }
+      return clamp(vec2f(0.5, 0.5) + dir * (t - 0.001), vec2f(0.001), vec2f(0.999));
+    }
+    return pos;
+  }
+  return vec2f(wrap01(pos.x), wrap01(pos.y));
+}
+
 fn sampleFieldDNA(pos:vec2f, layerIndex:u32) -> f32 {
   let lp = layers[layerIndex];
   // observerZoom moduluje bits — zoom in = drobniejsza struktura
@@ -1084,11 +1144,12 @@ fn sampleFieldAny(pos:vec2f, layerIndex:u32) -> f32 {
   return sampleFieldDNA(pos, layerIndex);
 }
 fn sampleTrail(pos:vec2f) -> vec3f {
+  let tpos = applyTopologyPos(pos);
   let dim = textureDimensions(trailTex);
   let w = max(dim.x, 1u);
   let h = max(dim.y, 1u);
-  let sx = min(u32(wrap01(pos.x) * f32(w)), w - 1u);
-  let sy = min(u32(wrap01(pos.y) * f32(h)), h - 1u);
+  let sx = min(u32(tpos.x * f32(w)), w - 1u);
+  let sy = min(u32(tpos.y * f32(h)), h - 1u);
   return textureLoad(trailTex, vec2i(i32(sx), i32(sy)), 0).rgb;
 }
 fn trailDecisionVec(pos:vec2f) -> vec3f {
@@ -1125,7 +1186,8 @@ fn trailDecisionSignal(trailVec:vec3f, rel:vec3f, wTrail:f32, trailMode:i32) -> 
 fn evalOneSensor(pos:vec2f, hd:vec2f, dir:vec2f, scaledDist:f32,
                  wDna:f32, wTrail:f32, rel:vec3f, beh:i32, own:f32,
                  layerIndex:u32, seed:f32, trailMode:i32) -> vec4f { // xy=spos, z=metric, w=valid01
-  let spos = pos + dir * (scaledDist / (max(sim.canvasSize.x, sim.canvasSize.y) * sim.worldScale));
+  let spos_raw = pos + dir * (scaledDist / (max(sim.canvasSize.x, sim.canvasSize.y) * sim.worldScale));
+  let spos = applyTopologyPos(spos_raw);
   let trailVec = trailDecisionVec(spos);
   let trailSignal = trailDecisionSignal(trailVec, rel, wTrail, trailMode);
   let sc = sampleFieldAny(spos, layerIndex)*wDna + trailSignal;
@@ -1303,22 +1365,8 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
   if (!isDead && deathMode > 0) {
     p.life -= sim.dt * (60.0 / lifespan);
   }
-  // ── granica świata: toroid prostokątny LUB okrąg (RP² — antipodal) ─────
-  if (sim.circleWorld > 0.5) {
-    let cr = sim.circleRadius;
-    let d = p.pos - vec2f(0.5, 0.5);
-    let dist = length(d);
-    if (dist > cr && dist > 0.0001) {
-      // antipodal wrap: pojawia się po przeciwnej stronie okręgu, ten sam wektor
-      let overshoot = dist - cr;
-      p.pos = vec2f(0.5, 0.5) - normalize(d) * (cr - overshoot);
-    }
-  } else {
-    if (p.pos.x < 0.0 && p.pos.x > -0.5) { p.pos.x += 1.0; }
-    if (p.pos.x > 1.0) { p.pos.x -= 1.0; }
-    if (p.pos.y < 0.0 && p.pos.y > -0.5) { p.pos.y += 1.0; }
-    if (p.pos.y > 1.0) { p.pos.y -= 1.0; }
-  }
+  // ── granica świata — przez applyTopologyFull ─────────────────────────
+  p.pos = applyTopologyFull(p.pos, p.vel);
 
   let isEmitter = i < u32(sim.layerCount);
   if (!isDead && !isEmitter && deathMode > 0 && p.life <= 0.0) {
@@ -1375,26 +1423,7 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
       isDead = false;
     }
   }
-    // ── CENTER-TOROID wormhole ──────────────────────────────────────────
-  if (sim.centerToroid > 0.5 && !isDead && !isEmitter) {
-    let r = sim.wormholeR;
-    let d = p.pos - vec2f(0.5, 0.5);
-    if (dot(d, d) < r * r) {
-      let dir = normalize(select(vec2f(1.0, 0.0), p.vel, length(p.vel) > 0.00001));
-      var t = 9999.0;
-      if (abs(dir.x) > 0.00001) {
-        let tx = select(0.5 / dir.x, -0.5 / dir.x, dir.x < 0.0);
-        if (tx > 0.0) { t = min(t, tx); }
-      }
-      if (abs(dir.y) > 0.00001) {
-        let ty = select(0.5 / dir.y, -0.5 / dir.y, dir.y < 0.0);
-        if (ty > 0.0) { t = min(t, ty); }
-      }
-      p.pos = clamp(vec2f(0.5, 0.5) + dir * (t - 0.001), vec2f(0.001), vec2f(0.999));
-    }
-  }
-
-  particles[i] = p;
+    particles[i] = p;
 }`; }
 
 // ── AMANDA GPU SHADER ─────────────────────────────────────────────────────
@@ -1490,11 +1519,28 @@ fn sampleFieldAny(pos:vec2f, layerIndex:u32) -> f32 {
   }
   return sampleFieldDNA(pos, layerIndex);
 }
+fn applyTopologyPos(pos: vec2f) -> vec2f {
+  if (sim.circleWorld > 0.5) {
+    let cr = sim.circleRadius;
+    let d  = pos - vec2f(0.5, 0.5);
+    let dist = length(d);
+    if (dist > cr && dist > 0.0001) {
+      let overshoot = dist - cr;
+      return vec2f(0.5, 0.5) - normalize(d) * max(0.001, cr - overshoot);
+    }
+    if (sim.centerToroid > 0.5 && sim.wormholeR > 0.0 && dist < sim.wormholeR && dist > 0.0001) {
+      return vec2f(0.5, 0.5) + normalize(d) * (cr - 0.001);
+    }
+    return pos;
+  }
+  return vec2f(wrap01(pos.x), wrap01(pos.y));
+}
 fn sampleTrail(pos:vec2f) -> vec3f {
+  let tpos = applyTopologyPos(pos);
   let dim = textureDimensions(trailTex);
   let w = max(dim.x, 1u); let h = max(dim.y, 1u);
-  let sx = min(u32(wrap01(pos.x) * f32(w)), w - 1u);
-  let sy = min(u32(wrap01(pos.y) * f32(h)), h - 1u);
+  let sx = min(u32(tpos.x * f32(w)), w - 1u);
+  let sy = min(u32(tpos.y * f32(h)), h - 1u);
   return textureLoad(trailTex, vec2i(i32(sx), i32(sy)), 0).rgb;
 }
 fn trailDecisionVec(pos:vec2f) -> vec3f {
@@ -1514,7 +1560,8 @@ fn trailDecisionSignal(trailVec:vec3f, rel:vec3f, wTrail:f32, trailMode:i32) -> 
 fn evalOneSensor(pos:vec2f, hd:vec2f, dir:vec2f, scaledDist:f32,
                  wDna:f32, wTrail:f32, rel:vec3f, beh:i32, own:f32,
                  layerIndex:u32, seed:f32, trailMode:i32) -> vec4f {
-  let spos = pos + dir * (scaledDist / (max(sim.canvasSize.x, sim.canvasSize.y) * sim.worldScale));
+  let spos_raw = pos + dir * (scaledDist / (max(sim.canvasSize.x, sim.canvasSize.y) * sim.worldScale));
+  let spos = applyTopologyPos(spos_raw);
   let tv = trailDecisionVec(spos);
   let ts = trailDecisionSignal(tv, rel, wTrail, trailMode);
   let sc = sampleFieldAny(spos, layerIndex)*wDna + ts;
