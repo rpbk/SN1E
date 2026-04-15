@@ -1836,12 +1836,13 @@ fn fsParticles(in:VSOut) -> @location(0) vec4f {
   let inkColor = col * inkStrength;   // barwa atramentu (nie-biała = nie zeruje bieli)
   let inkAlpha = alpha * 0.68;
 
-  // zapach kodowany w alpha trail — sensor może go odczytać przez sampleTrail().a
-  let smellOut = clamp(in.smell * alpha, 0.0, 1.0);
+  // zapach: memory × traceBody moduluje jasność śladu
+  // cieplejszy/jaśniejszy ślad = ktoś tu był i coś czuł
+  let smellBoost = 1.0 + in.smell * 0.8;
   let luma = clamp(sim.bgR*0.299 + sim.bgG*0.587 + sim.bgB*0.114, 0.0, 1.0);
   return mix(
-    vec4f(emitColor, smellOut),
-    vec4f(inkColor,  smellOut),
+    vec4f(emitColor * smellBoost, darkAlpha),
+    vec4f(inkColor,  inkAlpha),
     luma
   );
 }`;
