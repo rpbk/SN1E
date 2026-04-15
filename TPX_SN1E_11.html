@@ -230,18 +230,9 @@ canvas#gpuCanvas,canvas#overlayCanvas{
 canvas#overlayCanvas{pointer-events:none}
 
 /* HUD — on dark canvas, keep light */
-.hud{
-  position:absolute;top:12px;right:14px;
-  color:rgba(255,255,255,.22);
-  font-family:'Courier New',monospace;font-size:.68rem;
-  pointer-events:none;text-align:right;
-}
-.hud span{color:rgba(255,255,255,.38)}
-#overlayTop{
-  position:absolute;top:12px;left:14px;
-  color:rgba(255,255,255,.3);font-size:.68rem;
-  pointer-events:none;
-}
+.hud{display:none !important;}
+.hud span{display:none !important;}
+#overlayTop{display:none !important;}
 
 /* ── PREVIEW MINIATURES ───────────────────────────────────────────────────── */
 .row--preview{padding:6px 11px 8px 11px}
@@ -289,8 +280,8 @@ canvas#overlayCanvas{pointer-events:none}
   }
   #cv-wrap{order:1;flex:none;width:100vw;height:55vh;height:55dvh;min-height:0}
   canvas#gpuCanvas,canvas#overlayCanvas{transform-origin:0 0}
-  .hud{font-size:.6rem;top:8px;right:8px}
-  #overlayTop{display:none}
+  .hud{display:none !important}
+  #overlayTop{display:none !important}
   #sensorBigWrap{width:158px;height:158px;right:8px;bottom:8px}
   #sensorBig{width:142px;height:142px}
   .row{min-height:30px;padding:4px 11px}
@@ -2208,7 +2199,7 @@ function collapseKey(ctxType, name, gi=-1){ return `${ctxType}:${gi}:${name}`; }
 function sectionRow(name,label,ctxType,gi=-1){ return {type:'section',name,label,ctxType,gi}; }
 function sectionOpen(ctxType,name,gi=-1){ const k=collapseKey(ctxType,name,gi); return uiCollapsed[k]!==false; }
 function toggleSection(row){ const k=collapseKey(row.ctxType,row.name,row.gi??-1); uiCollapsed[k]=!sectionOpen(row.ctxType,row.name,row.gi??-1); }
-function applyHudVisibility(){ const top=document.getElementById('overlayTop'); const hud=document.querySelector('.hud'); if(top) top.style.display=simState.hideHud?'none':''; if(hud) hud.style.display=simState.hideHud?'none':''; }
+function applyHudVisibility(){ /* stary pomocniczy HUD wyłączony; sterujemy tylko overlay panelami */ }
 
 function buildList(){
   const ctx=uiStack[uiStack.length-1]||{type:'root'};
@@ -2222,7 +2213,7 @@ function buildList(){
   };
   if(ctx.type==='root'){
     push([{type:'title',label:'LATENT SPACE WEBGPU'}]);
-    pushSection('root','global','global',[
+    pushSection('root','global','global · scena', [
       pRow('sim.layers'), pRow('sim.perLayer'), pRow('sim.decay'), pRow('sim.bgColor'), pRow('sim.bgAlpha'), pRow('sim.hideHud'), pRow('sim.reversed'),
       pRow('sim.particleTopology'), pRow('sim.sensorTopology'), pRow('sim.emitterTopology'), pRow('sim.circleRadius'), pRow('sim.wormholeR'),
       pRow('sim.commonMap'), pRow('sim.amanda'), pRow('sim.brownMode'), pRow('sim.brownFirst'), pRow('sim.observerLink'), pRow('sim.worldScale'), pRow('sim.simRes'), pRow('sim.substeps')
@@ -2231,12 +2222,12 @@ function buildList(){
       {type:'preview',kind:'common'},
       {type:'note',label:'CommonMap = suma map logicznych wszystkich warstw, z uwzględnieniem observer zoom i aktualnej głębi bitowej.'}
     ]);
-    pushSection('root','actions','akcje',[
+    pushSection('root','actions','akcje · reset / losowanie / hud', [
       {type:'action',label:'REBUILD BUFFERS',key:'r',act:'rebuild'},
       {type:'action',label:'RANDOMIZE LAYERS',key:'~',act:'randomize'},
       {type:'action',label: simState.hideHud ? 'POKAŻ HUD' : 'SCHOWAJ HUD', key:'h', act:'toggleHud'}
     ]);
-    pushSection('root','gases','gazy', Array.from({length:simState.layerCount}, (_,i)=>({type:'nav',label:'GAS '+GAS_NAMES[i],value:layerComplexityLabel(i),key:String((i+1)%10),ctx:{type:'gas',gi:i},gas:i})));
+    pushSection('root','gases','gazy · lista', Array.from({length:simState.layerCount}, (_,i)=>({type:'nav',label:'GAS '+GAS_NAMES[i],value:layerComplexityLabel(i),key:String((i+1)%10),ctx:{type:'gas',gi:i},gas:i})));
     pushSection('root','status','status modelu',[
       {type:'note',label:'DNA + sampler + relacja miejsca: JA / NIE JA / NIC · 0-sense RAW / INERTIA'}
     ]);
@@ -2244,21 +2235,21 @@ function buildList(){
   if(ctx.type==='gas'){
     const gi=ctx.gi;
     push([{type:'action',label:'WRÓĆ',key:'ESC',act:'back'},{type:'action',label:'← POPRZEDNI GAZ',key:'[',act:'gasPrev'},{type:'action',label:'NASTĘPNY GAZ →',key:']',act:'gasNext'},{type:'title',label:'GAS '+GAS_NAMES[gi],gas:gi,swatch:simState.gases[gi].color}]);
-    pushSection('gas','identity','tożsamość i percepcja',[
+    pushSection('gas','identity','tożsamość · percepcja · mapy', [
       {type:'preview',kind:'dna'}, {type:'preview',kind:'sensor'}, {type:'preview',kind:'common'},
       {type:'note',label:'Złożoność · '+layerComplexityLabel(gi)},
       pRow(`g${gi}.color`), pRow(`g${gi}.s.preset`), pRow(`g${gi}.s.wDna`), pRow(`g${gi}.s.wTrail`), pRow(`g${gi}.s.zeroSense`), pRow(`g${gi}.s.scale`), pRow(`g${gi}.f.dna`), pRow(`g${gi}.f.bits`)
     ], gi);
-    pushSection('gas','relations','relacja miejsca',[
+    pushSection('gas','relations','relacja miejsca · ja / nie ja / nic', [
       pRow(`g${gi}.s.selfBias`), pRow(`g${gi}.s.otherBias`), pRow(`g${gi}.s.emptyBias`),
       {type:'note',label:'JA = mój ślad · NIE JA = suma innych · NIC = pustka'}
     ], gi);
-    pushSection('gas','motion','ruch i ciało',[
+    pushSection('gas','motion','ruch · ciało', [
       pRow(`g${gi}.d.beh`), pRow(`g${gi}.b.stepFraction`), pRow(`g${gi}.b.bodyRange`), pRow(`g${gi}.b.threshold`),
       {type:'note',label:'1.0=pełny skok · <1=ślizg · >1=overshoot'}
     ], gi);
     const p=LIFE_PRESETS.find(x=>x.id===((simState.gases[gi].life&&simState.gases[gi].life.preset)||'immortal'));
-    pushSection('gas','life','życie',[
+    pushSection('gas','life','życie · spawn · śmierć', [
       pRow(`g${gi}.life.preset`), pRow(`g${gi}.life.info`),
       p ? {type:'note',label:`śmierć: ${p.deathMode} · respawn: ${p.respawnMode} · v: ${p.velocityMode}${p.spawnRate>0?' · spawnRate: '+p.spawnRate:''}`} : null,
       pRow(`g${gi}.m.lifespan`), pRow(`g${gi}.l.mode`)
@@ -2977,21 +2968,21 @@ function updateDnaDots(){
   const style = document.createElement('style');
   style.textContent = `
     #hudDock{position:absolute; inset:12px 12px 12px 12px; pointer-events:none; display:flex; justify-content:space-between; gap:16px; z-index:20;}
-    .hud-panel{pointer-events:auto; width:360px; max-width:28vw; height:fit-content; max-height:calc(100% - 8px); overflow:hidden; background:rgba(8,8,10,.78); backdrop-filter:blur(8px); border:1px solid rgba(255,255,255,.13); box-shadow:0 10px 30px rgba(0,0,0,.22);} 
+    .hud-panel{pointer-events:auto; width:372px; max-width:29vw; height:fit-content; max-height:calc(100% - 8px); overflow:hidden; background:rgba(8,8,10,.78); backdrop-filter:blur(8px); border:1px solid rgba(255,255,255,.13); box-shadow:0 10px 30px rgba(0,0,0,.22);} 
     .hud-panel--left{align-self:flex-start;} .hud-panel--right{align-self:flex-start;}
-    .hud-panel__head{display:flex; align-items:center; justify-content:space-between; gap:8px; border-bottom:1px solid rgba(255,255,255,.16); padding:6px 10px; color:#f4efdf; background:rgba(255,255,255,.03)}
+    .hud-panel__head{display:flex; align-items:center; justify-content:space-between; gap:8px; border-bottom:1px solid rgba(255,255,255,.16); padding:8px 12px; color:#f4efdf; background:rgba(255,255,255,.03)}
     .hud-panel__title{font:600 12px 'Courier New',monospace; letter-spacing:.08em; text-transform:uppercase; color:#f2e1a6}
     .hud-panel__sub{font:500 11px 'Courier New',monospace; color:rgba(255,255,255,.72)}
-    .hud-panel__rows{overflow:auto; max-height:calc(100vh - 110px); padding:4px 0}
+    .hud-panel__rows{overflow:auto; max-height:calc(100vh - 110px); padding:8px 0 12px; overscroll-behavior:contain}
     .hud-panel__rows::-webkit-scrollbar{width:4px} .hud-panel__rows::-webkit-scrollbar-thumb{background:rgba(255,255,255,.18)}
     .hud-panel .rg+.rg{border-top:1px solid rgba(255,255,255,.08)}
-    .hud-panel .row{min-height:24px; padding:4px 10px; color:#f5f5f2; background:transparent}
+    .hud-panel .row{min-height:28px; padding:6px 12px; color:#f5f5f2; background:transparent}
     .hud-panel .row:hover{background:rgba(255,255,255,.06)}
     .hud-panel .row--cur{background:rgba(255,241,199,.12)}
-    .hud-panel .row__lbl{color:rgba(255,255,255,.84); font-size:.78rem}
-    .hud-panel .row--head .row__lbl{color:rgba(255,230,150,.92); font-size:.61rem}
+    .hud-panel .row__lbl{color:rgba(255,255,255,.90); font-size:.8rem; line-height:1.2}
+    .hud-panel .row--head .row__lbl{color:rgba(255,230,150,.95); font-size:.64rem}
     .hud-panel .row--note .row__lbl, .hud-panel .row--note{color:rgba(255,255,255,.74)}
-    .hud-panel .row__val{background:rgba(255,255,255,.08); color:#ffd773; min-width:72px}
+    .hud-panel .row__val{background:rgba(255,255,255,.08); color:#ffd773; min-width:86px; padding:3px 8px}
     .hud-panel .row--nav .row__lbl{color:rgba(255,255,255,.92)}
     .hud-panel .kb{background:rgba(255,255,255,.05); border-color:rgba(255,255,255,.18); color:rgba(255,255,255,.72)}
     .hud-panel .row--cur .kb{background:rgba(255,241,199,.10); border-color:rgba(255,241,199,.28); color:#ffdc7d}
@@ -3001,7 +2992,7 @@ function updateDnaDots(){
     .hud-panel .row--section .row__lbl{font-weight:700; letter-spacing:.09em; color:#f3e6b6}
     .hud-panel .row--interactive{cursor:pointer}
     .hud-panel .kb{opacity:.0; min-width:8px; width:8px; padding:0; border-color:transparent; background:transparent}
-    .hud-panel .row{padding-left:12px}
+    .hud-panel .row{padding-left:14px}
     .hud-panel .row:hover{background:rgba(255,255,255,.06)}
     .hud-panel .row--cur:hover{background:rgba(253,246,227,.14)}
     .hud-panel .row--collapsed{opacity:.88}
@@ -3022,6 +3013,13 @@ function updateDnaDots(){
       <div class="hud-panel__rows" id="hudRightRows"></div>
     </div>`;
   cvWrap.appendChild(hudDock);
+  hudDock.querySelectorAll('.hud-panel, .hud-panel__rows').forEach(el=>{
+    el.addEventListener('wheel', (e)=>{
+      e.preventDefault(); e.stopPropagation();
+      const box = el.classList.contains('hud-panel__rows') ? el : el.querySelector('.hud-panel__rows');
+      if(box){ box.scrollTop += e.deltaY; box.scrollLeft += e.deltaX; }
+    }, {passive:false});
+  });
 
   const hudState = { focus:'right', leftCursor:0, rightCursor:0 };
 
@@ -3174,15 +3172,11 @@ function updateDnaDots(){
     dualFlatLeft = renderPanel('hudLeftRows','left',{type:'root'}, null);
     dualFlatRight = renderPanel('hudRightRows','right',{type:'gas',gi:selectedLayer}, 'GAS '+GAS_NAMES[selectedLayer]);
     mountPreviewCanvasesDual();
-    overlayInfo.textContent = `gas ${GAS_NAMES[selectedLayer]} · ${BEH_OPTIONS[simState.gases[selectedLayer].dec.behavior].lbl} · ${simState.gases[selectedLayer].lc.mode==='chaos'?'Chaos - wszędzie':'Punkt - emiter'} · CommonMap ${simState.commonMap?'ON':'OFF'} · Amanda ${simState.amandaMode?'ON':'OFF'}`;
     updateSensorViz();
   }
 
   const _applyHudVisibility = applyHudVisibility;
   applyHudVisibility = function(){
-    const top=document.getElementById('overlayTop'); const hud=document.querySelector('.hud');
-    if(top) top.style.display=simState.hideHud?'none':'';
-    if(hud) hud.style.display=simState.hideHud?'none':'';
     hudDock.style.display = simState.hideHud ? 'none' : 'flex';
   };
 
