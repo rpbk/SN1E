@@ -536,7 +536,7 @@ let commonMapTex = null, commonMapView = null, commonMapPipeline = null, commonM
 function invalidateCommonGpuCache(){ commonMapDirty = true; invalidateCommonCache(); }
 const amandaGPU = { readPending: false, lastOut: null, pending: null, copyScheduled: false, dnaChangedAt: new Array(6).fill(0) };
 let trailSampler, trailTextures = [], trailViews = [];
-let computePipeline, pointPipeline, pointPipelineWhite, fadePipeline, displayPipeline;
+let computePipeline, pointPipeline, pointPipelineWhite, fadePipeline, displayPipeline, scentDisplayPipeline;
 let computeBindGroups = [], renderBindGroup, fadeBindGroups = [], displayBindGroups = [];
 let readTrailIndex = 0;
 const TRAIL_FORMAT = 'rgba8unorm';
@@ -1037,6 +1037,7 @@ struct SensorSample { dist:f32, angle:f32, relative:f32, _pad:f32, };
 // Colony brown: per-layer sorted sensor copies (MAX_LAYERS × MAX_SAMPLES)
 @group(0) @binding(6) var<storage, read> brownSensors : array<SensorSample>;
 @group(0) @binding(7) var commonMapTex : texture_2d<f32>;
+@group(0) @binding(8) var scentTex : texture_storage_2d<rgba16float, write>;
 fn hash11(x:f32)->f32{ return fract(sin(x*127.1)*43758.5453123); }
 fn hash21(p:vec2f)->f32{ return fract(sin(dot(p, vec2f(127.1,311.7)))*43758.5453123); }
 fn applyLogicTurbo(a:u32, b:u32, mask:u32, bits:u32) -> u32 {
@@ -1332,10 +1333,26 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
     p.vel = select(dir * baseStep, normalize(fullMove) * (length(fullMove) * stepFraction * energyScale), length(fullMove) > 0.00001);
     // Skok do dobrego miejsca = mały zysk energii
     p.energy = min(1.0, p.energy + 0.002);
+    // zapach body: zostawiam kolor w miejscu gdzie patrzę
+    if (lp.traceBody > 0.001) {
+      let scentPos = applyTopologyPos(jumpPos);
+      let sd = textureDimensions(scentTex);
+      let sx = clamp(i32(scentPos.x * f32(sd.x)), 0, i32(sd.x)-1);
+      let sy = clamp(i32(scentPos.y * f32(sd.y)), 0, i32(sd.y)-1);
+      textureStore(scentTex, vec2i(sx, sy), vec4f(lp.color.rgb * lp.traceBody, 1.0));
+    }
   } else if(evalMode > -0.5){
     let mindDir = normalize(select(vec2f(1.0,0.0), eval.xy, length(eval.xy) > 0.00001));
     p.pos += mindDir * baseStep * energyScale;
     p.vel  = mindDir * baseStep * energyScale;
+    // zapach mind: zostawiam kolor w miejscu gdzie kieruję uwagę
+    if (lp.traceMind > 0.001) {
+      let mindScentPos = applyTopologyPos(p.pos + mindDir * 0.015);
+      let sd2 = textureDimensions(scentTex);
+      let sx2 = clamp(i32(mindScentPos.x * f32(sd2.x)), 0, i32(sd2.x)-1);
+      let sy2 = clamp(i32(mindScentPos.y * f32(sd2.y)), 0, i32(sd2.y)-1);
+      textureStore(scentTex, vec2i(sx2, sy2), vec4f(lp.color.rgb * lp.traceMind, 1.0));
+    }
   } else {
     // Fallback — głodna cząstka kręci się bardziej (szuka jedzenia)
     let hungerSpin = 0.3926991 * (1.0 + (1.0 - p.energy) * abs(p.character));
@@ -1809,8 +1826,7 @@ fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) 
   out.sel = select(0.0, 1.0, layerIndex == u32(sim.selectedLayer));
   out.energy    = p.energy;
   out.character = p.character;
-  // zapach: memory × traceBody — intensywność śladu informacyjnego
-  out.smell = p.memory * lp.traceBody;
+  out.smell = lp.traceBody; // ile koloru cząstka zostawia w śladzie
   return out;
 }
 @fragment
@@ -1836,12 +1852,11 @@ fn fsParticles(in:VSOut) -> @location(0) vec4f {
   let inkColor = col * inkStrength;   // barwa atramentu (nie-biała = nie zeruje bieli)
   let inkAlpha = alpha * 0.68;
 
-  // zapach: memory × traceBody moduluje jasność śladu
-  // cieplejszy/jaśniejszy ślad = ktoś tu był i coś czuł
-  let smellBoost = 1.0 + in.smell * 0.8;
+  // traceBody skaluje ile koloru zostaje w śladzie
+  let deposit = darkAlpha * (1.0 + in.smell * 2.0);
   let luma = clamp(sim.bgR*0.299 + sim.bgG*0.587 + sim.bgB*0.114, 0.0, 1.0);
   return mix(
-    vec4f(emitColor * smellBoost, darkAlpha),
+    vec4f(emitColor, clamp(deposit, 0.0, 1.0)),
     vec4f(inkColor,  inkAlpha),
     luma
   );
@@ -2615,6 +2630,11 @@ function createTrailTargets(){
   trailTextures = [0,1].map(()=>device.createTexture({size:[ss.w, ss.h], format:TRAIL_FORMAT, usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING}));
   trailViews = trailTextures.map(t=>t.createView());
   if(!trailSampler){ trailSampler = device.createSampler({magFilter:'linear', minFilter:'linear'}); }
+  // scentTex — ślad obserwacji (rgba16float = storage-compatible)
+  if(scentTex) try{ scentTex.destroy(); }catch{}
+  scentTex = device.createTexture({size:[ss.w, ss.h], format:'rgba16float',
+    usage:GPUTextureUsage.STORAGE_BINDING|GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.RENDER_ATTACHMENT});
+  scentView = scentTex.createView();
   readTrailIndex = 0;
   const encoder = device.createCommandEncoder();
   for(const view of trailViews){
@@ -2667,10 +2687,12 @@ function rebuildAmandaBindGroups(){
   ]}));
 }
 function rebuildTrailBindGroups(){
+  if(!scentView) return; // wait for createTrailTargets
   computeBindGroups = [0,1].map(i=>device.createBindGroup({layout: computePipeline.getBindGroupLayout(0), entries:[
     {binding:0, resource:{buffer:particleBuffer}}, {binding:1, resource:{buffer:simBuffer}}, {binding:2, resource:{buffer:layerBuffer}},
     {binding:3, resource:{buffer:presetBuffer}}, {binding:4, resource:{buffer:sensorBuffer}}, {binding:5, resource: trailViews[i]},
-    {binding:6, resource:{buffer:brownSensorBuffer}}, {binding:7, resource: commonMapView}
+    {binding:6, resource:{buffer:brownSensorBuffer}}, {binding:7, resource: commonMapView},
+    {binding:8, resource: scentView}
   ]}));
   fadeBindGroups = [0,1].map(i=>device.createBindGroup({layout: fadePipeline.getBindGroupLayout(0), entries:[
     {binding:0, resource: trailSampler}, {binding:1, resource: trailViews[i]}, {binding:2, resource:{buffer:simBuffer}}
@@ -2680,6 +2702,15 @@ function rebuildTrailBindGroups(){
   ]}));
   rebuildAmandaBindGroups();
   rebuildCommonMapBindGroup();
+  // scent display bind group
+  if(scentDisplayPipeline && scentView && window._scentSamplerObj){
+    scentBindGroups = [device.createBindGroup({
+      layout: window._scentDisplayBGL,
+      entries: [{binding:0, resource:window._scentSamplerObj},
+                {binding:1, resource:scentView},
+                {binding:2, resource:{buffer:simBuffer}}]
+    })];
+  }
 }
 
 async function init(){
@@ -2735,6 +2766,23 @@ async function init(){
   });
   computePipeline = device.createComputePipeline({layout:'auto', compute:{module:computeModule, entryPoint:'updateParticles'}});
   commonMapPipeline = device.createComputePipeline({layout:'auto', compute:{module:commonMapModule, entryPoint:'buildCommonMap'}});
+  // ── SCENT FADE pipeline ──────────────────────────────────────────
+  const scentFadeModule = device.createShaderModule({code: `
+struct SimParams { canvasSize:vec2f, dt:f32, pad0:f32, pad1:f32, pad2:f32,
+  pad3:f32, trailFade:f32, pad4:f32, pad5:f32, pad6:f32, pad7:f32,
+  pad8:f32, pad9:f32, pad10:f32, pad11:f32, pad12:f32, pad13:f32, pad14:f32, pad15:f32, pad16:f32, pad17:f32, pad18:f32, pad19:f32 };
+@group(0) @binding(0) var scentIn  : texture_2d<f32>;
+@group(0) @binding(1) var<uniform> sim : SimParams;
+@group(0) @binding(2) var scentOut : texture_storage_2d<rgba16float, write>;
+@compute @workgroup_size(8,8)
+fn fadeScent(@builtin(global_invocation_id) gid:vec3u){
+  let dim=textureDimensions(scentIn);
+  if(gid.x>=dim.x||gid.y>=dim.y){return;}
+  let prev=textureLoad(scentIn,vec2i(gid.xy),0);
+  textureStore(scentOut,vec2i(gid.xy),prev*max(0.0,sim.trailFade-0.08));
+}
+`});
+  scentFadePipeline = device.createComputePipeline({layout:'auto', compute:{module:scentFadeModule, entryPoint:'fadeScent'}});
   // ── AMANDA pipeline ───────────────────────────────────────────────────
   const amandaModule = device.createShaderModule({code: makeAmandaShader()});
   amandaModule.getCompilationInfo().then(info=>{
@@ -2797,6 +2845,27 @@ async function init(){
     }]},
     primitive:{topology:'triangle-list'}
   });
+  // scent display — additive blend on top of display
+  const scentSamplerObj = device.createSampler({magFilter:'linear', minFilter:'linear'});
+  const scentDisplayBGL = device.createBindGroupLayout({entries:[
+    {binding:0, visibility:GPUShaderStage.FRAGMENT, sampler:{type:'filtering'}},
+    {binding:1, visibility:GPUShaderStage.FRAGMENT, texture:{sampleType:'float'}},
+    {binding:2, visibility:GPUShaderStage.FRAGMENT, buffer:{type:'uniform'}},
+  ]});
+  scentDisplayPipeline = device.createRenderPipeline({
+    layout: device.createPipelineLayout({bindGroupLayouts:[scentDisplayBGL]}),
+    vertex:{module:fullscreenModule, entryPoint:'vsFullscreen'},
+    fragment:{module:fullscreenModule, entryPoint:'fsDisplay', targets:[{format,
+      blend:{
+        color:{srcFactor:'src-alpha', dstFactor:'one', operation:'add'},
+        alpha:{srcFactor:'one', dstFactor:'one', operation:'add'}
+      }
+    }]},
+    primitive:{topology:'triangle-list'}
+  });
+  // scent bind group: sampler + scentView + simBuffer
+  window._scentSamplerObj = scentSamplerObj;
+  window._scentDisplayBGL = scentDisplayBGL;
   createTrailTargets();
   createCommonMapTarget();
   rebuild();
@@ -2894,6 +2963,11 @@ function frame(t){
   const substeps = Math.max(1, simState.simSubsteps||1);
   const subDt = dt / substeps;
   const encoder = device.createCommandEncoder();
+  // clear scentTex each frame — shows only THIS frame's observations
+  if(scentView){
+    const scentClear = encoder.beginRenderPass({colorAttachments:[{view:scentView, clearValue:{r:0,g:0,b:0,a:0}, loadOp:'clear', storeOp:'store'}]});
+    scentClear.end();
+  }
   let currentRead = readTrailIndex;
   const isLight = bgLuma() > 0.5;
   const [br,bg_,bb] = simState.bgColor;
@@ -2921,6 +2995,14 @@ function frame(t){
   const displayPass = encoder.beginRenderPass({colorAttachments:[{view, clearValue:{r:0,g:0,b:0,a:1}, loadOp:'clear', storeOp:'store'}]});
   displayPass.setPipeline(displayPipeline); displayPass.setBindGroup(0, displayBindGroups[currentRead]); displayPass.draw(3,1,0,0); displayPass.end();
   if(hasPointLayers && amandaOutBuffer) amandaScheduleReadback(encoder);
+  // scent overlay — additive blend on top
+  if(scentDisplayPipeline && scentBindGroups.length){
+    const scentPass = encoder.beginRenderPass({colorAttachments:[{view, loadOp:'load', storeOp:'store'}]});
+    scentPass.setPipeline(scentDisplayPipeline);
+    scentPass.setBindGroup(0, scentBindGroups[0]);
+    scentPass.draw(3,1,0,0);
+    scentPass.end();
+  }
   device.queue.submit([encoder.finish()]);
   readTrailIndex = currentRead;
   if(hasPointLayers) amandaStartMapAsync();
