@@ -19,8 +19,8 @@
   --border:   #dedad3;
   --border-l: #e8e4dc;
   --text:     #1a1a1a;
-  --text-dim: #888880;
-  --text-faint:#bbb8b0;
+  --text-dim: #56544f;
+  --text-faint:#7a766f;
   --gold:     #b8922a;
   --gold-bg:  #fdf6e3;
   --accent:   #2a2a2a;
@@ -109,8 +109,9 @@ body{
   min-height:24px;
   gap:7px;
   background:transparent;
-  transition:background .08s;
+  transition:background .08s, color .08s;
 }
+.row:hover{background:#e8e4dc}
 .row--cur{background:var(--gold-bg)}
 .row--title{padding-top:7px;padding-bottom:5px}
 
@@ -143,7 +144,7 @@ body{
 /* labels */
 .row__lbl{
   flex:1;
-  font-size:.68rem;
+  font-size:.72rem;
   color:var(--text-dim);
   text-transform:uppercase;
   letter-spacing:.05em;
@@ -171,7 +172,7 @@ body{
 
 /* values */
 .row__val{
-  font-size:.68rem;
+  font-size:.72rem;
   color:var(--val);
   text-align:right;
   min-width:64px;
@@ -202,8 +203,8 @@ body{
   padding:6px 13px;
   border-top:1px solid var(--border);
   flex-shrink:0;
-  font-size:.56rem;
-  color:var(--foot-txt);
+  font-size:.6rem;
+  color:var(--text-dim);
   line-height:1.8;
   background:var(--bg);
   letter-spacing:.02em;
@@ -509,8 +510,7 @@ const simState = {
                // trailMode: 'raw' = absolutny (jak dotąd) | 'territory' = szukaj swojego koloru (dominance) | 'blend' = szukaj mieszanin (1-dominance)
                // UWAGA: działa poprawnie przy 3 gazach z czystymi kolorami RGB; przy >3 gasach lub pastelach dominance może kłamać
                trailMode: 'raw',
-               rel: [0,0,0,0],
-               attract: 1.0, repel: 0.5 },
+               selfBias: 1.0, otherBias: -0.3, emptyBias: 0.0 },
     dec: { behavior: i===1 ? 1 : 0 },
     motion: { speed: 110, lifespan: 0 },
     body:   { bodyRange: 30, threshold: 0, traceMind: 0, traceBody: 0, stepFraction: 1.0 },
@@ -896,38 +896,6 @@ function buildParticles(count, layers){
 }
 
 
-// ── WEKTOR PODOBIEŃSTWA ──────────────────────────────────────────────────
-// 4D: [dna/15, bits/28, presetIdx/nPresets, behavior/nBeh]
-// Cosinus między warstwami → automatyczna relacja (attract = podobni, repel = różni)
-function layerSimilarityVec(g) {
-  const dna = (g.field.dna || 0) / 15;
-  const bits = clamp((g.field.bits || 1) / 28, 0, 1);
-  const pi = SENSOR_PRESETS.findIndex(p => p.id === g.sampler.preset);
-  const preset = Math.max(0, pi) / Math.max(1, SENSOR_PRESETS.length - 1);
-  const beh = (g.dec.behavior || 0) / Math.max(1, BEH_OPTIONS.length - 1);
-  return [dna, bits, preset, beh];
-}
-function cosSim(a, b) {
-  let dot = 0, na = 0, nb = 0;
-  for (let i = 0; i < a.length; i++) { dot += a[i]*b[i]; na += a[i]*a[i]; nb += b[i]*b[i]; }
-  const denom = Math.sqrt(na) * Math.sqrt(nb);
-  return denom < 1e-9 ? 0 : dot / denom;
-}
-function computeAutoRel(gi) {
-  const g = simState.gases[gi];
-  const va = layerSimilarityVec(g);
-  const attract = g.sampler.attract ?? 1.0;
-  const repel   = g.sampler.repel   ?? 0.5;
-  const rel = [0, 0, 0]; // per R,G,B channel = per layer 0,1,2
-  for (let li = 0; li < Math.min(simState.layerCount, 3); li++) {
-    if (li === gi) { rel[li] = 0; continue; }
-    const vb = layerSimilarityVec(simState.gases[li]);
-    const sim = cosSim(va, vb); // [-1..+1]
-    rel[li] = sim > 0 ? sim * attract : -sim * repel * -1;
-  }
-  return rel;
-}
-
 function writeLayerData(randomize=false){
   for(let i=0;i<MAX_LAYERS;i++){
     const g = simState.gases[i];
@@ -952,15 +920,14 @@ function writeLayerData(randomize=false){
     layerData[base+14]= lifespan===0 ? 1e9 : Math.max(1, lifespan); layerData[base+15]=clamp(life.spawnRate||0,0,1);
     layerData[base+16]=g.sampler.wDna/100; layerData[base+17]=(g.lc.mode==='point') ? 1 : 0;
     layerData[base+18]=g.sampler.wTrail/100; layerData[base+19]=Math.max(0.05, g.sampler.sensorScale||1);
-    const trailModeIdx = g.sampler.trailMode==='territory' ? 1 : g.sampler.trailMode==='blend' ? 2 : g.sampler.trailMode==='cosine' ? 3 : 0;
-    // automatyczna relacja z wektora podobieństwa
-    const autoRel = computeAutoRel(i);
-    layerData[base+20]=autoRel[0]; layerData[base+21]=autoRel[1]; layerData[base+22]=autoRel[2];
+    const trailModeIdx = 0;
+    layerData[base+20]=g.sampler.selfBias ?? 1.0;
+    layerData[base+21]=g.sampler.otherBias ?? -0.3;
+    layerData[base+22]=g.sampler.emptyBias ?? 0.0;
     const deathModeIdx = life.deathMode==='none' ? 0 : 1;
     const respawnModeIdx = life.respawnMode==='emitter' ? 1 : life.respawnMode==='same_pos' ? 2 : 0;
-    // rel.w pakuje: zeroSense + trailMode*10 + respawnMode*100 + deathMode*1000
-    layerData[base+23] = g.sampler.rel[3] || 0; // rel.w = czwarty kanał relacji
-    layerData[base+24] = trailModeIdx;    // 0=raw 1=territory 2=mix
+    layerData[base+23] = 0;
+    layerData[base+24] = trailModeIdx;    // rel mode reserved
     layerData[base+25] = respawnModeIdx;  // 0=none 1=emitter 2=same_pos
     layerData[base+26] = deathModeIdx;    // 0=none 1=age
     layerData[base+27] = (g.sampler.zeroSense==='inertia') ? 1 : 0;
@@ -1040,8 +1007,8 @@ struct LayerParams {
   fieldInfo : vec4f,
   motionInfo: vec4f,
   senseInfo : vec4f,
-  rel       : vec4f,   // xyz=relacje rgb, w=rel4
-  trailMode  : f32,    // 0=raw 1=territory 2=mix
+  rel       : vec4f,   // x=JA y=NIE JA z=NIC
+  trailMode  : f32,    // reserved
   respawnMode: f32,    // 0=none 1=emitter 2=same_pos
   deathMode  : f32,    // 0=none 1=age
   zeroSense  : f32,    // 0=raw 1=inertia
@@ -1188,39 +1155,25 @@ fn trailDecisionVec(pos:vec2f) -> vec3f {
   let raw = sampleTrail(pos);
   return raw - bg;
 }
-fn trailDecisionSignal(trailVec:vec3f, rel:vec3f, wTrail:f32, trailMode:i32) -> f32 {
-  let relAbs = abs(rel);
+fn trailDecisionSignal(trailVec:vec3f, selfColor:vec3f, rel:vec3f, wTrail:f32, trailMode:i32) -> f32 {
   let trailAbs = max(abs(trailVec) - vec3f(0.002), vec3f(0.0));
-  var trailSignal: f32;
-  if (trailMode == 1) {
-    let myChannel  = dot(trailAbs, relAbs);
-    let totalTrail = trailAbs.r + trailAbs.g + trailAbs.b + 0.001;
-    let dominance  = myChannel / totalTrail;
-    trailSignal = dominance * wTrail;
-  } else if (trailMode == 2) {
-    let myChannel  = dot(trailAbs, relAbs);
-    let totalTrail = trailAbs.r + trailAbs.g + trailAbs.b + 0.001;
-    let dominance  = myChannel / totalTrail;
-    trailSignal = (1.0 - dominance) * wTrail;
-  } else if (trailMode == 3) {
-    let myVec   = rel;
-    let trLen   = length(trailVec) + 0.0001;
-    let myLen   = length(myVec)    + 0.0001;
-    let cosine  = dot(myVec, trailVec) / (myLen * trLen);
-    trailSignal = cosine * wTrail;
-  } else {
-    trailSignal = dot(trailVec, rel) * wTrail;
-  }
-  return trailSignal;
+  let totalTrail = trailAbs.r + trailAbs.g + trailAbs.b;
+  let totalNorm = clamp(totalTrail, 0.0, 1.0);
+  let selfDir = normalize(max(selfColor, vec3f(0.0001)));
+  let selfShare = clamp(dot(trailAbs, selfDir) / (totalTrail + 0.001), 0.0, 1.0);
+  let selfAmt = selfShare * totalNorm;
+  let otherAmt = (1.0 - selfShare) * totalNorm;
+  let emptyAmt = 1.0 - totalNorm;
+  return (rel.x * selfAmt + rel.y * otherAmt + rel.z * emptyAmt) * wTrail;
 }
 // --- helper: evaluate one sensor sample given resolved dir + rawDist ---
 fn evalOneSensor(pos:vec2f, hd:vec2f, dir:vec2f, scaledDist:f32,
-                 wDna:f32, wTrail:f32, rel:vec3f, beh:i32, own:f32,
+                 wDna:f32, wTrail:f32, rel:vec3f, selfColor:vec3f, beh:i32, own:f32,
                  layerIndex:u32, seed:f32, trailMode:i32) -> vec4f { // xy=spos, z=metric, w=valid01
   let spos_raw = pos + dir * (scaledDist / (max(sim.canvasSize.x, sim.canvasSize.y) * sim.worldScale));
   let spos = applyTopologyPos(spos_raw);
   let trailVec = trailDecisionVec(spos);
-  let trailSignal = trailDecisionSignal(trailVec, rel, wTrail, trailMode);
+  let trailSignal = trailDecisionSignal(trailVec, selfColor, rel, wTrail, trailMode);
   let sc = sampleFieldAny(spos, layerIndex)*wDna + trailSignal;
   var metric = 0.0; var valid = true;
   if(beh==0){      if(sc>0.0){valid=false;} metric=-sc; }
@@ -1245,12 +1198,12 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32)->vec4f{
   let wTrail = lp.senseInfo.z;
   let rel    = lp.rel.rgb;
   let zeroSenseMode = lp.zeroSense;
-  let trailMode     = i32(lp.trailMode + 0.5);  // 0=raw 1=territory(moje) 2=blend(mieszanina)
+  let trailMode     = i32(lp.trailMode + 0.5);
   let hd = normalize(select(vec2f(1.0,0.0), heading, length(heading) > 0.00001));
   if(zeroSenseMode > 0.5 && (abs(wDna) + abs(wTrail)) <= 0.0001){
     return vec4f(hd, 0.0, 2.3926991);
   }
-  let ownTrail = trailDecisionSignal(trailDecisionVec(pos), rel, wTrail, trailMode);
+  let ownTrail = trailDecisionSignal(trailDecisionVec(pos), lp.color.rgb, rel, wTrail, trailMode);
   let own = select(0.0, sampleFieldAny(pos,layerIndex)*wDna + ownTrail, beh==3);
   var bestBodyMetric = -1e9; var bestBodyPos = vec2f(0.0,0.0); var hasBody = false;
   var bestMindMetric = -1e9; var bestMindDir = vec2f(0.0,0.0); var hasMind = false;
@@ -1295,7 +1248,7 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32)->vec4f{
       let ca=cos(lAng[k]); let sa=sin(lAng[k]);
       let dir=select(vec2f(ca,sa), vec2f(hd.x*ca-hd.y*sa,hd.x*sa+hd.y*ca), lRel[k]>0.5);
       let rawDist = lDist[k]; let isBody = rawDist <= bodyRange;
-      let ev = evalOneSensor(pos,hd,dir,rawDist*sensorScale,wDna,wTrail,rel,beh,own,layerIndex,seed,trailMode);
+      let ev = evalOneSensor(pos,hd,dir,rawDist*sensorScale,wDna,wTrail,rel,lp.color.rgb,beh,own,layerIndex,seed,trailMode);
       if(ev.w > 0.5){
         if(isBody && ev.z > bestBodyMetric){ bestBodyMetric=ev.z; bestBodyPos=ev.xy; hasBody=true; if(threshold>0.0&&ev.z>=threshold){break;} }
         else if(!isBody && ev.z > bestMindMetric){ bestMindMetric=ev.z; bestMindDir=dir; hasMind=true; }
@@ -1312,7 +1265,7 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32)->vec4f{
       let ca=cos(ang); let sa=sin(ang);
       let dir=select(vec2f(ca,sa), vec2f(hd.x*ca-hd.y*sa,hd.x*sa+hd.y*ca), ss.relative>0.5);
       let rawDist=ss.dist; let isBody=rawDist<=bodyRange;
-      let ev=evalOneSensor(pos,hd,dir,rawDist*sensorScale,wDna,wTrail,rel,beh,own,layerIndex,seed,trailMode);
+      let ev=evalOneSensor(pos,hd,dir,rawDist*sensorScale,wDna,wTrail,rel,lp.color.rgb,beh,own,layerIndex,seed,trailMode);
       if(ev.w > 0.5){
         if(isBody && ev.z > bestBodyMetric){ bestBodyMetric=ev.z; bestBodyPos=ev.xy; hasBody=true; if(threshold>0.0&&ev.z>=threshold){break;} }
         else if(!isBody && ev.z > bestMindMetric){ bestMindMetric=ev.z; bestMindDir=dir; hasMind=true; }
@@ -1494,8 +1447,8 @@ struct LayerParams {
   fieldInfo : vec4f,
   motionInfo: vec4f,
   senseInfo : vec4f,
-  rel       : vec4f,   // xyz=relacje rgb, w=rel4
-  trailMode  : f32,    // 0=raw 1=territory 2=mix
+  rel       : vec4f,   // x=JA y=NIE JA z=NIC
+  trailMode  : f32,    // reserved
   respawnMode: f32,    // 0=none 1=emitter 2=same_pos
   deathMode  : f32,    // 0=none 1=age
   zeroSense  : f32,    // 0=raw 1=inertia
@@ -1580,8 +1533,8 @@ struct LayerParams {
   fieldInfo : vec4f,
   motionInfo: vec4f,
   senseInfo : vec4f,
-  rel       : vec4f,   // xyz=relacje rgb, w=rel4
-  trailMode  : f32,    // 0=raw 1=territory 2=mix
+  rel       : vec4f,   // x=JA y=NIE JA z=NIC
+  trailMode  : f32,    // reserved
   respawnMode: f32,    // 0=none 1=emitter 2=same_pos
   deathMode  : f32,    // 0=none 1=age
   zeroSense  : f32,    // 0=raw 1=inertia
@@ -1670,23 +1623,24 @@ fn trailDecisionVec(pos:vec2f) -> vec3f {
   let bg = vec3f(sim.bgR, sim.bgG, sim.bgB) * sim.bgAlpha;
   return sampleTrail(pos) - bg;
 }
-fn trailDecisionSignal(trailVec:vec3f, rel:vec3f, wTrail:f32, trailMode:i32) -> f32 {
-  let relAbs = abs(rel);
+fn trailDecisionSignal(trailVec:vec3f, selfColor:vec3f, rel:vec3f, wTrail:f32, trailMode:i32) -> f32 {
   let trailAbs = max(abs(trailVec) - vec3f(0.002), vec3f(0.0));
-  var s: f32;
-  if(trailMode==1){ let mc=dot(trailAbs,relAbs); let tot=trailAbs.r+trailAbs.g+trailAbs.b+0.001; s=(mc/tot)*wTrail; }
-  else if(trailMode==2){ let mc=dot(trailAbs,relAbs); let tot=trailAbs.r+trailAbs.g+trailAbs.b+0.001; s=(1.0-(mc/tot))*wTrail; }
-  else if(trailMode==3){ let tl=length(trailVec)+0.0001; let ml=length(rel)+0.0001; s=(dot(rel,trailVec)/(ml*tl))*wTrail; }
-  else { s=dot(trailVec,rel)*wTrail; }
-  return s;
+  let totalTrail = trailAbs.r + trailAbs.g + trailAbs.b;
+  let totalNorm = clamp(totalTrail, 0.0, 1.0);
+  let selfDir = normalize(max(selfColor, vec3f(0.0001)));
+  let selfShare = clamp(dot(trailAbs, selfDir) / (totalTrail + 0.001), 0.0, 1.0);
+  let selfAmt = selfShare * totalNorm;
+  let otherAmt = (1.0 - selfShare) * totalNorm;
+  let emptyAmt = 1.0 - totalNorm;
+  return (rel.x * selfAmt + rel.y * otherAmt + rel.z * emptyAmt) * wTrail;
 }
 fn evalOneSensor(pos:vec2f, hd:vec2f, dir:vec2f, scaledDist:f32,
-                 wDna:f32, wTrail:f32, rel:vec3f, beh:i32, own:f32,
+                 wDna:f32, wTrail:f32, rel:vec3f, selfColor:vec3f, beh:i32, own:f32,
                  layerIndex:u32, seed:f32, trailMode:i32) -> vec4f {
   let spos_raw = pos + dir * (scaledDist / (max(sim.canvasSize.x, sim.canvasSize.y) * sim.worldScale));
   let spos = applyTopologyPos(spos_raw);
   let tv = trailDecisionVec(spos);
-  let ts = trailDecisionSignal(tv, rel, wTrail, trailMode);
+  let ts = trailDecisionSignal(tv, selfColor, rel, wTrail, trailMode);
   let sc = sampleFieldAny(spos, layerIndex)*wDna + ts;
   var metric = 0.0; var valid = true;
   if(beh==0){      if(sc>0.0){valid=false;} metric=-sc; }
@@ -1713,7 +1667,7 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32) -> vec4f 
   let zeroSense  = lp.zeroSense;
   let hd = normalize(select(vec2f(1.0,0.0), heading, length(heading) > 0.00001));
   if(zeroSense > 0.5 && (abs(wDna)+abs(wTrail)) <= 0.0001){ return vec4f(hd, 0.0, 2.3926991); }
-  let ownTrail = trailDecisionSignal(trailDecisionVec(pos), rel, wTrail, trailMode);
+  let ownTrail = trailDecisionSignal(trailDecisionVec(pos), lp.color.rgb, rel, wTrail, trailMode);
   let own      = select(0.0, sampleFieldAny(pos,layerIndex)*wDna + ownTrail, beh==3);
   var bestBodyM = -1e9; var bestBodyPos = vec2f(0.0); var hasBody = false;
   var bestMindM = -1e9; var bestMindDir = vec2f(0.0); var hasMind = false;
@@ -1726,7 +1680,7 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32) -> vec4f 
     let ca=cos(ss.angle); let sa=sin(ss.angle);
     let dir=select(vec2f(ca,sa), vec2f(hd.x*ca-hd.y*sa,hd.x*sa+hd.y*ca), ss.relative>0.5);
     let rawDist=ss.dist; let isBody=rawDist<=bodyRange;
-    let ev=evalOneSensor(pos,hd,dir,rawDist*sensorScale,wDna,wTrail,rel,beh,own,layerIndex,seed,trailMode);
+    let ev=evalOneSensor(pos,hd,dir,rawDist*sensorScale,wDna,wTrail,rel,lp.color.rgb,beh,own,layerIndex,seed,trailMode);
     if(ev.w > 0.5){
       if(isBody && ev.z > bestBodyM){ bestBodyM=ev.z; bestBodyPos=ev.xy; hasBody=true; if(threshold>0.0&&ev.z>=threshold){break;} }
       else if(!isBody && ev.z > bestMindM){ bestMindM=ev.z; bestMindDir=dir; hasMind=true; }
@@ -1791,8 +1745,8 @@ struct LayerParams {
   fieldInfo : vec4f,
   motionInfo: vec4f,
   senseInfo : vec4f,
-  rel       : vec4f,   // xyz=relacje rgb, w=rel4
-  trailMode  : f32,    // 0=raw 1=territory 2=mix
+  rel       : vec4f,   // x=JA y=NIE JA z=NIC
+  trailMode  : f32,    // reserved
   respawnMode: f32,    // 0=none 1=emitter 2=same_pos
   deathMode  : f32,    // 0=none 1=age
   zeroSense  : f32,    // 0=raw 1=inertia
@@ -2185,22 +2139,19 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
   // TRYB ŚLADU — jak interpretuję cudzą obecność w trail
   // raw: absolutna wartość kanału (dotychczasowe zachowanie, nigdy nie usuwać)
   // territory: dominacja mojego kanału — szukam gdzie jestem u siebie (moje terytorium)
-  // blend: odwrotność dominacji — szukam mieszanin (tam gdzie jest wielość kolorów)
-  // UWAGA: territory/blend działają poprawnie przy 3 gazach z czystymi kolorami RGB
-  // przy >3 gasach lub pastelach dominance może dawać mylące wyniki
-  regParam({id:`g${gi}.s.trailMode`,label:'tryb śladu',type:'list',
-    opts:['RAW · absolutny','TERYTORIUM · mój kolor','MIESZANINA · cudze/wspólne','KOSINUS · podobieństwo barwy'],
-    get:()=>g().sampler.trailMode==='territory'?1:g().sampler.trailMode==='blend'?2:g().sampler.trailMode==='cosine'?3:0,
-    set:v=>{g().sampler.trailMode=['raw','territory','blend','cosine'][v]; layersDirty=true; writeLayerData(false); renderUI();}});
   regParam({id:`g${gi}.s.scale`,label:'mnożnik dystansu sensora',type:'number',min:25,max:400,step:5,fmt:v=>(v/100).toFixed(2)+'x',get:()=>Math.round((g().sampler.sensorScale||1)*100),set:v=>{g().sampler.sensorScale=v/100; layersDirty=true; writeLayerData(false); updateSensorViz();}});
-    regParam({id:`g${gi}.s.attract`,label:'przyciągam podobnych',type:'number',min:0,max:200,step:5,
+  regParam({id:`g${gi}.s.selfBias`,label:'JA',type:'number',min:-100,max:100,step:5,
     fmt:v=>(v/100).toFixed(2),
-    get:()=>Math.round((g().sampler.attract??1.0)*100),
-    set:v=>{g().sampler.attract=v/100; layersDirty=true; writeLayerData(false);}});
-  regParam({id:`g${gi}.s.repel`,label:'odpycham niepodobnych',type:'number',min:0,max:200,step:5,
+    get:()=>Math.round((g().sampler.selfBias??1.0)*100),
+    set:v=>{g().sampler.selfBias=v/100; layersDirty=true; writeLayerData(false);}});
+  regParam({id:`g${gi}.s.otherBias`,label:'NIE JA',type:'number',min:-100,max:100,step:5,
     fmt:v=>(v/100).toFixed(2),
-    get:()=>Math.round((g().sampler.repel??0.5)*100),
-    set:v=>{g().sampler.repel=v/100; layersDirty=true; writeLayerData(false);}});
+    get:()=>Math.round((g().sampler.otherBias??-0.3)*100),
+    set:v=>{g().sampler.otherBias=v/100; layersDirty=true; writeLayerData(false);}});
+  regParam({id:`g${gi}.s.emptyBias`,label:'NIC',type:'number',min:-100,max:100,step:5,
+    fmt:v=>(v/100).toFixed(2),
+    get:()=>Math.round((g().sampler.emptyBias??0.0)*100),
+    set:v=>{g().sampler.emptyBias=v/100; layersDirty=true; writeLayerData(false);}});
   regParam({id:`g${gi}.d.beh`,label:'zachowanie',type:'list',opts:BEH_OPTIONS.map(o=>o.lbl),get:()=>g().dec.behavior,set:v=>{g().dec.behavior=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
   regParam({id:`g${gi}.m.lifespan`,label:'lifespan [0=∞]',type:'number',min:0,max:6000,step:30,
     fmt:v=>v===0?'∞':String(v),
@@ -2259,12 +2210,12 @@ function buildList(){
     push([{type:'head',label:'commonmind · wspólny pałac'}, {type:'preview',kind:'common'}, {type:'note',label:'CommonMap = suma map logicznych wszystkich warstw, z uwzględnieniem observer zoom i aktualnej głębi bitowej.'}]);
     push([{type:'head',label:'akcje'}, {type:'action',label:'REBUILD BUFFERS',key:'r',act:'rebuild'}, {type:'action',label:'RANDOMIZE LAYERS',key:'~',act:'randomize'}]);
     push(Array.from({length:simState.layerCount}, (_,i)=>({type:'nav',label:'GAS '+GAS_NAMES[i],value:layerComplexityLabel(i),key:String((i+1)%10),ctx:{type:'gas',gi:i},gas:i})));
-    push([{type:'head',label:'status modelu'}, {type:'note',label:'DNA + preset sampler + RGB trail sense · 0-sense RAW / INERTIA · trail mode RAW / TERYTORIUM / MIESZANINA'}]);
+    push([{type:'head',label:'status modelu'}, {type:'note',label:'DNA + sampler + relacja miejsca: JA / NIE JA / NIC · 0-sense RAW / INERTIA'}]);
   }
   if(ctx.type==='gas'){
     const gi=ctx.gi;
     push([{type:'action',label:'WRÓĆ',key:'ESC',act:'back'},{type:'title',label:'GAS '+GAS_NAMES[gi],gas:gi,swatch:simState.gases[gi].color}]);
-        push([{type:'head',label:'sampler · preset geometrii'}, {type:'preview',kind:'dna'}, {type:'preview',kind:'sensor'}, {type:'preview',kind:'common'}, {type:'note',label:'Złożoność · '+layerComplexityLabel(gi)}, pRow(`g${gi}.s.preset`), pRow(`g${gi}.s.wDna`), pRow(`g${gi}.s.wTrail`), pRow(`g${gi}.s.zeroSense`), pRow(`g${gi}.s.trailMode`), pRow(`g${gi}.s.scale`), pRow(`g${gi}.s.attract`), pRow(`g${gi}.s.repel`)]);
+        push([{type:'head',label:'sampler · preset geometrii'}, {type:'preview',kind:'dna'}, {type:'preview',kind:'sensor'}, {type:'preview',kind:'common'}, {type:'note',label:'Złożoność · '+layerComplexityLabel(gi)}, pRow(`g${gi}.color`), pRow(`g${gi}.s.preset`), pRow(`g${gi}.s.wDna`), pRow(`g${gi}.s.wTrail`), pRow(`g${gi}.s.zeroSense`), pRow(`g${gi}.s.scale`), pRow(`g${gi}.s.selfBias`), pRow(`g${gi}.s.otherBias`), pRow(`g${gi}.s.emptyBias`)]);
     push([{type:'head',label:'decyzja - moralny kompas'}, pRow(`g${gi}.d.beh`)]);
     push([{type:'head',label:'ruch'}, pRow(`g${gi}.b.stepFraction`), {type:'note',label:'1.0=pełny skok · <1=ślizg · >1=overshoot'}]);
     push([{type:'head',label:'body · mind · soul'},
@@ -2300,8 +2251,8 @@ function renderUI(){
     for(const row of group){
       const isCur=idx===uiCursor; const gas=row.gas!==undefined?' row--gas'+row.gas:''; const cur=isCur?' row--cur':'';
       if(row.type==='head'){ html+='<div class="row row--head"><span class="kb kb--void"> </span><span class="row__lbl">'+row.label+'</span></div>'; idx++; continue; }
-      if(row.type==='note'){ html+='<div class="row"><span class="kb kb--void"> </span><span class="row__lbl" style="text-transform:none;white-space:normal;overflow:visible;color:#666">'+row.label+'</span></div>'; idx++; continue; }
-      if(row.type==='info'){ const val=row.get?row.get():''; html+='<div class="row"><span class="kb kb--void"> </span><span class="row__lbl" style="text-transform:none;white-space:normal;overflow:visible;color:#888;font-size:.6rem">'+val+'</span></div>'; idx++; continue; }
+      if(row.type==='note'){ html+='<div class="row"><span class="kb kb--void"> </span><span class="row__lbl" style="text-transform:none;white-space:normal;overflow:visible;color:#4f4d49">'+row.label+'</span></div>'; idx++; continue; }
+      if(row.type==='info'){ const val=row.get?row.get():''; html+='<div class="row"><span class="kb kb--void"> </span><span class="row__lbl" style="text-transform:none;white-space:normal;overflow:visible;color:#5b5954;font-size:.64rem">'+val+'</span></div>'; idx++; continue; }
       if(row.type==='title'){
         const extra=row.swatch?'<span class="swatch" style="background:'+row.swatch+'"></span>':'';
         html+='<div class="row row--title'+cur+gas+'" data-i="'+idx+'"><span class="kb kb--void"> </span>'+extra+'<span class="row__lbl">'+row.label+'</span></div>'; idx++; continue;
@@ -2394,9 +2345,10 @@ function activateCurrent(){
   if(row.type==='color'){
     const proxy=document.getElementById('col-proxy');
     proxy.value=row.get();
-    proxy.oninput=e=>{row.set(e.target.value);};
+    proxy.oninput=e=>{row.set(e.target.value); renderUI();};
     proxy.onchange=e=>{row.set(e.target.value); renderUI();};
-    proxy.click(); return;
+    try{ if(proxy.showPicker) proxy.showPicker(); else proxy.click(); }catch(_){ proxy.click(); }
+    return;
   }
 }
 function adjustRow(dir){
@@ -2862,7 +2814,7 @@ function randomizeEmitters(){
     g.sampler.wTrail = Math.floor(Math.random() * 5) * 50;
     g.sampler.sensorScale = 0.35 + Math.random() * 2.65;
     g.sampler.zeroSense = Math.random() > 0.5 ? 'inertia' : 'raw';
-    g.sampler.trailMode = ['raw','territory','blend','cosine'][Math.floor(Math.random()*4)];
+    g.sampler.selfBias = 1.0; g.sampler.otherBias = -0.3; g.sampler.emptyBias = 0.0;
     g.sampler.rel = Array.from({length:3}, (_,ri)=>ri===i ? 1 : (Math.floor(Math.random()*21)-10)/10);
     g.motion.lifespan = Math.random() > 0.72 ? 0 : Math.floor(Math.random() * 2400);
     applyLifePreset(g, ['rebirth','stream','immortal','reincarnation'][(Math.random()*4)|0]);
