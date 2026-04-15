@@ -492,6 +492,7 @@ const simState = {
   worldScale: 1.0,       // rozmiar świata symulacji względem canvasu: <1 = sensory dalej sięgają, >1 = bliżej
   simRes: 'auto',
   simSubsteps: 1,
+  scentMapMode: false,   // ZAPACHMAPA: podmień display na scentTex
   bgColor: [0, 0, 0],   // [r,g,b] 0-1 — kolor tła trail (steruje fade + blend mode)
   bgAlpha: 1.0,          // 0=przezroczyste 1=pełne — Amanda mode
   reversed: false,       // cofanie czasu
@@ -2148,6 +2149,9 @@ regParam({id:'sim.bgAlpha',label:'PRZEZROCZYSTOŚĆ TŁA',type:'number',min:0,ma
   fmt:v=>v===0?'PEŁNA':v===100?'BRAK':(100-v)+'%',
   get:()=>Math.round((simState.bgAlpha??1)*100),
   set:v=>{simState.bgAlpha=v/100; if(device) writeSimData(); renderUI();}});
+regParam({id:'sim.scentMap',label:'ZAPACHMAPA',type:'list',opts:['OFF','ON'],
+  get:()=>simState.scentMapMode?1:0,
+  set:v=>{simState.scentMapMode=!!v; renderUI();}});
 regParam({id:'sim.reversed',label:'KIERUNEK CZASU',type:'list',opts:['→ PRZÓD','← TYŁ'],
   get:()=>simState.reversed?1:0,
   set:v=>{simState.reversed=!!v; renderUI();}});
@@ -2251,7 +2255,7 @@ function buildList(){
   const groups=[]; const push=rows=>{const v=rows.filter(Boolean); if(v.length) groups.push(v);};
   if(ctx.type==='root'){
     push([{type:'title',label:'LATENT SPACE WEBGPU'}]);
-    push([pRow('sim.layers'), pRow('sim.perLayer'), pRow('sim.decay'), pRow('sim.bgColor'), pRow('sim.bgAlpha'), pRow('sim.reversed'), pRow('sim.particleTopology'), pRow('sim.sensorTopology'), pRow('sim.emitterTopology'), pRow('sim.circleRadius'), pRow('sim.wormholeR'), pRow('sim.commonMap'), pRow('sim.amanda'),
+    push([pRow('sim.layers'), pRow('sim.perLayer'), pRow('sim.decay'), pRow('sim.bgColor'), pRow('sim.bgAlpha'), pRow('sim.scentMap'), pRow('sim.reversed'), pRow('sim.particleTopology'), pRow('sim.sensorTopology'), pRow('sim.emitterTopology'), pRow('sim.circleRadius'), pRow('sim.wormholeR'), pRow('sim.commonMap'), pRow('sim.amanda'),
           pRow('sim.brownMode'), pRow('sim.brownFirst'), pRow('sim.observerLink'), pRow('sim.worldScale'), pRow('sim.simRes'), pRow('sim.substeps')]);
     push([{type:'head',label:'commonmind · wspólny pałac'}, {type:'preview',kind:'common'}, {type:'note',label:'CommonMap = suma map logicznych wszystkich warstw, z uwzględnieniem observer zoom i aktualnej głębi bitowej.'}]);
     push([{type:'head',label:'akcje'}, {type:'action',label:'REBUILD BUFFERS',key:'r',act:'rebuild'}, {type:'action',label:'RANDOMIZE LAYERS',key:'~',act:'randomize'}]);
@@ -2995,10 +2999,17 @@ function frame(t){
   }
   const view = context.getCurrentTexture().createView();
   const displayPass = encoder.beginRenderPass({colorAttachments:[{view, clearValue:{r:0,g:0,b:0,a:1}, loadOp:'clear', storeOp:'store'}]});
-  displayPass.setPipeline(displayPipeline); displayPass.setBindGroup(0, displayBindGroups[currentRead]); displayPass.draw(3,1,0,0); displayPass.end();
+  // ZAPACHMAPA: podmień teksturę trail na scentTex w display
+  if(simState.scentMapMode && scentView && scentBindGroups.length){
+    displayPass.setPipeline(displayPipeline);
+    displayPass.setBindGroup(0, scentBindGroups[0]);
+  } else {
+    displayPass.setPipeline(displayPipeline); displayPass.setBindGroup(0, displayBindGroups[currentRead]);
+  }
+  displayPass.draw(3,1,0,0); displayPass.end();
   if(hasPointLayers && amandaOutBuffer) amandaScheduleReadback(encoder);
-  // scent overlay — additive blend on top
-  if(scentDisplayPipeline && scentBindGroups.length){
+  // scent overlay — additive blend on top (skip when scentMapMode = already shown as main)
+  if(!simState.scentMapMode && scentDisplayPipeline && scentBindGroups.length){
     const scentPass = encoder.beginRenderPass({colorAttachments:[{view, loadOp:'load', storeOp:'store'}]});
     scentPass.setPipeline(scentDisplayPipeline);
     scentPass.setBindGroup(0, scentBindGroups[0]);
