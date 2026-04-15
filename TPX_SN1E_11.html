@@ -3,320 +3,102 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Latent Space WebGPU V2</title>
+<title>Latent Space WebGPU V2 · IMGUI</title>
 <script src="https://cdn.jsdelivr.net/npm/eruda"></script>
 <script>eruda.init();</script>
 <style>
-/* ── LATENT SPACE · LAB THEME ─────────────────────────────────────────────
-   Białe laboratorium. Nie czarny wszechświat — oświetlona przestrzeń badań.
-   Paleta: #f7f7f5 tło · #1a1a1a tekst · #c8a84b złoto (akcent) · #e8e4dc linie
-   Monospace przez całość — to jest instrument, nie aplikacja.
-   ──────────────────────────────────────────────────────────────────────── */
-:root{
-  --bg:       #f7f7f5;
-  --bg-panel: #f2f1ee;
-  --bg-row:   #eeede9;
-  --border:   #dedad3;
-  --border-l: #e8e4dc;
-  --text:     #1a1a1a;
-  --text-dim: #56544f;
-  --text-faint:#7a766f;
-  --gold:     #b8922a;
-  --gold-bg:  #fdf6e3;
-  --accent:   #2a2a2a;
-  --kb-bg:    #eae8e3;
-  --kb-border:#d0cdc5;
-  --val:      #b8922a;
-  --head-txt: #aaa89f;
-  --nav-arr:  #bbb8b0;
-  --preview-bg:#e8e4dc;
-  --scrollbar:#d0cdc5;
-  --foot-txt: #b0ada5;
-  --hud-col:  rgba(30,30,30,.35);
-}
+:root{ --bg:#111; }
 *,*::before,*::after{box-sizing:border-box}
 body{
   margin:0;
   background:var(--bg);
-  color:var(--text);
+  color:#fff;
   font-family:'Courier New',monospace;
-  display:flex;
   height:100vh;
   overflow:hidden;
   user-select:none;
   overscroll-behavior:none;
 }
-
-/* ── PANEL ────────────────────────────────────────────────────────────────── */
-#ui{
-  width:272px;
-  min-width:272px;
-  background:var(--bg-panel);
-  border-right:1px solid var(--border);
-  display:flex;
-  flex-direction:column;
-  overscroll-behavior:contain;
-}
-.ui-header{
-  padding:11px 13px 9px;
-  border-bottom:1px solid var(--border);
-  flex-shrink:0;
-  background:var(--bg);
-}
-.ui-title{
-  font-size:.78rem;
-  font-weight:bold;
-  color:var(--gold);
-  letter-spacing:3px;
-  text-transform:uppercase;
-}
-.ui-subtitle{
-  font-size:.55rem;
-  color:var(--text-faint);
-  letter-spacing:1.5px;
-  margin-top:3px;
-  text-transform:uppercase;
-}
-.ui-crumb{
-  padding:4px 13px 3px;
-  font-size:.55rem;
-  letter-spacing:1px;
-  color:var(--text-faint);
-  border-bottom:1px solid var(--border-l);
-  flex-shrink:0;
-  display:flex;
-  gap:5px;
-  align-items:center;
-  min-height:20px;
-  background:var(--bg);
-}
-.ui-crumb .seg{color:var(--text-dim)}
-.ui-crumb .seg-sep{color:var(--text-faint)}
-.ui-crumb .seg--cur{color:var(--text)}
-
-/* ── ROWS ─────────────────────────────────────────────────────────────────── */
-#ui-rows{flex:1;overflow-y:auto;padding:3px 0;overscroll-behavior:contain}
-#ui-rows::-webkit-scrollbar{width:3px}
-#ui-rows::-webkit-scrollbar-thumb{background:var(--scrollbar);border-radius:2px}
-
-.rg{margin-bottom:0}
-.rg+.rg{border-top:1px solid var(--border-l);padding-top:2px;margin-top:2px}
-
-.row{
-  display:flex;
-  align-items:center;
-  padding:3px 11px;
-  min-height:24px;
-  gap:7px;
-  background:transparent;
-  transition:background .08s, color .08s;
-}
-.row:hover{background:#e8e4dc}
-.row--cur{background:var(--gold-bg)}
-.row--title{padding-top:7px;padding-bottom:5px}
-
-/* keyboard badge */
-.kb{
-  display:inline-flex;
-  align-items:center;
-  justify-content:center;
-  min-width:16px;
-  height:15px;
-  padding:0 3px;
-  background:var(--kb-bg);
-  border:1px solid var(--kb-border);
-  border-bottom-color:#c8c5be;
-  border-radius:2px;
-  font-size:.54rem;
-  color:var(--text-dim);
-  flex-shrink:0;
-  font-family:'Courier New',monospace;
-  text-transform:uppercase;
-}
-.row--cur .kb{
-  color:var(--gold);
-  border-color:#d4b86a;
-  border-bottom-color:#b89840;
-  background:var(--gold-bg);
-}
-.kb--void{background:transparent;border-color:transparent}
-
-/* labels */
-.row__lbl{
-  flex:1;
-  font-size:.72rem;
-  color:var(--text-dim);
-  text-transform:uppercase;
-  letter-spacing:.05em;
-  overflow:hidden;
-  text-overflow:ellipsis;
-  white-space:nowrap;
-}
-.row--cur    .row__lbl{color:var(--text)}
-.row--title  .row__lbl{color:var(--gold);font-size:.7rem;font-weight:bold;letter-spacing:2px}
-.row--head   .row__lbl{color:var(--head-txt);font-size:.56rem;letter-spacing:.12em}
-.row--nav    .row__lbl{color:var(--text-dim)}
-.row--nav    .row__val{color:var(--nav-arr)}
-.row--nav::after{content:'›';color:var(--nav-arr);margin-left:2px;font-size:.9rem}
-.row--cur.row--nav .row__lbl{color:var(--text)}
-.row--cur.row--nav::after{color:var(--text-dim)}
-.row--note   .row__lbl{
-  color:var(--text-faint);
-  font-size:.54rem;
-  letter-spacing:.02em;
-  text-transform:none;
-  white-space:normal;
-  line-height:1.45;
-  padding:2px 0;
-}
-
-/* values */
-.row__val{
-  font-size:.72rem;
-  color:var(--val);
-  text-align:right;
-  min-width:64px;
-  font-family:'Courier New',monospace;
-  background:var(--bg-row);
-  border-radius:3px;
-  padding:1px 5px;
-}
-.row__val[data-role="val"]{touch-action:none;user-select:none;-webkit-user-select:none}
-.row--head .row__val{color:var(--text-faint);font-size:.56rem}
-.row--cur .row__val{color:var(--gold)}
-
-/* color swatch */
-.swatch{
-  width:22px;
-  height:11px;
-  border-radius:2px;
-  border:1px solid var(--border);
-  flex-shrink:0;
-  box-shadow:inset 0 0 0 1px rgba(0,0,0,.06);
-}
-
-/* gas layer accent — left border injected by injectGasCss() */
-/* gas accent colors injected by JS — see injectGasCss() */
-
-/* ── FOOTER ───────────────────────────────────────────────────────────────── */
-.ui-foot{
-  padding:7px 13px;
-  border-top:1px solid var(--border);
-  flex-shrink:0;
-  font-size:.6rem;
-  color:var(--text-dim);
-  line-height:1.8;
-  background:var(--bg);
-  letter-spacing:.02em;
-}
-.ui-foot b{color:var(--text-dim);font-weight:normal}
-
-/* ── CANVAS AREA ──────────────────────────────────────────────────────────── */
 #cv-wrap{
-  flex:1;
-  background:#111;          /* canvas itself stays dark — simulation lives here */
-  position:relative;
+  position:fixed;inset:0;
+  background:#111;
   overflow:hidden;
   cursor:grab;
   touch-action:none;
 }
 #cv-wrap.dragging-emitter{cursor:crosshair}
-
 canvas#gpuCanvas,canvas#overlayCanvas{
   position:absolute;top:0;left:0;
   display:block;background:transparent;
   transform-origin:0 0;image-rendering:pixelated;
+  pointer-events:none;
 }
-canvas#overlayCanvas{pointer-events:none}
-
-/* HUD — on dark canvas, keep light */
-.hud{display:none !important;}
-.hud span{display:none !important;}
-#overlayTop{display:none !important;}
-
-/* ── PREVIEW MINIATURES ───────────────────────────────────────────────────── */
-.row--preview{padding:6px 11px 8px 11px}
-.row__preview{
-  width:96px;height:96px;
-  background:var(--preview-bg);
-  border:1px solid var(--border);
-  border-radius:5px;
-  overflow:hidden;position:relative;
-  margin-left:23px;
-  box-shadow:inset 0 1px 3px rgba(0,0,0,.06);
+canvas#uiCanvas{
+  position:absolute;top:0;left:0;
+  pointer-events:auto;
+  z-index:15;
 }
-.row__preview canvas{position:absolute;inset:0;width:100%;height:100%;display:block;image-rendering:pixelated}
-.previewLbl{
-  position:absolute;left:4px;bottom:3px;z-index:2;
-  font-size:.46rem;color:var(--text-dim);
-  letter-spacing:.08em;pointer-events:none;
-  font-family:'Courier New',monospace;text-transform:uppercase;
-  background:rgba(247,247,245,.75);padding:1px 3px;border-radius:2px;
+.hud{
+  position:absolute;top:12px;right:14px;
+  color:rgba(255,255,255,.22);
+  font-family:'Courier New',monospace;font-size:.68rem;
+  pointer-events:none;text-align:right;
+  z-index:20;
 }
-#sensorMini{width:96px;height:96px;display:block;image-rendering:pixelated}
-#dnaMini{width:96px;height:96px;display:block;image-rendering:pixelated}
-
-/* ── BIG SENSOR ───────────────────────────────────────────────────────────── */
+.hud span{color:rgba(255,255,255,.38)}
+#overlayTop{
+  position:absolute;top:12px;left:412px;
+  color:rgba(255,255,255,.3);font-size:.68rem;
+  pointer-events:none;z-index:20;
+}
 #sensorBigWrap{
   position:absolute;right:14px;bottom:14px;
   width:222px;height:222px;
   background:rgba(247,247,245,.96);
-  border:1px solid var(--border);
+  border:1px solid #dedad3;
   border-radius:8px;padding:8px;
   display:none;
   box-shadow:0 8px 32px rgba(0,0,0,.12);
+  z-index:16;
 }
 #sensorBigWrap.show{display:block}
 #sensorBig{width:206px;height:206px;display:block;image-rendering:pixelated}
-
-/* ── MOBILE ───────────────────────────────────────────────────────────────── */
 @media (max-width: 768px) {
-  body{flex-direction:column;height:100vh;height:100dvh}
-  #ui{
-    width:100%;min-width:unset;
-    height:45vh;height:45dvh;max-height:45vh;max-height:45dvh;
-    border-right:none;border-top:1px solid var(--border);
-    order:2;overflow-y:auto;flex-shrink:0;
-  }
-  #cv-wrap{order:1;flex:none;width:100vw;height:55vh;height:55dvh;min-height:0}
-  canvas#gpuCanvas,canvas#overlayCanvas{transform-origin:0 0}
-  .hud{display:none !important}
-  #overlayTop{display:none !important}
+  .hud{font-size:.6rem;top:8px;right:8px}
+  #overlayTop{display:none}
   #sensorBigWrap{width:158px;height:158px;right:8px;bottom:8px}
   #sensorBig{width:142px;height:142px}
-  .row{min-height:30px;padding:4px 11px}
-  .row__lbl{font-size:.63rem}
-  .row__val{font-size:.63rem;min-width:64px}
 }
 </style>
 </head>
 <body>
-<div id="ui">
-  <div class="ui-header">
-    <div class="ui-title">LATENT SPACE</div>
-    <div class="ui-subtitle">WEBGPU V2 · DNA + SAMPLER + BEHAVIOURS</div>
-  </div>
-  <div class="ui-crumb" id="ui-crumb"></div>
-  <div id="ui-rows"></div>
-  <div class="ui-foot">
-    <b id="backend">-</b> · <b id="particlesStat">-</b> cząstek · <b id="fpsStat">0</b> fps<br>
-    <b id="msStat">0</b> ms · <b id="canvasStat">-</b> · arrows navigate<br>
-    seed <b id="seedStat">-</b> · <b id="logStat">0</b> zmian
-  </div>
-</div>
 <div id="cv-wrap">
   <canvas id="gpuCanvas"></canvas>
   <canvas id="overlayCanvas"></canvas>
-  <div id="overlayTop">Shift+drag emitter / drag empty space = pan / wheel = zoom / Q E = rotate / F = reset / V = sensor</div>
+  <canvas id="uiCanvas"></canvas>
+  <div id="overlayTop">shift+drag pan · wheel zoom · Q E rotate · F reset · V sensor · H hide</div>
   <div id="sensorBigWrap"><canvas id="sensorBig" width="210" height="210"></canvas></div>
-  <div class="hud"><span id="overlayInfo">gas 0</span><br><span id="statusHint">booting…</span></div>
+  <div class="hud">
+    <span id="overlayInfo">gas 0</span><br>
+    <span id="statusHint">booting…</span><br><br>
+    <b id="particlesStat">-</b> cząstek<br>
+    <b id="fpsStat">0</b> fps · <b id="msStat">0</b> ms<br>
+    seed <b id="seedStat">-</b> · <b id="logStat">0</b>Δ
+  </div>
 </div>
-<div id="previewStash" style="display:none"><canvas id="dnaMini" width="100" height="100"></canvas><canvas id="sensorMini" width="100" height="100"></canvas><canvas id="commonMini" width="100" height="100"></canvas></div>
+<div id="previewStash" style="display:none">
+  <canvas id="dnaMini" width="100" height="100"></canvas>
+  <canvas id="sensorMini" width="100" height="100"></canvas>
+  <canvas id="commonMini" width="100" height="100"></canvas>
+</div>
+<div style="display:none"><span id="backend">-</span><span id="canvasStat">-</span></div>
 <input type="color" id="col-proxy" style="position:fixed;opacity:0;pointer-events:none;top:0;left:0">
 <script type="module">
 const canvas = document.getElementById('gpuCanvas');
 const overlayCanvas = document.getElementById('overlayCanvas');
 const overlayCtx = overlayCanvas.getContext('2d');
+const uiCanvas = document.getElementById('uiCanvas');
+const uiCtx = uiCanvas.getContext('2d', { alpha: true });
 const cvWrap = document.getElementById('cv-wrap');
 const sensorMini = document.getElementById('sensorMini');
 const dnaMini = document.getElementById('dnaMini');
@@ -330,7 +112,6 @@ const msEl = document.getElementById('msStat');
 const canvasEl = document.getElementById('canvasStat');
 const overlayInfo = document.getElementById('overlayInfo');
 const statusHint = document.getElementById('statusHint');
-const uiRoot = document.getElementById('ui');
 
 const MAX_LAYERS = 32;
 const MAX_SAMPLES = 64;
@@ -798,6 +579,8 @@ function sanitizeParticleConfig(){
   simState.blurDecay = saneDecay(simState.blurDecay);
 }
 function resize(){
+
+function resize(){
   const dpr=Math.min(devicePixelRatio||1,2);
   const rect=cvWrap.getBoundingClientRect();
   const w=Math.max(1,Math.floor(rect.width*dpr));
@@ -810,17 +593,18 @@ function resize(){
   }
   canvas.style.width=overlayCanvas.style.width=(canvas.width/dpr)+'px';
   canvas.style.height=overlayCanvas.style.height=(canvas.height/dpr)+'px';
-  canvasEl.textContent=`${canvas.width}×${canvas.height}`;
+  const cssW=Math.floor(rect.width), cssH=Math.floor(rect.height);
+  if(uiCanvas.width!==cssW||uiCanvas.height!==cssH){ uiCanvas.width=cssW; uiCanvas.height=cssH; }
+  uiCanvas.style.width=cssW+'px'; uiCanvas.style.height=cssH+'px';
+  canvasEl.textContent=`${w}×${h}`;
   if(!cameraInited){ cameraInited=true; fitToView(); return; }
   applyTransform(); renderOverlay();
-  // Test pattern: zawsze widoczna ramka i krzyż — żeby odróżnić "czarny render" od "pusty canvas"
-  const ctx2 = canvas.getContext('2d');
+  const ctx2=canvas.getContext('2d');
   if(ctx2 && !device){
     ctx2.strokeStyle='rgba(184,146,42,0.8)'; ctx2.lineWidth=2;
     ctx2.strokeRect(4,4,canvas.width-8,canvas.height-8);
     ctx2.beginPath(); ctx2.moveTo(0,0); ctx2.lineTo(canvas.width,canvas.height);
-    ctx2.moveTo(canvas.width,0); ctx2.lineTo(0,canvas.height);
-    ctx2.stroke();
+    ctx2.moveTo(canvas.width,0); ctx2.lineTo(0,canvas.height); ctx2.stroke();
     ctx2.fillStyle='rgba(184,146,42,0.9)'; ctx2.font=`${Math.max(12,canvas.height*0.05)}px monospace`;
     ctx2.fillText(`${canvas.width}×${canvas.height} · waiting for WebGPU`, 16, canvas.height/2);
   }
@@ -965,6 +749,7 @@ function writeSimData(dt=1/60){
   device.queue.writeBuffer(simBuffer, 0, simData);
 }
 
+function makeComputeShader(WORKGROUP_SIZE){ return /* wgsl */`
 function makeComputeShader(WORKGROUP_SIZE){ return /* wgsl */`
 struct SimParams {
   canvasSize : vec2f,
@@ -2036,7 +1821,10 @@ function mountPreviewCanvases(){
   if(commonHost && commonMini.parentElement!==commonHost) commonHost.appendChild(commonMini);
 }
 function getPreviewLayer(){ const top=uiStack[uiStack.length-1]; return top&&top.type==='gas'?top.gi:selectedLayer; }
-function updateSensorViz(){ const gi=getPreviewLayer(); drawDnaVizInto(dnaMini, gi, 100, 'toroid'); drawSensorVizInto(sensorMini, gi, 100); drawSensorVizInto(sensorBig, gi, 210); drawCommonVizInto(commonMini, 100); sensorBigWrap.classList.toggle('show', showBigSensor); }
+
+function getPreviewLayer(){ return selectedLayer; }
+function updateSensorViz(){ const gi=selectedLayer; drawDnaVizInto(dnaMini, gi, 100, 'toroid'); drawSensorVizInto(sensorMini, gi, 100); drawSensorVizInto(sensorBig, gi, 210); drawCommonVizInto(commonMini, 100); sensorBigWrap.classList.toggle('show', showBigSensor); }
+function mountPreviewCanvases(){} // IMGUI handles previews directly
 
 const REG = {params:{}};
 function regParam(def){
@@ -2059,8 +1847,8 @@ function rebuildDebounced(delay=180){
 regParam({id:'sim.layers',label:'warstwy',type:'number',min:1,max:MAX_LAYERS,step:1,get:()=>simState.layerCount,set:v=>{simState.layerCount=clamp(Math.round(v),1,MAX_LAYERS); simState.perLayer=Math.min(simState.perLayer,getMaxPerLayerByApi(simState.layerCount)); if(selectedLayer>=simState.layerCount) selectedLayer=simState.layerCount-1; invalidateCommonGpuCache(); rebuildDebounced(120); renderUI();}});
 regParam({id:'sim.perLayer',label:'cząstki / warstwę',type:'number',min:1,max:()=>getMaxPerLayerByApi(simState.layerCount),step:10000,get:()=>simState.perLayer,set:v=>{simState.perLayer=clamp(Math.round(v),1,getMaxPerLayerByApi(simState.layerCount)); rebuildDebounced(180); renderUI();}});
 regParam({id:'sim.decay',label:'zanikanie śladu [0..255]',type:'number',min:0,max:255,step:1,fmt:v=>saneDecay(v)+' · '+(saneDecay(v)/255).toFixed(3),get:()=>simState.blurDecay,set:v=>{simState.blurDecay=saneDecay(v);}});
-regParam({id:'sim.commonMap',label:'THE COMMONMAP',type:'toggle',get:()=>!!simState.commonMap,set:v=>{simState.commonMap=!!v; invalidateCommonGpuCache(); updateSensorViz(); renderUI();}});
-regParam({id:'sim.amanda',label:'TRYB AMANDY',type:'toggle',get:()=>!!simState.amandaMode,set:v=>{simState.amandaMode=!!v; renderUI();}});
+regParam({id:'sim.commonMap',label:'THE COMMONMAP',type:'list',opts:['OFF','ON'],get:()=>simState.commonMap?1:0,set:v=>{simState.commonMap=!!v; invalidateCommonGpuCache(); updateSensorViz(); renderUI();}});
+regParam({id:'sim.amanda',label:'TRYB AMANDY',type:'list',opts:['OFF','ON'],get:()=>simState.amandaMode?1:0,set:v=>{simState.amandaMode=!!v; renderUI();}});
 regParam({id:'sim.brownMode',label:'BROWN MODE',type:'list',opts:['off','colony','individual'],
   get:()=>['off','colony','individual'].indexOf(simState.brownMode),
   set:v=>{simState.brownMode=['off','colony','individual'][v]; renderUI();}});
@@ -2088,7 +1876,7 @@ regParam({id:'sim.substeps',label:'SUBSTEPS / FRAME',type:'number',min:1,max:16,
   set:v=>{simState.simSubsteps=clamp(Math.round(v),1,16); renderUI();}});
 regParam({id:'sim.hideHud',label:'HUD',type:'list',opts:['POKAŻ','SCHOWAJ'],
   get:()=>simState.hideHud?1:0,
-  set:v=>{simState.hideHud=!v; applyHudVisibility(); renderUI();}});
+  set:v=>{simState.hideHud=!!v; applyHudVisibility(); renderUI();}});
 regParam({id:'sim.bgColor',label:'KOLOR TŁA',type:'color',
   get:()=>bgHex(),
   set:v=>{
@@ -2130,7 +1918,7 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
   regParam({id:`g${gi}.s.preset`,label:'sensor preset',type:'list',opts:SENSOR_PRESETS.map(p=>p.lbl),get:()=>SENSOR_PRESETS.findIndex(p=>p.id===g().sampler.preset),set:v=>{g().sampler.preset=SENSOR_PRESETS[v].id; layersDirty=true; writeLayerData(false); updateSensorViz(); renderUI();}});
   regParam({id:`g${gi}.s.wDna`,label:'waga DNA [%]',type:'number',min:0,max:200,step:5,get:()=>g().sampler.wDna,set:v=>{g().sampler.wDna=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
   regParam({id:`g${gi}.s.wTrail`,label:'waga śladów [%]',type:'number',min:0,max:200,step:5,get:()=>g().sampler.wTrail,set:v=>{g().sampler.wTrail=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
-  regParam({id:`g${gi}.s.zeroSense`,label:'0-sense inertia',type:'toggle',get:()=>g().sampler.zeroSense==='inertia',set:v=>{g().sampler.zeroSense=v?'inertia':'raw'; layersDirty=true; writeLayerData(false); renderUI();}});
+  regParam({id:`g${gi}.s.zeroSense`,label:'0-sense mode',type:'list',opts:['RAW','INERTIA'],get:()=>g().sampler.zeroSense==='inertia'?1:0,set:v=>{g().sampler.zeroSense=v?'inertia':'raw'; layersDirty=true; writeLayerData(false); renderUI();}});
   // TRYB ŚLADU — jak interpretuję cudzą obecność w trail
   // raw: absolutna wartość kanału (dotychczasowe zachowanie, nigdy nie usuwać)
   // territory: dominacja mojego kanału — szukam gdzie jestem u siebie (moje terytorium)
@@ -2199,7 +1987,13 @@ function collapseKey(ctxType, name, gi=-1){ return `${ctxType}:${gi}:${name}`; }
 function sectionRow(name,label,ctxType,gi=-1){ return {type:'section',name,label,ctxType,gi}; }
 function sectionOpen(ctxType,name,gi=-1){ const k=collapseKey(ctxType,name,gi); return uiCollapsed[k]!==false; }
 function toggleSection(row){ const k=collapseKey(row.ctxType,row.name,row.gi??-1); uiCollapsed[k]=!sectionOpen(row.ctxType,row.name,row.gi??-1); }
-function applyHudVisibility(){ /* stary pomocniczy HUD wyłączony; sterujemy tylko overlay panelami */ }
+function applyHudVisibility(){ const top=document.getElementById('overlayTop'); const hud=document.querySelector('.hud'); if(top) top.style.display=simState.hideHud?'none':''; if(hud) hud.style.display=simState.hideHud?'none':''; }
+
+function applyHudVisibility(){
+  const top=document.getElementById('overlayTop'); const hud=document.querySelector('.hud');
+  if(top) top.style.display=simState.hideHud?'none':'';
+  if(hud) hud.style.display=simState.hideHud?'none':'';
+}
 
 function buildList(){
   const ctx=uiStack[uiStack.length-1]||{type:'root'};
@@ -2213,7 +2007,7 @@ function buildList(){
   };
   if(ctx.type==='root'){
     push([{type:'title',label:'LATENT SPACE WEBGPU'}]);
-    pushSection('root','global','global · scena', [
+    pushSection('root','global','global',[
       pRow('sim.layers'), pRow('sim.perLayer'), pRow('sim.decay'), pRow('sim.bgColor'), pRow('sim.bgAlpha'), pRow('sim.hideHud'), pRow('sim.reversed'),
       pRow('sim.particleTopology'), pRow('sim.sensorTopology'), pRow('sim.emitterTopology'), pRow('sim.circleRadius'), pRow('sim.wormholeR'),
       pRow('sim.commonMap'), pRow('sim.amanda'), pRow('sim.brownMode'), pRow('sim.brownFirst'), pRow('sim.observerLink'), pRow('sim.worldScale'), pRow('sim.simRes'), pRow('sim.substeps')
@@ -2222,12 +2016,12 @@ function buildList(){
       {type:'preview',kind:'common'},
       {type:'note',label:'CommonMap = suma map logicznych wszystkich warstw, z uwzględnieniem observer zoom i aktualnej głębi bitowej.'}
     ]);
-    pushSection('root','actions','akcje · reset / losowanie / hud', [
+    pushSection('root','actions','akcje',[
       {type:'action',label:'REBUILD BUFFERS',key:'r',act:'rebuild'},
       {type:'action',label:'RANDOMIZE LAYERS',key:'~',act:'randomize'},
       {type:'action',label: simState.hideHud ? 'POKAŻ HUD' : 'SCHOWAJ HUD', key:'h', act:'toggleHud'}
     ]);
-    pushSection('root','gases','gazy · lista', Array.from({length:simState.layerCount}, (_,i)=>({type:'nav',label:'GAS '+GAS_NAMES[i],value:layerComplexityLabel(i),key:String((i+1)%10),ctx:{type:'gas',gi:i},gas:i})));
+    pushSection('root','gases','gazy', Array.from({length:simState.layerCount}, (_,i)=>({type:'nav',label:'GAS '+GAS_NAMES[i],value:layerComplexityLabel(i),key:String((i+1)%10),ctx:{type:'gas',gi:i},gas:i})));
     pushSection('root','status','status modelu',[
       {type:'note',label:'DNA + sampler + relacja miejsca: JA / NIE JA / NIC · 0-sense RAW / INERTIA'}
     ]);
@@ -2235,21 +2029,21 @@ function buildList(){
   if(ctx.type==='gas'){
     const gi=ctx.gi;
     push([{type:'action',label:'WRÓĆ',key:'ESC',act:'back'},{type:'action',label:'← POPRZEDNI GAZ',key:'[',act:'gasPrev'},{type:'action',label:'NASTĘPNY GAZ →',key:']',act:'gasNext'},{type:'title',label:'GAS '+GAS_NAMES[gi],gas:gi,swatch:simState.gases[gi].color}]);
-    pushSection('gas','identity','tożsamość · percepcja · mapy', [
+    pushSection('gas','identity','tożsamość i percepcja',[
       {type:'preview',kind:'dna'}, {type:'preview',kind:'sensor'}, {type:'preview',kind:'common'},
       {type:'note',label:'Złożoność · '+layerComplexityLabel(gi)},
       pRow(`g${gi}.color`), pRow(`g${gi}.s.preset`), pRow(`g${gi}.s.wDna`), pRow(`g${gi}.s.wTrail`), pRow(`g${gi}.s.zeroSense`), pRow(`g${gi}.s.scale`), pRow(`g${gi}.f.dna`), pRow(`g${gi}.f.bits`)
     ], gi);
-    pushSection('gas','relations','relacja miejsca · ja / nie ja / nic', [
+    pushSection('gas','relations','relacja miejsca',[
       pRow(`g${gi}.s.selfBias`), pRow(`g${gi}.s.otherBias`), pRow(`g${gi}.s.emptyBias`),
       {type:'note',label:'JA = mój ślad · NIE JA = suma innych · NIC = pustka'}
     ], gi);
-    pushSection('gas','motion','ruch · ciało', [
+    pushSection('gas','motion','ruch i ciało',[
       pRow(`g${gi}.d.beh`), pRow(`g${gi}.b.stepFraction`), pRow(`g${gi}.b.bodyRange`), pRow(`g${gi}.b.threshold`),
       {type:'note',label:'1.0=pełny skok · <1=ślizg · >1=overshoot'}
     ], gi);
     const p=LIFE_PRESETS.find(x=>x.id===((simState.gases[gi].life&&simState.gases[gi].life.preset)||'immortal'));
-    pushSection('gas','life','życie · spawn · śmierć', [
+    pushSection('gas','life','życie',[
       pRow(`g${gi}.life.preset`), pRow(`g${gi}.life.info`),
       p ? {type:'note',label:`śmierć: ${p.deathMode} · respawn: ${p.respawnMode} · v: ${p.velocityMode}${p.spawnRate>0?' · spawnRate: '+p.spawnRate:''}`} : null,
       pRow(`g${gi}.m.lifespan`), pRow(`g${gi}.l.mode`)
@@ -2269,55 +2063,9 @@ function rowVal(row){
 }
 
 function renderUI(){
-  const {flat,groups}=buildList();
-  if(uiCursor>=flat.length) uiCursor=Math.max(0,flat.length-1);
-  document.getElementById('ui-crumb').innerHTML=uiStack.map((c,i)=>{ const isCur=i===uiStack.length-1; const lbl=c.type==='gas'?('GAS '+GAS_NAMES[c.gi]):c.type.toUpperCase(); return '<span class="seg'+(isCur?' seg--cur':'')+'">'+lbl+'</span>'; }).join('<span class="seg-sep">›</span>');
-  const wrap=document.getElementById('ui-rows'); let html=''; let idx=0;
-  for(const group of groups){
-    html+='<div class="rg">';
-    for(const row of group){
-      const isCur=idx===uiCursor; const gas=row.gas!==undefined?' row--gas'+row.gas:''; const cur=isCur?' row--cur':'';
-      if(row.type==='head'){ html+='<div class="row row--head"><span class="kb"></span><span class="row__lbl">'+row.label+'</span></div>'; idx++; continue; }
-      if(row.type==='section'){ const open=sectionOpen(row.ctxType,row.name,row.gi??-1); html+='<div class="row row--section row--interactive'+(open?'':' row--collapsed')+'" data-i="'+idx+'"><span class="kb"></span><span class="row__lbl">'+row.label+'</span></div>'; idx++; continue; }
-      if(row.type==='note'){ html+='<div class="row"><span class="kb"></span><span class="row__lbl" style="text-transform:none;white-space:normal;overflow:visible;color:#4f4d49">'+row.label+'</span></div>'; idx++; continue; }
-      if(row.type==='info'){ const val=row.get?row.get():''; html+='<div class="row"><span class="kb"></span><span class="row__lbl" style="text-transform:none;white-space:normal;overflow:visible;color:#5b5954;font-size:.64rem">'+val+'</span></div>'; idx++; continue; }
-      if(row.type==='title'){
-        const extra=row.swatch?'<span class="swatch" style="background:'+row.swatch+'"></span>':'';
-        html+='<div class="row row--title'+cur+gas+'" data-i="'+idx+'"><span class="kb"></span>'+extra+'<span class="row__lbl">'+row.label+'</span></div>'; idx++; continue;
-      }
-      if(row.type==='color'){
-        const col=row.get();
-        html+='<div class="row row--interactive'+cur+gas+'" data-i="'+idx+'"><span class="kb"></span><span class="row__lbl">'+row.label+'</span><span class="swatch" style="background:'+col+'"></span><span class="row__val" style="font-size:.6rem;min-width:68px">'+col+'</span></div>'; idx++; continue;
-      }
-      if(row.type==='preview'){
-        const hid=row.kind==='dna'?'dnaPreviewHost':row.kind==='common'?'commonPreviewHost':'sensorPreviewHost';
-        const lbl=row.kind==='dna'?'DNA MAPA':row.kind==='common'?'COMMONMAP':'SENSOR';
-        html+='<div class="row row--preview"><div class="row__preview" id="'+hid+'"><div class="previewLbl">'+lbl+'</div></div></div>'; idx++; continue;
-      }
-      const classes='row'+cur+gas+(row.type==='nav'?' row--nav':'')+' '+(isInteractive(row)?'row--interactive':'');
-      const val = row.type==='nav' && row.value!==undefined ? row.value : rowVal(row);
-      html+='<div class="'+classes+'" data-i="'+idx+'"><span class="kb"></span><span class="row__lbl">'+row.label+'</span><span class="row__val" data-role="val" data-i="'+idx+'">'+val+'</span></div>';
-      idx++;
-    }
-    html+='</div>';
-  }
-  wrap.innerHTML=html;
-  mountPreviewCanvases();
-  wrap.querySelectorAll('.row[data-i]').forEach(el=>{
-    el.addEventListener('click', ()=>{
-      if(Date.now()-lastValueDragAt<220) return;
-      const i=Number(el.dataset.i);
-      const row=flat[i];
-      uiCursor=i;
-      if(row && ['nav','action','color','section'].includes(row.type)){ activateCurrent(); return; }
-      renderUI();
-    });
-  });
-  wrap.querySelectorAll('.row__val[data-role="val"]').forEach(el=>{
-    el.addEventListener('pointerdown', e=>startValueDrag(e, Number(el.dataset.i)));
-  });
-  overlayInfo.textContent = `gas ${GAS_NAMES[selectedLayer]} · ${BEH_OPTIONS[simState.gases[selectedLayer].dec.behavior].lbl} · ${simState.gases[selectedLayer].lc.mode==='chaos'?'Chaos - wszędzie':'Punkt - emiter'} · CommonMap ${simState.commonMap?'ON':'OFF'} · Amanda ${simState.amandaMode?'ON':'OFF'}`; updateSensorViz();
-}
+
+// renderUI: IMGUI auto-redraws in renderOverlay() each frame — kept for call-site compat
+function renderUI(){}
 
 let valueDrag=null;
 let lastValueDragAt=0;
@@ -2366,7 +2114,7 @@ window.addEventListener('pointercancel', e=>{
 });
 
 function getFlat(){ return buildList().flat; }
-function isInteractive(row){ return ['nav','action','list','number','color','section','toggle'].includes(row.type); }
+function isInteractive(row){ return ['nav','action','list','number','color','section'].includes(row.type); }
 function activateCurrent(){
   const row=getFlat()[uiCursor]; if(!row) return;
   if(row.type==='section'){ toggleSection(row); renderUI(); return; }
@@ -2400,7 +2148,6 @@ function moveCursor(dir){
   let pos=inter.findIndex(x=>x.i===uiCursor); if(pos<0) pos=0; const next=pos+dir; if(next>=0&&next<inter.length){ uiCursor=inter[next].i; renderUI(); }
 }
 window.addEventListener('keydown', e=>{
-  if(document.getElementById('hudDock')) return;
   if(e.target && ['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName)) return;
   const k=e.key;
   if(k==='ArrowUp'){ e.preventDefault(); moveCursor(-1); return; }
@@ -2441,9 +2188,327 @@ function findEmitter(ex,ey){ const rect=cvWrap.getBoundingClientRect(); for(let 
 let lastEmitterUiSync=0;
 function moveEmitter(e){ const gi=dragEmitGi>=0?dragEmitGi:selectedLayer; const wp=s2w(e.clientX,e.clientY); const _rx=wp.x/Math.max(canvas.width,1), _ry=wp.y/Math.max(canvas.height,1); const _cw=clampToWorld(_rx,_ry); const g=simState.gases[gi]; g.emitter.x=_cw.x; g.emitter.y=_cw.y; const base=gi*LAYER_FLOATS; layerData[base+0]=_cw.x; layerData[base+1]=_cw.y; if(device&&layerBuffer){ device.queue.writeBuffer(layerBuffer, base*4, layerData.subarray(base, base+LAYER_FLOATS)); } layersDirty=false; renderOverlay(); updateSensorViz(); const now=performance.now(); if(uiStack[uiStack.length-1]?.type==='gas'&&uiStack[uiStack.length-1].gi===gi && now-lastEmitterUiSync>80){ lastEmitterUiSync=now; renderUI(); } }
 function renderOverlay(){
+
+// ══════════════════════════════════════════════════════════════════════════════
+// CANVAS IMGUI — LabUI
+// Renders directly onto uiCanvas (fixed, non-transformed). 
+// All pointer coords are raw clientX/Y which match uiCanvas screen coords.
+// ══════════════════════════════════════════════════════════════════════════════
+
+const Input = { x:-100, y:-100, isDown:false, wasDown:false, clicked:false, wheelDelta:0 };
+window.addEventListener('pointermove', e => { Input.x = e.clientX; Input.y = e.clientY; });
+window.addEventListener('pointerdown', e => { Input.isDown = true; });
+window.addEventListener('pointerup',   e => { Input.isDown = false; });
+window.addEventListener('pointercancel',e=>{ Input.isDown = false; });
+window.addEventListener('wheel', e => { Input.wheelDelta += e.deltaY; }, {passive:true});
+
+class LabUI {
+  constructor(ctx){
+    this.ctx = ctx;
+    this.wLabel = 128; this.wVal = 62; this.wCtrl = 148;
+    this.p = 12;   // padding
+    this.gap = 4;
+    this.rowH = 22;
+    this.totalW = this.p*2 + this.wLabel + this.wVal + this.wCtrl + this.gap*2; // ≈ 378px
+    this.T = {
+      panelBg: 'rgba(8,8,11,0.93)',
+      rowHov: 'rgba(48,48,54,0.85)',
+      text: '#e8e4dc',
+      dim: '#7a766f',
+      acc: '#b8922a',
+      accHov: '#d4b86a',
+      accDim: 'rgba(184,146,42,0.28)',
+      border: '#242428',
+      btnText: '#0d0d0e',
+    };
+    this.activeId = null;
+    this.expanded = {};
+    this.dropdown = null;
+    this.scrollY = 0;
+    this.targetScrollY = 0;
+    this.maxScroll = 0;
+    this.y = 0;
+  }
+
+  get H(){ return this.ctx.canvas.height; }
+  get W(){ return this.totalW; }
+
+  beginFrame(){
+    Input.clicked = Input.isDown && !Input.wasDown;
+    if(Input.x < this.W){
+      this.targetScrollY -= Input.wheelDelta * 0.75;
+      this.targetScrollY = Math.min(0, Math.max(this.targetScrollY, -this.maxScroll));
+    }
+    Input.wheelDelta = 0;
+    this.scrollY += (this.targetScrollY - this.scrollY) * 0.18;
+    this.y = Math.round(this.scrollY) + 8;
+
+    const ctx = this.ctx;
+    ctx.clearRect(0, 0, this.W, this.H);
+    ctx.fillStyle = this.T.panelBg;
+    ctx.fillRect(0, 0, this.W, this.H);
+    ctx.strokeStyle = this.T.border;
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(this.W - 0.5, 0); ctx.lineTo(this.W - 0.5, this.H); ctx.stroke();
+
+    ctx.save();
+    ctx.beginPath(); ctx.rect(0, 0, this.W, this.H); ctx.clip();
+  }
+
+  endFrame(){
+    this.maxScroll = Math.max(0, (this.y - this.scrollY) - this.H + 40);
+    this.ctx.restore();
+    if(this.dropdown){
+      this._drawDD();
+      if(Input.clicked && !this._inDD()) this.dropdown = null;
+    }
+    Input.wasDown = Input.isDown;
+    if(!Input.isDown) this.activeId = null;
+  }
+
+  _inDD(){
+    if(!this.dropdown) return false;
+    const d = this.dropdown;
+    const hDD = d.opts.length * this.rowH;
+    return Input.x>=d.x && Input.x<=d.x+d.w && Input.y>=d.y && Input.y<=d.y+hDD;
+  }
+
+  isHov(x, y, w, h){
+    if(this.dropdown && this._inDD()) return false;
+    return Input.x>=x && Input.x<=x+w && Input.y>=y && Input.y<=y+h;
+  }
+
+  header(title){
+    const ctx = this.ctx;
+    ctx.fillStyle = 'rgba(0,0,0,0.38)';
+    ctx.fillRect(0, this.y, this.W, 24);
+    ctx.fillStyle = this.T.acc;
+    ctx.font = 'bold 11px "Courier New",monospace';
+    ctx.fillText(title, this.p, this.y + 16);
+    this.y += 28;
+  }
+
+  btn(label, x, y, w, h){
+    const hov = this.isHov(x, y, w, h);
+    this.ctx.fillStyle = hov ? this.T.accHov : this.T.acc;
+    this.ctx.fillRect(x, y, w, h);
+    this.ctx.fillStyle = this.T.btnText;
+    this.ctx.font = 'bold 10px "Courier New",monospace';
+    this.ctx.textAlign = 'center';
+    this.ctx.fillText(label, x + w/2, y + h*0.72);
+    this.ctx.textAlign = 'left';
+    return hov && Input.clicked && !this.dropdown;
+  }
+
+  imgRow(label, cvEl){
+    if(!cvEl) return;
+    const iw = 76, ih = 76;
+    const ctx = this.ctx;
+    ctx.fillStyle = this.T.dim;
+    ctx.font = '10px "Courier New",monospace';
+    ctx.fillText(label, this.p, this.y + 13);
+    ctx.drawImage(cvEl, this.p + 86, this.y, iw, ih);
+    this.y += ih + 5;
+  }
+
+  row(id, param){
+    if(!param) return;
+    const { p, gap, wLabel, wVal, wCtrl, rowH } = this;
+    const x2 = p + wLabel + gap;
+    const x3 = x2 + wVal + gap;
+    const hov = this.isHov(p, this.y, this.W - p, rowH) && !this.dropdown;
+    if(hov){ this.ctx.fillStyle = this.T.rowHov; this.ctx.fillRect(p, this.y, this.W - p, rowH); }
+    this.ctx.fillStyle = this.T.dim;
+    this.ctx.font = '10px "Courier New",monospace';
+    this.ctx.fillText(param.label.substring(0, 21), p, this.y + 14);
+    if(param.type === 'number') this._slider(id, param, x2, x3);
+    else if(param.type === 'list') this._list(id, param, x2, x3);
+    else if(param.type === 'color') this._color(id, param, x2, x3);
+    this.y += rowH + gap;
+    // inline color expand
+    if(param.type === 'color' && this.expanded[id]){
+      const hex = param.get();
+      const rgb = hex.replace('#','').match(/../g).map(h=>parseInt(h,16));
+      const mkC = (lbl, idx) => ({
+        label: lbl, type:'number', min:0, max:255, step:1,
+        get:()=>rgb[idx],
+        set:(v)=>{ rgb[idx]=Math.round(v); param.set('#'+rgb.map(c=>c.toString(16).padStart(2,'0')).join('')); }
+      });
+      this.row(id+'_R', mkC('  RED', 0));
+      this.row(id+'_G', mkC('  GREEN', 1));
+      this.row(id+'_B', mkC('  BLUE', 2));
+    }
+  }
+
+  _slider(id, param, x2, x3){
+    let val = param.get();
+    const min = typeof param.min==='function' ? param.min() : (param.min??0);
+    const max = typeof param.max==='function' ? param.max() : (param.max??1);
+    const display = param.fmt ? param.fmt(val) : (Number.isInteger(val) ? String(val) : val.toFixed(2));
+    const ctx = this.ctx;
+    ctx.fillStyle = this.T.text;
+    ctx.font = '10px "Courier New",monospace';
+    ctx.fillText(display.substring(0,10), x2, this.y + 14);
+    const hov = this.isHov(x3, this.y, this.wCtrl, this.rowH);
+    if(hov && Input.clicked && !this.dropdown) this.activeId = id;
+    if(this.activeId === id && Input.isDown){
+      const t = Math.max(0, Math.min(1, (Input.x - x3) / this.wCtrl));
+      let nv = min + t * (max - min);
+      if(param.step) nv = Math.round(nv / param.step) * param.step;
+      param.set(nv); val = param.get();
+    }
+    const t = Math.max(0, Math.min(1, (val - min) / ((max - min) || 1)));
+    const act = this.activeId === id;
+    ctx.fillStyle = 'rgba(25,25,30,0.85)'; ctx.fillRect(x3, this.y, this.wCtrl, this.rowH);
+    ctx.fillStyle = act ? this.T.accHov : (hov ? 'rgba(184,146,42,0.5)' : this.T.accDim);
+    ctx.fillRect(x3, this.y, this.wCtrl * t, this.rowH);
+    ctx.strokeStyle = this.T.border; ctx.strokeRect(x3, this.y, this.wCtrl, this.rowH);
+  }
+
+  _list(id, param, x2, x3){
+    const vi = param.get(); const vs = (param.opts||[])[vi] || '?';
+    const ctx = this.ctx;
+    ctx.fillStyle = this.T.text; ctx.font = '10px "Courier New",monospace';
+    ctx.fillText(`[${vi}]`, x2, this.y + 14);
+    const hov = this.isHov(x3, this.y, this.wCtrl, this.rowH);
+    ctx.fillStyle = hov ? 'rgba(38,38,44,0.9)' : 'rgba(22,22,26,0.85)';
+    ctx.fillRect(x3, this.y, this.wCtrl, this.rowH);
+    ctx.strokeStyle = this.T.border; ctx.strokeRect(x3, this.y, this.wCtrl, this.rowH);
+    ctx.fillStyle = this.T.acc;
+    ctx.fillText(vs.substring(0, 18), x3 + 4, this.y + 14);
+    ctx.fillText('▼', x3 + this.wCtrl - 12, this.y + 14);
+    if(hov && Input.clicked && !this.dropdown){
+      const dy = Math.max(10, this.y - vi * this.rowH);
+      this.dropdown = { id, param, opts: param.opts, x: x3, y: dy, w: this.wCtrl + 24 };
+    }
+  }
+
+  _color(id, param, x2, x3){
+    const hex = param.get();
+    const ctx = this.ctx;
+    ctx.fillStyle = this.T.dim; ctx.font = '10px "Courier New",monospace';
+    ctx.fillText(hex, x2, this.y + 14);
+    const hov = this.isHov(x3, this.y, this.wCtrl, this.rowH);
+    if(hov && Input.clicked && !this.dropdown) this.expanded[id] = !this.expanded[id];
+    ctx.fillStyle = hex; ctx.fillRect(x3, this.y, this.wCtrl, this.rowH);
+    ctx.strokeStyle = this.T.border; ctx.strokeRect(x3, this.y, this.wCtrl, this.rowH);
+    if(this.expanded[id]){
+      ctx.fillStyle = this.T.text; ctx.font = '10px "Courier New",monospace';
+      ctx.fillText('▲', x3 + this.wCtrl - 12, this.y + 14);
+    }
+  }
+
+  _drawDD(){
+    const d = this.dropdown;
+    const h = d.opts.length * this.rowH;
+    const clY = Math.min(d.y, this.H - h - 4);
+    const ctx = this.ctx;
+    ctx.fillStyle = 'rgba(12,12,16,0.98)'; ctx.fillRect(d.x, clY, d.w, h);
+    ctx.strokeStyle = this.T.acc; ctx.strokeRect(d.x, clY, d.w, h);
+    for(let i = 0; i < d.opts.length; i++){
+      const iy = clY + i * this.rowH;
+      const hov = Input.x>=d.x && Input.x<=d.x+d.w && Input.y>=iy && Input.y<=iy+this.rowH;
+      if(hov){ ctx.fillStyle='rgba(48,48,54,0.95)'; ctx.fillRect(d.x,iy,d.w,this.rowH); if(Input.clicked){ d.param.set(i); this.dropdown=null; break; } }
+      ctx.fillStyle = d.param.get()===i ? this.T.accHov : this.T.text;
+      ctx.font = '10px "Courier New",monospace';
+      ctx.fillText(d.opts[i].substring(0,26), d.x + 5, iy + 14);
+    }
+  }
+}
+
+const gui = new LabUI(uiCtx);
+
+function drawCanvasUI(){
+  if(simState.hideHud){
+    uiCtx.clearRect(0, 0, uiCanvas.width, uiCanvas.height);
+    return;
+  }
+  gui.beginFrame();
+  const p = gui.p;
+
+  // ── Title ──
+  const ctx = gui.ctx;
+  ctx.fillStyle = 'rgba(0,0,0,0.5)';
+  ctx.fillRect(0, gui.y, gui.W, 26);
+  ctx.fillStyle = gui.T.accHov;
+  ctx.font = 'bold 12px "Courier New",monospace';
+  ctx.fillText('LATENT SPACE  v2', p, gui.y + 17);
+  gui.y += 30;
+
+  // ── Action buttons ──
+  const bw = Math.floor((gui.W - p*3) / 2);
+  if(gui.btn('REBUILD', p, gui.y, bw, 20)) rebuild();
+  if(gui.btn('RANDOMIZE', p*2+bw, gui.y, bw, 20)) randomizeEmitters();
+  gui.y += 26;
+
+  // ── GLOBAL ──
+  gui.header('GLOBAL');
+  gui.row('sim.layers', REG.params['sim.layers']);
+  gui.row('sim.perLayer', REG.params['sim.perLayer']);
+  gui.row('sim.decay', REG.params['sim.decay']);
+  gui.row('sim.bgColor', REG.params['sim.bgColor']);
+  gui.row('sim.bgAlpha', REG.params['sim.bgAlpha']);
+  gui.row('sim.simRes', REG.params['sim.simRes']);
+  gui.row('sim.substeps', REG.params['sim.substeps']);
+  gui.row('sim.worldScale', REG.params['sim.worldScale']);
+  gui.row('sim.commonMap', REG.params['sim.commonMap']);
+  gui.row('sim.amanda', REG.params['sim.amanda']);
+  gui.row('sim.brownMode', REG.params['sim.brownMode']);
+  gui.row('sim.observerLink', REG.params['sim.observerLink']);
+  gui.row('sim.reversed', REG.params['sim.reversed']);
+  gui.row('sim.particleTopology', REG.params['sim.particleTopology']);
+  gui.row('sim.sensorTopology', REG.params['sim.sensorTopology']);
+  gui.row('sim.emitterTopology', REG.params['sim.emitterTopology']);
+
+  // ── GAS header with ← → ──
+  const gi = selectedLayer;
+  ctx.fillStyle = 'rgba(0,0,0,0.38)'; ctx.fillRect(0, gui.y, gui.W, 24);
+  ctx.fillStyle = gui.T.acc; ctx.font = 'bold 11px "Courier New",monospace';
+  ctx.fillText(`GAS ${GAS_NAMES[gi]}  (${gi+1}/${simState.layerCount})`, p, gui.y + 16);
+  const btnW=22, btnH=18, btnY=gui.y+3;
+  const bRx=gui.W - p - btnW, bLx=bRx - btnW - 4;
+  if(gui.btn('←', bLx, btnY, btnW, btnH)){ selectedLayer=(selectedLayer-1+simState.layerCount)%simState.layerCount; updateSensorViz(); }
+  if(gui.btn('→', bRx, btnY, btnW, btnH)){ selectedLayer=(selectedLayer+1)%simState.layerCount; updateSensorViz(); }
+  gui.y += 28;
+
+  // ── Previews ──
+  gui.imgRow('DNA', dnaMini);
+  gui.imgRow('SENSOR', sensorMini);
+  gui.imgRow('COMMON', commonMini);
+
+  // ── Gas identity ──
+  gui.row(`g${gi}.color`,     REG.params[`g${gi}.color`]);
+  gui.row(`g${gi}.f.dna`,     REG.params[`g${gi}.f.dna`]);
+  gui.row(`g${gi}.f.bits`,    REG.params[`g${gi}.f.bits`]);
+  gui.row(`g${gi}.s.preset`,  REG.params[`g${gi}.s.preset`]);
+  gui.row(`g${gi}.s.scale`,   REG.params[`g${gi}.s.scale`]);
+  gui.row(`g${gi}.s.wDna`,    REG.params[`g${gi}.s.wDna`]);
+  gui.row(`g${gi}.s.wTrail`,  REG.params[`g${gi}.s.wTrail`]);
+  gui.row(`g${gi}.s.zeroSense`, REG.params[`g${gi}.s.zeroSense`]);
+
+  // ── Relations & Behaviour ──
+  gui.header('RELATIONS & BEHAVIOUR');
+  gui.row(`g${gi}.d.beh`,       REG.params[`g${gi}.d.beh`]);
+  gui.row(`g${gi}.s.selfBias`,  REG.params[`g${gi}.s.selfBias`]);
+  gui.row(`g${gi}.s.otherBias`, REG.params[`g${gi}.s.otherBias`]);
+  gui.row(`g${gi}.s.emptyBias`, REG.params[`g${gi}.s.emptyBias`]);
+  gui.row(`g${gi}.b.bodyRange`, REG.params[`g${gi}.b.bodyRange`]);
+  gui.row(`g${gi}.b.threshold`, REG.params[`g${gi}.b.threshold`]);
+  gui.row(`g${gi}.b.stepFraction`, REG.params[`g${gi}.b.stepFraction`]);
+
+  // ── Life & Spawn ──
+  gui.header('LIFE & SPAWN');
+  gui.row(`g${gi}.life.preset`, REG.params[`g${gi}.life.preset`]);
+  gui.row(`g${gi}.m.lifespan`,  REG.params[`g${gi}.m.lifespan`]);
+  gui.row(`g${gi}.l.mode`,      REG.params[`g${gi}.l.mode`]);
+
+  gui.endFrame();
+}
+
+
+function renderOverlay(){
   overlayCtx.clearRect(0,0,overlayCanvas.width,overlayCanvas.height);
   const dpr=Math.min(devicePixelRatio||1,2);
-  // circular world boundary viz
   if((simState.particleTopology||0) >= 1 || (simState.sensorTopology||0) >= 1){
     const r = simState.circleRadius ?? 0.45;
     const cx = overlayCanvas.width/2, cy = overlayCanvas.height/2;
@@ -2452,9 +2517,7 @@ function renderOverlay(){
     overlayCtx.strokeStyle = 'rgba(255,255,255,0.12)';
     overlayCtx.lineWidth = 1;
     overlayCtx.setLineDash([4,8]);
-    overlayCtx.beginPath();
-    overlayCtx.arc(cx, cy, px, 0, Math.PI*2);
-    overlayCtx.stroke();
+    overlayCtx.beginPath(); overlayCtx.arc(cx,cy,px,0,Math.PI*2); overlayCtx.stroke();
     overlayCtx.restore();
   }
   for(let gi=0; gi<simState.layerCount; gi++){
@@ -2465,7 +2528,6 @@ function renderOverlay(){
     overlayCtx.lineWidth=2*dpr;
     overlayCtx.beginPath(); overlayCtx.arc(px,py,10*dpr,0,Math.PI*2); overlayCtx.stroke();
     overlayCtx.beginPath(); overlayCtx.moveTo(px-14*dpr,py); overlayCtx.lineTo(px+14*dpr,py); overlayCtx.moveTo(px,py-14*dpr); overlayCtx.lineTo(px,py+14*dpr); overlayCtx.stroke();
-    // live sensor arms overlay on selected layer
     if(gi===selectedLayer){
       const preset=SENSOR_PRESETS.find(p=>p.id===g.sampler.preset)||SENSOR_PRESETS[0];
       const sensorScale=Math.max(0.05, g.sampler.sensorScale||1);
@@ -2473,7 +2535,6 @@ function renderOverlay(){
       const hlen=Math.hypot(heading.x,heading.y)||1;
       const hx=heading.x/hlen, hy=heading.y/hlen;
       const canW=overlayCanvas.width, canH=overlayCanvas.height;
-      const maxDim=Math.max(canvas.width,canvas.height,1)/dpr; // world units for dist calc
       for(let si=0; si<preset.samples.length; si++){
         const s=preset.samples[si];
         const dist=s[0]*sensorScale, ang=s[1], rel=s[2]>0.5;
@@ -2492,6 +2553,7 @@ function renderOverlay(){
       }
     }
   }
+  drawCanvasUI();
 }
 const activeCvPointers = new Map();
 let pinchState = null;
@@ -2512,11 +2574,6 @@ function clearCvDrag(){
   cvWrap.classList.remove('dragging-emitter');
 }
 uiRoot.addEventListener('pointerdown', e=>{
-  if(e.pointerType==='touch'){
-    activeUiTouchPointers.add(e.pointerId);
-    lastUiTouchTs = performance.now();
-  }
-},{passive:true});
 window.addEventListener('pointerup', e=>{
   if(activeUiTouchPointers.has(e.pointerId)) activeUiTouchPointers.delete(e.pointerId);
 },{passive:true});
@@ -2524,18 +2581,12 @@ window.addEventListener('pointercancel', e=>{
   if(activeUiTouchPointers.has(e.pointerId)) activeUiTouchPointers.delete(e.pointerId);
 },{passive:true});
 cvWrap.addEventListener('pointerdown', e=>{
-  const isTouch = e.pointerType==='touch';
-  const isMiddleMouse = e.pointerType==='mouse' && e.button===1;
-  const isLeftMouse = e.pointerType==='mouse' && e.button===0;
-  if(isTouch){
+  if (e.clientX < gui.totalW) return; // block canvas under IMGUI panel
+  if(e.pointerType==='touch'){
     const now = performance.now();
     if(activeUiTouchPointers.size>0 || (lastUiTouchTs>=0 && (now-lastUiTouchTs)<220)) return;
     e.preventDefault();
   }
-  const hit=findEmitter(e.clientX,e.clientY);
-  // Left click no longer pans the canvas. It only grabs emitters.
-  if(isLeftMouse && hit < 0) return;
-  // Mouse interactions only need capture when they actually drag something.
   activeCvPointers.set(e.pointerId, {x:e.clientX, y:e.clientY});
   if(cvWrap.setPointerCapture){ try{ cvWrap.setPointerCapture(e.pointerId); }catch(_){} }
   if(activeCvPointers.size===2){
@@ -2547,19 +2598,18 @@ cvWrap.addEventListener('pointerdown', e=>{
     return;
   }
   if(activeCvPointers.size>1) return;
-  if(hit>=0 && (isLeftMouse || isTouch)){
+  const hit=findEmitter(e.clientX,e.clientY);
+  if(hit>=0){
     selectedLayer=hit;
     dragMode='emitter';
     dragEmitGi=hit;
     cvWrap.classList.add('dragging-emitter');
     renderUI();
     moveEmitter(e);
-  } else if(isMiddleMouse || isTouch){
+  } else {
     dragMode='pan';
     dragSX=e.clientX-panX;
     dragSY=e.clientY-panY;
-  } else {
-    clearCvDrag();
   }
 });
 window.addEventListener('pointerup', e=>{
@@ -2610,7 +2660,10 @@ window.addEventListener('pointermove', e=>{
     if(e.pointerType==='touch') e.preventDefault();
   }
 },{passive:false});
-cvWrap.addEventListener('wheel', e=>{ e.preventDefault(); zoomAtClient(e.clientX, e.clientY, e.deltaY<0?1.12:1/1.12); }, {passive:false});
+cvWrap.addEventListener('wheel', e=>{
+  if (e.clientX < gui.totalW) return;
+  e.preventDefault(); zoomAtClient(e.clientX, e.clientY, e.deltaY<0?1.12:1/1.12);
+}, {passive:false});
 window.addEventListener('resize', ()=>{
   if(!device) return;
   const ow=canvas.width, oh=canvas.height; resize();
@@ -2627,6 +2680,7 @@ new ResizeObserver(()=>{
     rebuildTrailBindGroups();
   }
 }).observe(cvWrap);
+
 
 
 function createTrailTargets(){
@@ -2968,299 +3022,6 @@ function updateDnaDots(){
 }
 
 
-
-// ── DUAL HUD OVERLAY PASS ───────────────────────────────────────────────
-(function(){
-  const uiEl = document.getElementById('ui');
-  if(uiEl) uiEl.style.display = 'none';
-
-  const style = document.createElement('style');
-  style.textContent = `
-    #hudDock{position:absolute; inset:12px 12px 12px 12px; pointer-events:none; display:flex; justify-content:space-between; gap:16px; z-index:20;}
-    .hud-panel{pointer-events:auto; width:372px; max-width:29vw; height:fit-content; max-height:calc(100% - 8px); overflow:hidden; background:rgba(8,8,10,.78); backdrop-filter:blur(8px); border:1px solid rgba(255,255,255,.13); box-shadow:0 10px 30px rgba(0,0,0,.22);} 
-    .hud-panel--left{align-self:flex-start;} .hud-panel--right{align-self:flex-start;}
-    .hud-panel__head{display:flex; align-items:center; justify-content:space-between; gap:8px; border-bottom:1px solid rgba(255,255,255,.16); padding:8px 12px; color:#f4efdf; background:rgba(255,255,255,.03)}
-    .hud-panel__title{font:600 12px 'Courier New',monospace; letter-spacing:.08em; text-transform:uppercase; color:#f2e1a6}
-    .hud-panel__sub{font:500 11px 'Courier New',monospace; color:rgba(255,255,255,.72)}
-    .hud-panel__rows{overflow:auto; max-height:calc(100vh - 110px); padding:8px 0 12px; overscroll-behavior:contain}
-    .hud-panel__rows::-webkit-scrollbar{width:4px} .hud-panel__rows::-webkit-scrollbar-thumb{background:rgba(255,255,255,.18)}
-    .hud-panel .rg+.rg{border-top:1px solid rgba(255,255,255,.08)}
-    .hud-panel .row{min-height:28px; padding:6px 12px; color:#f5f5f2; background:transparent}
-    .hud-panel .row:hover{background:rgba(255,255,255,.06)}
-    .hud-panel .row--cur{background:rgba(255,241,199,.12)}
-    .hud-panel .row__lbl{color:rgba(255,255,255,.90); font-size:.8rem; line-height:1.2}
-    .hud-panel .row--head .row__lbl{color:rgba(255,230,150,.95); font-size:.64rem}
-    .hud-panel .row--note .row__lbl, .hud-panel .row--note{color:rgba(255,255,255,.74)}
-    .hud-panel .row__val{background:rgba(255,255,255,.08); color:#ffd773; min-width:86px; padding:3px 8px}
-    .hud-panel .row__val--list{cursor:pointer; position:relative; padding-right:20px}
-    .hud-panel .row__val--list::after{content:'▾'; position:absolute; right:7px; top:50%; transform:translateY(-52%); color:rgba(255,255,255,.72); font-size:11px}
-    .hud-panel .row__val--btn{cursor:pointer}
-    .hud-panel .ctrl{display:flex; align-items:center; gap:6px; margin-left:auto}
-    .hud-panel .ctrl-btn{min-width:26px; height:24px; border:1px solid rgba(255,255,255,.18); background:rgba(255,255,255,.08); color:#f5f5f2; border-radius:6px; cursor:pointer; font:600 14px 'Courier New',monospace; line-height:1}
-    .hud-panel .ctrl-btn:hover{background:rgba(255,255,255,.14)}
-    .hud-panel .ctrl-num{width:92px; height:24px; border:1px solid rgba(255,255,255,.18); background:rgba(255,255,255,.08); color:#ffd773; border-radius:6px; padding:2px 8px; font:600 12px 'Courier New',monospace}
-    .hud-panel .ctrl-select{min-width:160px; height:26px; border:1px solid rgba(255,255,255,.18); background:rgba(255,255,255,.08); color:#f5f5f2; border-radius:6px; padding:2px 8px; font:500 12px 'Courier New',monospace}
-    .hud-panel .ctrl-toggle{position:relative; width:46px; height:24px; border-radius:999px; border:1px solid rgba(255,255,255,.18); background:rgba(255,255,255,.10); cursor:pointer; flex:0 0 auto}
-    .hud-panel .ctrl-toggle.is-on{background:rgba(255,215,115,.25); border-color:rgba(255,215,115,.45)}
-    .hud-panel .ctrl-toggle::after{content:''; position:absolute; top:2px; left:2px; width:18px; height:18px; border-radius:50%; background:#f5f5f2; transition:left .08s ease}
-    .hud-panel .ctrl-toggle.is-on::after{left:24px; background:#ffd773}
-    .hud-panel .row--nav .row__lbl{color:rgba(255,255,255,.92)}
-    .hud-panel .kb{background:rgba(255,255,255,.05); border-color:rgba(255,255,255,.18); color:rgba(255,255,255,.72)}
-    .hud-panel .row--cur .kb{background:rgba(255,241,199,.10); border-color:rgba(255,241,199,.28); color:#ffdc7d}
-    .hud-panel .swatch{border-color:rgba(255,255,255,.25)}
-    .hud-panel .row__preview{margin-left:22px; background:rgba(255,255,255,.05); border-color:rgba(255,255,255,.12)}
-    .hud-panel .previewLbl{background:rgba(8,8,10,.66); color:rgba(255,255,255,.74)}
-    .hud-panel .row--section .row__lbl{font-weight:700; letter-spacing:.09em; color:#f3e6b6}
-    .hud-panel .row--interactive{cursor:pointer}
-    .hud-panel .kb{opacity:.0; min-width:8px; width:8px; padding:0; border-color:transparent; background:transparent}
-    .hud-panel .row{padding-left:14px}
-    .hud-panel .row:hover{background:rgba(255,255,255,.06)}
-    .hud-panel .row--cur:hover{background:rgba(253,246,227,.14)}
-    .hud-panel .row--collapsed{opacity:.88}
-    @media (max-width: 1200px){ .hud-panel{max-width:34vw; width:34vw;} }
-    @media (max-width: 900px){ #hudDock{gap:8px; inset:8px} .hud-panel{width:46vw; max-width:none} .hud-panel .row__lbl{font-size:.7rem} }
-  `;
-  document.head.appendChild(style);
-
-  const hudDock = document.createElement('div');
-  hudDock.id = 'hudDock';
-  hudDock.innerHTML = `
-    <div class="hud-panel hud-panel--left">
-      <div class="hud-panel__head"><div class="hud-panel__title">SYSTEM</div><div class="hud-panel__sub">global root · <span id="hudHideBtn" style="cursor:pointer;text-decoration:underline">schowaj HUD</span></div></div>
-      <div class="hud-panel__rows" id="hudLeftRows"></div>
-    </div>
-    <div class="hud-panel hud-panel--right">
-      <div class="hud-panel__head"><div class="hud-panel__title" id="hudRightTitle">GAS</div><div class="hud-panel__sub">lista + edycja</div></div>
-      <div class="hud-panel__rows" id="hudRightRows"></div>
-    </div>`;
-  cvWrap.appendChild(hudDock);
-  const hudSelect = document.createElement('select');
-  hudSelect.id = 'hudNativeSelect';
-  hudSelect.style.cssText = 'position:fixed; z-index:9999; display:none; background:#1a1a1d; color:#f5f5f2; border:1px solid rgba(255,255,255,.22); padding:6px 28px 6px 8px; font:500 12px Courier New,monospace;';
-  document.body.appendChild(hudSelect);
-  hudDock.querySelectorAll('.hud-panel, .hud-panel__rows').forEach(el=>{
-    el.addEventListener('wheel', (e)=>{
-      e.preventDefault(); e.stopPropagation();
-      const box = el.classList.contains('hud-panel__rows') ? el : el.querySelector('.hud-panel__rows');
-      if(box){ box.scrollTop += e.deltaY; box.scrollLeft += e.deltaX; }
-    }, {passive:false});
-  });
-
-  const oldOverlayTop = document.getElementById('overlayTop'); if(oldOverlayTop) oldOverlayTop.remove();
-  const oldHud = document.querySelector('.hud'); if(oldHud) oldHud.style.display='none';
-  const hudState = { focus:'right', leftCursor:0, rightCursor:0 };
-
-  function buildListForCtx(ctx){
-    const prev = uiStack.slice();
-    uiStack.length = 0; uiStack.push(ctx);
-    const out = buildList();
-    uiStack.length = 0; Array.prototype.push.apply(uiStack, prev);
-    return out;
-  }
-  function cursorFor(side){ return side==='left' ? hudState.leftCursor : hudState.rightCursor; }
-  function setCursor(side, v){ if(side==='left') hudState.leftCursor=v; else hudState.rightCursor=v; }
-
-  function ensurePreviewCopy(hostId, sourceId){
-    const host = document.getElementById(hostId);
-    const src = document.getElementById(sourceId);
-    if(!host || !src) return;
-    let cnv = host.querySelector('canvas[data-copy="'+sourceId+'"]');
-    if(!cnv){
-      cnv = document.createElement('canvas');
-      cnv.width = src.width; cnv.height = src.height;
-      cnv.dataset.copy = sourceId;
-      host.appendChild(cnv);
-    }
-    const ctx = cnv.getContext('2d');
-    ctx.clearRect(0,0,cnv.width,cnv.height);
-    ctx.drawImage(src,0,0,cnv.width,cnv.height);
-  }
-  function mountPreviewCanvasesDual(){
-    ensurePreviewCopy('dnaPreviewHostR','dnaMini');
-    ensurePreviewCopy('sensorPreviewHostR','sensorMini');
-    ensurePreviewCopy('commonPreviewHostL','commonMini');
-    ensurePreviewCopy('commonPreviewHostR','commonMini');
-  }
-
-  function fmtRowNumberValue(row){
-    const v = row.get();
-    return row.fmt ? row.fmt(v) : String(v);
-  }
-  function renderRowControl(row, side, idx){
-    if(row.type==='number'){
-      return '<div class="ctrl">'
-        +'<button class="ctrl-btn" data-role="minus" data-side="'+side+'" data-i="'+idx+'">−</button>'
-        +'<input class="ctrl-num" data-role="num" data-side="'+side+'" data-i="'+idx+'" type="number" step="'+(row.step||1)+'" value="'+String(row.get()).replace(/"/g,'&quot;')+'">'
-        +'<button class="ctrl-btn" data-role="plus" data-side="'+side+'" data-i="'+idx+'">+</button>'
-        +'</div>';
-    }
-    if(row.type==='list'){
-      return '<div class="ctrl"><select class="ctrl-select" data-role="select" data-side="'+side+'" data-i="'+idx+'">'
-        + row.opts.map((opt,i)=>'<option value="'+i+'"'+(i===row.get()?' selected':'')+'>'+String(opt).replace(/</g,'&lt;')+'</option>').join('')
-        +'</select></div>';
-    }
-    if(row.type==='toggle'){
-      return '<div class="ctrl"><button class="ctrl-toggle'+(row.get()?' is-on':'')+'" data-role="toggle" data-side="'+side+'" data-i="'+idx+'" aria-label="'+row.label+'"></button></div>';
-    }
-    if(row.type==='action'){
-      return '<div class="ctrl"><button class="ctrl-btn" data-role="action" data-side="'+side+'" data-i="'+idx+'">OK</button></div>';
-    }
-    if(row.type==='nav'){
-      const val = row.value!==undefined ? row.value : '';
-      return '<div class="ctrl"><button class="ctrl-btn" data-role="nav" data-side="'+side+'" data-i="'+idx+'">→</button>' + (val?'<span class="row__val">'+val+'</span>':'') + '</div>';
-    }
-    return '<span class="row__val">'+rowVal(row)+'</span>';
-  }
-  function adjustDualNumber(side, idx, dir){
-    const flat = side==='left' ? dualFlatLeft : dualFlatRight;
-    const row = flat[idx]; if(!row || row.type!=='number') return;
-    const min=typeof row.min==='function'?row.min():row.min;
-    const max=typeof row.max==='function'?row.max():row.max;
-    const v=(Number(row.get())||0)+dir*(row.step||1);
-    row.set(clamp(v,min,max));
-    renderDualHUD();
-  }
-  function attachHoldRepeater(btn, side, idx, dir){
-    let raf=0, last=0, active=false;
-    const step=(ts)=>{
-      if(!active) return;
-      if(!last || ts-last>=90){ adjustDualNumber(side, idx, dir); last=ts; }
-      raf=requestAnimationFrame(step);
-    };
-    const stop=()=>{ active=false; last=0; if(raf) cancelAnimationFrame(raf); raf=0; };
-    btn.addEventListener('mousedown',(e)=>{ e.preventDefault(); active=true; adjustDualNumber(side, idx, dir); raf=requestAnimationFrame(step); });
-    btn.addEventListener('mouseleave', stop);
-    window.addEventListener('mouseup', stop);
-    btn.addEventListener('touchstart',(e)=>{ e.preventDefault(); active=true; adjustDualNumber(side, idx, dir); raf=requestAnimationFrame(step); }, {passive:false});
-    window.addEventListener('touchend', stop);
-    window.addEventListener('touchcancel', stop);
-  }
-
-  function renderPanel(containerId, side, ctx, titleText){
-    const {flat,groups} = buildListForCtx(ctx);
-    let c = cursorFor(side);
-    if(c>=flat.length) c=Math.max(0,flat.length-1);
-    setCursor(side,c);
-    let html='', idx=0;
-    for(const group of groups){
-      html += '<div class="rg">';
-      for(const row of group){
-        const isCur = idx===c; const gas=row.gas!==undefined?' row--gas'+row.gas:''; const cur=isCur?' row--cur':'';
-        if(row.type==='head'){ html += '<div class="row row--head"><span class="kb"></span><span class="row__lbl">'+row.label+'</span></div>'; idx++; continue; }
-        if(row.type==='section'){ const open=sectionOpen(row.ctxType,row.name,row.gi??-1); html += '<div class="row row--section row--interactive'+(open?'':' row--collapsed')+'" data-side="'+side+'" data-i="'+idx+'"><span class="kb"></span><span class="row__lbl">'+row.label+'</span></div>'; idx++; continue; }
-        if(row.type==='note'){ html += '<div class="row row--note"><span class="kb"></span><span class="row__lbl" style="text-transform:none;white-space:normal;overflow:visible">'+row.label+'</span></div>'; idx++; continue; }
-        if(row.type==='info'){ const val=row.get?row.get():''; html += '<div class="row row--note"><span class="kb"></span><span class="row__lbl" style="text-transform:none;white-space:normal;overflow:visible">'+val+'</span></div>'; idx++; continue; }
-        if(row.type==='title'){ const extra=row.swatch?'<span class="swatch" style="background:'+row.swatch+'"></span>':''; html += '<div class="row row--title'+cur+gas+'" data-side="'+side+'" data-i="'+idx+'"><span class="kb"></span>'+extra+'<span class="row__lbl">'+row.label+'</span></div>'; idx++; continue; }
-        if(row.type==='color'){ const col=row.get(); html += '<div class="row row--interactive'+cur+gas+'" data-side="'+side+'" data-i="'+idx+'"><span class="kb"></span><span class="row__lbl">'+row.label+'</span><div class="ctrl"><span class="swatch" style="background:'+col+'"></span><button class="ctrl-btn" data-role="color" data-side="'+side+'" data-i="'+idx+'">'+col+'</button></div></div>'; idx++; continue; }
-        if(row.type==='preview'){
-          const hid = row.kind==='dna' ? 'dnaPreviewHostR' : row.kind==='common' ? ('commonPreviewHost'+(side==='left'?'L':'R')) : 'sensorPreviewHostR';
-          const lbl = row.kind==='dna'?'DNA MAPA':row.kind==='common'?'COMMONMAP':'SENSOR';
-          html += '<div class="row row--preview"><div class="row__preview" id="'+hid+'"><div class="previewLbl">'+lbl+'</div></div></div>'; idx++; continue;
-        }
-        const classes='row'+cur+gas+(row.type==='nav'?' row--nav':'')+' '+(isInteractive(row)?'row--interactive':'');
-        html += '<div class="'+classes+'" data-side="'+side+'" data-i="'+idx+'"><span class="kb"></span><span class="row__lbl">'+row.label+'</span>'+renderRowControl(row, side, idx)+'</div>';
-        idx++;
-      }
-      html += '</div>';
-    }
-    const wrap = document.getElementById(containerId);
-    wrap.innerHTML = html;
-    if(titleText) document.getElementById('hudRightTitle').textContent = titleText;
-
-    wrap.querySelectorAll('.row[data-i]').forEach(el=>{
-      el.addEventListener('click', (e)=>{
-        if(e.target.closest('input,select,button')) return;
-        const i = Number(el.dataset.i);
-        const s = el.dataset.side;
-        hudState.focus = s;
-        setCursor(s,i);
-        const row = flat[i];
-        if(row && ['nav','action','color','section'].includes(row.type)){ activateDual(s,ctx,row,el); return; }
-        renderDualHUD();
-      });
-    });
-    wrap.querySelectorAll('button[data-role="action"]').forEach(el=> el.addEventListener('click', ()=>{ const i=Number(el.dataset.i); setCursor(el.dataset.side,i); activateDual(el.dataset.side,ctx,flat[i],el); }));
-    wrap.querySelectorAll('button[data-role="nav"]').forEach(el=> el.addEventListener('click', ()=>{ const i=Number(el.dataset.i); setCursor(el.dataset.side,i); activateDual(el.dataset.side,ctx,flat[i],el); }));
-    wrap.querySelectorAll('button[data-role="color"]').forEach(el=> el.addEventListener('click', ()=>{ const i=Number(el.dataset.i); setCursor(el.dataset.side,i); activateDual(el.dataset.side,ctx,flat[i],el); }));
-    wrap.querySelectorAll('button[data-role="toggle"]').forEach(el=> el.addEventListener('click', ()=>{ const i=Number(el.dataset.i); const row=flat[i]; if(row&&row.type==='toggle'){ row.set(!row.get()); renderDualHUD(); } }));
-    wrap.querySelectorAll('select[data-role="select"]').forEach(el=> el.addEventListener('change', ()=>{ const i=Number(el.dataset.i); const row=flat[i]; if(row&&row.type==='list'){ row.set(Number(el.value)); renderDualHUD(); } }));
-    wrap.querySelectorAll('input[data-role="num"]').forEach(el=>{
-      el.addEventListener('change', ()=>{ const i=Number(el.dataset.i); const row=flat[i]; if(row&&row.type==='number'){ const min=typeof row.min==='function'?row.min():row.min; const max=typeof row.max==='function'?row.max():row.max; const num=Number(el.value); row.set(clamp(Number.isFinite(num)?num:row.get(), min, max)); renderDualHUD(); } });
-      el.addEventListener('click', e=> e.stopPropagation());
-    });
-    wrap.querySelectorAll('button[data-role="minus"]').forEach(el=> attachHoldRepeater(el, el.dataset.side, Number(el.dataset.i), -1));
-    wrap.querySelectorAll('button[data-role="plus"]').forEach(el=> attachHoldRepeater(el, el.dataset.side, Number(el.dataset.i), 1));
-    return flat;
-  }
-
-  let dualFlatLeft = [], dualFlatRight = [];
-
-  function activateDual(side, ctx, row, anchorEl){
-    if(!row) return;
-    if(row.type==='section'){ toggleSection(row); renderDualHUD(); return; }
-    if(row.type==='nav'){
-      if(row.ctx && row.ctx.type==='gas'){ selectedLayer = row.ctx.gi; hudState.focus='right'; renderDualHUD(); return; }
-      return;
-    }
-    if(row.type==='action'){
-      if(row.act==='rebuild'){ rebuild(); renderDualHUD(); return; }
-      if(row.act==='randomize'){ randomizeEmitters(); renderDualHUD(); return; }
-      if(row.act==='toggleHud'){ simState.hideHud=!simState.hideHud; applyHudVisibility(); renderDualHUD(); return; }
-      if(row.act==='gasPrev'){ selectedLayer=(selectedLayer-1+simState.layerCount)%simState.layerCount; renderDualHUD(); return; }
-      if(row.act==='gasNext'){ selectedLayer=(selectedLayer+1)%simState.layerCount; renderDualHUD(); return; }
-      return;
-    }
-    if(row.type==='color'){
-      const proxy=document.getElementById('col-proxy');
-      proxy.value=row.get();
-      proxy.oninput=e=>{ row.set(e.target.value); renderDualHUD(); };
-      proxy.onchange=e=>{ row.set(e.target.value); renderDualHUD(); };
-      try{ if(proxy.showPicker) proxy.showPicker(); else proxy.click(); }catch(_){ proxy.click(); }
-      return;
-    }
-  }
-
-  function adjustDual(side, dir){ return; }
-  function moveCursorDual(side, dir){ return; }
-
-  let dualValueDrag=null;
-  function startValueDragDual(e, side, idx, ctx){ return; }
-  function renderDualHUD(){
-    dualFlatLeft = renderPanel('hudLeftRows','left',{type:'root'}, null);
-    dualFlatRight = renderPanel('hudRightRows','right',{type:'gas',gi:selectedLayer}, 'GAS '+GAS_NAMES[selectedLayer]);
-    mountPreviewCanvasesDual();
-    updateSensorViz();
-  }
-
-  const _applyHudVisibility = applyHudVisibility;
-  applyHudVisibility = function(){
-    hudDock.style.display = simState.hideHud ? 'none' : 'flex';
-  };
-
-  const _renderUI = renderUI;
-  renderUI = function(){ renderDualHUD(); };
-  const _updateSensorViz = updateSensorViz;
-  updateSensorViz = function(){ _updateSensorViz(); if(typeof mountPreviewCanvasesDual==='function') mountPreviewCanvasesDual(); };
-  const hudHideBtn = document.getElementById('hudHideBtn');
-  if(hudHideBtn){ hudHideBtn.addEventListener('click', ()=>{ simState.hideHud = true; applyHudVisibility(); }); }
-
-  const BLOCKED_UI_KEYS = new Set();
-  window.addEventListener('keydown', function(e){
-    if(!BLOCKED_UI_KEYS.has(e.key)) return;
-    if(e.target && ['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName)) return;
-    e.preventDefault();
-    e.stopImmediatePropagation();
-  }, true);
-
-
-  window.addEventListener('mousedown', (e)=>{
-    const panel = e.target.closest('.hud-panel');
-    if(panel) hudState.focus = panel.classList.contains('hud-panel--left') ? 'left' : 'right';
-  }, true);
-
-  applyHudVisibility();
-  setTimeout(renderDualHUD, 0);
-})();
 
 init().catch(err=>{ console.error(err); setStatus(String(err && err.message || err)); });
 </script>
