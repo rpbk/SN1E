@@ -492,6 +492,8 @@ const simState = {
   worldScale: 1.0,       // rozmiar świata symulacji względem canvasu: <1 = sensory dalej sięgają, >1 = bliżej
   simRes: 'auto',
   simSubsteps: 1,
+  weirdMode: false,
+  weirdMix: 0.55,
   bgColor: [0, 0, 0],   // [r,g,b] 0-1 — kolor tła trail (steruje fade + blend mode)
   bgAlpha: 1.0,          // 0=przezroczyste 1=pełne — Amanda mode
   reversed: false,       // cofanie czasu
@@ -642,7 +644,7 @@ function sampleFieldNormJS(pos, layerIndex){
   const wy = Math.min(p-1, Math.floor(wrap01js(pos.y) * p));
   return spinFromValue(fieldValueForMode(wx, wy, g.field.dna|0, bits), bits) / bits;
 }
-function sampleFieldAnyJS(pos, layerIndex){
+function sampleFieldBaseJS(pos, layerIndex){
   if(simState.commonMap){
     let sum = 0;
     for(let li=0; li<simState.layerCount; li++) sum += sampleFieldNormJS(pos, li);
@@ -654,6 +656,20 @@ function sampleFieldAnyJS(pos, layerIndex){
   const wx = Math.min(p-1, Math.floor(wrap01js(pos.x) * p));
   const wy = Math.min(p-1, Math.floor(wrap01js(pos.y) * p));
   return spinFromValue(fieldValueForMode(wx, wy, g.field.dna|0, bits), bits);
+}
+function weirdWarpJS(pos){
+  return { x: wrap01js(1.0 - pos.y), y: wrap01js(pos.x) };
+}
+function sampleFieldAnyJS(pos, layerIndex){
+  const base = sampleFieldBaseJS(pos, layerIndex);
+  if(!simState.weirdMode) return base;
+  const mix = clamp(simState.weirdMix ?? 0.55, 0, 1);
+  const ghostPos = weirdWarpJS(pos);
+  const antiPos = { x: wrap01js(1.0 - pos.x), y: wrap01js(1.0 - pos.y) };
+  const ghost = sampleFieldBaseJS(ghostPos, layerIndex);
+  const anti = sampleFieldBaseJS(antiPos, layerIndex);
+  const shimmer = Math.sin((ghostPos.x + antiPos.y + performance.now()*0.0002) * 17.0) * 0.12;
+  return base * (1.0 - mix) + (ghost * 0.7 + anti * 0.3) * mix + shimmer;
 }
 function evaluateEmitterSamplerJS(gi, pos, heading, seed, timeSec){
   const g = simState.gases[gi];
@@ -940,6 +956,8 @@ function writeSimData(dt=1/60){
   simData[19] = clamp(simState.wormholeR ?? 0.04, 0.005, 0.49);
   simData[20] = simState.sensorTopology|0;     // 0=toroid 1=circle 2=circle+wormhole
   simData[21] = clamp(simState.circleRadius ?? 0.45, 0.1, 0.499);
+  simData[22] = simState.weirdMode ? 1 : 0;
+  simData[23] = clamp(simState.weirdMix ?? 0.55, 0.0, 1.0);
   // update canvas bg
   const a = simState.bgAlpha ?? 1.0;
   cvWrap.style.background = a < 0.01 ? 'transparent'
@@ -1101,7 +1119,7 @@ fn sampleFieldNorm(pos:vec2f, layerIndex:u32) -> f32 {
   let bits = max(1.0, lp.fieldInfo.z);
   return sampleFieldDNA(pos, layerIndex) / bits;
 }
-fn sampleFieldAny(pos:vec2f, layerIndex:u32) -> f32 {
+fn sampleFieldBase(pos:vec2f, layerIndex:u32) -> f32 {
   if(sim.commonMap > 0.5){
     let dims = textureDimensions(commonMapTex);
     let uv = vec2f(wrap01(pos.x), wrap01(pos.y));
@@ -1110,6 +1128,20 @@ fn sampleFieldAny(pos:vec2f, layerIndex:u32) -> f32 {
     return textureLoad(commonMapTex, vec2<i32>(i32(cx), i32(cy)), 0).x;
   }
   return sampleFieldDNA(pos, layerIndex);
+}
+fn weirdWarp(pos:vec2f) -> vec2f {
+  return vec2f(wrap01(1.0 - pos.y), wrap01(pos.x));
+}
+fn sampleFieldAny(pos:vec2f, layerIndex:u32) -> f32 {
+  let base = sampleFieldBase(pos, layerIndex);
+  if(sim.pad22 < 0.5){ return base; }
+  let mix = clamp(sim.pad23, 0.0, 1.0);
+  let ghostPos = weirdWarp(pos);
+  let antiPos = vec2f(wrap01(1.0 - pos.x), wrap01(1.0 - pos.y));
+  let ghost = sampleFieldBase(ghostPos, layerIndex);
+  let anti = sampleFieldBase(antiPos, layerIndex);
+  let shimmer = sin((ghostPos.x + antiPos.y + sim.time * 0.2) * 17.0) * 0.12;
+  return base * (1.0 - mix) + (ghost * 0.7 + anti * 0.3) * mix + shimmer;
 }
 fn sampleTrail(pos:vec2f) -> vec3f {
   let tpos = applyTopologyPos(pos);
@@ -1561,7 +1593,7 @@ fn sampleFieldNorm(pos:vec2f, layerIndex:u32) -> f32 {
   let bits = max(1.0, layers[layerIndex].fieldInfo.z);
   return sampleFieldDNA(pos, layerIndex) / bits;
 }
-fn sampleFieldAny(pos:vec2f, layerIndex:u32) -> f32 {
+fn sampleFieldBase(pos:vec2f, layerIndex:u32) -> f32 {
   if(sim.commonMap > 0.5){
     let dims = textureDimensions(commonMapTex);
     let uv = vec2f(wrap01(pos.x), wrap01(pos.y));
@@ -1570,6 +1602,20 @@ fn sampleFieldAny(pos:vec2f, layerIndex:u32) -> f32 {
     return textureLoad(commonMapTex, vec2<i32>(i32(cx), i32(cy)), 0).x;
   }
   return sampleFieldDNA(pos, layerIndex);
+}
+fn weirdWarp(pos:vec2f) -> vec2f {
+  return vec2f(wrap01(1.0 - pos.y), wrap01(pos.x));
+}
+fn sampleFieldAny(pos:vec2f, layerIndex:u32) -> f32 {
+  let base = sampleFieldBase(pos, layerIndex);
+  if(sim.pad22 < 0.5){ return base; }
+  let mix = clamp(sim.pad23, 0.0, 1.0);
+  let ghostPos = weirdWarp(pos);
+  let antiPos = vec2f(wrap01(1.0 - pos.x), wrap01(1.0 - pos.y));
+  let ghost = sampleFieldBase(ghostPos, layerIndex);
+  let anti = sampleFieldBase(antiPos, layerIndex);
+  let shimmer = sin((ghostPos.x + antiPos.y + sim.time * 0.2) * 17.0) * 0.12;
+  return base * (1.0 - mix) + (ghost * 0.7 + anti * 0.3) * mix + shimmer;
 }
 fn applyTopologyPos(pos: vec2f) -> vec2f {
   let topo = i32(sim.sensorTopo + 0.5);
@@ -2066,6 +2112,13 @@ regParam({id:'sim.substeps',label:'SUBSTEPS / FRAME',type:'number',min:1,max:16,
   fmt:v=>`${Math.round(v)}× sim`,
   get:()=>simState.simSubsteps||1,
   set:v=>{simState.simSubsteps=clamp(Math.round(v),1,16); renderUI();}});
+regParam({id:'sim.weirdMode',label:'WYROCZNIA',type:'list',opts:['OFF','ON'],
+  get:()=>simState.weirdMode?1:0,
+  set:v=>{simState.weirdMode=!!v; updateSensorViz(); renderUI();}});
+regParam({id:'sim.weirdMix',label:'WYROCZNIA · domieszka',type:'number',min:0,max:100,step:5,
+  fmt:v=>`${Math.round(v)}%`,
+  get:()=>Math.round((simState.weirdMix??0.55)*100),
+  set:v=>{simState.weirdMix=clamp(v/100,0,1); updateSensorViz(); renderUI();}});
 regParam({id:'sim.bgColor',label:'KOLOR TŁA',type:'color',
   get:()=>bgHex(),
   set:v=>{
@@ -2175,7 +2228,7 @@ function buildList(){
   if(ctx.type==='root'){
     push([{type:'title',label:'LATENT SPACE WEBGPU'}]);
     push([pRow('sim.layers'), pRow('sim.perLayer'), pRow('sim.decay'), pRow('sim.bgColor'), pRow('sim.bgAlpha'), pRow('sim.reversed'), pRow('sim.particleTopology'), pRow('sim.sensorTopology'), pRow('sim.emitterTopology'), pRow('sim.circleRadius'), pRow('sim.wormholeR'), pRow('sim.commonMap'), pRow('sim.amanda'),
-          pRow('sim.brownMode'), pRow('sim.brownFirst'), pRow('sim.observerLink'), pRow('sim.worldScale'), pRow('sim.simRes'), pRow('sim.substeps')]);
+          pRow('sim.brownMode'), pRow('sim.brownFirst'), pRow('sim.observerLink'), pRow('sim.worldScale'), pRow('sim.simRes'), pRow('sim.substeps'), pRow('sim.weirdMode'), pRow('sim.weirdMix')]);
     push([{type:'head',label:'commonmind · wspólny pałac'}, {type:'preview',kind:'common'}, {type:'note',label:'CommonMap = suma map logicznych wszystkich warstw, z uwzględnieniem observer zoom i aktualnej głębi bitowej.'}]);
     push([{type:'head',label:'akcje'}, {type:'action',label:'REBUILD BUFFERS',key:'r',act:'rebuild'}, {type:'action',label:'RANDOMIZE LAYERS',key:'~',act:'randomize'}]);
     push(Array.from({length:simState.layerCount}, (_,i)=>({type:'nav',label:'GAS '+GAS_NAMES[i],value:layerComplexityLabel(i),key:String((i+1)%10),ctx:{type:'gas',gi:i},gas:i})));
@@ -2245,7 +2298,7 @@ function renderUI(){
   wrap.querySelectorAll('.row__val[data-role="val"]').forEach(el=>{
     el.addEventListener('pointerdown', e=>startValueDrag(e, Number(el.dataset.i)));
   });
-  overlayInfo.textContent = `gas ${GAS_NAMES[selectedLayer]} · ${BEH_OPTIONS[simState.gases[selectedLayer].dec.behavior].lbl} · ${simState.gases[selectedLayer].lc.mode==='chaos'?'Chaos - wszędzie':'Punkt - emiter'} · CommonMap ${simState.commonMap?'ON':'OFF'} · Amanda ${simState.amandaMode?'ON':'OFF'}`; updateSensorViz();
+  overlayInfo.textContent = `gas ${GAS_NAMES[selectedLayer]} · ${BEH_OPTIONS[simState.gases[selectedLayer].dec.behavior].lbl} · ${simState.gases[selectedLayer].lc.mode==='chaos'?'Chaos - wszędzie':'Punkt - emiter'} · CommonMap ${simState.commonMap?'ON':'OFF'} · Amanda ${simState.amandaMode?'ON':'OFF'} · Wyrocznia ${simState.weirdMode?'ON':'OFF'}`; updateSensorViz();
 }
 
 let valueDrag=null;
