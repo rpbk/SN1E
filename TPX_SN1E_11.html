@@ -2214,6 +2214,7 @@ class LabUI {
     this.activeId = null;
     this.expanded = {};
     this.dropdown = null;
+    this.frameToken = 0;
     this.scrollY = 0;
     this.targetScrollY = 0;
     this.maxScroll = 0;
@@ -2250,7 +2251,8 @@ class LabUI {
     this.ctx.restore();
     if(this.dropdown){
       this._drawDD();
-      if(Input.clicked && !this._inDD()) this.dropdown = null;
+      const openedThisFrame = this.dropdown && this.dropdown.openedAt === this.frameToken;
+      if(Input.clicked && !openedThisFrame && !this._inDD()) this.dropdown = null;
     }
     if(!Input.isDown) this.activeId = null;
   }
@@ -2259,8 +2261,9 @@ class LabUI {
     if(!this.dropdown) return false;
     const d = this.dropdown;
     const hDD = d.opts.length * this.rowH;
+    const x0 = d.clampedX ?? d.x;
     const y0 = d.clampedY ?? d.y;
-    return Input.x>=d.x && Input.x<=d.x+d.w && Input.y>=y0 && Input.y<=y0+hDD;
+    return Input.x>=x0 && Input.x<=x0+d.w && Input.y>=y0 && Input.y<=y0+hDD;
   }
 
   isHov(x, y, w, h){
@@ -2385,8 +2388,20 @@ class LabUI {
     ctx.fillText(vs.substring(0, 18), x3 + 4, this.y + 14);
     ctx.fillText('▼', x3 + this.wCtrl - 12, this.y + 14);
     if(hov && Input.clicked && !this.dropdown){
-      const dy = Math.max(10, this.y - vi * this.rowH);
-      this.dropdown = { id, param, opts: param.opts, x: x3, y: dy, w: this.wCtrl + 24 };
+      const ddH = Math.max(this.rowH, (param.opts?.length || 1) * this.rowH);
+      const belowY = this.y + this.rowH + 2;
+      const aboveY = this.y - ddH - 2;
+      const preferBelow = belowY + ddH <= this.H - 4 || aboveY < 4;
+      const dy = preferBelow ? belowY : aboveY;
+      this.dropdown = {
+        id,
+        param,
+        opts: param.opts,
+        x: Math.min(x3, this.W - (this.wCtrl + 24) - 4),
+        y: dy,
+        w: this.wCtrl + 24,
+        openedAt: this.frameToken
+      };
     }
   }
 
@@ -2408,18 +2423,20 @@ class LabUI {
   _drawDD(){
     const d = this.dropdown;
     const h = d.opts.length * this.rowH;
+    const clX = Math.min(Math.max(4, d.x), this.W - d.w - 4);
     const clY = Math.min(Math.max(4, d.y), this.H - h - 4);
-    d.clampedY = clY;  // store for hit testing
+    d.clampedX = clX;
+    d.clampedY = clY;
     const ctx = this.ctx;
-    ctx.fillStyle = 'rgba(12,12,16,0.98)'; ctx.fillRect(d.x, clY, d.w, h);
-    ctx.strokeStyle = this.T.acc; ctx.strokeRect(d.x, clY, d.w, h);
+    ctx.fillStyle = 'rgba(12,12,16,0.98)'; ctx.fillRect(clX, clY, d.w, h);
+    ctx.strokeStyle = this.T.acc; ctx.strokeRect(clX, clY, d.w, h);
     for(let i = 0; i < d.opts.length; i++){
       const iy = clY + i * this.rowH;
-      const hov = Input.x>=d.x && Input.x<=d.x+d.w && Input.y>=iy && Input.y<=iy+this.rowH;
-      if(hov){ ctx.fillStyle='rgba(48,48,54,0.95)'; ctx.fillRect(d.x,iy,d.w,this.rowH); if(Input.clicked){ d.param.set(i); this.dropdown=null; break; } }
+      const hov = Input.x>=clX && Input.x<=clX+d.w && Input.y>=iy && Input.y<=iy+this.rowH;
+      if(hov){ ctx.fillStyle='rgba(48,48,54,0.95)'; ctx.fillRect(clX,iy,d.w,this.rowH); if(Input.clicked){ d.param.set(i); this.dropdown=null; break; } }
       ctx.fillStyle = d.param.get()===i ? this.T.accHov : this.T.text;
       ctx.font = '10px "Courier New",monospace';
-      ctx.fillText(d.opts[i].substring(0,26), d.x + 5, iy + 14);
+      ctx.fillText(d.opts[i].substring(0,26), clX + 5, iy + 14);
     }
   }
 }
