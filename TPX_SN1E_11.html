@@ -579,8 +579,6 @@ function sanitizeParticleConfig(){
   simState.blurDecay = saneDecay(simState.blurDecay);
 }
 function resize(){
-
-function resize(){
   const dpr=Math.min(devicePixelRatio||1,2);
   const rect=cvWrap.getBoundingClientRect();
   const w=Math.max(1,Math.floor(rect.width*dpr));
@@ -749,7 +747,6 @@ function writeSimData(dt=1/60){
   device.queue.writeBuffer(simBuffer, 0, simData);
 }
 
-function makeComputeShader(WORKGROUP_SIZE){ return /* wgsl */`
 function makeComputeShader(WORKGROUP_SIZE){ return /* wgsl */`
 struct SimParams {
   canvasSize : vec2f,
@@ -2187,8 +2184,6 @@ function emitterScreenPos(gi){ const g=simState.gases[gi]; const dpr=Math.min(de
 function findEmitter(ex,ey){ const rect=cvWrap.getBoundingClientRect(); for(let gi=simState.layerCount-1; gi>=0; gi--){ const g=simState.gases[gi]; if(g.lc.mode!=='point') continue; const pt=emitterScreenPos(gi); if(Math.hypot(ex-rect.left-pt.x, ey-rect.top-pt.y) < 16) return gi; } return -1; }
 let lastEmitterUiSync=0;
 function moveEmitter(e){ const gi=dragEmitGi>=0?dragEmitGi:selectedLayer; const wp=s2w(e.clientX,e.clientY); const _rx=wp.x/Math.max(canvas.width,1), _ry=wp.y/Math.max(canvas.height,1); const _cw=clampToWorld(_rx,_ry); const g=simState.gases[gi]; g.emitter.x=_cw.x; g.emitter.y=_cw.y; const base=gi*LAYER_FLOATS; layerData[base+0]=_cw.x; layerData[base+1]=_cw.y; if(device&&layerBuffer){ device.queue.writeBuffer(layerBuffer, base*4, layerData.subarray(base, base+LAYER_FLOATS)); } layersDirty=false; renderOverlay(); updateSensorViz(); const now=performance.now(); if(uiStack[uiStack.length-1]?.type==='gas'&&uiStack[uiStack.length-1].gi===gi && now-lastEmitterUiSync>80){ lastEmitterUiSync=now; renderUI(); } }
-function renderOverlay(){
-
 // ══════════════════════════════════════════════════════════════════════════════
 // CANVAS IMGUI — LabUI
 // Renders directly onto uiCanvas (fixed, non-transformed). 
