@@ -531,6 +531,9 @@ const amandaStateData = new Float32Array(6 * 4); // MAX_LAYERS=6, 4 floats each
 const AMANDA_READBACK_EVERY = 4;
 const commonVizCache = { key:'', image:null };
 function invalidateCommonCache(){ commonVizCache.key=''; commonVizCache.image=null; }
+let commonMapDirty = true;
+let commonMapTex = null, commonMapView = null, commonMapPipeline = null, commonMapBindGroup = null;
+function invalidateCommonGpuCache(){ commonMapDirty = true; invalidateCommonCache(); }
 const amandaGPU = { readPending: false, lastOut: null, pending: null, copyScheduled: false, dnaChangedAt: new Array(6).fill(0) };
 let trailSampler, trailTextures = [], trailViews = [];
 let computePipeline, pointPipeline, pointPipelineWhite, fadePipeline, displayPipeline;
@@ -748,12 +751,12 @@ function amandaApplyPending(){
     if(evalMode < -0.5 && bits > 1){
       g.field.bits = bits - 1;  // emiter się zgubił → uprość pole
       amandaGPU.dnaChangedAt[li] = performance.now();
-      invalidateCommonCache();
+      invalidateCommonGpuCache();
       dnaDirty = true;
     } else if(evalMode > 0.5 && bits < 16){
       g.field.bits = bits + 1;  // emiter trafił w coś konkretnego → idź głębiej
       amandaGPU.dnaChangedAt[li] = performance.now();
-      invalidateCommonCache();
+      invalidateCommonGpuCache();
       dnaDirty = true;
     }
   }
@@ -1002,6 +1005,7 @@ struct SensorSample { dist:f32, angle:f32, relative:f32, _pad:f32, };
 @group(0) @binding(5) var trailTex : texture_2d<f32>;
 // Colony brown: per-layer sorted sensor copies (MAX_LAYERS × MAX_SAMPLES)
 @group(0) @binding(6) var<storage, read> brownSensors : array<SensorSample>;
+@group(0) @binding(7) var commonMapTex : texture_2d<f32>;
 fn hash11(x:f32)->f32{ return fract(sin(x*127.1)*43758.5453123); }
 fn hash21(p:vec2f)->f32{ return fract(sin(dot(p, vec2f(127.1,311.7)))*43758.5453123); }
 fn applyLogicTurbo(a:u32, b:u32, mask:u32, bits:u32) -> u32 {
@@ -1099,11 +1103,11 @@ fn sampleFieldNorm(pos:vec2f, layerIndex:u32) -> f32 {
 }
 fn sampleFieldAny(pos:vec2f, layerIndex:u32) -> f32 {
   if(sim.commonMap > 0.5){
-    var sum = 0.0;
-    for(var li:u32=0u; li<max(1u, u32(sim.layerCount)); li=li+1u){
-      sum += sampleFieldNorm(pos, li);
-    }
-    return sum;
+    let dims = textureDimensions(commonMapTex);
+    let uv = vec2f(wrap01(pos.x), wrap01(pos.y));
+    let cx = min(u32(uv.x * f32(max(1u, dims.x))), max(1u, dims.x) - 1u);
+    let cy = min(u32(uv.y * f32(max(1u, dims.y))), max(1u, dims.y) - 1u);
+    return textureLoad(commonMapTex, vec2<i32>(i32(cx), i32(cy)), 0).x;
   }
   return sampleFieldDNA(pos, layerIndex);
 }
@@ -1390,6 +1394,89 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
     particles[i] = p;
 }`; }
 
+
+// ── COMMONMAP GPU CACHE SHADER ────────────────────────────────────────────
+// Builds shared logical field once when structural inputs change.
+// Cache invalidation: layerCount, DNA/bits, observer zoom/link, sim resolution.
+function makeCommonMapShader(){ return /* wgsl */`
+struct SimParams {
+  canvasSize   : vec2f,
+  dt           : f32,
+  particleCount: f32,
+  layerCount   : f32,
+  selectedLayer: f32,
+  time         : f32,
+  trailFade    : f32,
+  commonMap    : f32,
+  brownMode    : f32,
+  brownFirst   : f32,
+  observerZoom : f32,
+  worldScale   : f32,
+  bgR          : f32,
+  bgG          : f32,
+  bgB          : f32,
+  bgAlpha      : f32,
+  reversed     : f32,
+  particleTopo : f32,
+  wormholeR    : f32,
+  sensorTopo   : f32,
+  circleRadius : f32,
+  pad22        : f32,
+  pad23        : f32,
+};
+struct LayerParams {
+  emitter   : vec2f,
+  threshold : f32,
+  bodyRange : f32,
+  color     : vec4f,
+  fieldInfo : vec4f,
+  motionInfo: vec4f,
+  senseInfo : vec4f,
+  rel       : vec4f,
+};
+@group(0) @binding(0) var<uniform> sim : SimParams;
+@group(0) @binding(1) var<storage, read> layers : array<LayerParams>;
+@group(0) @binding(2) var commonMapOut : texture_storage_2d<r32float, write>;
+fn wrap01(v:f32) -> f32 { return fract(fract(v) + 1.0); }
+fn applyLogicTurbo(a:u32, b:u32, mask:u32, bits:u32) -> u32 {
+  let bm = (1u << bits) - 1u;
+  return select(0u, ((~a & bm) & (~b & bm)), (mask & 1u) != 0u)
+       | select(0u, ((~a & bm) & b), ((mask >> 1u) & 1u) != 0u)
+       | select(0u, (a & (~b & bm)), ((mask >> 2u) & 1u) != 0u)
+       | select(0u, (a & b), ((mask >> 3u) & 1u) != 0u);
+}
+fn sampleFieldNorm(pos:vec2f, layerIndex:u32) -> f32 {
+  let lp = layers[layerIndex];
+  let rawBits = max(1u, u32(lp.fieldInfo.z));
+  let zoomBias = i32(round(log2(max(0.01, sim.observerZoom))));
+  let bits = u32(clamp(i32(rawBits) + zoomBias, 1, 28));
+  let p = 1u << bits;
+  let mask = p - 1u;
+  let wx = min(u32(wrap01(pos.x) * f32(p)), p - 1u);
+  let wy = min(u32(wrap01(pos.y) * f32(p)), p - 1u);
+  let mode = u32(lp.fieldInfo.y);
+  var res:u32 = 0u;
+  if(mode <= 15u){ res = applyLogicTurbo(wx, wy, mode, bits); }
+  else if(mode == 16u){ res = (wx - wy) & mask; }
+  else if(mode == 17u){ res = select(wy - wx, wx - wy, wx >= wy) & mask; }
+  else if(mode == 18u){ res = (wx + wy) & mask; }
+  else { res = (wx * wy) & mask; }
+  let pc = countOneBits(res);
+  return f32(i32(pc) - i32(bits - pc)) / max(1.0, f32(bits));
+}
+@compute @workgroup_size(8,8,1)
+fn buildCommonMap(@builtin(global_invocation_id) gid:vec3u){
+  let dims = textureDimensions(commonMapOut);
+  if(gid.x >= dims.x || gid.y >= dims.y){ return; }
+  let pos = vec2f((f32(gid.x) + 0.5) / f32(max(1u, dims.x)),
+                  (f32(gid.y) + 0.5) / f32(max(1u, dims.y)));
+  var sum = 0.0;
+  for(var li:u32=0u; li<max(1u, u32(sim.layerCount)); li=li+1u){
+    sum += sampleFieldNorm(pos, li);
+  }
+  textureStore(commonMapOut, vec2<i32>(i32(gid.x), i32(gid.y)), vec4f(sum, 0.0, 0.0, 1.0));
+}`; }
+
 // ── AMANDA GPU SHADER ─────────────────────────────────────────────────────
 // Evaluates emitter sensors exactly like particles do — same DNA+trail logic.
 // Per-layer output: bestPos/Dir, metric, flags → CPU drives emitter position.
@@ -1440,6 +1527,7 @@ struct Particle { pos:vec2f, vel:vec2f, life:f32, seed:f32, layer:f32, _pad:f32,
 @group(0) @binding(4) var                    trailTex     : texture_2d<f32>;
 @group(0) @binding(5) var<storage, read>     particles    : array<Particle>;
 @group(0) @binding(6) var<storage, read_write> amandaOut  : array<vec4f>;
+@group(0) @binding(7) var                    commonMapTex : texture_2d<f32>;
 
 fn hash11(x:f32)->f32{ return fract(sin(x*127.1)*43758.5453123); }
 fn hash21(p:vec2f)->f32{ return fract(sin(dot(p, vec2f(127.1,311.7)))*43758.5453123); }
@@ -1475,9 +1563,11 @@ fn sampleFieldNorm(pos:vec2f, layerIndex:u32) -> f32 {
 }
 fn sampleFieldAny(pos:vec2f, layerIndex:u32) -> f32 {
   if(sim.commonMap > 0.5){
-    var sum = 0.0;
-    for(var li:u32=0u; li<max(1u, u32(sim.layerCount)); li=li+1u){ sum += sampleFieldNorm(pos, li); }
-    return sum;
+    let dims = textureDimensions(commonMapTex);
+    let uv = vec2f(wrap01(pos.x), wrap01(pos.y));
+    let cx = min(u32(uv.x * f32(max(1u, dims.x))), max(1u, dims.x) - 1u);
+    let cy = min(u32(uv.y * f32(max(1u, dims.y))), max(1u, dims.y) - 1u);
+    return textureLoad(commonMapTex, vec2<i32>(i32(cx), i32(cy)), 0).x;
   }
   return sampleFieldDNA(pos, layerIndex);
 }
@@ -1841,7 +1931,7 @@ function getSensorSampleCount(gi){ return getSensorPresetById(simState.gases[gi]
 function layerComplexityBreakdown(gi){
   const g = simState.gases[gi];
   const sampleCount = getSensorSampleCount(gi);
-  const commonFactor = simState.commonMap ? Math.max(1, simState.layerCount) : 1;
+  const commonFactor = simState.commonMap ? 1.35 : 1;
   const topoFactor = 1 + 0.08*((simState.sensorTopology||0)!==0) + 0.06*((simState.particleTopology||0)!==0);
   const behFactor = [1.0, 1.05, 1.15, 1.1][g.dec.behavior|0] || 1.0;
   const brownFactor = simState.brownMode==='colony' ? 1.12 : simState.brownMode==='individual' ? 1.06 : 1.0;
@@ -1946,10 +2036,10 @@ function rebuildDebounced(delay=180){
   _rebuildTimer = setTimeout(()=>{ rebuild(); }, delay);
 }
 
-regParam({id:'sim.layers',label:'warstwy',type:'number',min:1,max:MAX_LAYERS,step:1,get:()=>simState.layerCount,set:v=>{simState.layerCount=clamp(Math.round(v),1,MAX_LAYERS); simState.perLayer=Math.min(simState.perLayer,getMaxPerLayerByApi(simState.layerCount)); if(selectedLayer>=simState.layerCount) selectedLayer=simState.layerCount-1; invalidateCommonCache(); rebuildDebounced(120); renderUI();}});
+regParam({id:'sim.layers',label:'warstwy',type:'number',min:1,max:MAX_LAYERS,step:1,get:()=>simState.layerCount,set:v=>{simState.layerCount=clamp(Math.round(v),1,MAX_LAYERS); simState.perLayer=Math.min(simState.perLayer,getMaxPerLayerByApi(simState.layerCount)); if(selectedLayer>=simState.layerCount) selectedLayer=simState.layerCount-1; invalidateCommonGpuCache(); rebuildDebounced(120); renderUI();}});
 regParam({id:'sim.perLayer',label:'cząstki / warstwę',type:'number',min:1,max:()=>getMaxPerLayerByApi(simState.layerCount),step:10000,get:()=>simState.perLayer,set:v=>{simState.perLayer=clamp(Math.round(v),1,getMaxPerLayerByApi(simState.layerCount)); rebuildDebounced(180); renderUI();}});
 regParam({id:'sim.decay',label:'zanikanie śladu [0..255]',type:'number',min:0,max:255,step:1,fmt:v=>saneDecay(v)+' · '+(saneDecay(v)/255).toFixed(3),get:()=>simState.blurDecay,set:v=>{simState.blurDecay=saneDecay(v);}});
-regParam({id:'sim.commonMap',label:'THE COMMONMAP',type:'list',opts:['OFF','ON'],get:()=>simState.commonMap?1:0,set:v=>{simState.commonMap=!!v; invalidateCommonCache(); updateSensorViz(); renderUI();}});
+regParam({id:'sim.commonMap',label:'THE COMMONMAP',type:'list',opts:['OFF','ON'],get:()=>simState.commonMap?1:0,set:v=>{simState.commonMap=!!v; invalidateCommonGpuCache(); updateSensorViz(); renderUI();}});
 regParam({id:'sim.amanda',label:'TRYB AMANDY',type:'list',opts:['OFF','ON'],get:()=>simState.amandaMode?1:0,set:v=>{simState.amandaMode=!!v; renderUI();}});
 regParam({id:'sim.brownMode',label:'BROWN MODE',type:'list',opts:['off','colony','individual'],
   get:()=>['off','colony','individual'].indexOf(simState.brownMode),
@@ -1971,7 +2061,7 @@ regParam({id:'sim.worldScale',label:'ROZMIAR ŚWIATA',type:'number',min:10,max:4
 regParam({id:'sim.simRes',label:'ROZDZIELCZOŚĆ SYMULACJI',type:'list',
   opts:['AUTO · ekran','1K · 1024²','2K · 2048²','4K · 4096² (test)'],
   get:()=>['auto','1K','2K','4K'].indexOf(simState.simRes||'auto'),
-  set:v=>{simState.simRes=['auto','1K','2K','4K'][v]; createTrailTargets(); rebuildTrailBindGroups(); writeSimData(); renderUI();}});
+  set:v=>{simState.simRes=['auto','1K','2K','4K'][v]; createTrailTargets(); createCommonMapTarget(); rebuildTrailBindGroups(); writeSimData(); renderUI();}});
 regParam({id:'sim.substeps',label:'SUBSTEPS / FRAME',type:'number',min:1,max:16,step:1,
   fmt:v=>`${Math.round(v)}× sim`,
   get:()=>simState.simSubsteps||1,
@@ -2012,8 +2102,8 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
   regParam({id:`g${gi}.color`,label:'kolor bytu',type:'color',
     get:()=>g().color,
     set:v=>{g().color=v; layersDirty=true; writeLayerData(false); renderUI();}});
-  regParam({id:`g${gi}.f.dna`,label:'DNA regula',type:'list',opts:DNA_OPTIONS.map(o=>o.lbl),get:()=>g().field.dna,set:v=>{g().field.dna=v; layersDirty=true; writeLayerData(false); invalidateCommonCache(); updateSensorViz();}});
-  regParam({id:`g${gi}.f.bits`,label:'glębia [bits]',type:'number',min:1,max:28,step:1,get:()=>g().field.bits,set:v=>{g().field.bits=v; layersDirty=true; writeLayerData(false); invalidateCommonCache(); updateSensorViz();}});
+  regParam({id:`g${gi}.f.dna`,label:'DNA regula',type:'list',opts:DNA_OPTIONS.map(o=>o.lbl),get:()=>g().field.dna,set:v=>{g().field.dna=v; layersDirty=true; writeLayerData(false); invalidateCommonGpuCache(); updateSensorViz();}});
+  regParam({id:`g${gi}.f.bits`,label:'glębia [bits]',type:'number',min:1,max:28,step:1,get:()=>g().field.bits,set:v=>{g().field.bits=v; layersDirty=true; writeLayerData(false); invalidateCommonGpuCache(); updateSensorViz();}});
   regParam({id:`g${gi}.s.preset`,label:'sensor preset',type:'list',opts:SENSOR_PRESETS.map(p=>p.lbl),get:()=>SENSOR_PRESETS.findIndex(p=>p.id===g().sampler.preset),set:v=>{g().sampler.preset=SENSOR_PRESETS[v].id; layersDirty=true; writeLayerData(false); updateSensorViz(); renderUI();}});
   regParam({id:`g${gi}.s.wDna`,label:'waga DNA [%]',type:'number',min:0,max:200,step:5,get:()=>g().sampler.wDna,set:v=>{g().sampler.wDna=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
   regParam({id:`g${gi}.s.wTrail`,label:'waga śladów [%]',type:'number',min:0,max:200,step:5,get:()=>g().sampler.wTrail,set:v=>{g().sampler.wTrail=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
@@ -2254,7 +2344,7 @@ window.addEventListener('keydown', e=>{
   }
 });
 
-function applyTransform(){ const deg=rotation*180/Math.PI; const tr=`translate(${panX}px,${panY}px) rotate(${deg}deg) scale(${scale})`; canvas.style.transform=tr; overlayCanvas.style.transform=tr; invalidateCommonCache(); statusHint.textContent=`zoom ${scale.toFixed(2)}x${rotation!==0?` · ${Math.round(deg)}°`:''}${showBigSensor?' · sensor':''}`; }
+function applyTransform(){ const deg=rotation*180/Math.PI; const tr=`translate(${panX}px,${panY}px) rotate(${deg}deg) scale(${scale})`; canvas.style.transform=tr; overlayCanvas.style.transform=tr; invalidateCommonGpuCache(); statusHint.textContent=`zoom ${scale.toFixed(2)}x${rotation!==0?` · ${Math.round(deg)}°`:''}${showBigSensor?' · sensor':''}`; }
 function fitToView(){
   const dpr=Math.min(devicePixelRatio||1,2);
   const rect=cvWrap.getBoundingClientRect();
@@ -2466,6 +2556,36 @@ function createTrailTargets(){
   }
   device.queue.submit([encoder.finish()]);
 }
+
+function createCommonMapTarget(){
+  const ss = getSimSize();
+  if(commonMapTex){ try{ commonMapTex.destroy(); }catch{} }
+  commonMapTex = device.createTexture({
+    size:[ss.w, ss.h],
+    format:'r32float',
+    usage:GPUTextureUsage.STORAGE_BINDING|GPUTextureUsage.TEXTURE_BINDING
+  });
+  commonMapView = commonMapTex.createView();
+  commonMapDirty = true;
+}
+function rebuildCommonMapBindGroup(){
+  if(!commonMapPipeline || !commonMapView) return;
+  commonMapBindGroup = device.createBindGroup({layout: commonMapPipeline.getBindGroupLayout(0), entries:[
+    {binding:0, resource:{buffer:simBuffer}},
+    {binding:1, resource:{buffer:layerBuffer}},
+    {binding:2, resource: commonMapView}
+  ]});
+}
+function ensureCommonMapCache(encoder){
+  if(!simState.commonMap || !commonMapDirty || !commonMapPipeline || !commonMapBindGroup) return;
+  const ss = getSimSize();
+  const pass = encoder.beginComputePass();
+  pass.setPipeline(commonMapPipeline);
+  pass.setBindGroup(0, commonMapBindGroup);
+  pass.dispatchWorkgroups(Math.ceil(ss.w / 8), Math.ceil(ss.h / 8));
+  pass.end();
+  commonMapDirty = false;
+}
 function rebuildAmandaBindGroups(){
   if(!amandaPipeline || !trailViews[0]) return;
   amandaBindGroups = [0,1].map(i=>device.createBindGroup({layout: amandaPipeline.getBindGroupLayout(0), entries:[
@@ -2475,14 +2595,15 @@ function rebuildAmandaBindGroups(){
     {binding:3, resource:{buffer:sensorBuffer}},
     {binding:4, resource: trailViews[i]},
     {binding:5, resource:{buffer:particleBuffer}},
-    {binding:6, resource:{buffer:amandaOutBuffer}}
+    {binding:6, resource:{buffer:amandaOutBuffer}},
+    {binding:7, resource: commonMapView}
   ]}));
 }
 function rebuildTrailBindGroups(){
   computeBindGroups = [0,1].map(i=>device.createBindGroup({layout: computePipeline.getBindGroupLayout(0), entries:[
     {binding:0, resource:{buffer:particleBuffer}}, {binding:1, resource:{buffer:simBuffer}}, {binding:2, resource:{buffer:layerBuffer}},
     {binding:3, resource:{buffer:presetBuffer}}, {binding:4, resource:{buffer:sensorBuffer}}, {binding:5, resource: trailViews[i]},
-    {binding:6, resource:{buffer:brownSensorBuffer}}
+    {binding:6, resource:{buffer:brownSensorBuffer}}, {binding:7, resource: commonMapView}
   ]}));
   fadeBindGroups = [0,1].map(i=>device.createBindGroup({layout: fadePipeline.getBindGroupLayout(0), entries:[
     {binding:0, resource: trailSampler}, {binding:1, resource: trailViews[i]}, {binding:2, resource:{buffer:simBuffer}}
@@ -2491,6 +2612,7 @@ function rebuildTrailBindGroups(){
     {binding:0, resource: trailSampler}, {binding:1, resource: trailViews[i]}, {binding:2, resource:{buffer:simBuffer}}
   ]}));
   rebuildAmandaBindGroups();
+  rebuildCommonMapBindGroup();
 }
 
 async function init(){
@@ -2538,7 +2660,14 @@ async function init(){
     else console.log('[shader render] OK');
   });
   const fullscreenModule = device.createShaderModule({code: fullscreenShader});
+  const commonMapModule = device.createShaderModule({code: makeCommonMapShader()});
+  commonMapModule.getCompilationInfo().then(info=>{
+    const errs=info.messages.filter(m=>m.type==='error');
+    if(errs.length) console.error('[shader commonMap ERRORS]', errs.map(e=>e.lineNum+': '+e.message));
+    else console.log('[shader commonMap] OK, warnings:', info.messages.filter(m=>m.type==='warning').length);
+  });
   computePipeline = device.createComputePipeline({layout:'auto', compute:{module:computeModule, entryPoint:'updateParticles'}});
+  commonMapPipeline = device.createComputePipeline({layout:'auto', compute:{module:commonMapModule, entryPoint:'buildCommonMap'}});
   // ── AMANDA pipeline ───────────────────────────────────────────────────
   const amandaModule = device.createShaderModule({code: makeAmandaShader()});
   amandaModule.getCompilationInfo().then(info=>{
@@ -2602,6 +2731,7 @@ async function init(){
     primitive:{topology:'triangle-list'}
   });
   createTrailTargets();
+  createCommonMapTarget();
   rebuild();
   setStatus(`Running. Trail RGB sense live · max particles API ${maxParticlesByApi.toLocaleString()} · WG ${WORKGROUP}`);
   renderUI();
@@ -2620,6 +2750,7 @@ function rebuild(){
   setStatus(`Running. Trail RGB sense live · ${particleCount.toLocaleString()} particles · max API ${maxParticlesByApi.toLocaleString()} · WG ${WORKGROUP}`);
   if(particleBuffer){ try{ particleBuffer.destroy(); }catch{} }
   particleBuffer = device.createBuffer({size: particleCount * PARTICLE_FLOATS * 4, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
+  createCommonMapTarget();
   writePresetBuffers();
   writeLayerData(false);
   writeSimData();
