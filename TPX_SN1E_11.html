@@ -1153,7 +1153,7 @@ fn sampleTrail(pos:vec2f) -> vec4f {
   let h = max(dim.y, 1u);
   let sx = min(u32(tpos.x * f32(w)), w - 1u);
   let sy = min(u32(tpos.y * f32(h)), h - 1u);
-  return textureLoad(trailTex, vec2i(i32(sx), i32(sy)), 0); // rgba: rgb=kolor, a=zapach
+  return textureLoad(trailTex, vec2i(i32(sx), i32(sy)), 0);
 }
 fn trailDecisionVec(pos:vec2f) -> vec3f {
   let bg = vec3f(sim.bgR, sim.bgG, sim.bgB) * sim.bgAlpha;
@@ -2710,12 +2710,17 @@ function rebuildTrailBindGroups(){
   rebuildCommonMapBindGroup();
   // scent display bind group
   if(scentDisplayPipeline && scentView && window._scentSamplerObj){
-    scentBindGroups = [device.createBindGroup({
+    const scentBG = device.createBindGroup({
       layout: window._scentDisplayBGL,
       entries: [{binding:0, resource:window._scentSamplerObj},
                 {binding:1, resource:scentView},
                 {binding:2, resource:{buffer:simBuffer}}]
-    })];
+    });
+    scentBindGroups = [scentBG];
+    // scentToTrailBindGroups: one per trail index (blend scent into trail[i])
+    if(window._scentToTrailPipeline){
+      scentFadeBindGroups = [0,1].map(()=>scentBG); // same scent BG, different trail targets
+    }
   }
 }
 
@@ -2858,6 +2863,19 @@ fn fadeScent(@builtin(global_invocation_id) gid:vec3u){
     {binding:1, visibility:GPUShaderStage.FRAGMENT, texture:{sampleType:'float'}},
     {binding:2, visibility:GPUShaderStage.FRAGMENT, buffer:{type:'uniform'}},
   ]});
+  // scent→trail pipeline: blend scent onto trail texture (sensors will read it)
+  const scentToTrailPipeline = device.createRenderPipeline({
+    layout: device.createPipelineLayout({bindGroupLayouts:[scentDisplayBGL]}),
+    vertex:{module:fullscreenModule, entryPoint:'vsFullscreen'},
+    fragment:{module:fullscreenModule, entryPoint:'fsDisplay', targets:[{format:TRAIL_FORMAT,
+      blend:{
+        color:{srcFactor:'src-alpha', dstFactor:'one', operation:'add'},
+        alpha:{srcFactor:'one', dstFactor:'one', operation:'add'}
+      }
+    }]},
+    primitive:{topology:'triangle-list'}
+  });
+  window._scentToTrailPipeline = scentToTrailPipeline;
   scentDisplayPipeline = device.createRenderPipeline({
     layout: device.createPipelineLayout({bindGroupLayouts:[scentDisplayBGL]}),
     vertex:{module:fullscreenModule, entryPoint:'vsFullscreen'},
@@ -2996,6 +3014,14 @@ function frame(t){
     trailPass.setPipeline(isLight ? pointPipelineWhite : pointPipeline);
     trailPass.setBindGroup(0, renderBindGroup); trailPass.draw(6, particleCount, 0, 0); trailPass.end();
     currentRead = writeTrailIndex;
+    // blend scent into trail — cząstki będą wąchać zapach przez sampleTrail
+    if(window._scentToTrailPipeline && scentFadeBindGroups.length){
+      const scentBlendPass = encoder.beginRenderPass({colorAttachments:[{view:trailViews[currentRead], loadOp:'load', storeOp:'store'}]});
+      scentBlendPass.setPipeline(window._scentToTrailPipeline);
+      scentBlendPass.setBindGroup(0, scentFadeBindGroups[0]);
+      scentBlendPass.draw(3,1,0,0);
+      scentBlendPass.end();
+    }
   }
   const view = context.getCurrentTexture().createView();
   const displayPass = encoder.beginRenderPass({colorAttachments:[{view, clearValue:{r:0,g:0,b:0,a:1}, loadOp:'clear', storeOp:'store'}]});
