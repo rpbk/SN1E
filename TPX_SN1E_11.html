@@ -200,7 +200,7 @@ body{
 
 /* ── FOOTER ───────────────────────────────────────────────────────────────── */
 .ui-foot{
-  padding:6px 13px;
+  padding:7px 13px;
   border-top:1px solid var(--border);
   flex-shrink:0;
   font-size:.6rem;
@@ -493,6 +493,7 @@ const simState = {
   worldScale: 1.0,       // rozmiar świata symulacji względem canvasu: <1 = sensory dalej sięgają, >1 = bliżej
   simRes: 'auto',
   simSubsteps: 1,
+  hideHud: false,
   bgColor: [0, 0, 0],   // [r,g,b] 0-1 — kolor tła trail (steruje fade + blend mode)
   bgAlpha: 1.0,          // 0=przezroczyste 1=pełne — Amanda mode
   reversed: false,       // cofanie czasu
@@ -2094,6 +2095,9 @@ regParam({id:'sim.substeps',label:'SUBSTEPS / FRAME',type:'number',min:1,max:16,
   fmt:v=>`${Math.round(v)}× sim`,
   get:()=>simState.simSubsteps||1,
   set:v=>{simState.simSubsteps=clamp(Math.round(v),1,16); renderUI();}});
+regParam({id:'sim.hideHud',label:'HUD',type:'list',opts:['POKAŻ','SCHOWAJ'],
+  get:()=>simState.hideHud?1:0,
+  set:v=>{simState.hideHud=!!v; applyHudVisibility(); renderUI();}});
 regParam({id:'sim.bgColor',label:'KOLOR TŁA',type:'color',
   get:()=>bgHex(),
   set:v=>{
@@ -2199,38 +2203,70 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
 
 const uiStack=[{type:'root'}];
 let uiCursor=0;
+const uiCollapsed = Object.create(null);
+function collapseKey(ctxType, name, gi=-1){ return `${ctxType}:${gi}:${name}`; }
+function sectionRow(name,label,ctxType,gi=-1){ return {type:'section',name,label,ctxType,gi}; }
+function sectionOpen(ctxType,name,gi=-1){ const k=collapseKey(ctxType,name,gi); return uiCollapsed[k]!==false; }
+function toggleSection(row){ const k=collapseKey(row.ctxType,row.name,row.gi??-1); uiCollapsed[k]=!sectionOpen(row.ctxType,row.name,row.gi??-1); }
+function applyHudVisibility(){ const top=document.getElementById('overlayTop'); const hud=document.querySelector('.hud'); if(top) top.style.display=simState.hideHud?'none':''; if(hud) hud.style.display=simState.hideHud?'none':''; }
 
 function buildList(){
   const ctx=uiStack[uiStack.length-1]||{type:'root'};
-  const groups=[]; const push=rows=>{const v=rows.filter(Boolean); if(v.length) groups.push(v);};
+  const groups=[];
+  const push=(rows)=>{ const v=(rows||[]).filter(Boolean); if(v.length) groups.push(v); };
+  const pushSection=(ctxType,name,label,rows,gi=-1)=>{
+    const open=sectionOpen(ctxType,name,gi);
+    const arr=[sectionRow(name,label,ctxType,gi)];
+    if(open) arr.push(...(rows||[]).filter(Boolean));
+    groups.push(arr);
+  };
   if(ctx.type==='root'){
     push([{type:'title',label:'LATENT SPACE WEBGPU'}]);
-    push([pRow('sim.layers'), pRow('sim.perLayer'), pRow('sim.decay'), pRow('sim.bgColor'), pRow('sim.bgAlpha'), pRow('sim.reversed'), pRow('sim.particleTopology'), pRow('sim.sensorTopology'), pRow('sim.emitterTopology'), pRow('sim.circleRadius'), pRow('sim.wormholeR'), pRow('sim.commonMap'), pRow('sim.amanda'),
-          pRow('sim.brownMode'), pRow('sim.brownFirst'), pRow('sim.observerLink'), pRow('sim.worldScale'), pRow('sim.simRes'), pRow('sim.substeps')]);
-    push([{type:'head',label:'commonmind · wspólny pałac'}, {type:'preview',kind:'common'}, {type:'note',label:'CommonMap = suma map logicznych wszystkich warstw, z uwzględnieniem observer zoom i aktualnej głębi bitowej.'}]);
-    push([{type:'head',label:'akcje'}, {type:'action',label:'REBUILD BUFFERS',key:'r',act:'rebuild'}, {type:'action',label:'RANDOMIZE LAYERS',key:'~',act:'randomize'}]);
-    push(Array.from({length:simState.layerCount}, (_,i)=>({type:'nav',label:'GAS '+GAS_NAMES[i],value:layerComplexityLabel(i),key:String((i+1)%10),ctx:{type:'gas',gi:i},gas:i})));
-    push([{type:'head',label:'status modelu'}, {type:'note',label:'DNA + sampler + relacja miejsca: JA / NIE JA / NIC · 0-sense RAW / INERTIA'}]);
+    pushSection('root','global','global',[
+      pRow('sim.layers'), pRow('sim.perLayer'), pRow('sim.decay'), pRow('sim.bgColor'), pRow('sim.bgAlpha'), pRow('sim.hideHud'), pRow('sim.reversed'),
+      pRow('sim.particleTopology'), pRow('sim.sensorTopology'), pRow('sim.emitterTopology'), pRow('sim.circleRadius'), pRow('sim.wormholeR'),
+      pRow('sim.commonMap'), pRow('sim.amanda'), pRow('sim.brownMode'), pRow('sim.brownFirst'), pRow('sim.observerLink'), pRow('sim.worldScale'), pRow('sim.simRes'), pRow('sim.substeps')
+    ]);
+    pushSection('root','common','commonmind · wspólny pałac',[
+      {type:'preview',kind:'common'},
+      {type:'note',label:'CommonMap = suma map logicznych wszystkich warstw, z uwzględnieniem observer zoom i aktualnej głębi bitowej.'}
+    ]);
+    pushSection('root','actions','akcje',[
+      {type:'action',label:'REBUILD BUFFERS',key:'r',act:'rebuild'},
+      {type:'action',label:'RANDOMIZE LAYERS',key:'~',act:'randomize'},
+      {type:'action',label: simState.hideHud ? 'POKAŻ HUD' : 'SCHOWAJ HUD', key:'h', act:'toggleHud'}
+    ]);
+    pushSection('root','gases','gazy', Array.from({length:simState.layerCount}, (_,i)=>({type:'nav',label:'GAS '+GAS_NAMES[i],value:layerComplexityLabel(i),key:String((i+1)%10),ctx:{type:'gas',gi:i},gas:i})));
+    pushSection('root','status','status modelu',[
+      {type:'note',label:'DNA + sampler + relacja miejsca: JA / NIE JA / NIC · 0-sense RAW / INERTIA'}
+    ]);
   }
   if(ctx.type==='gas'){
     const gi=ctx.gi;
-    push([{type:'action',label:'WRÓĆ',key:'ESC',act:'back'},{type:'title',label:'GAS '+GAS_NAMES[gi],gas:gi,swatch:simState.gases[gi].color}]);
-        push([{type:'head',label:'sampler · preset geometrii'}, {type:'preview',kind:'dna'}, {type:'preview',kind:'sensor'}, {type:'preview',kind:'common'}, {type:'note',label:'Złożoność · '+layerComplexityLabel(gi)}, pRow(`g${gi}.color`), pRow(`g${gi}.s.preset`), pRow(`g${gi}.s.wDna`), pRow(`g${gi}.s.wTrail`), pRow(`g${gi}.s.zeroSense`), pRow(`g${gi}.s.scale`), pRow(`g${gi}.s.selfBias`), pRow(`g${gi}.s.otherBias`), pRow(`g${gi}.s.emptyBias`)]);
-    push([{type:'head',label:'decyzja - moralny kompas'}, pRow(`g${gi}.d.beh`)]);
-    push([{type:'head',label:'ruch'}, pRow(`g${gi}.b.stepFraction`), {type:'note',label:'1.0=pełny skok · <1=ślizg · >1=overshoot'}]);
-    push([{type:'head',label:'body · mind · soul'},
-      pRow(`g${gi}.b.bodyRange`),
-      pRow(`g${gi}.b.threshold`),
-      ,
-      {type:'note',label:'body=skacze · mind=tylko score · threshold=grawitacja'}]);
-    push([{type:'head',label:'życie'},
-      pRow(`g${gi}.life.preset`),
-      pRow(`g${gi}.life.info`),
-      // read-only preset params
-      (()=>{ const p=LIFE_PRESETS.find(x=>x.id===((simState.gases[gi].life&&simState.gases[gi].life.preset)||'immortal')); return p ? {type:'note',label:`śmierć: ${p.deathMode} · respawn: ${p.respawnMode} · v: ${p.velocityMode}${p.spawnRate>0?' · spawnRate: '+p.spawnRate:''}`} : null; })(),
-      pRow(`g${gi}.m.lifespan`), pRow(`g${gi}.l.mode`)]);
-
-    if(simState.gases[gi].lc.mode==='point') push([{type:'head',label:'emiter'}, pRow(`g${gi}.p.x`), pRow(`g${gi}.p.y`), {type:'action',label:'DRAG punkt na płótnie',key:'~',act:'noop'}]);
+    push([{type:'action',label:'WRÓĆ',key:'ESC',act:'back'},{type:'action',label:'← POPRZEDNI GAZ',key:'[',act:'gasPrev'},{type:'action',label:'NASTĘPNY GAZ →',key:']',act:'gasNext'},{type:'title',label:'GAS '+GAS_NAMES[gi],gas:gi,swatch:simState.gases[gi].color}]);
+    pushSection('gas','identity','tożsamość i percepcja',[
+      {type:'preview',kind:'dna'}, {type:'preview',kind:'sensor'}, {type:'preview',kind:'common'},
+      {type:'note',label:'Złożoność · '+layerComplexityLabel(gi)},
+      pRow(`g${gi}.color`), pRow(`g${gi}.s.preset`), pRow(`g${gi}.s.wDna`), pRow(`g${gi}.s.wTrail`), pRow(`g${gi}.s.zeroSense`), pRow(`g${gi}.s.scale`), pRow(`g${gi}.f.dna`), pRow(`g${gi}.f.bits`)
+    ], gi);
+    pushSection('gas','relations','relacja miejsca',[
+      pRow(`g${gi}.s.selfBias`), pRow(`g${gi}.s.otherBias`), pRow(`g${gi}.s.emptyBias`),
+      {type:'note',label:'JA = mój ślad · NIE JA = suma innych · NIC = pustka'}
+    ], gi);
+    pushSection('gas','motion','ruch i ciało',[
+      pRow(`g${gi}.d.beh`), pRow(`g${gi}.b.stepFraction`), pRow(`g${gi}.b.bodyRange`), pRow(`g${gi}.b.threshold`),
+      {type:'note',label:'1.0=pełny skok · <1=ślizg · >1=overshoot'}
+    ], gi);
+    const p=LIFE_PRESETS.find(x=>x.id===((simState.gases[gi].life&&simState.gases[gi].life.preset)||'immortal'));
+    pushSection('gas','life','życie',[
+      pRow(`g${gi}.life.preset`), pRow(`g${gi}.life.info`),
+      p ? {type:'note',label:`śmierć: ${p.deathMode} · respawn: ${p.respawnMode} · v: ${p.velocityMode}${p.spawnRate>0?' · spawnRate: '+p.spawnRate:''}`} : null,
+      pRow(`g${gi}.m.lifespan`), pRow(`g${gi}.l.mode`)
+    ], gi);
+    if(simState.gases[gi].lc.mode==='point') pushSection('gas','emitter','emiter',[
+      pRow(`g${gi}.p.x`), pRow(`g${gi}.p.y`), {type:'action',label:'DRAG punkt na płótnie',key:'~',act:'noop'}
+    ], gi);
+    pushSection('gas','gaslist','lista gazów', Array.from({length:simState.layerCount}, (_,i)=>({type:'nav',label:(i===gi?'● ':'○ ')+'GAS '+GAS_NAMES[i],value:layerComplexityLabel(i),ctx:{type:'gas',gi:i},gas:i})), gi);
   }
   const flat=[]; for(const group of groups) for(const row of group) flat.push(row); return {flat,groups};
 }
@@ -2251,6 +2287,7 @@ function renderUI(){
     for(const row of group){
       const isCur=idx===uiCursor; const gas=row.gas!==undefined?' row--gas'+row.gas:''; const cur=isCur?' row--cur':'';
       if(row.type==='head'){ html+='<div class="row row--head"><span class="kb kb--void"> </span><span class="row__lbl">'+row.label+'</span></div>'; idx++; continue; }
+      if(row.type==='section'){ const open=sectionOpen(row.ctxType,row.name,row.gi??-1); html+='<div class="row row--section row--interactive'+(open?'':' row--collapsed')+'" data-i="'+idx+'"><span class="kb">'+(open?'−':'+')+'</span><span class="row__lbl">'+row.label+'</span></div>'; idx++; continue; }
       if(row.type==='note'){ html+='<div class="row"><span class="kb kb--void"> </span><span class="row__lbl" style="text-transform:none;white-space:normal;overflow:visible;color:#4f4d49">'+row.label+'</span></div>'; idx++; continue; }
       if(row.type==='info'){ const val=row.get?row.get():''; html+='<div class="row"><span class="kb kb--void"> </span><span class="row__lbl" style="text-transform:none;white-space:normal;overflow:visible;color:#5b5954;font-size:.64rem">'+val+'</span></div>'; idx++; continue; }
       if(row.type==='title'){
@@ -2259,14 +2296,14 @@ function renderUI(){
       }
       if(row.type==='color'){
         const col=row.get();
-        html+='<div class="row'+cur+gas+'" data-i="'+idx+'"><span class="kb">'+(row.key||'')+'</span><span class="row__lbl">'+row.label+'</span><span class="swatch" style="background:'+col+'"></span><span class="row__val" style="font-size:.6rem;min-width:52px">'+col+'</span></div>'; idx++; continue;
+        html+='<div class="row row--interactive'+cur+gas+'" data-i="'+idx+'"><span class="kb">'+(row.key||'')+'</span><span class="row__lbl">'+row.label+'</span><span class="swatch" style="background:'+col+'"></span><span class="row__val" style="font-size:.6rem;min-width:68px">'+col+'</span></div>'; idx++; continue;
       }
       if(row.type==='preview'){
         const hid=row.kind==='dna'?'dnaPreviewHost':row.kind==='common'?'commonPreviewHost':'sensorPreviewHost';
         const lbl=row.kind==='dna'?'DNA MAPA':row.kind==='common'?'COMMONMAP':'SENSOR';
         html+='<div class="row row--preview"><div class="row__preview" id="'+hid+'"><div class="previewLbl">'+lbl+'</div></div></div>'; idx++; continue;
       }
-      const classes='row'+cur+gas+(row.type==='nav'?' row--nav':'');
+      const classes='row'+cur+gas+(row.type==='nav'?' row--nav':'')+' '+(isInteractive(row)?'row--interactive':'');
       const val = row.type==='nav' && row.value!==undefined ? row.value : rowVal(row);
       html+='<div class="'+classes+'" data-i="'+idx+'"><span class="kb">'+(row.key||'')+'</span><span class="row__lbl">'+row.label+'</span><span class="row__val" data-role="val" data-i="'+idx+'">'+val+'</span></div>';
       idx++;
@@ -2276,7 +2313,14 @@ function renderUI(){
   wrap.innerHTML=html;
   mountPreviewCanvases();
   wrap.querySelectorAll('.row[data-i]').forEach(el=>{
-    el.addEventListener('click', ()=>{ if(Date.now()-lastValueDragAt<220) return; uiCursor=Number(el.dataset.i); renderUI(); activateCurrent(); });
+    el.addEventListener('click', ()=>{
+      if(Date.now()-lastValueDragAt<220) return;
+      const i=Number(el.dataset.i);
+      const row=flat[i];
+      uiCursor=i;
+      if(row && ['nav','action','color','section'].includes(row.type)){ activateCurrent(); return; }
+      renderUI();
+    });
   });
   wrap.querySelectorAll('.row__val[data-role="val"]').forEach(el=>{
     el.addEventListener('pointerdown', e=>startValueDrag(e, Number(el.dataset.i)));
@@ -2331,14 +2375,18 @@ window.addEventListener('pointercancel', e=>{
 });
 
 function getFlat(){ return buildList().flat; }
-function isInteractive(row){ return ['nav','action','list','number','color'].includes(row.type); }
+function isInteractive(row){ return ['nav','action','list','number','color','section'].includes(row.type); }
 function activateCurrent(){
   const row=getFlat()[uiCursor]; if(!row) return;
+  if(row.type==='section'){ toggleSection(row); renderUI(); return; }
   if(row.type==='nav'){ uiStack.push(row.ctx); uiCursor=0; renderUI(); return; }
   if(row.type==='action'){
     if(row.act==='back'){ if(uiStack.length>1){ uiStack.pop(); uiCursor=0; renderUI(); } return; }
     if(row.act==='rebuild'){ rebuild(); renderUI(); return; }
     if(row.act==='randomize'){ randomizeEmitters(); renderUI(); return; }
+    if(row.act==='toggleHud'){ simState.hideHud=!simState.hideHud; applyHudVisibility(); renderUI(); return; }
+    if(row.act==='gasPrev'){ const gi=(uiStack[uiStack.length-1]?.gi ?? 0); uiStack[uiStack.length-1]={type:'gas',gi:(gi-1+simState.layerCount)%simState.layerCount}; uiCursor=0; renderUI(); return; }
+    if(row.act==='gasNext'){ const gi=(uiStack[uiStack.length-1]?.gi ?? 0); uiStack[uiStack.length-1]={type:'gas',gi:(gi+1)%simState.layerCount}; uiCursor=0; renderUI(); return; }
     return;
   }
   if(row.type==='list'){ const c=row.get(),m=row.opts.length-1; row.set(c>=m?0:c+1); renderUI(); return; }
@@ -2375,6 +2423,7 @@ window.addEventListener('keydown', e=>{
   if(k==='e'){ rotation+=Math.PI/16; applyTransform(); return; }
   if(k==='f'){ fitToView(); return; }
   if(k==='v'){ showBigSensor=!showBigSensor; sensorBigWrap.classList.toggle('show', showBigSensor); updateSensorViz(); return; }
+  if(k==='h' || k==='H'){ simState.hideHud=!simState.hideHud; applyHudVisibility(); return; }
   if(uiStack.length===1){
     if(k>='1' && k<='6'){ const gi=Number(k)-1; if(gi<simState.layerCount){ uiStack.push({type:'gas',gi}); uiCursor=0; renderUI(); return; } }
     if(k==='r'){ rebuild(); renderUI(); return; }
@@ -2397,7 +2446,8 @@ function fitToView(){
 function s2w(ex,ey){ const rect=cvWrap.getBoundingClientRect(); const dx=(ex-rect.left)-panX, dy=(ey-rect.top)-panY; const c=Math.cos(-rotation), s=Math.sin(-rotation); const dpr=Math.min(devicePixelRatio||1,2); return {x:((dx*c-dy*s)*dpr)/scale, y:((dx*s+dy*c)*dpr)/scale}; }
 function emitterScreenPos(gi){ const g=simState.gases[gi]; const dpr=Math.min(devicePixelRatio||1,2); const x=(g.emitter.x*canvas.width)/dpr, y=(g.emitter.y*canvas.height)/dpr; const c=Math.cos(rotation), s=Math.sin(rotation); return {x:panX + x*c - y*s, y:panY + x*s + y*c}; }
 function findEmitter(ex,ey){ const rect=cvWrap.getBoundingClientRect(); for(let gi=simState.layerCount-1; gi>=0; gi--){ const g=simState.gases[gi]; if(g.lc.mode!=='point') continue; const pt=emitterScreenPos(gi); if(Math.hypot(ex-rect.left-pt.x, ey-rect.top-pt.y) < 16) return gi; } return -1; }
-function moveEmitter(e){ const gi=dragEmitGi>=0?dragEmitGi:selectedLayer; const wp=s2w(e.clientX,e.clientY); const _rx=wp.x/Math.max(canvas.width,1), _ry=wp.y/Math.max(canvas.height,1); const _cw=clampToWorld(_rx,_ry); const g=simState.gases[gi]; g.emitter.x=_cw.x; g.emitter.y=_cw.y; const base=gi*LAYER_FLOATS; layerData[base+0]=x; layerData[base+1]=y; if(device&&layerBuffer){ device.queue.writeBuffer(layerBuffer, base*4, layerData.subarray(base, base+LAYER_FLOATS)); } layersDirty=false; renderOverlay(); updateSensorViz(); if(uiStack[uiStack.length-1]?.type==='gas'&&uiStack[uiStack.length-1].gi===gi) renderUI(); }
+let lastEmitterUiSync=0;
+function moveEmitter(e){ const gi=dragEmitGi>=0?dragEmitGi:selectedLayer; const wp=s2w(e.clientX,e.clientY); const _rx=wp.x/Math.max(canvas.width,1), _ry=wp.y/Math.max(canvas.height,1); const _cw=clampToWorld(_rx,_ry); const g=simState.gases[gi]; g.emitter.x=_cw.x; g.emitter.y=_cw.y; const base=gi*LAYER_FLOATS; layerData[base+0]=_cw.x; layerData[base+1]=_cw.y; if(device&&layerBuffer){ device.queue.writeBuffer(layerBuffer, base*4, layerData.subarray(base, base+LAYER_FLOATS)); } layersDirty=false; renderOverlay(); updateSensorViz(); const now=performance.now(); if(uiStack[uiStack.length-1]?.type==='gas'&&uiStack[uiStack.length-1].gi===gi && now-lastEmitterUiSync>80){ lastEmitterUiSync=now; renderUI(); } }
 function renderOverlay(){
   overlayCtx.clearRect(0,0,overlayCanvas.width,overlayCanvas.height);
   const dpr=Math.min(devicePixelRatio||1,2);
@@ -2802,26 +2852,35 @@ function rebuild(){
 }
 
 function randomizeEmitters(){
+  const archetypes = [
+    {selfBias: 1.0, otherBias: -0.4, emptyBias: -0.1},
+    {selfBias: -0.5, otherBias: 1.0, emptyBias: -0.2},
+    {selfBias: -0.4, otherBias: -0.2, emptyBias: 1.0},
+    {selfBias: 0.8, otherBias: 0.4, emptyBias: -0.5},
+    {selfBias: 0.2, otherBias: -0.9, emptyBias: 0.6},
+  ];
   for(let i=0; i<simState.layerCount; i++){
     const g = simState.gases[i];
+    const arch = archetypes[(Math.random()*archetypes.length)|0];
     g.field.dna = Math.floor(Math.random() * DNA_OPTIONS.length);
-    g.field.bits = 1 + Math.floor(Math.random() * 28);
+    g.field.bits = 2 + Math.floor(Math.random() * 20);
     g.sampler.preset = SENSOR_PRESETS[Math.floor(Math.random() * SENSOR_PRESETS.length)].id;
     g.dec.behavior = Math.floor(Math.random() * BEH_OPTIONS.length);
-    g.color = '#' + [0,1,2].map(()=>Math.floor(Math.random()*180+60).toString(16).padStart(2,'0')).join('');
-    g.lc.mode = Math.random() > 0.45 ? 'point' : 'chaos';
-    g.sampler.wDna = Math.floor(Math.random() * 5) * 50;
-    g.sampler.wTrail = Math.floor(Math.random() * 5) * 50;
-    g.sampler.sensorScale = 0.35 + Math.random() * 2.65;
-    g.sampler.zeroSense = Math.random() > 0.5 ? 'inertia' : 'raw';
-    g.sampler.selfBias = 1.0; g.sampler.otherBias = -0.3; g.sampler.emptyBias = 0.0;
-    g.sampler.rel = Array.from({length:3}, (_,ri)=>ri===i ? 1 : (Math.floor(Math.random()*21)-10)/10);
+    g.color = '#' + [0,1,2].map(()=>Math.floor(Math.random()*155+80).toString(16).padStart(2,'0')).join('');
+    g.lc.mode = Math.random() > 0.42 ? 'point' : 'chaos';
+    g.sampler.wDna = [25,50,75,100,125,150][(Math.random()*6)|0];
+    g.sampler.wTrail = [0,25,50,75,100,125,150][(Math.random()*7)|0];
+    g.sampler.sensorScale = 0.5 + Math.random() * 2.0;
+    g.sampler.zeroSense = Math.random() > 0.55 ? 'inertia' : 'raw';
+    g.sampler.selfBias = arch.selfBias + (Math.random()*0.3-0.15);
+    g.sampler.otherBias = arch.otherBias + (Math.random()*0.3-0.15);
+    g.sampler.emptyBias = arch.emptyBias + (Math.random()*0.3-0.15);
     g.motion.lifespan = Math.random() > 0.72 ? 0 : Math.floor(Math.random() * 2400);
-    applyLifePreset(g, ['rebirth','stream','immortal','reincarnation'][(Math.random()*4)|0]);
+    applyLifePreset(g, LIFE_PRESETS[(Math.random()*LIFE_PRESETS.length)|0].id);
     g.life.spawnRate = Math.round(g.life.spawnRate * 1000) / 1000;
     g.body.bodyRange = Math.floor(Math.random() * 121);
-    g.body.stepFraction = 0.15 + Math.random() * 2.35;
-    g.body.threshold = Math.random() > 0.55 ? 0 : Math.round(Math.random() * 80) / 4;
+    g.body.stepFraction = 0.25 + Math.random() * 2.0;
+    g.body.threshold = Math.random() > 0.6 ? 0 : Math.round(Math.random() * 80) / 4;
     const a = (i / Math.max(1, simState.layerCount)) * Math.PI * 2;
     const rad = 0.18 + Math.random() * 0.2;
     const _rrad2 = (simState.emitterTopology||0)>=1 ? Math.min(rad, (simState.circleRadius??0.45)*0.9) : rad;
@@ -2831,13 +2890,10 @@ function randomizeEmitters(){
     g.emitter.vy = (Math.random()*2-1) * 0.004;
   }
   writeLayerData(true);
-  if(device && particleBuffer){
-    device.queue.writeBuffer(particleBuffer, 0, buildParticles(particleCount, simState.layerCount));
-  }
-  renderOverlay();
-  updateSensorViz();
-  renderUI();
+  if(device && particleBuffer){ device.queue.writeBuffer(particleBuffer, 0, buildParticles(particleCount, simState.layerCount)); }
+  renderOverlay(); updateSensorViz(); renderUI();
 }
+
 function frame(t){
   _frameCount++;
   const dt = Math.min(0.05, lastTime ? (t-lastTime)/1000 : 1/60); lastTime = t; fpsSmooth = fpsSmooth ? fpsSmooth*0.9 + (1/dt)*0.1 : 1/dt;
