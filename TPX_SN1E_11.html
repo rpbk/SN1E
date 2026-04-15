@@ -319,7 +319,7 @@ canvas#overlayCanvas{pointer-events:none}
   <div id="sensorBigWrap"><canvas id="sensorBig" width="210" height="210"></canvas></div>
   <div class="hud"><span id="overlayInfo">gas 0</span><br><span id="statusHint">booting…</span></div>
 </div>
-<div id="previewStash" style="display:none"><canvas id="dnaMini" width="100" height="100"></canvas><canvas id="sensorMini" width="100" height="100"></canvas></div>
+<div id="previewStash" style="display:none"><canvas id="dnaMini" width="100" height="100"></canvas><canvas id="sensorMini" width="100" height="100"></canvas><canvas id="commonMini" width="100" height="100"></canvas></div>
 <input type="color" id="col-proxy" style="position:fixed;opacity:0;pointer-events:none;top:0;left:0">
 <script type="module">
 const canvas = document.getElementById('gpuCanvas');
@@ -330,6 +330,7 @@ const sensorMini = document.getElementById('sensorMini');
 const dnaMini = document.getElementById('dnaMini');
 const sensorBig = document.getElementById('sensorBig');
 const sensorBigWrap = document.getElementById('sensorBigWrap');
+const commonMini = document.getElementById('commonMini');
 const backendEl = document.getElementById('backend');
 const particlesEl = document.getElementById('particlesStat');
 const fpsEl = document.getElementById('fpsStat');
@@ -462,20 +463,16 @@ const SENSOR_PRESETS = [
     {d:1.0,a:0,  r:false},  // serce — absolutne, zawsze na swoje miejsce w świecie
   ]) },
 
-  // MANDALA — 48 czułków w czterech pierścieniach, moje preferowane rozłożenie:
-  // ring 1: blisko, absolutny (kto tu jest dosłownie obok)
-  // ring 2: mid, względny (co się dzieje wokół mnie w kierunku ruchu)
-  // ring 3: daleki front, względny (co widzę przed sobą)
-  // ring 4: ultra daleki, wąski przód (co jest na horyzoncie)
-  { id:'mandala',    lbl:'mandala · 48 · cztery pierścienie', samples:mkSamples([
-    // ring 1: d=1, 8 punktów, absolutne — otoczenie lokalne niezależne od kierunku
-    ...Array.from({length:8}, (_,k) => ({d:1,  a:k*45,    r:false})),
-    // ring 2: d=4, 16 punktów, względne — pełne otoczenie w perspektywie ruchu
-    ...Array.from({length:16},(_,k) => ({d:4,  a:k*22.5,  r:true})),
-    // ring 3: d=12, 16 punktów, względne, tylko przód 270° (od -135 do +135)
-    ...Array.from({length:16},(_,k) => ({d:12, a:-135+k*18, r:true})),
-    // ring 4: d:32, 8 punktów, względne, wąski przód 90° — horyzont
-    ...Array.from({length:8}, (_,k) => ({d:32, a:-45+k*12.86, r:true})),
+  // MANDALA SLIM — zachowuje cztery pierścienie, ale ucina koszt prawie o połowę.
+  // ring 1: lokalna prawda · gęste absolutne
+  // ring 2: bliska perspektywa ruchu · względne
+  // ring 3: daleki front · rzadsze względne
+  // ring 4: horyzont · bardzo rzadkie
+  { id:'mandala',    lbl:'mandala · 26 · cztery pierścienie', samples:mkSamples([
+    ...Array.from({length:8}, (_,k) => ({d:1,  a:k*45,      r:false})),
+    ...Array.from({length:8}, (_,k) => ({d:4,  a:k*45,      r:true})),
+    ...Array.from({length:6}, (_,k) => ({d:12, a:-120+k*48, r:true})),
+    ...Array.from({length:4}, (_,k) => ({d:32, a:-36+k*24,  r:true})),
   ]) },
 ];
 
@@ -494,6 +491,7 @@ const simState = {
   observerBaseScale: 1.0,// captured zoom baseline
   worldScale: 1.0,       // rozmiar świata symulacji względem canvasu: <1 = sensory dalej sięgają, >1 = bliżej
   simRes: 'auto',
+  simSubsteps: 1,
   bgColor: [0, 0, 0],   // [r,g,b] 0-1 — kolor tła trail (steruje fade + blend mode)
   bgAlpha: 1.0,          // 0=przezroczyste 1=pełne — Amanda mode
   reversed: false,       // cofanie czasu
@@ -690,30 +688,17 @@ function evaluateEmitterSamplerJS(gi, pos, heading, seed, timeSec){
 // COLONY: sort per-layer sensors by emitter heading each frame
 function updateBrownSensors(){
   if(simState.brownMode !== 'colony') return;
-  const first = simState.brownFirst === 'right' ? 1 : -1;
+  const side = simState.brownFirst === 'right' ? 'right' : 'left';
   for(let gi=0; gi<simState.layerCount; gi++){
     const g = simState.gases[gi];
-    const preset = SENSOR_PRESETS.find(p=>p.id===g.sampler.preset) || SENSOR_PRESETS[0];
-    const hvx = g.emitter.vx||0.001, hvy = g.emitter.vy||0;
-    const hl = Math.hypot(hvx,hvy)||1;
-    const hdx = hvx/hl, hdy = hvy/hl;
-    // angle of sensor direction from emitter heading (signed)
-    const withKey = preset.samples.map(s=>{
-      const ca=Math.cos(s[1]), sa=Math.sin(s[1]);
-      const rel = s[2]>0.5;
-      const dx = rel ? hdx*ca-hdy*sa : ca;
-      const dy = rel ? hdx*sa+hdy*ca : sa;
-      return { s, key: Math.atan2(hdx*dy-hdy*dx, hdx*dx+hdy*dy) };
-    });
-    withKey.sort((a,b)=>{
-      const da=Math.abs(a.key), db=Math.abs(b.key);
-      if(Math.abs(da-db)<1e-6) return first*(a.key-b.key);
-      return da-db;
-    });
+    const preset = getSensorPresetById(g.sampler.preset);
+    const heading = Math.atan2(g.emitter.vy||0, g.emitter.vx||0.001);
+    const bucket = ((Math.round(((heading + Math.PI) / (Math.PI*2)) * BROWN_BUCKETS) % BROWN_BUCKETS) + BROWN_BUCKETS) % BROWN_BUCKETS;
+    const order = getBrownPresetOrders(g.sampler.preset)[bucket][side];
     for(let i=0;i<MAX_SAMPLES;i++){
       const base=(gi*MAX_SAMPLES+i)*4;
-      if(i<withKey.length){
-        const s=withKey[i].s;
+      if(i<order.length){
+        const s=preset.samples[order[i]];
         brownSensorData[base+0]=s[0]; brownSensorData[base+1]=s[1];
         brownSensorData[base+2]=s[2]; brownSensorData[base+3]=0;
       } else {
@@ -730,12 +715,7 @@ function amandaScheduleReadback(encoder){
   if(!amandaReadBuf || amandaGPU.readPending || amandaReadBuf.mapState !== 'unmapped') return;
   encoder.copyBufferToBuffer(amandaOutBuffer, 0, amandaReadBuf, 0, 6 * 2 * 4 * 4);
   amandaGPU.copyScheduled = true;
-  // sensor readout — every 8 frames
-  _amandaSensorFrame++;
-  if((_amandaSensorFrame & 7) === 0 && amandaSensorReadBuf && amandaSensorReadBuf.mapState === 'unmapped'){
-    encoder.copyBufferToBuffer(amandaSensorReadoutBuffer, 0, amandaSensorReadBuf, 0, 6 * 64 * 4 * 4);
-    amandaGPU.sensorCopyScheduled = true;
-  }
+  // sensor readout disabled from hot path — preview stays schematic, logic readback only.
 }
 
 function amandaStartMapAsync(){
@@ -751,15 +731,7 @@ function amandaStartMapAsync(){
       if(simState.amandaMode) amandaGPU.pending = raw; // hand off to frame()
     }).catch(()=>{ amandaGPU.readPending = false; });
   }
-  if(amandaGPU.sensorCopyScheduled && amandaSensorReadBuf
-     && amandaSensorReadBuf.mapState === 'unmapped'){
-    amandaGPU.sensorCopyScheduled = false;
-    amandaSensorReadBuf.mapAsync(GPUMapMode.READ).then(()=>{
-      amandaGPU.sensorReadout = new Float32Array(amandaSensorReadBuf.getMappedRange().slice(0));
-      amandaSensorReadBuf.unmap();
-      updateSensorViz();
-    }).catch(()=>{});
-  }
+
 }
 
 function amandaApplyPending(){
@@ -1909,14 +1881,89 @@ function drawDnaVizInto(canvasEl, gi, size=48, domain='toroid'){
   }
   ctx.putImageData(img,0,0);
 }
+
+const BROWN_BUCKETS = 64;
+const brownPresetCache = new Map();
+function getSensorPresetById(id){ return SENSOR_PRESETS.find(p=>p.id===id) || SENSOR_PRESETS[0]; }
+function getSensorSampleCount(gi){ return getSensorPresetById(simState.gases[gi].sampler.preset).samples.length; }
+function layerComplexityBreakdown(gi){
+  const g = simState.gases[gi];
+  const sampleCount = getSensorSampleCount(gi);
+  const commonFactor = simState.commonMap ? Math.max(1, simState.layerCount) : 1;
+  const topoFactor = 1 + 0.08*((simState.sensorTopology||0)!==0) + 0.06*((simState.particleTopology||0)!==0);
+  const behFactor = [1.0, 1.05, 1.15, 1.1][g.dec.behavior|0] || 1.0;
+  const brownFactor = simState.brownMode==='colony' ? 1.12 : simState.brownMode==='individual' ? 1.06 : 1.0;
+  const amandaFactor = (simState.amandaMode && g.lc.mode==='point') ? 1.18 : 1.0;
+  const trailFactor = 1 + Math.abs((g.sampler.wTrail||0)/100)*0.12;
+  const dnaFactor = 1 + Math.abs((g.sampler.wDna||0)/100)*0.08;
+  const scaleFactor = 1 + Math.max(0, (g.sampler.sensorScale||1)-1)*0.03;
+  const base = sampleCount * commonFactor * topoFactor * behFactor * brownFactor * amandaFactor * trailFactor * dnaFactor * scaleFactor;
+  const score = Math.max(1, Math.round(base*10)/10);
+  return {score, sampleCount, commonFactor};
+}
+function layerComplexityLabel(gi){
+  const {score, sampleCount, commonFactor} = layerComplexityBreakdown(gi);
+  const tier = score < 12 ? 'LOW' : score < 28 ? 'MID' : score < 60 ? 'HIGH' : 'WILD';
+  return `${tier} · ${score.toFixed(1)} · s${sampleCount}×c${commonFactor}`;
+}
+function drawCommonVizInto(canvasEl, size=48){
+  const ctx = canvasEl.getContext('2d'); const W=canvasEl.width, H=canvasEl.height;
+  const bitsMax = Math.max(1, ...simState.gases.slice(0, simState.layerCount).map(g => g.field.bits|0));
+  const bits = Math.max(1, Math.min(12, bitsMax + (simState.observerLink ? Math.round(Math.log2(Math.max(0.01, scale / Math.max(0.001, simState.observerBaseScale||1)))) : 0)));
+  const p = 1 << bits; const img = ctx.createImageData(W,H);
+  for(let y=0;y<H;y++) for(let x=0;x<W;x++){
+    const ax=((x/W)*p)|0, by=((y/H)*p)|0;
+    let sum = 0;
+    for(let li=0; li<simState.layerCount; li++){
+      const g=simState.gases[li];
+      const lb = Math.max(1, Math.min(bits, g.field.bits|0));
+      const mask=(1<<lb)-1;
+      const sx=ax & mask, sy=by & mask;
+      sum += spinFromValue(fieldValueForMode(sx, sy, g.field.dna|0, lb), lb) / lb;
+    }
+    const t = Math.max(0, Math.min(1, (sum + simState.layerCount) / Math.max(1, simState.layerCount*2)));
+    const i=(y*W+x)*4;
+    img.data[i]=Math.round(255*Math.max(0, 1-Math.abs(t-0.75)*2.2));
+    img.data[i+1]=Math.round(255*(1-Math.abs(t-0.5)*2));
+    img.data[i+2]=Math.round(255*Math.max(0, 1-Math.abs(t-0.25)*2.2));
+    img.data[i+3]=255;
+  }
+  ctx.putImageData(img,0,0);
+}
+function getBrownPresetOrders(presetId){
+  if(brownPresetCache.has(presetId)) return brownPresetCache.get(presetId);
+  const preset = getSensorPresetById(presetId);
+  const buckets = [];
+  for(let bi=0; bi<BROWN_BUCKETS; bi++){
+    const heading = (bi / BROWN_BUCKETS) * Math.PI * 2;
+    const hdx = Math.cos(heading), hdy = Math.sin(heading);
+    const makeOrder = (firstSign) => preset.samples.map((s,idx)=>{
+      const ca=Math.cos(s[1]), sa=Math.sin(s[1]);
+      const rel = s[2]>0.5;
+      const dx = rel ? hdx*ca-hdy*sa : ca;
+      const dy = rel ? hdx*sa+hdy*ca : sa;
+      return {idx, key: Math.atan2(hdx*dy-hdy*dx, hdx*dx+hdy*dy)};
+    }).sort((a,b)=>{
+      const da=Math.abs(a.key), db=Math.abs(b.key);
+      if(Math.abs(da-db)<1e-6) return firstSign*(a.key-b.key);
+      return da-db;
+    }).map(o=>o.idx);
+    buckets.push({left: makeOrder(-1), right: makeOrder(1)});
+  }
+  brownPresetCache.set(presetId, buckets);
+  return buckets;
+}
+
 function mountPreviewCanvases(){
   const dnaHost=document.getElementById('dnaPreviewHost');
   const sensorHost=document.getElementById('sensorPreviewHost');
+  const commonHost=document.getElementById('commonPreviewHost');
   if(dnaHost && dnaMini.parentElement!==dnaHost) dnaHost.appendChild(dnaMini);
   if(sensorHost && sensorMini.parentElement!==sensorHost) sensorHost.appendChild(sensorMini);
+  if(commonHost && commonMini.parentElement!==commonHost) commonHost.appendChild(commonMini);
 }
 function getPreviewLayer(){ const top=uiStack[uiStack.length-1]; return top&&top.type==='gas'?top.gi:selectedLayer; }
-function updateSensorViz(){ const gi=getPreviewLayer(); drawDnaVizInto(dnaMini, gi, 100, 'toroid'); drawSensorVizInto(sensorMini, gi, 100); drawSensorVizInto(sensorBig, gi, 210); sensorBigWrap.classList.toggle('show', showBigSensor); }
+function updateSensorViz(){ const gi=getPreviewLayer(); drawDnaVizInto(dnaMini, gi, 100, 'toroid'); drawSensorVizInto(sensorMini, gi, 100); drawSensorVizInto(sensorBig, gi, 210); drawCommonVizInto(commonMini, 100); sensorBigWrap.classList.toggle('show', showBigSensor); }
 
 const REG = {params:{}};
 function regParam(def){
@@ -1962,6 +2009,10 @@ regParam({id:'sim.simRes',label:'ROZDZIELCZOŚĆ SYMULACJI',type:'list',
   opts:['AUTO · ekran','1K · 1024²','2K · 2048²','4K · 4096² (test)'],
   get:()=>['auto','1K','2K','4K'].indexOf(simState.simRes||'auto'),
   set:v=>{simState.simRes=['auto','1K','2K','4K'][v]; createTrailTargets(); rebuildTrailBindGroups(); writeSimData(); renderUI();}});
+regParam({id:'sim.substeps',label:'SUBSTEPS / FRAME',type:'number',min:1,max:16,step:1,
+  fmt:v=>`${Math.round(v)}× sim`,
+  get:()=>simState.simSubsteps||1,
+  set:v=>{simState.simSubsteps=clamp(Math.round(v),1,16); renderUI();}});
 regParam({id:'sim.bgColor',label:'KOLOR TŁA',type:'color',
   get:()=>bgHex(),
   set:v=>{
@@ -2071,9 +2122,9 @@ function buildList(){
   if(ctx.type==='root'){
     push([{type:'title',label:'LATENT SPACE WEBGPU'}]);
     push([pRow('sim.layers'), pRow('sim.perLayer'), pRow('sim.decay'), pRow('sim.bgColor'), pRow('sim.bgAlpha'), pRow('sim.reversed'), pRow('sim.particleTopology'), pRow('sim.sensorTopology'), pRow('sim.emitterTopology'), pRow('sim.circleRadius'), pRow('sim.wormholeR'), pRow('sim.commonMap'), pRow('sim.amanda'),
-          pRow('sim.brownMode'), pRow('sim.brownFirst'), pRow('sim.observerLink'), pRow('sim.worldScale'), pRow('sim.simRes')]);
+          pRow('sim.brownMode'), pRow('sim.brownFirst'), pRow('sim.observerLink'), pRow('sim.worldScale'), pRow('sim.simRes'), pRow('sim.substeps')]);
     push([{type:'head',label:'akcje'}, {type:'action',label:'REBUILD BUFFERS',key:'r',act:'rebuild'}, {type:'action',label:'RANDOMIZE LAYERS',key:'~',act:'randomize'}]);
-    push(Array.from({length:simState.layerCount}, (_,i)=>({type:'nav',label:'GAS '+GAS_NAMES[i],key:String((i+1)%10),ctx:{type:'gas',gi:i},gas:i})));
+    push(Array.from({length:simState.layerCount}, (_,i)=>({type:'nav',label:'GAS '+GAS_NAMES[i],value:layerComplexityLabel(i),key:String((i+1)%10),ctx:{type:'gas',gi:i},gas:i})));
     push([{type:'head',label:'status modelu'}, {type:'note',label:'DNA + preset sampler + RGB trail sense · 0-sense RAW / INERTIA · trail mode RAW / TERYTORIUM / MIESZANINA'}]);
   }
   if(ctx.type==='gas'){
@@ -2081,7 +2132,7 @@ function buildList(){
     push([{type:'action',label:'WRÓĆ',key:'ESC',act:'back'},{type:'title',label:'GAS '+GAS_NAMES[gi],gas:gi,swatch:simState.gases[gi].color}]);
     const relRows = Array.from({length:Math.min(simState.layerCount,3)}, (_,ri)=>pRow(`g${gi}.s.rel${['R','G','B'][ri]}`));
     push([{type:'head',label:'byt · tożsamość'}, pRow(`g${gi}.color`), pRow(`g${gi}.f.dna`), pRow(`g${gi}.f.bits`)]);
-    push([{type:'head',label:'sampler · preset geometrii'}, {type:'preview',kind:'sensor'}, pRow(`g${gi}.s.preset`), pRow(`g${gi}.s.wDna`), pRow(`g${gi}.s.wTrail`), pRow(`g${gi}.s.zeroSense`), pRow(`g${gi}.s.trailMode`), pRow(`g${gi}.s.scale`), ...relRows]);
+    push([{type:'head',label:'sampler · preset geometrii'}, {type:'preview',kind:'dna'}, {type:'preview',kind:'sensor'}, {type:'preview',kind:'common'}, {type:'note',label:'Złożoność · '+layerComplexityLabel(gi)}, pRow(`g${gi}.s.preset`), pRow(`g${gi}.s.wDna`), pRow(`g${gi}.s.wTrail`), pRow(`g${gi}.s.zeroSense`), pRow(`g${gi}.s.trailMode`), pRow(`g${gi}.s.scale`), ...relRows]);
     push([{type:'head',label:'decyzja - moralny kompas'}, pRow(`g${gi}.d.beh`)]);
     push([{type:'head',label:'ruch'}, pRow(`g${gi}.b.stepFraction`), {type:'note',label:'1.0=pełny skok · <1=ślizg · >1=overshoot'}]);
     push([{type:'head',label:'body · mind · soul'},
@@ -2121,12 +2172,13 @@ function renderUI(){
         html+='<div class="row'+cur+gas+'" data-i="'+idx+'"><span class="kb">'+(row.key||'')+'</span><span class="row__lbl">'+row.label+'</span><span class="swatch" style="background:'+col+'"></span><span class="row__val" style="font-size:.6rem;min-width:52px">'+col+'</span></div>'; idx++; continue;
       }
       if(row.type==='preview'){
-        const hid=row.kind==='dna'?'dnaPreviewHost':'sensorPreviewHost';
-        const lbl=row.kind==='dna'?'DNA MAPA':'SENSOR';
+        const hid=row.kind==='dna'?'dnaPreviewHost':row.kind==='common'?'commonPreviewHost':'sensorPreviewHost';
+        const lbl=row.kind==='dna'?'DNA MAPA':row.kind==='common'?'COMMONMAP':'SENSOR';
         html+='<div class="row row--preview"><div class="row__preview" id="'+hid+'"><div class="previewLbl">'+lbl+'</div></div></div>'; idx++; continue;
       }
       const classes='row'+cur+gas+(row.type==='nav'?' row--nav':'');
-      html+='<div class="'+classes+'" data-i="'+idx+'"><span class="kb">'+(row.key||'')+'</span><span class="row__lbl">'+row.label+'</span><span class="row__val" data-role="val" data-i="'+idx+'">'+rowVal(row)+'</span></div>';
+      const val = row.type==='nav' && row.value!==undefined ? row.value : rowVal(row);
+      html+='<div class="'+classes+'" data-i="'+idx+'"><span class="kb">'+(row.key||'')+'</span><span class="row__lbl">'+row.label+'</span><span class="row__val" data-role="val" data-i="'+idx+'">'+val+'</span></div>';
       idx++;
     }
     html+='</div>';
@@ -2660,7 +2712,6 @@ function randomizeEmitters(){
 }
 function frame(t){
   _frameCount++;
-  _simStep++;
   const dt = Math.min(0.05, lastTime ? (t-lastTime)/1000 : 1/60); lastTime = t; fpsSmooth = fpsSmooth ? fpsSmooth*0.9 + (1/dt)*0.1 : 1/dt;
   if(_frameCount===1){
     console.log('[frame 1] canvas=',canvas.width+'×'+canvas.height,
@@ -2676,45 +2727,46 @@ function frame(t){
   fpsEl.textContent = fpsSmooth.toFixed(1); msEl.textContent = (dt*1000).toFixed(2);
   document.getElementById('seedStat').textContent = SESSION_SEED.toString(16).toUpperCase();
   document.getElementById('logStat').textContent = sessionLog.events.length;
-  // Apply Amanda readback results first — before any GPU writes this frame
   if(simState.amandaMode) amandaApplyPending();
   if(layersDirty) writeLayerData(false);
-  const emittersMoved = false; // emitter movement fully on GPU (particle[0])
-  // GPU Amanda: write state before dispatch
-
+  const emittersMoved = false;
   updateBrownSensors();
-  writeSimData(dt);
-  const encoder = device.createCommandEncoder();
-  const writeTrailIndex = 1 - readTrailIndex;
-  const cpass = encoder.beginComputePass();
-  cpass.setPipeline(computePipeline); cpass.setBindGroup(0, computeBindGroups[readTrailIndex]); cpass.dispatchWorkgroups(Math.ceil(particleCount / WORKGROUP));
-  // ── AMANDA GPU dispatch (reads trail from PREVIOUS frame via readTrailIndex) ──
-  // Amanda GPU: emitter movement always on GPU for point-mode layers
   const hasPointLayers = simState.gases.slice(0,simState.layerCount).some(g=>g.lc.mode==='point');
-  if(hasPointLayers && amandaBindGroups[readTrailIndex]){
-    cpass.setPipeline(amandaPipeline);
-    cpass.setBindGroup(0, amandaBindGroups[readTrailIndex]);
-    cpass.dispatchWorkgroups(1);  // 1 workgroup × workgroup_size(MAX_LAYERS=6)
-  }
-  cpass.end();
+  const substeps = Math.max(1, simState.simSubsteps||1);
+  const subDt = dt / substeps;
+  const encoder = device.createCommandEncoder();
+  let currentRead = readTrailIndex;
   const isLight = bgLuma() > 0.5;
   const [br,bg_,bb] = simState.bgColor;
   const clearCol = {r:br,g:bg_,b:bb,a:1};
-  const fadePass = encoder.beginRenderPass({colorAttachments:[{view:trailViews[writeTrailIndex], clearValue:clearCol, loadOp:'clear', storeOp:'store'}]});
-  fadePass.setPipeline(fadePipeline); fadePass.setBindGroup(0, fadeBindGroups[readTrailIndex]); fadePass.draw(3,1,0,0); fadePass.end();
-  const trailPass = encoder.beginRenderPass({colorAttachments:[{view:trailViews[writeTrailIndex], loadOp:'load', storeOp:'store'}]});
-  trailPass.setPipeline(isLight ? pointPipelineWhite : pointPipeline);
-  trailPass.setBindGroup(0, renderBindGroup); trailPass.draw(6, particleCount, 0, 0); trailPass.end();
+  for(let si=0; si<substeps; si++){
+    _simStep++;
+    writeSimData(subDt);
+    const writeTrailIndex = 1 - currentRead;
+    const cpass = encoder.beginComputePass();
+    cpass.setPipeline(computePipeline); cpass.setBindGroup(0, computeBindGroups[currentRead]); cpass.dispatchWorkgroups(Math.ceil(particleCount / WORKGROUP));
+    if(hasPointLayers && amandaBindGroups[currentRead]){
+      cpass.setPipeline(amandaPipeline);
+      cpass.setBindGroup(0, amandaBindGroups[currentRead]);
+      cpass.dispatchWorkgroups(1);
+    }
+    cpass.end();
+    const fadePass = encoder.beginRenderPass({colorAttachments:[{view:trailViews[writeTrailIndex], clearValue:clearCol, loadOp:'clear', storeOp:'store'}]});
+    fadePass.setPipeline(fadePipeline); fadePass.setBindGroup(0, fadeBindGroups[currentRead]); fadePass.draw(3,1,0,0); fadePass.end();
+    const trailPass = encoder.beginRenderPass({colorAttachments:[{view:trailViews[writeTrailIndex], loadOp:'load', storeOp:'store'}]});
+    trailPass.setPipeline(isLight ? pointPipelineWhite : pointPipeline);
+    trailPass.setBindGroup(0, renderBindGroup); trailPass.draw(6, particleCount, 0, 0); trailPass.end();
+    currentRead = writeTrailIndex;
+  }
   const view = context.getCurrentTexture().createView();
   const displayPass = encoder.beginRenderPass({colorAttachments:[{view, clearValue:{r:0,g:0,b:0,a:1}, loadOp:'clear', storeOp:'store'}]});
-  displayPass.setPipeline(displayPipeline); displayPass.setBindGroup(0, displayBindGroups[writeTrailIndex]); displayPass.draw(3,1,0,0); displayPass.end();
+  displayPass.setPipeline(displayPipeline); displayPass.setBindGroup(0, displayBindGroups[currentRead]); displayPass.draw(3,1,0,0); displayPass.end();
   if(hasPointLayers && amandaOutBuffer) amandaScheduleReadback(encoder);
   device.queue.submit([encoder.finish()]);
-  readTrailIndex = writeTrailIndex;
-  // After submit: start mapAsync for the copy we just scheduled
+  readTrailIndex = currentRead;
   if(hasPointLayers) amandaStartMapAsync();
   if(emittersMoved) renderUI();
-  if(simState.amandaMode) updateDnaDots(); // DNA dots only in Amanda mode
+  if(simState.amandaMode) updateDnaDots();
   renderOverlay();
   requestAnimationFrame(frame);
 }
