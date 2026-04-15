@@ -536,7 +536,9 @@ let commonMapTex = null, commonMapView = null, commonMapPipeline = null, commonM
 function invalidateCommonGpuCache(){ commonMapDirty = true; invalidateCommonCache(); }
 const amandaGPU = { readPending: false, lastOut: null, pending: null, copyScheduled: false, dnaChangedAt: new Array(6).fill(0) };
 let trailSampler, trailTextures = [], trailViews = [];
-let computePipeline, pointPipeline, pointPipelineWhite, fadePipeline, displayPipeline, scentDisplayPipeline;
+let scentTex = null, scentView = null, scentFadePipeline = null, scentDisplayPipeline = null;
+let scentBindGroups = [], scentFadeBindGroups = [];
+let computePipeline, pointPipeline, pointPipelineWhite, fadePipeline, displayPipeline;
 let computeBindGroups = [], renderBindGroup, fadeBindGroups = [], displayBindGroups = [];
 let readTrailIndex = 0;
 const TRAIL_FORMAT = 'rgba8unorm';
