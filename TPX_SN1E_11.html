@@ -2523,11 +2523,18 @@ window.addEventListener('pointercancel', e=>{
   if(activeUiTouchPointers.has(e.pointerId)) activeUiTouchPointers.delete(e.pointerId);
 },{passive:true});
 cvWrap.addEventListener('pointerdown', e=>{
-  if(e.pointerType==='touch'){
+  const isTouch = e.pointerType==='touch';
+  const isMiddleMouse = e.pointerType==='mouse' && e.button===1;
+  const isLeftMouse = e.pointerType==='mouse' && e.button===0;
+  if(isTouch){
     const now = performance.now();
     if(activeUiTouchPointers.size>0 || (lastUiTouchTs>=0 && (now-lastUiTouchTs)<220)) return;
     e.preventDefault();
   }
+  const hit=findEmitter(e.clientX,e.clientY);
+  // Left click no longer pans the canvas. It only grabs emitters.
+  if(isLeftMouse && hit < 0) return;
+  // Mouse interactions only need capture when they actually drag something.
   activeCvPointers.set(e.pointerId, {x:e.clientX, y:e.clientY});
   if(cvWrap.setPointerCapture){ try{ cvWrap.setPointerCapture(e.pointerId); }catch(_){} }
   if(activeCvPointers.size===2){
@@ -2539,18 +2546,19 @@ cvWrap.addEventListener('pointerdown', e=>{
     return;
   }
   if(activeCvPointers.size>1) return;
-  const hit=findEmitter(e.clientX,e.clientY);
-  if(hit>=0){
+  if(hit>=0 && (isLeftMouse || isTouch)){
     selectedLayer=hit;
     dragMode='emitter';
     dragEmitGi=hit;
     cvWrap.classList.add('dragging-emitter');
     renderUI();
     moveEmitter(e);
-  } else {
+  } else if(isMiddleMouse || isTouch){
     dragMode='pan';
     dragSX=e.clientX-panX;
     dragSY=e.clientY-panY;
+  } else {
+    clearCvDrag();
   }
 });
 window.addEventListener('pointerup', e=>{
