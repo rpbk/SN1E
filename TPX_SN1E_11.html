@@ -549,7 +549,7 @@ let activeUiTouchPointers = new Set();
 let lastUiTouchTs = -1;
 
 const simData = new Float32Array(24);
-const LAYER_FLOATS = 28;
+const LAYER_FLOATS = 30;
 const layerData = new Float32Array(MAX_LAYERS * LAYER_FLOATS);
 const presetsData = new Uint32Array(MAX_PRESETS * 4);
 const sensorData = new Float32Array(MAX_PRESETS * MAX_SAMPLES * 4);
@@ -928,6 +928,8 @@ function writeLayerData(randomize=false){
     layerData[base+25] = respawnModeIdx;  // 0=none 1=emitter 2=same_pos
     layerData[base+26] = deathModeIdx;    // 0=none 1=age
     layerData[base+27] = (g.sampler.zeroSense==='inertia') ? 1 : 0;
+    layerData[base+28] = clamp(g.body.traceBody||0, 0, 1); // zapach body
+    layerData[base+29] = clamp(g.body.traceMind||0, 0, 1); // zapach mind
   }
   if(device && layerBuffer){ device.queue.writeBuffer(layerBuffer, 0, layerData); }
   layersDirty = false;
@@ -1009,6 +1011,8 @@ struct LayerParams {
   respawnMode: f32,    // slot 25 — 0=none 1=emitter 2=same_pos
   deathMode  : f32,    // slot 26 — 0=none 1=age
   zeroSense  : f32,    // slot 27 — 0=raw 1=inertia
+  traceBody  : f32,    // slot 28 — zapach body [0..1]
+  traceMind  : f32,    // slot 29 — zapach mind [0..1]
 };
 struct Particle {
   pos       : vec2f,
@@ -1138,19 +1142,19 @@ fn sampleFieldAny(pos:vec2f, layerIndex:u32) -> f32 {
   }
   return sampleFieldDNA(pos, layerIndex);
 }
-fn sampleTrail(pos:vec2f) -> vec3f {
+fn sampleTrail(pos:vec2f) -> vec4f {
   let tpos = applyTopologyPos(pos);
   let dim = textureDimensions(trailTex);
   let w = max(dim.x, 1u);
   let h = max(dim.y, 1u);
   let sx = min(u32(tpos.x * f32(w)), w - 1u);
   let sy = min(u32(tpos.y * f32(h)), h - 1u);
-  return textureLoad(trailTex, vec2i(i32(sx), i32(sy)), 0).rgb;
+  return textureLoad(trailTex, vec2i(i32(sx), i32(sy)), 0); // rgba: rgb=kolor, a=zapach
 }
 fn trailDecisionVec(pos:vec2f) -> vec3f {
   let bg = vec3f(sim.bgR, sim.bgG, sim.bgB) * sim.bgAlpha;
   let raw = sampleTrail(pos);
-  return raw - bg;
+  return raw.rgb - bg;  // .rgb = kolor, .a = zapach (nie używany tu)
 }
 fn trailDecisionSignal(trailVec:vec3f, rel:vec3f, wTrail:f32, trailMode:i32) -> f32 {
   let relAbs = abs(rel);
@@ -1463,6 +1467,8 @@ struct LayerParams {
   respawnMode: f32,    // slot 25 — 0=none 1=emitter 2=same_pos
   deathMode  : f32,    // slot 26 — 0=none 1=age
   zeroSense  : f32,    // slot 27 — 0=raw 1=inertia
+  traceBody  : f32,    // slot 28 — zapach body [0..1]
+  traceMind  : f32,    // slot 29 — zapach mind [0..1]
 };
 @group(0) @binding(0) var<uniform> sim : SimParams;
 @group(0) @binding(1) var<storage, read> layers : array<LayerParams>;
@@ -1549,6 +1555,8 @@ struct LayerParams {
   respawnMode: f32,    // slot 25 — 0=none 1=emitter 2=same_pos
   deathMode  : f32,    // slot 26 — 0=none 1=age
   zeroSense  : f32,    // slot 27 — 0=raw 1=inertia
+  traceBody  : f32,    // slot 28 — zapach body [0..1]
+  traceMind  : f32,    // slot 29 — zapach mind [0..1]
 };
 struct PresetMeta { offset:u32, count:u32, _a:u32, _b:u32, };
 struct SensorSample { dist:f32, angle:f32, relative:f32, _pad:f32, };
@@ -1622,17 +1630,17 @@ fn applyTopologyPos(pos: vec2f) -> vec2f {
   }
   return vec2f(wrap01(pos.x), wrap01(pos.y));
 }
-fn sampleTrail(pos:vec2f) -> vec3f {
+fn sampleTrail(pos:vec2f) -> vec4f {
   let tpos = applyTopologyPos(pos);
   let dim = textureDimensions(trailTex);
   let w = max(dim.x, 1u); let h = max(dim.y, 1u);
   let sx = min(u32(tpos.x * f32(w)), w - 1u);
   let sy = min(u32(tpos.y * f32(h)), h - 1u);
-  return textureLoad(trailTex, vec2i(i32(sx), i32(sy)), 0).rgb;
+  return textureLoad(trailTex, vec2i(i32(sx), i32(sy)), 0);
 }
 fn trailDecisionVec(pos:vec2f) -> vec3f {
   let bg = vec3f(sim.bgR, sim.bgG, sim.bgB) * sim.bgAlpha;
-  return sampleTrail(pos) - bg;
+  return sampleTrail(pos).rgb - bg;
 }
 fn trailDecisionSignal(trailVec:vec3f, rel:vec3f, wTrail:f32, trailMode:i32) -> f32 {
   let relAbs = abs(rel);
@@ -1760,6 +1768,8 @@ struct LayerParams {
   respawnMode: f32,    // slot 25 — 0=none 1=emitter 2=same_pos
   deathMode  : f32,    // slot 26 — 0=none 1=age
   zeroSense  : f32,    // slot 27 — 0=raw 1=inertia
+  traceBody  : f32,    // slot 28 — zapach body [0..1]
+  traceMind  : f32,    // slot 29 — zapach mind [0..1]
 };
 struct Particle {
   pos       : vec2f,
@@ -1776,7 +1786,7 @@ struct Particle {
 @group(0) @binding(0) var<storage, read> particles : array<Particle>;
 @group(0) @binding(1) var<uniform> sim : SimParams;
 @group(0) @binding(2) var<storage, read> layers : array<LayerParams>;
-struct VSOut { @builtin(position) pos:vec4f, @location(0) color:vec4f, @location(1) local:vec2f, @location(2) sel:f32, @location(3) energy:f32, @location(4) character:f32 };
+struct VSOut { @builtin(position) pos:vec4f, @location(0) color:vec4f, @location(1) local:vec2f, @location(2) sel:f32, @location(3) energy:f32, @location(4) character:f32, @location(5) smell:f32 };
 @vertex
 fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) -> VSOut {
   let p = particles[inst];
@@ -1799,6 +1809,8 @@ fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) 
   out.sel = select(0.0, 1.0, layerIndex == u32(sim.selectedLayer));
   out.energy    = p.energy;
   out.character = p.character;
+  // zapach: memory × traceBody — intensywność śladu informacyjnego
+  out.smell = p.memory * lp.traceBody;
   return out;
 }
 @fragment
@@ -1824,10 +1836,13 @@ fn fsParticles(in:VSOut) -> @location(0) vec4f {
   let inkColor = col * inkStrength;   // barwa atramentu (nie-biała = nie zeruje bieli)
   let inkAlpha = alpha * 0.68;
 
+  // zapach kodowany w alpha trail — sensor może go odczytać przez sampleTrail().a
+  let smellOut = clamp(in.smell * alpha, 0.0, 1.0);
+  let luma = clamp(sim.bgR*0.299 + sim.bgG*0.587 + sim.bgB*0.114, 0.0, 1.0);
   return mix(
-    vec4f(emitColor, darkAlpha),
-    vec4f(inkColor, inkAlpha),
-    clamp(sim.bgR*0.299 + sim.bgG*0.587 + sim.bgB*0.114, 0.0, 1.0)  // luma(bgColor)
+    vec4f(emitColor, smellOut),
+    vec4f(inkColor,  smellOut),
+    luma
   );
 }`;
 
@@ -2199,7 +2214,10 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
   regParam({id:`g${gi}.b.threshold`,label:'threshold (grawitacja)',type:'number',min:0,max:20,step:0.25,
     fmt:v=>v===0?'OFF':v.toFixed(2),
     get:()=>g().body.threshold||0, set:v=>{g().body.threshold=v; layersDirty=true; writeLayerData(false);}});
-  regParam({id:`g${gi}.b.traceMind`,label:'traceMind [%] · dusza',type:'number',min:0,max:100,step:1,
+  regParam({id:`g${gi}.b.traceBody`,label:'zapach body [%]',type:'number',min:0,max:100,step:5,
+    fmt:v=>v===0?'BRAK':v+'%',
+    get:()=>Math.round((g().body.traceBody||0)*100), set:v=>{g().body.traceBody=v/100; layersDirty=true; writeLayerData(false);}});
+  regParam({id:`g${gi}.b.traceMind`,label:'zapach mind [%]',type:'number',min:0,max:100,step:1,
     fmt:v=>v===0?'BRAK':v+'%',
     get:()=>Math.round((g().body.traceMind||0)*100), set:v=>{g().body.traceMind=v/100; layersDirty=true; writeLayerData(false);}});
   regParam({id:`g${gi}.l.mode`,label:'tryb spawnu',type:'list',opts:SPAWN_OPTIONS.map(o=>o.lbl),get:()=>SPAWN_OPTIONS.findIndex(o=>o.v===g().lc.mode),set:v=>{g().lc.mode=SPAWN_OPTIONS[v].v; layersDirty=true; rebuild(); updateSensorViz(); renderUI();}});
@@ -2233,7 +2251,7 @@ function buildList(){
     push([{type:'head',label:'body · mind · soul'},
       pRow(`g${gi}.b.bodyRange`),
       pRow(`g${gi}.b.threshold`),
-      pRow(`g${gi}.b.traceMind`),
+      pRow(`g${gi}.b.traceBody`), pRow(`g${gi}.b.traceMind`),
       {type:'note',label:'body=skacze · mind=tylko score · threshold=grawitacja'}]);
     push([{type:'head',label:'życie'},
       pRow(`g${gi}.life.preset`),
