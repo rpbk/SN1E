@@ -549,7 +549,7 @@ let activeUiTouchPointers = new Set();
 let lastUiTouchTs = -1;
 
 const simData = new Float32Array(24);
-const LAYER_FLOATS = 24;
+const LAYER_FLOATS = 28;
 const layerData = new Float32Array(MAX_LAYERS * LAYER_FLOATS);
 const presetsData = new Uint32Array(MAX_PRESETS * 4);
 const sensorData = new Float32Array(MAX_PRESETS * MAX_SAMPLES * 4);
@@ -923,7 +923,11 @@ function writeLayerData(randomize=false){
     const deathModeIdx = life.deathMode==='none' ? 0 : 1;
     const respawnModeIdx = life.respawnMode==='emitter' ? 1 : life.respawnMode==='same_pos' ? 2 : 0;
     // rel.w pakuje: zeroSense + trailMode*10 + respawnMode*100 + deathMode*1000
-    layerData[base+23] = ((g.sampler.zeroSense==='inertia') ? 1 : 0) + trailModeIdx * 10 + respawnModeIdx * 100 + deathModeIdx * 1000;
+    layerData[base+23] = g.sampler.rel[3] || 0; // rel.w — fourth layer relation (was packed, now free)
+    layerData[base+24] = trailModeIdx;    // 0=raw 1=territory 2=mix
+    layerData[base+25] = respawnModeIdx;  // 0=none 1=emitter 2=same_pos
+    layerData[base+26] = deathModeIdx;    // 0=none 1=age
+    layerData[base+27] = (g.sampler.zeroSense==='inertia') ? 1 : 0;
   }
   if(device && layerBuffer){ device.queue.writeBuffer(layerBuffer, 0, layerData); }
   layersDirty = false;
@@ -1000,7 +1004,11 @@ struct LayerParams {
   fieldInfo : vec4f,
   motionInfo: vec4f,
   senseInfo : vec4f,
-  rel       : vec4f,
+  rel       : vec4f,   // xyz=layer relations w=rel4th (was packed flags)
+  trailMode  : f32,    // slot 24 — 0=raw 1=territory 2=mix
+  respawnMode: f32,    // slot 25 — 0=none 1=emitter 2=same_pos
+  deathMode  : f32,    // slot 26 — 0=none 1=age
+  zeroSense  : f32,    // slot 27 — 0=raw 1=inertia
 };
 struct Particle {
   pos       : vec2f,
@@ -1200,8 +1208,8 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32)->vec4f{
   let wDna   = lp.senseInfo.x;
   let wTrail = lp.senseInfo.z;
   let rel    = lp.rel.rgb;
-  let zeroSenseMode = lp.rel.a % 10.0;
-  let trailMode     = i32(lp.rel.a / 10.0);  // 0=raw 1=territory(moje) 2=blend(mieszanina)
+  let zeroSenseMode = lp.zeroSense;   // 0=raw 1=inertia
+  let trailMode     = i32(lp.trailMode + 0.5);  // 0=raw 1=territory 2=mix
   let hd = normalize(select(vec2f(1.0,0.0), heading, length(heading) > 0.00001));
   if(zeroSenseMode > 0.5 && (abs(wDna) + abs(wTrail)) <= 0.0001){
     return vec4f(hd, 0.0, 2.3926991);
@@ -1343,9 +1351,8 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
   p.energy = max(0.0, p.energy - sim.dt * 0.008);
   let lifespan = max(1.0, lp.motionInfo.z);
   let spawnRate = clamp(lp.motionInfo.w, 0.0, 0.10);
-  let packed = i32(lp.rel.w + 0.5);
-  let respawnMode = (packed / 100) % 10; // 0 none, 1 emitter, 2 same_pos
-  let deathMode = (packed / 1000) % 10;  // 0 none, 1 age
+  let respawnMode = i32(lp.respawnMode + 0.5);
+  let deathMode   = i32(lp.deathMode   + 0.5);
   let velocityMode = i32(lp.fieldInfo.x + 0.5); // 0 random, 1 keep, 2 emitter
 
   var isDead = p.pos.x < -0.5;
@@ -1451,7 +1458,11 @@ struct LayerParams {
   fieldInfo : vec4f,
   motionInfo: vec4f,
   senseInfo : vec4f,
-  rel       : vec4f,
+  rel       : vec4f,   // xyz=layer relations w=rel4th (was packed flags)
+  trailMode  : f32,    // slot 24 — 0=raw 1=territory 2=mix
+  respawnMode: f32,    // slot 25 — 0=none 1=emitter 2=same_pos
+  deathMode  : f32,    // slot 26 — 0=none 1=age
+  zeroSense  : f32,    // slot 27 — 0=raw 1=inertia
 };
 @group(0) @binding(0) var<uniform> sim : SimParams;
 @group(0) @binding(1) var<storage, read> layers : array<LayerParams>;
@@ -1533,7 +1544,11 @@ struct LayerParams {
   fieldInfo : vec4f,
   motionInfo: vec4f,
   senseInfo : vec4f,
-  rel       : vec4f,
+  rel       : vec4f,   // xyz=layer relations w=rel4th (was packed flags)
+  trailMode  : f32,    // slot 24 — 0=raw 1=territory 2=mix
+  respawnMode: f32,    // slot 25 — 0=none 1=emitter 2=same_pos
+  deathMode  : f32,    // slot 26 — 0=none 1=age
+  zeroSense  : f32,    // slot 27 — 0=raw 1=inertia
 };
 struct PresetMeta { offset:u32, count:u32, _a:u32, _b:u32, };
 struct SensorSample { dist:f32, angle:f32, relative:f32, _pad:f32, };
@@ -1658,8 +1673,8 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32) -> vec4f 
   let wDna       = lp.senseInfo.x;
   let wTrail     = lp.senseInfo.z;
   let rel        = lp.rel.rgb;
-  let trailMode  = i32(lp.rel.a / 10.0);
-  let zeroSense  = lp.rel.a % 10.0;
+  let trailMode  = i32(lp.trailMode + 0.5);
+  let zeroSense  = lp.zeroSense;
   let hd = normalize(select(vec2f(1.0,0.0), heading, length(heading) > 0.00001));
   if(zeroSense > 0.5 && (abs(wDna)+abs(wTrail)) <= 0.0001){ return vec4f(hd, 0.0, 2.3926991); }
   let ownTrail = trailDecisionSignal(trailDecisionVec(pos), rel, wTrail, trailMode);
@@ -1740,7 +1755,11 @@ struct LayerParams {
   fieldInfo : vec4f,
   motionInfo: vec4f,
   senseInfo : vec4f,
-  rel       : vec4f,
+  rel       : vec4f,   // xyz=layer relations w=rel4th (was packed flags)
+  trailMode  : f32,    // slot 24 — 0=raw 1=territory 2=mix
+  respawnMode: f32,    // slot 25 — 0=none 1=emitter 2=same_pos
+  deathMode  : f32,    // slot 26 — 0=none 1=age
+  zeroSense  : f32,    // slot 27 — 0=raw 1=inertia
 };
 struct Particle {
   pos       : vec2f,
