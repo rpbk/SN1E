@@ -492,8 +492,6 @@ const simState = {
   worldScale: 1.0,       // rozmiar świata symulacji względem canvasu: <1 = sensory dalej sięgają, >1 = bliżej
   simRes: 'auto',
   simSubsteps: 1,
-  weirdMode: false,
-  weirdMix: 0.55,
   bgColor: [0, 0, 0],   // [r,g,b] 0-1 — kolor tła trail (steruje fade + blend mode)
   bgAlpha: 1.0,          // 0=przezroczyste 1=pełne — Amanda mode
   reversed: false,       // cofanie czasu
@@ -517,7 +515,7 @@ const simState = {
     body:   { bodyRange: 30, threshold: 0, traceMind: 0, traceBody: 0, stepFraction: 1.0 },
     lc: { mode:'chaos' },
     emitter: { x: 0.5, y: 0.5, vx: 0.001, vy: 0 },
-    life: { preset: 'rebirth', deathMode: 'age', respawnMode: 'same_pos', velocityMode: 'random', spawnRate: 0.0 },
+    life: { preset: 'immortal', deathMode: 'none', respawnMode: 'none', velocityMode: 'emitter', spawnRate: 0.0 },
   })),
 };
 
@@ -562,30 +560,49 @@ let layersDirty = true;
 function hexToRgb01(hex){const h=hex.replace('#','');return [parseInt(h.slice(0,2),16)/255,parseInt(h.slice(2,4),16)/255,parseInt(h.slice(4,6),16)/255];}
 function clamp(v,a,b){return Math.min(b,Math.max(a,v));}
 
+// ── LIFE PRESETS ─────────────────────────────────────────────────────────
+// deathMode: none|age   respawnMode: none|emitter|same_pos   velocityMode: random|keep|emitter
+const LIFE_PRESETS = [
+  { id:'immortal',       lbl:'IMMORTAL · wieczna',
+    deathMode:'none',  respawnMode:'none',    velocityMode:'emitter', spawnRate:0.0,
+    note:'nie umiera, zachowuje prędkość' },
+  { id:'rebirth',        lbl:'REBIRTH · odrodzenie',
+    deathMode:'age',   respawnMode:'same_pos',velocityMode:'random',  spawnRate:0.0,
+    note:'umiera ze starości, rodzi się w tym samym miejscu, losowa prędkość' },
+  { id:'reincarnation',  lbl:'REINCARNATION · wędrówka',
+    deathMode:'age',   respawnMode:'emitter', velocityMode:'emitter', spawnRate:0.0,
+    note:'umiera, teleportuje do emitera z jego prędkością' },
+  { id:'stream',         lbl:'STREAM · strumień',
+    deathMode:'age',   respawnMode:'none',    velocityMode:'emitter', spawnRate:0.015,
+    note:'umiera i znika, stały strumień z emitera' },
+  { id:'fountain',       lbl:'FOUNTAIN · fontanna',
+    deathMode:'age',   respawnMode:'none',    velocityMode:'random',  spawnRate:0.02,
+    note:'umiera i znika, losowa prędkość spawnu, szybki strumień' },
+  { id:'ghost',          lbl:'GHOST · duch',
+    deathMode:'none',  respawnMode:'none',    velocityMode:'keep',    spawnRate:0.0,
+    note:'nie umiera, zachowuje prędkość — dryfuje w nieskończoność' },
+  { id:'echo',           lbl:'ECHO · echo',
+    deathMode:'age',   respawnMode:'same_pos',velocityMode:'keep',    spawnRate:0.0,
+    note:'umiera, rodzi się w miejscu śmierci, zachowuje pęd' },
+  { id:'pulse',          lbl:'PULSE · puls',
+    deathMode:'age',   respawnMode:'emitter', velocityMode:'random',  spawnRate:0.0,
+    note:'umiera, wraca do emitera, losowa nowa prędkość' },
+  { id:'spawn',          lbl:'SPAWN · tarło',
+    deathMode:'none',  respawnMode:'none',    velocityMode:'emitter', spawnRate:0.008,
+    note:'nie umiera, stały dopływ nowych z emitera' },
+  { id:'mayfly',         lbl:'MAYFLY · jętka',
+    deathMode:'age',   respawnMode:'emitter', velocityMode:'keep',    spawnRate:0.025,
+    note:'krótkie życie, szybki respawn przy emiterze, zachowuje pęd' },
+];
+
 function applyLifePreset(g, preset){
-  if(!g.life) g.life = { preset:'rebirth', deathMode:'age', respawnMode:'same_pos', velocityMode:'random', spawnRate:0.0 };
-  g.life.preset = preset;
-  if(preset==='rebirth'){
-    g.life.deathMode = 'age';
-    g.life.respawnMode = 'same_pos';
-    g.life.velocityMode = 'random';
-    g.life.spawnRate = 0.0;
-  }else if(preset==='stream'){
-    g.life.deathMode = 'age';
-    g.life.respawnMode = 'none';
-    g.life.velocityMode = 'emitter';
-    g.life.spawnRate = 0.015;
-  }else if(preset==='immortal'){
-    g.life.deathMode = 'none';
-    g.life.respawnMode = 'none';
-    g.life.velocityMode = 'emitter';
-    g.life.spawnRate = 0.0;
-  }else if(preset==='reincarnation'){
-    g.life.deathMode = 'age';
-    g.life.respawnMode = 'emitter';
-    g.life.velocityMode = 'emitter';
-    g.life.spawnRate = 0.0;
-  }
+  const def = LIFE_PRESETS.find(p=>p.id===preset) || LIFE_PRESETS[0];
+  if(!g.life) g.life = { preset:'immortal', deathMode:'none', respawnMode:'none', velocityMode:'emitter', spawnRate:0.0 };
+  g.life.preset      = def.id;
+  g.life.deathMode   = def.deathMode;
+  g.life.respawnMode = def.respawnMode;
+  g.life.velocityMode= def.velocityMode;
+  g.life.spawnRate   = def.spawnRate;
 }
 function fieldValueForMode(x,y,mode,bits){
   const p=1<<bits, m=p-1; const a=x&m, b=y&m;
@@ -644,7 +661,7 @@ function sampleFieldNormJS(pos, layerIndex){
   const wy = Math.min(p-1, Math.floor(wrap01js(pos.y) * p));
   return spinFromValue(fieldValueForMode(wx, wy, g.field.dna|0, bits), bits) / bits;
 }
-function sampleFieldBaseJS(pos, layerIndex){
+function sampleFieldAnyJS(pos, layerIndex){
   if(simState.commonMap){
     let sum = 0;
     for(let li=0; li<simState.layerCount; li++) sum += sampleFieldNormJS(pos, li);
@@ -656,20 +673,6 @@ function sampleFieldBaseJS(pos, layerIndex){
   const wx = Math.min(p-1, Math.floor(wrap01js(pos.x) * p));
   const wy = Math.min(p-1, Math.floor(wrap01js(pos.y) * p));
   return spinFromValue(fieldValueForMode(wx, wy, g.field.dna|0, bits), bits);
-}
-function weirdWarpJS(pos){
-  return { x: wrap01js(1.0 - pos.y), y: wrap01js(pos.x) };
-}
-function sampleFieldAnyJS(pos, layerIndex){
-  const base = sampleFieldBaseJS(pos, layerIndex);
-  if(!simState.weirdMode) return base;
-  const mix = clamp(simState.weirdMix ?? 0.55, 0, 1);
-  const ghostPos = weirdWarpJS(pos);
-  const antiPos = { x: wrap01js(1.0 - pos.x), y: wrap01js(1.0 - pos.y) };
-  const ghost = sampleFieldBaseJS(ghostPos, layerIndex);
-  const anti = sampleFieldBaseJS(antiPos, layerIndex);
-  const shimmer = Math.sin((ghostPos.x + antiPos.y + performance.now()*0.0002) * 17.0) * 0.12;
-  return base * (1.0 - mix) + (ghost * 0.7 + anti * 0.3) * mix + shimmer;
 }
 function evaluateEmitterSamplerJS(gi, pos, heading, seed, timeSec){
   const g = simState.gases[gi];
@@ -956,8 +959,6 @@ function writeSimData(dt=1/60){
   simData[19] = clamp(simState.wormholeR ?? 0.04, 0.005, 0.49);
   simData[20] = simState.sensorTopology|0;     // 0=toroid 1=circle 2=circle+wormhole
   simData[21] = clamp(simState.circleRadius ?? 0.45, 0.1, 0.499);
-  simData[22] = simState.weirdMode ? 1 : 0;
-  simData[23] = clamp(simState.weirdMix ?? 0.55, 0.0, 1.0);
   // update canvas bg
   const a = simState.bgAlpha ?? 1.0;
   cvWrap.style.background = a < 0.01 ? 'transparent'
@@ -1119,7 +1120,7 @@ fn sampleFieldNorm(pos:vec2f, layerIndex:u32) -> f32 {
   let bits = max(1.0, lp.fieldInfo.z);
   return sampleFieldDNA(pos, layerIndex) / bits;
 }
-fn sampleFieldBase(pos:vec2f, layerIndex:u32) -> f32 {
+fn sampleFieldAny(pos:vec2f, layerIndex:u32) -> f32 {
   if(sim.commonMap > 0.5){
     let dims = textureDimensions(commonMapTex);
     let uv = vec2f(wrap01(pos.x), wrap01(pos.y));
@@ -1128,20 +1129,6 @@ fn sampleFieldBase(pos:vec2f, layerIndex:u32) -> f32 {
     return textureLoad(commonMapTex, vec2<i32>(i32(cx), i32(cy)), 0).x;
   }
   return sampleFieldDNA(pos, layerIndex);
-}
-fn weirdWarp(pos:vec2f) -> vec2f {
-  return vec2f(wrap01(1.0 - pos.y), wrap01(pos.x));
-}
-fn sampleFieldAny(pos:vec2f, layerIndex:u32) -> f32 {
-  let base = sampleFieldBase(pos, layerIndex);
-  if(sim.pad22 < 0.5){ return base; }
-  let mix = clamp(sim.pad23, 0.0, 1.0);
-  let ghostPos = weirdWarp(pos);
-  let antiPos = vec2f(wrap01(1.0 - pos.x), wrap01(1.0 - pos.y));
-  let ghost = sampleFieldBase(ghostPos, layerIndex);
-  let anti = sampleFieldBase(antiPos, layerIndex);
-  let shimmer = sin((ghostPos.x + antiPos.y + sim.time * 0.2) * 17.0) * 0.12;
-  return base * (1.0 - mix) + (ghost * 0.7 + anti * 0.3) * mix + shimmer;
 }
 fn sampleTrail(pos:vec2f) -> vec3f {
   let tpos = applyTopologyPos(pos);
@@ -1593,7 +1580,7 @@ fn sampleFieldNorm(pos:vec2f, layerIndex:u32) -> f32 {
   let bits = max(1.0, layers[layerIndex].fieldInfo.z);
   return sampleFieldDNA(pos, layerIndex) / bits;
 }
-fn sampleFieldBase(pos:vec2f, layerIndex:u32) -> f32 {
+fn sampleFieldAny(pos:vec2f, layerIndex:u32) -> f32 {
   if(sim.commonMap > 0.5){
     let dims = textureDimensions(commonMapTex);
     let uv = vec2f(wrap01(pos.x), wrap01(pos.y));
@@ -1602,20 +1589,6 @@ fn sampleFieldBase(pos:vec2f, layerIndex:u32) -> f32 {
     return textureLoad(commonMapTex, vec2<i32>(i32(cx), i32(cy)), 0).x;
   }
   return sampleFieldDNA(pos, layerIndex);
-}
-fn weirdWarp(pos:vec2f) -> vec2f {
-  return vec2f(wrap01(1.0 - pos.y), wrap01(pos.x));
-}
-fn sampleFieldAny(pos:vec2f, layerIndex:u32) -> f32 {
-  let base = sampleFieldBase(pos, layerIndex);
-  if(sim.pad22 < 0.5){ return base; }
-  let mix = clamp(sim.pad23, 0.0, 1.0);
-  let ghostPos = weirdWarp(pos);
-  let antiPos = vec2f(wrap01(1.0 - pos.x), wrap01(1.0 - pos.y));
-  let ghost = sampleFieldBase(ghostPos, layerIndex);
-  let anti = sampleFieldBase(antiPos, layerIndex);
-  let shimmer = sin((ghostPos.x + antiPos.y + sim.time * 0.2) * 17.0) * 0.12;
-  return base * (1.0 - mix) + (ghost * 0.7 + anti * 0.3) * mix + shimmer;
 }
 fn applyTopologyPos(pos: vec2f) -> vec2f {
   let topo = i32(sim.sensorTopo + 0.5);
@@ -2112,13 +2085,6 @@ regParam({id:'sim.substeps',label:'SUBSTEPS / FRAME',type:'number',min:1,max:16,
   fmt:v=>`${Math.round(v)}× sim`,
   get:()=>simState.simSubsteps||1,
   set:v=>{simState.simSubsteps=clamp(Math.round(v),1,16); renderUI();}});
-regParam({id:'sim.weirdMode',label:'WYROCZNIA',type:'list',opts:['OFF','ON'],
-  get:()=>simState.weirdMode?1:0,
-  set:v=>{simState.weirdMode=!!v; updateSensorViz(); renderUI();}});
-regParam({id:'sim.weirdMix',label:'WYROCZNIA · domieszka',type:'number',min:0,max:100,step:5,
-  fmt:v=>`${Math.round(v)}%`,
-  get:()=>Math.round((simState.weirdMix??0.55)*100),
-  set:v=>{simState.weirdMix=clamp(v/100,0,1); updateSensorViz(); renderUI();}});
 regParam({id:'sim.bgColor',label:'KOLOR TŁA',type:'color',
   get:()=>bgHex(),
   set:v=>{
@@ -2181,9 +2147,12 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     get:()=>g().motion.lifespan||0,
     set:v=>{g().motion.lifespan=Math.max(0,Math.round(v)); layersDirty=true; writeLayerData(false);}});
   regParam({id:`g${gi}.life.preset`,label:'preset życia',type:'list',
-    opts:['REBIRTH · restart in place','STREAM · stale z emitera','IMMORTAL · bez śmierci','REINCARNATION · powrót do emitera'],
-    get:()=>['rebirth','stream','immortal','reincarnation'].indexOf((g().life&&g().life.preset)||'rebirth'),
-    set:v=>{ const preset=['rebirth','stream','immortal','reincarnation'][v]; applyLifePreset(g(), preset); layersDirty=true; writeLayerData(false); renderUI(); }});
+    opts:LIFE_PRESETS.map(p=>p.lbl),
+    get:()=>{ const id=(g().life&&g().life.preset)||'immortal'; const i=LIFE_PRESETS.findIndex(p=>p.id===id); return i<0?0:i; },
+    set:v=>{ applyLifePreset(g(), LIFE_PRESETS[v].id); layersDirty=true; writeLayerData(false); renderUI(); }});
+  regParam({id:`g${gi}.life.info`,label:'opis',type:'info',
+    get:()=>{ const id=(g().life&&g().life.preset)||'immortal'; const p=LIFE_PRESETS.find(x=>x.id===id); return p?p.note:''; }});
+
   regParam({id:`g${gi}.life.deathMode`,label:'death mode',type:'list',
     opts:['NONE · immortal','AGE · po lifespanie'],
     get:()=>((g().life&&g().life.deathMode)||'age')==='none'?0:1,
@@ -2228,7 +2197,7 @@ function buildList(){
   if(ctx.type==='root'){
     push([{type:'title',label:'LATENT SPACE WEBGPU'}]);
     push([pRow('sim.layers'), pRow('sim.perLayer'), pRow('sim.decay'), pRow('sim.bgColor'), pRow('sim.bgAlpha'), pRow('sim.reversed'), pRow('sim.particleTopology'), pRow('sim.sensorTopology'), pRow('sim.emitterTopology'), pRow('sim.circleRadius'), pRow('sim.wormholeR'), pRow('sim.commonMap'), pRow('sim.amanda'),
-          pRow('sim.brownMode'), pRow('sim.brownFirst'), pRow('sim.observerLink'), pRow('sim.worldScale'), pRow('sim.simRes'), pRow('sim.substeps'), pRow('sim.weirdMode'), pRow('sim.weirdMix')]);
+          pRow('sim.brownMode'), pRow('sim.brownFirst'), pRow('sim.observerLink'), pRow('sim.worldScale'), pRow('sim.simRes'), pRow('sim.substeps')]);
     push([{type:'head',label:'commonmind · wspólny pałac'}, {type:'preview',kind:'common'}, {type:'note',label:'CommonMap = suma map logicznych wszystkich warstw, z uwzględnieniem observer zoom i aktualnej głębi bitowej.'}]);
     push([{type:'head',label:'akcje'}, {type:'action',label:'REBUILD BUFFERS',key:'r',act:'rebuild'}, {type:'action',label:'RANDOMIZE LAYERS',key:'~',act:'randomize'}]);
     push(Array.from({length:simState.layerCount}, (_,i)=>({type:'nav',label:'GAS '+GAS_NAMES[i],value:layerComplexityLabel(i),key:String((i+1)%10),ctx:{type:'gas',gi:i},gas:i})));
@@ -2247,7 +2216,13 @@ function buildList(){
       pRow(`g${gi}.b.threshold`),
       pRow(`g${gi}.b.traceMind`),
       {type:'note',label:'body=skacze · mind=tylko score · threshold=grawitacja'}]);
-    push([{type:'head',label:'życie'}, pRow(`g${gi}.life.preset`), pRow(`g${gi}.life.deathMode`), pRow(`g${gi}.life.respawnMode`), pRow(`g${gi}.life.velocityMode`), pRow(`g${gi}.life.spawnRate`), pRow(`g${gi}.m.lifespan`), pRow(`g${gi}.l.mode`)]);
+    push([{type:'head',label:'życie'},
+      pRow(`g${gi}.life.preset`),
+      pRow(`g${gi}.life.info`),
+      // read-only preset params
+      (()=>{ const p=LIFE_PRESETS.find(x=>x.id===((simState.gases[gi].life&&simState.gases[gi].life.preset)||'immortal')); return p ? {type:'note',label:`śmierć: ${p.deathMode} · respawn: ${p.respawnMode} · v: ${p.velocityMode}${p.spawnRate>0?' · spawnRate: '+p.spawnRate:''}`} : null; })(),
+      pRow(`g${gi}.m.lifespan`), pRow(`g${gi}.l.mode`)]);
+
     if(simState.gases[gi].lc.mode==='point') push([{type:'head',label:'emiter'}, pRow(`g${gi}.p.x`), pRow(`g${gi}.p.y`), {type:'action',label:'DRAG punkt na płótnie',key:'~',act:'noop'}]);
   }
   const flat=[]; for(const group of groups) for(const row of group) flat.push(row); return {flat,groups};
@@ -2270,6 +2245,7 @@ function renderUI(){
       const isCur=idx===uiCursor; const gas=row.gas!==undefined?' row--gas'+row.gas:''; const cur=isCur?' row--cur':'';
       if(row.type==='head'){ html+='<div class="row row--head"><span class="kb kb--void"> </span><span class="row__lbl">'+row.label+'</span></div>'; idx++; continue; }
       if(row.type==='note'){ html+='<div class="row"><span class="kb kb--void"> </span><span class="row__lbl" style="text-transform:none;white-space:normal;overflow:visible;color:#666">'+row.label+'</span></div>'; idx++; continue; }
+      if(row.type==='info'){ const val=row.get?row.get():''; html+='<div class="row"><span class="kb kb--void"> </span><span class="row__lbl" style="text-transform:none;white-space:normal;overflow:visible;color:#888;font-size:.6rem">'+val+'</span></div>'; idx++; continue; }
       if(row.type==='title'){
         const extra=row.swatch?'<span class="swatch" style="background:'+row.swatch+'"></span>':'';
         html+='<div class="row row--title'+cur+gas+'" data-i="'+idx+'"><span class="kb kb--void"> </span>'+extra+'<span class="row__lbl">'+row.label+'</span></div>'; idx++; continue;
@@ -2298,7 +2274,7 @@ function renderUI(){
   wrap.querySelectorAll('.row__val[data-role="val"]').forEach(el=>{
     el.addEventListener('pointerdown', e=>startValueDrag(e, Number(el.dataset.i)));
   });
-  overlayInfo.textContent = `gas ${GAS_NAMES[selectedLayer]} · ${BEH_OPTIONS[simState.gases[selectedLayer].dec.behavior].lbl} · ${simState.gases[selectedLayer].lc.mode==='chaos'?'Chaos - wszędzie':'Punkt - emiter'} · CommonMap ${simState.commonMap?'ON':'OFF'} · Amanda ${simState.amandaMode?'ON':'OFF'} · Wyrocznia ${simState.weirdMode?'ON':'OFF'}`; updateSensorViz();
+  overlayInfo.textContent = `gas ${GAS_NAMES[selectedLayer]} · ${BEH_OPTIONS[simState.gases[selectedLayer].dec.behavior].lbl} · ${simState.gases[selectedLayer].lc.mode==='chaos'?'Chaos - wszędzie':'Punkt - emiter'} · CommonMap ${simState.commonMap?'ON':'OFF'} · Amanda ${simState.amandaMode?'ON':'OFF'}`; updateSensorViz();
 }
 
 let valueDrag=null;
