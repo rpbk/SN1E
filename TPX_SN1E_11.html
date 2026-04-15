@@ -2286,17 +2286,17 @@ function renderUI(){
     html+='<div class="rg">';
     for(const row of group){
       const isCur=idx===uiCursor; const gas=row.gas!==undefined?' row--gas'+row.gas:''; const cur=isCur?' row--cur':'';
-      if(row.type==='head'){ html+='<div class="row row--head"><span class="kb kb--void"> </span><span class="row__lbl">'+row.label+'</span></div>'; idx++; continue; }
-      if(row.type==='section'){ const open=sectionOpen(row.ctxType,row.name,row.gi??-1); html+='<div class="row row--section row--interactive'+(open?'':' row--collapsed')+'" data-i="'+idx+'"><span class="kb">'+(open?'−':'+')+'</span><span class="row__lbl">'+row.label+'</span></div>'; idx++; continue; }
-      if(row.type==='note'){ html+='<div class="row"><span class="kb kb--void"> </span><span class="row__lbl" style="text-transform:none;white-space:normal;overflow:visible;color:#4f4d49">'+row.label+'</span></div>'; idx++; continue; }
-      if(row.type==='info'){ const val=row.get?row.get():''; html+='<div class="row"><span class="kb kb--void"> </span><span class="row__lbl" style="text-transform:none;white-space:normal;overflow:visible;color:#5b5954;font-size:.64rem">'+val+'</span></div>'; idx++; continue; }
+      if(row.type==='head'){ html+='<div class="row row--head"><span class="kb"></span><span class="row__lbl">'+row.label+'</span></div>'; idx++; continue; }
+      if(row.type==='section'){ const open=sectionOpen(row.ctxType,row.name,row.gi??-1); html+='<div class="row row--section row--interactive'+(open?'':' row--collapsed')+'" data-i="'+idx+'"><span class="kb"></span><span class="row__lbl">'+row.label+'</span></div>'; idx++; continue; }
+      if(row.type==='note'){ html+='<div class="row"><span class="kb"></span><span class="row__lbl" style="text-transform:none;white-space:normal;overflow:visible;color:#4f4d49">'+row.label+'</span></div>'; idx++; continue; }
+      if(row.type==='info'){ const val=row.get?row.get():''; html+='<div class="row"><span class="kb"></span><span class="row__lbl" style="text-transform:none;white-space:normal;overflow:visible;color:#5b5954;font-size:.64rem">'+val+'</span></div>'; idx++; continue; }
       if(row.type==='title'){
         const extra=row.swatch?'<span class="swatch" style="background:'+row.swatch+'"></span>':'';
-        html+='<div class="row row--title'+cur+gas+'" data-i="'+idx+'"><span class="kb kb--void"> </span>'+extra+'<span class="row__lbl">'+row.label+'</span></div>'; idx++; continue;
+        html+='<div class="row row--title'+cur+gas+'" data-i="'+idx+'"><span class="kb"></span>'+extra+'<span class="row__lbl">'+row.label+'</span></div>'; idx++; continue;
       }
       if(row.type==='color'){
         const col=row.get();
-        html+='<div class="row row--interactive'+cur+gas+'" data-i="'+idx+'"><span class="kb">'+(row.key||'')+'</span><span class="row__lbl">'+row.label+'</span><span class="swatch" style="background:'+col+'"></span><span class="row__val" style="font-size:.6rem;min-width:68px">'+col+'</span></div>'; idx++; continue;
+        html+='<div class="row row--interactive'+cur+gas+'" data-i="'+idx+'"><span class="kb"></span><span class="row__lbl">'+row.label+'</span><span class="swatch" style="background:'+col+'"></span><span class="row__val" style="font-size:.6rem;min-width:68px">'+col+'</span></div>'; idx++; continue;
       }
       if(row.type==='preview'){
         const hid=row.kind==='dna'?'dnaPreviewHost':row.kind==='common'?'commonPreviewHost':'sensorPreviewHost';
@@ -2305,7 +2305,7 @@ function renderUI(){
       }
       const classes='row'+cur+gas+(row.type==='nav'?' row--nav':'')+' '+(isInteractive(row)?'row--interactive':'');
       const val = row.type==='nav' && row.value!==undefined ? row.value : rowVal(row);
-      html+='<div class="'+classes+'" data-i="'+idx+'"><span class="kb">'+(row.key||'')+'</span><span class="row__lbl">'+row.label+'</span><span class="row__val" data-role="val" data-i="'+idx+'">'+val+'</span></div>';
+      html+='<div class="'+classes+'" data-i="'+idx+'"><span class="kb"></span><span class="row__lbl">'+row.label+'</span><span class="row__val" data-role="val" data-i="'+idx+'">'+val+'</span></div>';
       idx++;
     }
     html+='</div>';
@@ -3000,6 +3000,10 @@ function updateDnaDots(){
     .hud-panel .previewLbl{background:rgba(8,8,10,.66); color:rgba(255,255,255,.74)}
     .hud-panel .row--section .row__lbl{font-weight:700; letter-spacing:.09em; color:#f3e6b6}
     .hud-panel .row--interactive{cursor:pointer}
+    .hud-panel .kb{opacity:.0; min-width:8px; width:8px; padding:0; border-color:transparent; background:transparent}
+    .hud-panel .row{padding-left:12px}
+    .hud-panel .row:hover{background:rgba(255,255,255,.06)}
+    .hud-panel .row--cur:hover{background:rgba(253,246,227,.14)}
     .hud-panel .row--collapsed{opacity:.88}
     @media (max-width: 1200px){ .hud-panel{max-width:34vw; width:34vw;} }
     @media (max-width: 900px){ #hudDock{gap:8px; inset:8px} .hud-panel{width:46vw; max-width:none} .hud-panel .row__lbl{font-size:.7rem} }
@@ -3010,7 +3014,7 @@ function updateDnaDots(){
   hudDock.id = 'hudDock';
   hudDock.innerHTML = `
     <div class="hud-panel hud-panel--left">
-      <div class="hud-panel__head"><div class="hud-panel__title">SYSTEM</div><div class="hud-panel__sub">global root</div></div>
+      <div class="hud-panel__head"><div class="hud-panel__title">SYSTEM</div><div class="hud-panel__sub">global root · <span id="hudHideBtn" style="cursor:pointer;text-decoration:underline">schowaj HUD</span></div></div>
       <div class="hud-panel__rows" id="hudLeftRows"></div>
     </div>
     <div class="hud-panel hud-panel--right">
@@ -3031,17 +3035,26 @@ function updateDnaDots(){
   function cursorFor(side){ return side==='left' ? hudState.leftCursor : hudState.rightCursor; }
   function setCursor(side, v){ if(side==='left') hudState.leftCursor=v; else hudState.rightCursor=v; }
 
-  function mountPreviewCanvasesDual(){
-    const map = [
-      ['dnaMini','hudRightRows #dnaPreviewHostR'],
-      ['sensorMini','hudRightRows #sensorPreviewHostR'],
-      ['commonMini','hudLeftRows #commonPreviewHostL'],
-      ['commonMini','hudRightRows #commonPreviewHostR']
-    ];
-    for(const [cid, sel] of map){
-      const host = document.querySelector(sel); const cnv = document.getElementById(cid);
-      if(host && cnv && !host.contains(cnv)) host.appendChild(cnv);
+  function ensurePreviewCopy(hostId, sourceId){
+    const host = document.getElementById(hostId);
+    const src = document.getElementById(sourceId);
+    if(!host || !src) return;
+    let cnv = host.querySelector('canvas[data-copy="'+sourceId+'"]');
+    if(!cnv){
+      cnv = document.createElement('canvas');
+      cnv.width = src.width; cnv.height = src.height;
+      cnv.dataset.copy = sourceId;
+      host.appendChild(cnv);
     }
+    const ctx = cnv.getContext('2d');
+    ctx.clearRect(0,0,cnv.width,cnv.height);
+    ctx.drawImage(src,0,0,cnv.width,cnv.height);
+  }
+  function mountPreviewCanvasesDual(){
+    ensurePreviewCopy('dnaPreviewHostR','dnaMini');
+    ensurePreviewCopy('sensorPreviewHostR','sensorMini');
+    ensurePreviewCopy('commonPreviewHostL','commonMini');
+    ensurePreviewCopy('commonPreviewHostR','commonMini');
   }
 
   function renderPanel(containerId, side, ctx, titleText){
@@ -3054,12 +3067,12 @@ function updateDnaDots(){
       html += '<div class="rg">';
       for(const row of group){
         const isCur = idx===c; const gas=row.gas!==undefined?' row--gas'+row.gas:''; const cur=isCur?' row--cur':'';
-        if(row.type==='head'){ html += '<div class="row row--head"><span class="kb kb--void"> </span><span class="row__lbl">'+row.label+'</span></div>'; idx++; continue; }
-        if(row.type==='section'){ const open=sectionOpen(row.ctxType,row.name,row.gi??-1); html += '<div class="row row--section row--interactive'+(open?'':' row--collapsed')+'" data-side="'+side+'" data-i="'+idx+'"><span class="kb">'+(open?'−':'+')+'</span><span class="row__lbl">'+row.label+'</span></div>'; idx++; continue; }
-        if(row.type==='note'){ html += '<div class="row row--note"><span class="kb kb--void"> </span><span class="row__lbl" style="text-transform:none;white-space:normal;overflow:visible">'+row.label+'</span></div>'; idx++; continue; }
-        if(row.type==='info'){ const val=row.get?row.get():''; html += '<div class="row row--note"><span class="kb kb--void"> </span><span class="row__lbl" style="text-transform:none;white-space:normal;overflow:visible">'+val+'</span></div>'; idx++; continue; }
-        if(row.type==='title'){ const extra=row.swatch?'<span class="swatch" style="background:'+row.swatch+'"></span>':''; html += '<div class="row row--title'+cur+gas+'" data-side="'+side+'" data-i="'+idx+'"><span class="kb kb--void"> </span>'+extra+'<span class="row__lbl">'+row.label+'</span></div>'; idx++; continue; }
-        if(row.type==='color'){ const col=row.get(); html += '<div class="row row--interactive'+cur+gas+'" data-side="'+side+'" data-i="'+idx+'"><span class="kb">'+(row.key||'')+'</span><span class="row__lbl">'+row.label+'</span><span class="swatch" style="background:'+col+'"></span><span class="row__val" style="font-size:.66rem;min-width:72px">'+col+'</span></div>'; idx++; continue; }
+        if(row.type==='head'){ html += '<div class="row row--head"><span class="kb"></span><span class="row__lbl">'+row.label+'</span></div>'; idx++; continue; }
+        if(row.type==='section'){ const open=sectionOpen(row.ctxType,row.name,row.gi??-1); html += '<div class="row row--section row--interactive'+(open?'':' row--collapsed')+'" data-side="'+side+'" data-i="'+idx+'"><span class="kb"></span><span class="row__lbl">'+row.label+'</span></div>'; idx++; continue; }
+        if(row.type==='note'){ html += '<div class="row row--note"><span class="kb"></span><span class="row__lbl" style="text-transform:none;white-space:normal;overflow:visible">'+row.label+'</span></div>'; idx++; continue; }
+        if(row.type==='info'){ const val=row.get?row.get():''; html += '<div class="row row--note"><span class="kb"></span><span class="row__lbl" style="text-transform:none;white-space:normal;overflow:visible">'+val+'</span></div>'; idx++; continue; }
+        if(row.type==='title'){ const extra=row.swatch?'<span class="swatch" style="background:'+row.swatch+'"></span>':''; html += '<div class="row row--title'+cur+gas+'" data-side="'+side+'" data-i="'+idx+'"><span class="kb"></span>'+extra+'<span class="row__lbl">'+row.label+'</span></div>'; idx++; continue; }
+        if(row.type==='color'){ const col=row.get(); html += '<div class="row row--interactive'+cur+gas+'" data-side="'+side+'" data-i="'+idx+'"><span class="kb"></span><span class="row__lbl">'+row.label+'</span><span class="swatch" style="background:'+col+'"></span><span class="row__val" style="font-size:.66rem;min-width:72px">'+col+'</span></div>'; idx++; continue; }
         if(row.type==='preview'){
           const hid = row.kind==='dna' ? 'dnaPreviewHostR' : row.kind==='common' ? ('commonPreviewHost'+(side==='left'?'L':'R')) : 'sensorPreviewHostR';
           const lbl = row.kind==='dna'?'DNA MAPA':row.kind==='common'?'COMMONMAP':'SENSOR';
@@ -3067,7 +3080,7 @@ function updateDnaDots(){
         }
         const classes='row'+cur+gas+(row.type==='nav'?' row--nav':'')+' '+(isInteractive(row)?'row--interactive':'');
         const val = row.type==='nav' && row.value!==undefined ? row.value : rowVal(row);
-        html += '<div class="'+classes+'" data-side="'+side+'" data-i="'+idx+'"><span class="kb">'+(row.key||'')+'</span><span class="row__lbl">'+row.label+'</span><span class="row__val" data-role="val" data-side="'+side+'" data-i="'+idx+'">'+val+'</span></div>';
+        html += '<div class="'+classes+'" data-side="'+side+'" data-i="'+idx+'"><span class="kb"></span><span class="row__lbl">'+row.label+'</span><span class="row__val" data-role="val" data-side="'+side+'" data-i="'+idx+'">'+val+'</span></div>';
         idx++;
       }
       html += '</div>';
@@ -3175,20 +3188,19 @@ function updateDnaDots(){
 
   const _renderUI = renderUI;
   renderUI = function(){ renderDualHUD(); };
+  const _updateSensorViz = updateSensorViz;
+  updateSensorViz = function(){ _updateSensorViz(); if(typeof mountPreviewCanvasesDual==='function') mountPreviewCanvasesDual(); };
+  const hudHideBtn = document.getElementById('hudHideBtn');
+  if(hudHideBtn){ hudHideBtn.addEventListener('click', ()=>{ simState.hideHud = true; applyHudVisibility(); }); }
 
+  const BLOCKED_UI_KEYS = new Set(['Tab','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Enter','Escape','[',']','q','Q','e','E','f','F','v','V','h','H','r','R','1','2','3','4','5','6','7','8','9']);
   window.addEventListener('keydown', function(e){
+    if(!BLOCKED_UI_KEYS.has(e.key)) return;
     if(e.target && ['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName)) return;
-    const k=e.key;
-    if(k==='h' || k==='H'){ e.preventDefault(); e.stopImmediatePropagation(); simState.hideHud=!simState.hideHud; applyHudVisibility(); renderDualHUD(); return; }
-    if(simState.hideHud) return;
-    if(k==='Tab'){ e.preventDefault(); e.stopImmediatePropagation(); hudState.focus = hudState.focus==='left' ? 'right' : 'left'; renderDualHUD(); return; }
-    if(k==='ArrowUp'){ e.preventDefault(); e.stopImmediatePropagation(); moveCursorDual(hudState.focus,-1); return; }
-    if(k==='ArrowDown'){ e.preventDefault(); e.stopImmediatePropagation(); moveCursorDual(hudState.focus,1); return; }
-    if(k==='ArrowLeft'){ e.preventDefault(); e.stopImmediatePropagation(); adjustDual(hudState.focus,-1); return; }
-    if(k==='ArrowRight'){ e.preventDefault(); e.stopImmediatePropagation(); adjustDual(hudState.focus,1); return; }
-    if(k==='Enter'){ e.preventDefault(); e.stopImmediatePropagation(); const row=(hudState.focus==='left'?dualFlatLeft:dualFlatRight)[cursorFor(hudState.focus)]; activateDual(hudState.focus, hudState.focus==='left'?{type:'root'}:{type:'gas',gi:selectedLayer}, row); return; }
-    if(k>='1' && k<='9'){ const gi=Number(k)-1; if(gi<simState.layerCount){ e.preventDefault(); e.stopImmediatePropagation(); selectedLayer=gi; hudState.focus='right'; renderDualHUD(); return; } }
+    e.preventDefault();
+    e.stopImmediatePropagation();
   }, true);
+
 
   window.addEventListener('mousedown', (e)=>{
     const panel = e.target.closest('.hud-panel');
