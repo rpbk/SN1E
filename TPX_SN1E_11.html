@@ -1817,7 +1817,6 @@ function mountPreviewCanvases(){
   if(sensorHost && sensorMini.parentElement!==sensorHost) sensorHost.appendChild(sensorMini);
   if(commonHost && commonMini.parentElement!==commonHost) commonHost.appendChild(commonMini);
 }
-function getPreviewLayer(){ const top=uiStack[uiStack.length-1]; return top&&top.type==='gas'?top.gi:selectedLayer; }
 
 function getPreviewLayer(){ return selectedLayer; }
 function updateSensorViz(){ const gi=selectedLayer; drawDnaVizInto(dnaMini, gi, 100, 'toroid'); drawSensorVizInto(sensorMini, gi, 100); drawSensorVizInto(sensorBig, gi, 210); drawCommonVizInto(commonMini, 100); sensorBigWrap.classList.toggle('show', showBigSensor); }
