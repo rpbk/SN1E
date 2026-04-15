@@ -2123,6 +2123,7 @@ function buildList(){
     push([{type:'title',label:'LATENT SPACE WEBGPU'}]);
     push([pRow('sim.layers'), pRow('sim.perLayer'), pRow('sim.decay'), pRow('sim.bgColor'), pRow('sim.bgAlpha'), pRow('sim.reversed'), pRow('sim.particleTopology'), pRow('sim.sensorTopology'), pRow('sim.emitterTopology'), pRow('sim.circleRadius'), pRow('sim.wormholeR'), pRow('sim.commonMap'), pRow('sim.amanda'),
           pRow('sim.brownMode'), pRow('sim.brownFirst'), pRow('sim.observerLink'), pRow('sim.worldScale'), pRow('sim.simRes'), pRow('sim.substeps')]);
+    push([{type:'head',label:'commonmind · wspólny pałac'}, {type:'preview',kind:'common'}, {type:'note',label:'CommonMap = suma map logicznych wszystkich warstw, z uwzględnieniem observer zoom i aktualnej głębi bitowej.'}]);
     push([{type:'head',label:'akcje'}, {type:'action',label:'REBUILD BUFFERS',key:'r',act:'rebuild'}, {type:'action',label:'RANDOMIZE LAYERS',key:'~',act:'randomize'}]);
     push(Array.from({length:simState.layerCount}, (_,i)=>({type:'nav',label:'GAS '+GAS_NAMES[i],value:layerComplexityLabel(i),key:String((i+1)%10),ctx:{type:'gas',gi:i},gas:i})));
     push([{type:'head',label:'status modelu'}, {type:'note',label:'DNA + preset sampler + RGB trail sense · 0-sense RAW / INERTIA · trail mode RAW / TERYTORIUM / MIESZANINA'}]);
