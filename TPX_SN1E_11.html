@@ -2809,7 +2809,7 @@ function randomizeEmitters(){
     g.sampler.trailMode = ['raw','territory','blend','cosine'][Math.floor(Math.random()*4)];
     g.sampler.rel = Array.from({length:3}, (_,ri)=>ri===i ? 1 : (Math.floor(Math.random()*21)-10)/10);
     g.motion.lifespan = Math.random() > 0.72 ? 0 : Math.floor(Math.random() * 2400);
-    applyLifePreset(g, ['rebirth','stream','immortal','reincarnation'][(Math.random()*4)|0]);
+    applyLifePreset(g, LIFE_PRESETS[(Math.random()*LIFE_PRESETS.length)|0].id);
     g.life.spawnRate = Math.round(g.life.spawnRate * 1000) / 1000;
     g.body.bodyRange = Math.floor(Math.random() * 121);
     g.body.stepFraction = 0.15 + Math.random() * 2.35;
