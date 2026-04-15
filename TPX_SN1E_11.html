@@ -2025,13 +2025,13 @@ regParam({id:'sim.reversed',label:'KIERUNEK CZASU',type:'list',opts:['→ PRZÓD
   set:v=>{simState.reversed=!!v; renderUI();}});
 regParam({id:'sim.particleTopology',label:'CZĄSTKA topologia',type:'list',opts:['TOROID','KOŁO','KOŁO+WORMHOLE'],
   get:()=>simState.particleTopology||0,
-  set:v=>{simState.particleTopology=v; renderUI();}}});
+  set:v=>{simState.particleTopology=v; renderUI();}});
 regParam({id:'sim.sensorTopology',label:'SENSOR topologia',type:'list',opts:['TOROID','KOŁO','KOŁO+WORMHOLE'],
   get:()=>simState.sensorTopology||0,
-  set:v=>{simState.sensorTopology=v; renderUI();}}});
+  set:v=>{simState.sensorTopology=v; renderUI();}});
 regParam({id:'sim.emitterTopology',label:'EMITER topologia',type:'list',opts:['TOROID','KOŁO','KOŁO+WORMHOLE'],
   get:()=>simState.emitterTopology||0,
-  set:v=>{simState.emitterTopology=v; renderUI();}}});
+  set:v=>{simState.emitterTopology=v; renderUI();}});
 regParam({id:'sim.circleRadius',label:'promień świata',type:'number',min:10,max:49,step:1,
   fmt:v=>(v/100).toFixed(2),
   get:()=>Math.round((simState.circleRadius??0.45)*100),
