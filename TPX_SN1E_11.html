@@ -2983,6 +2983,9 @@ function updateDnaDots(){
     .hud-panel .row--head .row__lbl{color:rgba(255,230,150,.95); font-size:.64rem}
     .hud-panel .row--note .row__lbl, .hud-panel .row--note{color:rgba(255,255,255,.74)}
     .hud-panel .row__val{background:rgba(255,255,255,.08); color:#ffd773; min-width:86px; padding:3px 8px}
+    .hud-panel .row__val--list{cursor:pointer; position:relative; padding-right:20px}
+    .hud-panel .row__val--list::after{content:'▾'; position:absolute; right:7px; top:50%; transform:translateY(-52%); color:rgba(255,255,255,.72); font-size:11px}
+    .hud-panel .row__val--btn{cursor:pointer}
     .hud-panel .row--nav .row__lbl{color:rgba(255,255,255,.92)}
     .hud-panel .kb{background:rgba(255,255,255,.05); border-color:rgba(255,255,255,.18); color:rgba(255,255,255,.72)}
     .hud-panel .row--cur .kb{background:rgba(255,241,199,.10); border-color:rgba(255,241,199,.28); color:#ffdc7d}
@@ -3013,6 +3016,10 @@ function updateDnaDots(){
       <div class="hud-panel__rows" id="hudRightRows"></div>
     </div>`;
   cvWrap.appendChild(hudDock);
+  const hudSelect = document.createElement('select');
+  hudSelect.id = 'hudNativeSelect';
+  hudSelect.style.cssText = 'position:fixed; z-index:9999; display:none; background:#1a1a1d; color:#f5f5f2; border:1px solid rgba(255,255,255,.22); padding:6px 28px 6px 8px; font:500 12px Courier New,monospace;';
+  document.body.appendChild(hudSelect);
   hudDock.querySelectorAll('.hud-panel, .hud-panel__rows').forEach(el=>{
     el.addEventListener('wheel', (e)=>{
       e.preventDefault(); e.stopPropagation();
@@ -3021,6 +3028,8 @@ function updateDnaDots(){
     }, {passive:false});
   });
 
+  const oldOverlayTop = document.getElementById('overlayTop'); if(oldOverlayTop) oldOverlayTop.remove();
+  const oldHud = document.querySelector('.hud'); if(oldHud) oldHud.style.display='none';
   const hudState = { focus:'right', leftCursor:0, rightCursor:0 };
 
   function buildListForCtx(ctx){
@@ -3078,7 +3087,8 @@ function updateDnaDots(){
         }
         const classes='row'+cur+gas+(row.type==='nav'?' row--nav':'')+' '+(isInteractive(row)?'row--interactive':'');
         const val = row.type==='nav' && row.value!==undefined ? row.value : rowVal(row);
-        html += '<div class="'+classes+'" data-side="'+side+'" data-i="'+idx+'"><span class="kb"></span><span class="row__lbl">'+row.label+'</span><span class="row__val" data-role="val" data-side="'+side+'" data-i="'+idx+'">'+val+'</span></div>';
+        const vcls = 'row__val'+(row.type==='list'?' row__val--list':'')+(row.type==='action'?' row__val--btn':'');
+        html += '<div class="'+classes+'" data-side="'+side+'" data-i="'+idx+'"><span class="kb"></span><span class="row__lbl">'+row.label+'</span><span class="'+vcls+'" data-role="val" data-side="'+side+'" data-i="'+idx+'">'+val+'</span></div>';
         idx++;
       }
       html += '</div>';
@@ -3094,7 +3104,7 @@ function updateDnaDots(){
         hudState.focus = s;
         setCursor(s,i);
         const row = flat[i];
-        if(row && ['nav','action','color','section'].includes(row.type)){ activateDual(s,ctx,row); return; }
+        if(row && ['nav','action','color','section','list'].includes(row.type)){ activateDual(s,ctx,row,el); return; }
         renderDualHUD();
       });
     });
@@ -3106,7 +3116,22 @@ function updateDnaDots(){
 
   let dualFlatLeft = [], dualFlatRight = [];
 
-  function activateDual(side, ctx, row){
+  function closeHudSelect(){ hudSelect.style.display='none'; hudSelect.onchange=null; hudSelect.onblur=null; hudSelect.innerHTML=''; }
+  function openDualSelect(anchorEl, row){
+    if(!row || row.type!=='list') return;
+    const rect = anchorEl.getBoundingClientRect();
+    hudSelect.innerHTML = row.opts.map((opt,i)=>'<option value="'+i+'">'+String(opt).replace(/</g,'&lt;')+'</option>').join('');
+    hudSelect.value = String(row.get());
+    hudSelect.style.left = Math.max(8, rect.left)+'px';
+    hudSelect.style.top = Math.max(8, rect.top)+'px';
+    hudSelect.style.minWidth = Math.max(160, rect.width)+'px';
+    hudSelect.style.display = 'block';
+    hudSelect.onchange = ()=>{ row.set(Number(hudSelect.value)); closeHudSelect(); renderDualHUD(); };
+    hudSelect.onblur = ()=> setTimeout(closeHudSelect, 80);
+    hudSelect.focus();
+  }
+
+  function activateDual(side, ctx, row, anchorEl){
     if(!row) return;
     if(row.type==='section'){ toggleSection(row); renderDualHUD(); return; }
     if(row.type==='nav'){
@@ -3149,7 +3174,7 @@ function updateDnaDots(){
   let dualValueDrag=null;
   function startValueDragDual(e, side, idx, ctx){
     const flat = side==='left' ? dualFlatLeft : dualFlatRight;
-    const row=flat[idx]; if(!row || !['list','number'].includes(row.type)) return;
+    const row=flat[idx]; if(!row || row.type!=='number') return;
     dualValueDrag={pointerId:e.pointerId, side, idx, lastX:e.clientX, accum:0, moved:false};
     hudState.focus=side; setCursor(side, idx);
     e.preventDefault(); e.stopPropagation();
