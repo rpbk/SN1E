@@ -497,10 +497,11 @@ const simState = {
   bgColor: [0, 0, 0],   // [r,g,b] 0-1 — kolor tła trail (steruje fade + blend mode)
   bgAlpha: 1.0,          // 0=przezroczyste 1=pełne — Amanda mode
   reversed: false,       // cofanie czasu
-  centerToroid: false,   // wormhole w środku canvasu
-  wormholeR: 0.04,       // promień wormhole [0..0.5]
-  circleWorld: false,    // circular world topology (RP² boundary)
-  circleRadius: 0.45,    // promień świata w canvas coords
+  particleTopology: 0,   // 0=toroid, 1=circle, 2=circle+wormhole
+  sensorTopology: 0,     // 0=toroid, 1=circle, 2=circle+wormhole
+  emitterTopology: 0,    // 0=toroid, 1=circle, 2=circle+wormhole (JS only)
+  circleRadius: 0.45,    // promień świata
+  wormholeR: 0.04,       // promień wormhole
   layerCount: 1,
   perLayer: 200000,
   gases: Array.from({length:MAX_LAYERS}, (_,i)=>({
@@ -595,31 +596,34 @@ function spinFromValue(v,bits){ let pc=0, x=v>>>0; while(x){ x&=x-1; pc++; } ret
 function wrap01js(v){ return ((v % 1) + 1) % 1; }
 
 // ── JS topology mirror shadera ──────────────────────────────────────────────
-function applyTopologyJS(x, y, vx, vy) {
-  if (simState.circleWorld) {
+function applyTopologyJS(x, y, vx, vy, topoMode) {
+  // topoMode: 0=toroid 1=circle 2=circle+wormhole
+  const topo = topoMode ?? simState.emitterTopology ?? 0;
+  if (topo >= 1) {
     const cr = simState.circleRadius ?? 0.45;
     const dx = x - 0.5, dy = y - 0.5;
     const dist = Math.hypot(dx, dy);
     if (dist > cr && dist > 0.0001) {
       const overshoot = dist - cr;
-      const nx = -dx/dist * Math.max(0.001, cr - overshoot);
-      const ny = -dy/dist * Math.max(0.001, cr - overshoot);
-      return { x: 0.5 + nx, y: 0.5 + ny };
+      return { x: 0.5 - dx/dist * Math.max(0.001, cr - overshoot),
+               y: 0.5 - dy/dist * Math.max(0.001, cr - overshoot) };
     }
-    if (simState.centerToroid && (simState.wormholeR ?? 0.04) > 0 && dist < (simState.wormholeR ?? 0.04) && dist > 0.0001) {
+    if (topo === 2 && (simState.wormholeR ?? 0.04) > 0 && dist < (simState.wormholeR ?? 0.04) && dist > 0.0001) {
       const len = Math.hypot(vx||0.001, vy||0);
       const dirX = (vx||0.001)/len, dirY = (vy||0)/len;
       let t = 9999;
       if (Math.abs(dirX) > 0.00001) { const tx = (dirX > 0 ? 0.5 : -0.5) / dirX; if (tx > 0) t = Math.min(t, tx); }
       if (Math.abs(dirY) > 0.00001) { const ty = (dirY > 0 ? 0.5 : -0.5) / dirY; if (ty > 0) t = Math.min(t, ty); }
-      return { x: Math.min(0.999, Math.max(0.001, 0.5 + dirX*(t-0.001))), y: Math.min(0.999, Math.max(0.001, 0.5 + dirY*(t-0.001))) };
+      return { x: Math.min(0.999, Math.max(0.001, 0.5 + dirX*(t-0.001))),
+               y: Math.min(0.999, Math.max(0.001, 0.5 + dirY*(t-0.001))) };
     }
     return { x, y };
   }
   return { x: wrap01js(x), y: wrap01js(y) };
 }
 function clampToWorld(x, y) {
-  if (simState.circleWorld) {
+  const topo = simState.emitterTopology ?? 0;
+  if (topo >= 1) {
     const cr = simState.circleRadius ?? 0.45;
     const dx = x - 0.5, dy = y - 0.5;
     const dist = Math.hypot(dx, dy);
@@ -913,7 +917,7 @@ function buildParticles(count, layers){
     const a = Math.random() * Math.PI * 2;
     if(g.lc.mode==='chaos'){
       // circular world: spawn w kole żeby uniknąć rogowych artefaktów
-      if(simState.circleWorld){
+      if((simState.particleTopology||0) >= 1){
         const cr = simState.circleRadius ?? 0.45;
         const r2 = Math.sqrt(Math.random()) * cr * 0.98;
         out[base+0] = 0.5 + Math.cos(a) * r2;
@@ -948,7 +952,7 @@ function writeLayerData(randomize=false){
     const base=i*LAYER_FLOATS;
     if(randomize && i < simState.layerCount){
       const t=(i+0.5)/Math.max(1,simState.layerCount); const a=t*Math.PI*2; const rad=0.18 + (i%3)*0.08;
-      const _rrad1 = simState.circleWorld ? Math.min(rad, (simState.circleRadius??0.45)*0.9) : rad;
+      const _rrad1 = (simState.emitterTopology||0)>=1 ? Math.min(rad, (simState.circleRadius??0.45)*0.9) : rad;
       g.emitter.x = 0.5 + Math.cos(a + Math.random()*0.8)*_rrad1;
       g.emitter.y = 0.5 + Math.sin(a + Math.random()*0.8)*_rrad1;
     }
@@ -1003,9 +1007,9 @@ function writeSimData(dt=1/60){
   simData[13] = br; simData[14] = bg; simData[15] = bb;
   simData[16] = simState.bgAlpha ?? 1.0;
   simData[17] = simState.reversed ? 1 : 0;
-  simData[18] = simState.centerToroid ? 1 : 0;
+  simData[18] = simState.particleTopology|0;   // 0=toroid 1=circle 2=circle+wormhole
   simData[19] = clamp(simState.wormholeR ?? 0.04, 0.005, 0.49);
-  simData[20] = simState.circleWorld ? 1 : 0;
+  simData[20] = simState.sensorTopology|0;     // 0=toroid 1=circle 2=circle+wormhole
   simData[21] = clamp(simState.circleRadius ?? 0.45, 0.1, 0.499);
   // update canvas bg
   const a = simState.bgAlpha ?? 1.0;
@@ -1033,10 +1037,10 @@ struct SimParams {
   bgB          : f32,   // slot 15
   bgAlpha      : f32,   // slot 16
   reversed     : f32,   // slot 17
-  centerToroid : f32,   // slot 18 — 1=wormhole w środku aktywny
-  wormholeR    : f32,   // slot 19 — promień wormhole (0..0.5)
-  circleWorld  : f32,   // slot 20 — 1=circular world topology
-  circleRadius : f32,   // slot 21 — promień świata (0.1..0.5)
+  particleTopo : f32,   // slot 18 — 0=toroid 1=circle 2=circle+wormhole
+  wormholeR    : f32,   // slot 19 — promień wormhole
+  sensorTopo   : f32,   // slot 20 — 0=toroid 1=circle 2=circle+wormhole
+  circleRadius : f32,   // slot 21 — promień świata
   pad22        : f32,
   pad23        : f32,
 };
@@ -1088,17 +1092,16 @@ fn wrap01(v:f32) -> f32 {
 // applyTopologyPos: dla sensor samplowania (tylko pozycja, bez wektora)
 // — przechodzi przez tę samą granicę co cząstka
 fn applyTopologyPos(pos: vec2f) -> vec2f {
-  if (sim.circleWorld > 0.5) {
+  let topo = i32(sim.sensorTopo + 0.5);
+  if (topo >= 1) {
     let cr = sim.circleRadius;
-    let wr = sim.wormholeR;
     let d  = pos - vec2f(0.5, 0.5);
     let dist = length(d);
     if (dist > cr && dist > 0.0001) {
       let overshoot = dist - cr;
       return vec2f(0.5, 0.5) - normalize(d) * max(0.001, cr - overshoot);
     }
-    if (sim.centerToroid > 0.5 && wr > 0.0 && dist < wr && dist > 0.0001) {
-      // sensor wchodzi w wormhole → wychodzi na krawędzi okręgu w tym samym kącie
+    if (topo == 2 && sim.wormholeR > 0.0 && dist < sim.wormholeR && dist > 0.0001) {
       return vec2f(0.5, 0.5) + normalize(d) * (cr - 0.001);
     }
     return pos;
@@ -1108,17 +1111,16 @@ fn applyTopologyPos(pos: vec2f) -> vec2f {
 
 // applyTopologyFull: dla ruchu cząstki (zna kierunek ruchu)
 fn applyTopologyFull(pos: vec2f, vel: vec2f) -> vec2f {
-  if (sim.circleWorld > 0.5) {
+  let topo = i32(sim.particleTopo + 0.5); // 0=toroid 1=circle 2=circle+wormhole
+  if (topo >= 1) {
     let cr = sim.circleRadius;
-    let wr = sim.wormholeR;
     let d  = pos - vec2f(0.5, 0.5);
     let dist = length(d);
     if (dist > cr && dist > 0.0001) {
       let overshoot = dist - cr;
-      return clamp(vec2f(0.5, 0.5) - normalize(d) * max(0.001, cr - overshoot),
-                   vec2f(0.001), vec2f(0.999));
+      return clamp(vec2f(0.5, 0.5) - normalize(d) * max(0.001, cr - overshoot), vec2f(0.001), vec2f(0.999));
     }
-    if (sim.centerToroid > 0.5 && wr > 0.0 && dist < wr) {
+    if (topo == 2 && sim.wormholeR > 0.0 && dist < sim.wormholeR) {
       let dir = normalize(select(vec2f(1.0, 0.0), vel, length(vel) > 0.00001));
       var t = 9999.0;
       if (abs(dir.x) > 0.00001) {
@@ -1485,9 +1487,9 @@ struct SimParams {
   bgB          : f32,
   bgAlpha      : f32,
   reversed     : f32,
-  centerToroid : f32,
+  particleTopo : f32,
   wormholeR    : f32,
-  circleWorld  : f32,
+  sensorTopo   : f32,
   circleRadius : f32,
   pad22        : f32,
   pad23        : f32,
@@ -1556,7 +1558,8 @@ fn sampleFieldAny(pos:vec2f, layerIndex:u32) -> f32 {
   return sampleFieldDNA(pos, layerIndex);
 }
 fn applyTopologyPos(pos: vec2f) -> vec2f {
-  if (sim.circleWorld > 0.5) {
+  let topo = i32(sim.sensorTopo + 0.5);
+  if (topo >= 1) {
     let cr = sim.circleRadius;
     let d  = pos - vec2f(0.5, 0.5);
     let dist = length(d);
@@ -1564,7 +1567,7 @@ fn applyTopologyPos(pos: vec2f) -> vec2f {
       let overshoot = dist - cr;
       return vec2f(0.5, 0.5) - normalize(d) * max(0.001, cr - overshoot);
     }
-    if (sim.centerToroid > 0.5 && sim.wormholeR > 0.0 && dist < sim.wormholeR && dist > 0.0001) {
+    if (topo == 2 && sim.wormholeR > 0.0 && dist < sim.wormholeR && dist > 0.0001) {
       return vec2f(0.5, 0.5) + normalize(d) * (cr - 0.001);
     }
     return pos;
@@ -1713,7 +1716,7 @@ struct SimParams {
   pad17 : f32,
   pad18 : f32,
   pad19 : f32,
-  circleWorld  : f32,   // slot 20
+  sensorTopo   : f32,   // slot 20
   circleRadius : f32,   // slot 21
   pad22 : f32,
   pad23 : f32,
@@ -2020,16 +2023,19 @@ regParam({id:'sim.bgAlpha',label:'PRZEZROCZYSTOŚĆ TŁA',type:'number',min:0,ma
 regParam({id:'sim.reversed',label:'KIERUNEK CZASU',type:'list',opts:['→ PRZÓD','← TYŁ'],
   get:()=>simState.reversed?1:0,
   set:v=>{simState.reversed=!!v; renderUI();}});
-regParam({id:'sim.circleWorld',label:'CIRCULAR WORLD',type:'list',opts:['OFF','ON'],
-  get:()=>simState.circleWorld?1:0,
-  set:v=>{simState.circleWorld=!!v; renderUI();}});
+regParam({id:'sim.particleTopology',label:'CZĄSTKA topologia',type:'list',opts:['TOROID','KOŁO','KOŁO+WORMHOLE'],
+  get:()=>simState.particleTopology||0,
+  set:v=>{simState.particleTopology=v; renderUI();}}});
+regParam({id:'sim.sensorTopology',label:'SENSOR topologia',type:'list',opts:['TOROID','KOŁO','KOŁO+WORMHOLE'],
+  get:()=>simState.sensorTopology||0,
+  set:v=>{simState.sensorTopology=v; renderUI();}}});
+regParam({id:'sim.emitterTopology',label:'EMITER topologia',type:'list',opts:['TOROID','KOŁO','KOŁO+WORMHOLE'],
+  get:()=>simState.emitterTopology||0,
+  set:v=>{simState.emitterTopology=v; renderUI();}}});
 regParam({id:'sim.circleRadius',label:'promień świata',type:'number',min:10,max:49,step:1,
   fmt:v=>(v/100).toFixed(2),
   get:()=>Math.round((simState.circleRadius??0.45)*100),
   set:v=>{simState.circleRadius=v/100;}});
-regParam({id:'sim.centerToroid',label:'CENTER-TOROID',type:'list',opts:['OFF','ON'],
-  get:()=>simState.centerToroid?1:0,
-  set:v=>{simState.centerToroid=!!v; renderUI();}});
 regParam({id:'sim.wormholeR',label:'wormhole promień',type:'number',min:1,max:49,step:1,
   fmt:v=>(v/100).toFixed(2),
   get:()=>Math.round((simState.wormholeR??0.04)*100),
@@ -2111,7 +2117,7 @@ function buildList(){
   const groups=[]; const push=rows=>{const v=rows.filter(Boolean); if(v.length) groups.push(v);};
   if(ctx.type==='root'){
     push([{type:'title',label:'LATENT SPACE WEBGPU'}]);
-    push([pRow('sim.layers'), pRow('sim.perLayer'), pRow('sim.decay'), pRow('sim.bgColor'), pRow('sim.bgAlpha'), pRow('sim.reversed'), pRow('sim.circleWorld'), pRow('sim.circleRadius'), pRow('sim.centerToroid'), pRow('sim.wormholeR'), pRow('sim.commonMap'), pRow('sim.amanda'),
+    push([pRow('sim.layers'), pRow('sim.perLayer'), pRow('sim.decay'), pRow('sim.bgColor'), pRow('sim.bgAlpha'), pRow('sim.reversed'), pRow('sim.particleTopology'), pRow('sim.sensorTopology'), pRow('sim.emitterTopology'), pRow('sim.circleRadius'), pRow('sim.wormholeR'), pRow('sim.commonMap'), pRow('sim.amanda'),
           pRow('sim.brownMode'), pRow('sim.brownFirst'), pRow('sim.observerLink'), pRow('sim.worldScale'), pRow('sim.simRes')]);
     push([{type:'head',label:'akcje'}, {type:'action',label:'REBUILD BUFFERS',key:'r',act:'rebuild'}, {type:'action',label:'RANDOMIZE LAYERS',key:'~',act:'randomize'}]);
     push(Array.from({length:simState.layerCount}, (_,i)=>({type:'nav',label:'GAS '+GAS_NAMES[i],key:String((i+1)%10),ctx:{type:'gas',gi:i},gas:i})));
@@ -2300,7 +2306,7 @@ function renderOverlay(){
   overlayCtx.clearRect(0,0,overlayCanvas.width,overlayCanvas.height);
   const dpr=Math.min(devicePixelRatio||1,2);
   // circular world boundary viz
-  if(simState.circleWorld){
+  if((simState.particleTopology||0) >= 1 || (simState.sensorTopology||0) >= 1){
     const r = simState.circleRadius ?? 0.45;
     const cx = overlayCanvas.width/2, cy = overlayCanvas.height/2;
     const px = r * overlayCanvas.width;
@@ -2685,7 +2691,7 @@ function randomizeEmitters(){
     g.body.traceMind = Math.round(Math.random() * 100) / 100;
     const a = (i / Math.max(1, simState.layerCount)) * Math.PI * 2;
     const rad = 0.18 + Math.random() * 0.2;
-    const _rrad2 = simState.circleWorld ? Math.min(rad, (simState.circleRadius??0.45)*0.9) : rad;
+    const _rrad2 = (simState.emitterTopology||0)>=1 ? Math.min(rad, (simState.circleRadius??0.45)*0.9) : rad;
     g.emitter.x = 0.5 + Math.cos(a + Math.random()*1.2)*_rrad2;
     g.emitter.y = 0.5 + Math.sin(a + Math.random()*1.2)*_rrad2;
     g.emitter.vx = (Math.random()*2-1) * 0.004;
@@ -2718,7 +2724,7 @@ function frame(t){
   document.getElementById('seedStat').textContent = SESSION_SEED.toString(16).toUpperCase();
   document.getElementById('logStat').textContent = sessionLog.events.length;
   // Apply Amanda readback results first — before any GPU writes this frame
-  if(simState.amandaMode) amandaApplyPending();
+  if((simState.particleTopology||0) >= 1 || (simState.sensorTopology||0) >= 1){mandaApplyPending();
   if(layersDirty) writeLayerData(false);
   // JS Amanda only runs when GPU Amanda is NOT active
   const emittersMoved = stepAmandaEmitters(dt);
