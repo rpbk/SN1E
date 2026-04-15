@@ -1809,14 +1809,7 @@ function getBrownPresetOrders(presetId){
   return buckets;
 }
 
-function mountPreviewCanvases(){
-  const dnaHost=document.getElementById('dnaPreviewHost');
-  const sensorHost=document.getElementById('sensorPreviewHost');
-  const commonHost=document.getElementById('commonPreviewHost');
-  if(dnaHost && dnaMini.parentElement!==dnaHost) dnaHost.appendChild(dnaMini);
-  if(sensorHost && sensorMini.parentElement!==sensorHost) sensorHost.appendChild(sensorMini);
-  if(commonHost && commonMini.parentElement!==commonHost) commonHost.appendChild(commonMini);
-}
+
 
 function getPreviewLayer(){ return selectedLayer; }
 function updateSensorViz(){ const gi=selectedLayer; drawDnaVizInto(dnaMini, gi, 100, 'toroid'); drawSensorVizInto(sensorMini, gi, 100); drawSensorVizInto(sensorBig, gi, 210); drawCommonVizInto(commonMini, 100); sensorBigWrap.classList.toggle('show', showBigSensor); }
@@ -1983,8 +1976,6 @@ function collapseKey(ctxType, name, gi=-1){ return `${ctxType}:${gi}:${name}`; }
 function sectionRow(name,label,ctxType,gi=-1){ return {type:'section',name,label,ctxType,gi}; }
 function sectionOpen(ctxType,name,gi=-1){ const k=collapseKey(ctxType,name,gi); return uiCollapsed[k]!==false; }
 function toggleSection(row){ const k=collapseKey(row.ctxType,row.name,row.gi??-1); uiCollapsed[k]=!sectionOpen(row.ctxType,row.name,row.gi??-1); }
-function applyHudVisibility(){ const top=document.getElementById('overlayTop'); const hud=document.querySelector('.hud'); if(top) top.style.display=simState.hideHud?'none':''; if(hud) hud.style.display=simState.hideHud?'none':''; }
-
 function applyHudVisibility(){
   const top=document.getElementById('overlayTop'); const hud=document.querySelector('.hud');
   if(top) top.style.display=simState.hideHud?'none':'';
@@ -2057,8 +2048,6 @@ function rowVal(row){
   if(row.type==='number'){ const v=row.get(); return row.fmt ? row.fmt(v) : String(v); }
   return '';
 }
-
-function renderUI(){
 
 // renderUI: IMGUI auto-redraws in renderOverlay() each frame — kept for call-site compat
 function renderUI(){}
