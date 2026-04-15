@@ -2179,11 +2179,18 @@ function moveEmitter(e){ const gi=dragEmitGi>=0?dragEmitGi:selectedLayer; const 
 // ══════════════════════════════════════════════════════════════════════════════
 
 const Input = { x:-100, y:-100, isDown:false, wasDown:false, clicked:false, wheelDelta:0 };
+let _uiPending = { rebuild: false, randomize: false };  // deferred actions
+let _drawingUI = false;  // re-entrancy guard
 window.addEventListener('pointermove', e => { Input.x = e.clientX; Input.y = e.clientY; });
 window.addEventListener('pointerdown', e => { Input.isDown = true; });
 window.addEventListener('pointerup',   e => { Input.isDown = false; });
 window.addEventListener('pointercancel',e=>{ Input.isDown = false; });
 window.addEventListener('wheel', e => { Input.wheelDelta += e.deltaY; }, {passive:true});
+// Called ONCE per RAF frame before drawCanvasUI — keeps click detection stable
+function inputTick(){
+  Input.clicked = Input.isDown && !Input.wasDown;
+  Input.wasDown = Input.isDown;
+}
 
 class LabUI {
   constructor(ctx){
@@ -2217,7 +2224,7 @@ class LabUI {
   get W(){ return this.totalW; }
 
   beginFrame(){
-    Input.clicked = Input.isDown && !Input.wasDown;
+    // Note: Input.clicked/wasDown managed by inputTick() called once per RAF
     if(Input.x < this.W){
       this.targetScrollY -= Input.wheelDelta * 0.75;
       this.targetScrollY = Math.min(0, Math.max(this.targetScrollY, -this.maxScroll));
@@ -2245,7 +2252,6 @@ class LabUI {
       this._drawDD();
       if(Input.clicked && !this._inDD()) this.dropdown = null;
     }
-    Input.wasDown = Input.isDown;
     if(!Input.isDown) this.activeId = null;
   }
 
@@ -2253,7 +2259,8 @@ class LabUI {
     if(!this.dropdown) return false;
     const d = this.dropdown;
     const hDD = d.opts.length * this.rowH;
-    return Input.x>=d.x && Input.x<=d.x+d.w && Input.y>=d.y && Input.y<=d.y+hDD;
+    const y0 = d.clampedY ?? d.y;
+    return Input.x>=d.x && Input.x<=d.x+d.w && Input.y>=y0 && Input.y<=y0+hDD;
   }
 
   isHov(x, y, w, h){
@@ -2292,6 +2299,23 @@ class LabUI {
     ctx.fillText(label, this.p, this.y + 13);
     ctx.drawImage(cvEl, this.p + 86, this.y, iw, ih);
     this.y += ih + 5;
+  }
+  previewsRow(items){
+    // items = [{label, cvEl}, ...]  — rendered side by side
+    const n = items.length, gap = 6;
+    const iw = Math.floor((this.W - this.p*2 - gap*(n-1)) / n);
+    const ih = iw;
+    const ctx = this.ctx;
+    for(let i=0; i<n; i++){
+      const x = this.p + i*(iw+gap);
+      const {label, cvEl} = items[i];
+      ctx.fillStyle='rgba(20,20,24,0.8)'; ctx.fillRect(x, this.y, iw, ih);
+      if(cvEl) ctx.drawImage(cvEl, x, this.y, iw, ih);
+      ctx.fillStyle='rgba(0,0,0,0.55)'; ctx.fillRect(x, this.y+ih-14, iw, 14);
+      ctx.fillStyle=this.T.dim; ctx.font='9px "Courier New",monospace';
+      ctx.textAlign='center'; ctx.fillText(label, x+iw/2, this.y+ih-4); ctx.textAlign='left';
+    }
+    this.y += ih + 6;
   }
 
   row(id, param){
@@ -2384,7 +2408,8 @@ class LabUI {
   _drawDD(){
     const d = this.dropdown;
     const h = d.opts.length * this.rowH;
-    const clY = Math.min(d.y, this.H - h - 4);
+    const clY = Math.min(Math.max(4, d.y), this.H - h - 4);
+    d.clampedY = clY;  // store for hit testing
     const ctx = this.ctx;
     ctx.fillStyle = 'rgba(12,12,16,0.98)'; ctx.fillRect(d.x, clY, d.w, h);
     ctx.strokeStyle = this.T.acc; ctx.strokeRect(d.x, clY, d.w, h);
@@ -2402,6 +2427,9 @@ class LabUI {
 const gui = new LabUI(uiCtx);
 
 function drawCanvasUI(){
+  if(_drawingUI) return;
+  _drawingUI = true;
+  try {
   if(simState.hideHud){
     uiCtx.clearRect(0, 0, uiCanvas.width, uiCanvas.height);
     return;
@@ -2420,8 +2448,8 @@ function drawCanvasUI(){
 
   // ── Action buttons ──
   const bw = Math.floor((gui.W - p*3) / 2);
-  if(gui.btn('REBUILD', p, gui.y, bw, 20)) rebuild();
-  if(gui.btn('RANDOMIZE', p*2+bw, gui.y, bw, 20)) randomizeEmitters();
+  if(gui.btn('REBUILD', p, gui.y, bw, 20)) _uiPending.rebuild=true;
+  if(gui.btn('RANDOMIZE', p*2+bw, gui.y, bw, 20)) _uiPending.randomize=true;
   gui.y += 26;
 
   // ── GLOBAL ──
@@ -2455,9 +2483,7 @@ function drawCanvasUI(){
   gui.y += 28;
 
   // ── Previews ──
-  gui.imgRow('DNA', dnaMini);
-  gui.imgRow('SENSOR', sensorMini);
-  gui.imgRow('COMMON', commonMini);
+  gui.previewsRow([{label:'DNA',cvEl:dnaMini},{label:'SENSOR',cvEl:sensorMini},{label:'COMMON',cvEl:commonMini}]);
 
   // ── Gas identity ──
   gui.row(`g${gi}.color`,     REG.params[`g${gi}.color`]);
@@ -2486,6 +2512,7 @@ function drawCanvasUI(){
   gui.row(`g${gi}.l.mode`,      REG.params[`g${gi}.l.mode`]);
 
   gui.endFrame();
+  } finally { _drawingUI = false; }
 }
 
 
@@ -2856,7 +2883,11 @@ async function init(){
   setStatus(`Running. Trail RGB sense live · max particles API ${maxParticlesByApi.toLocaleString()} · WG ${WORKGROUP}`);
   renderUI();
   updateSensorViz();
+  inputTick();
   renderOverlay();
+  // flush deferred UI actions (called outside drawCanvasUI to avoid re-entrancy)
+  if(_uiPending.rebuild){ _uiPending.rebuild=false; rebuild(); }
+  if(_uiPending.randomize){ _uiPending.randomize=false; randomizeEmitters(); }
   requestAnimationFrame(frame);
 }
 
@@ -2984,7 +3015,11 @@ function frame(t){
   if(hasPointLayers) amandaStartMapAsync();
   if(emittersMoved) renderUI();
   if(simState.amandaMode) updateDnaDots();
+  inputTick();
   renderOverlay();
+  // flush deferred UI actions (called outside drawCanvasUI to avoid re-entrancy)
+  if(_uiPending.rebuild){ _uiPending.rebuild=false; rebuild(); }
+  if(_uiPending.randomize){ _uiPending.randomize=false; randomizeEmitters(); }
   requestAnimationFrame(frame);
 }
 
