@@ -1883,7 +1883,8 @@ function drawDnaVizInto(canvasEl, gi, size=48, domain='toroid'){
   for(let y=0;y<H;y++) for(let x=0;x<W;x++){
     const ax=((x/W)*(1<<bits))|0, by=((y/H)*(1<<bits))|0;
     const raw = spinFromValue(fieldValueForMode(ax,by,mode,bits), bits); // [-bits,+bits]
-    const [r,g2,b] = voltageToRGB(raw / Math.max(1, bits));             // normalize to [-1,+1]
+    const vs = simState.voltageScale ?? 1.0;
+    const [r,g2,b] = voltageToRGB(raw / Math.max(1, bits) * vs); // normalize × voltageScale
     const i=(y*W+x)*4;
     img.data[i]=r; img.data[i+1]=g2; img.data[i+2]=b; img.data[i+3]=255;
   }
@@ -1942,7 +1943,8 @@ function drawCommonVizInto(canvasEl, size=48){
     }
     // average → [-1, +1], same as what GPU CommonMap stores (after our normalization fix)
     const v = sum / Math.max(1, n);
-    const [r,g2,b] = voltageToRGB(v);
+    const vs = simState.voltageScale ?? 1.0;
+    const [r,g2,b] = voltageToRGB(v * vs);
     const i=(y*W+x)*4;
     img.data[i]=r; img.data[i+1]=g2; img.data[i+2]=b; img.data[i+3]=255;
   }
