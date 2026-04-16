@@ -1054,11 +1054,16 @@ fn sampleFieldNorm(pos:vec2f, layerIndex:u32) -> f32 {
 }
 fn sampleFieldAny(pos:vec2f, layerIndex:u32) -> f32 {
   if(sim.commonMap > 0.5){
+    // CommonMap stores normalized voltage [-1,+1] (sum/layerCount).
+    // Scale back to raw DNA range [-bits,+bits] so signal strength is
+    // consistent whether CommonMap is on or off.
+    let lp = layers[layerIndex];
+    let bits = max(1.0, f32(max(1u, u32(lp.fieldInfo.z))));
     let dims = textureDimensions(commonMapTex);
     let uv = vec2f(wrap01(pos.x), wrap01(pos.y));
     let cx = min(u32(uv.x * f32(max(1u, dims.x))), max(1u, dims.x) - 1u);
     let cy = min(u32(uv.y * f32(max(1u, dims.y))), max(1u, dims.y) - 1u);
-    return textureLoad(commonMapTex, vec2<i32>(i32(cx), i32(cy)), 0).x;
+    return textureLoad(commonMapTex, vec2<i32>(i32(cx), i32(cy)), 0).x * bits;
   }
   return sampleFieldDNA(pos, layerIndex);
 }
@@ -1508,11 +1513,16 @@ fn sampleFieldNorm(pos:vec2f, layerIndex:u32) -> f32 {
 }
 fn sampleFieldAny(pos:vec2f, layerIndex:u32) -> f32 {
   if(sim.commonMap > 0.5){
+    // CommonMap stores normalized voltage [-1,+1] (sum/layerCount).
+    // Scale back to raw DNA range [-bits,+bits] so signal strength is
+    // consistent whether CommonMap is on or off.
+    let lp = layers[layerIndex];
+    let bits = max(1.0, f32(max(1u, u32(lp.fieldInfo.z))));
     let dims = textureDimensions(commonMapTex);
     let uv = vec2f(wrap01(pos.x), wrap01(pos.y));
     let cx = min(u32(uv.x * f32(max(1u, dims.x))), max(1u, dims.x) - 1u);
     let cy = min(u32(uv.y * f32(max(1u, dims.y))), max(1u, dims.y) - 1u);
-    return textureLoad(commonMapTex, vec2<i32>(i32(cx), i32(cy)), 0).x;
+    return textureLoad(commonMapTex, vec2<i32>(i32(cx), i32(cy)), 0).x * bits;
   }
   return sampleFieldDNA(pos, layerIndex);
 }
@@ -1854,22 +1864,28 @@ function drawSensorVizInto(canvasEl, gi, size=64){
     ctx.restore();
   }
 }
+// ── Shared voltage→color mapping ─────────────────────────────────────────
+// v in [-1, +1]:  -1=blue(cold/wall)  0=dark(neutral)  +1=orange(hot/open)
+function voltageToRGB(v){
+  const t = Math.max(0, Math.min(1, (v + 1) * 0.5)); // [-1,+1] → [0,1]
+  // cold (blue) ←→ neutral (dark) ←→ hot (orange/gold)
+  const r = t > 0.5 ? Math.round(255 * (t - 0.5) * 2)         : 0;
+  const g = t > 0.5 ? Math.round(140 * (t - 0.5) * 2)         : 0;
+  const b = t < 0.5 ? Math.round(255 * (1 - t * 2))           : 0;
+  return [r, g, b];
+}
+
 function drawDnaVizInto(canvasEl, gi, size=48, domain='toroid'){
-  const ctx=canvasEl.getContext('2d'); const g=simState.gases[gi]; const bits=Math.max(1,Math.min(12,g.field.bits|0)); const mode=g.field.dna|0; const W=canvasEl.width, H=canvasEl.height;
+  const ctx=canvasEl.getContext('2d'); const g=simState.gases[gi];
+  const bits=Math.max(1,Math.min(12,g.field.bits|0)); const mode=g.field.dna|0;
+  const W=canvasEl.width, H=canvasEl.height;
   const img=ctx.createImageData(W,H);
-  for(let y=0;y<H;y++){
-    for(let x=0;x<W;x++){
-      let ax, by;
-      if(domain==='toroid'){ ax=((x/W)*(1<<bits))|0; by=((y/H)*(1<<bits))|0; }
-      else { ax=((x/W)*(1<<bits))|0; by=((y/H)*(1<<bits))|0; }
-      const spin=spinFromValue(fieldValueForMode(ax,by,mode,bits), bits);
-      const t=(spin+bits)/(bits*2||1);
-      const i=(y*W+x)*4;
-      const r=t<0.5?255:Math.round(255*(1-(t-0.5)*2));
-      const b=t>0.5?255:Math.round(255*(t*2));
-      const gch=Math.round((1-Math.abs(t-0.5)*2)*90);
-      img.data[i]=r; img.data[i+1]=gch; img.data[i+2]=b; img.data[i+3]=255;
-    }
+  for(let y=0;y<H;y++) for(let x=0;x<W;x++){
+    const ax=((x/W)*(1<<bits))|0, by=((y/H)*(1<<bits))|0;
+    const raw = spinFromValue(fieldValueForMode(ax,by,mode,bits), bits); // [-bits,+bits]
+    const [r,g2,b] = voltageToRGB(raw / Math.max(1, bits));             // normalize to [-1,+1]
+    const i=(y*W+x)*4;
+    img.data[i]=r; img.data[i+1]=g2; img.data[i+2]=b; img.data[i+3]=255;
   }
   ctx.putImageData(img,0,0);
 }
@@ -1912,22 +1928,23 @@ function drawCommonVizInto(canvasEl, size=48){
   const bitsMax = Math.max(1, ...simState.gases.slice(0, simState.layerCount).map(g => g.field.bits|0));
   const bits = Math.max(1, Math.min(12, bitsMax + zoomBias));
   const p = 1 << bits; const img = ctx.createImageData(W,H);
+  const n = simState.layerCount;
   for(let y=0;y<H;y++) for(let x=0;x<W;x++){
     const ax=((x/W)*p)|0, by=((y/H)*p)|0;
     let sum = 0;
-    for(let li=0; li<simState.layerCount; li++){
+    for(let li=0; li<n; li++){
       const g=simState.gases[li];
       const lb = Math.max(1, Math.min(bits, g.field.bits|0));
       const mask=(1<<lb)-1;
       const sx=ax & mask, sy=by & mask;
+      // sampleFieldNorm equivalent: spin / lb → [-1, +1] per layer
       sum += spinFromValue(fieldValueForMode(sx, sy, g.field.dna|0, lb), lb) / lb;
     }
-    const t = Math.max(0, Math.min(1, (sum + simState.layerCount) / Math.max(1, simState.layerCount*2)));
+    // average → [-1, +1], same as what GPU CommonMap stores (after our normalization fix)
+    const v = sum / Math.max(1, n);
+    const [r,g2,b] = voltageToRGB(v);
     const i=(y*W+x)*4;
-    img.data[i]=Math.round(255*Math.max(0, 1-Math.abs(t-0.75)*2.2));
-    img.data[i+1]=Math.round(255*(1-Math.abs(t-0.5)*2));
-    img.data[i+2]=Math.round(255*Math.max(0, 1-Math.abs(t-0.25)*2.2));
-    img.data[i+3]=255;
+    img.data[i]=r; img.data[i+1]=g2; img.data[i+2]=b; img.data[i+3]=255;
   }
   commonVizCache.key = key;
   commonVizCache.image = img;
