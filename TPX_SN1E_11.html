@@ -159,6 +159,25 @@ injectGasCss();
 // portions of any past state; stochastic steps diverge naturally (intended).
 const SESSION_SEED = Math.floor(Math.random() * 0xFFFFFFFF);
 let _simStep = 0;  // incremented each frame
+
+// ── Observation system ─────────────────────────────────────────────────────
+// Particle indices can be added via multiple methods (click, keyboard, API).
+// GPU readback will populate positions; for now JS-only state.
+const MAX_OBSERVED = 8;
+const observed = {
+  particles: [],        // [{idx, gasLayer, trail:[{x,y}], color}]
+  addByIndex(idx, gasLayer, color){
+    if(this.particles.find(p=>p.idx===idx)) return; // already watching
+    if(this.particles.length >= MAX_OBSERVED) this.particles.shift(); // drop oldest
+    this.particles.push({ idx, gasLayer, color, trail:[] });
+  },
+  remove(idx){ this.particles = this.particles.filter(p=>p.idx!==idx); },
+  clear(){ this.particles = []; },
+  appendPosition(idx, x, y){
+    const p = this.particles.find(p=>p.idx===idx);
+    if(p) p.trail.push({x,y});
+  },
+};
 const sessionLog = {
   seed: SESSION_SEED,
   startedAt: Date.now(),
@@ -255,6 +274,7 @@ const SPAWN_OPTIONS = [
 ];
 
 const simState = {
+  paused: false,         // zatrzymanie symulacji (UI żyje)
   blurDecay: 30,
   commonMap: false,
   amandaMode: false,
@@ -2149,6 +2169,8 @@ window.addEventListener('keydown', e=>{
   if(k==='f'){ fitToView(); return; }
   if(k==='v'){ showBigSensor=!showBigSensor; sensorBigWrap.classList.toggle('show', showBigSensor); updateSensorViz(); return; }
   if(k==='h' || k==='H'){ simState.hideHud=!simState.hideHud; applyHudVisibility(); return; }
+  if(k===' '){ e.preventDefault(); simState.paused = !simState.paused; return; }
+  if(k==='.'){ e.preventDefault(); if(simState.paused){ simState._stepOnce = true; } return; }
   if(uiStack.length===1){
     if(k>='1' && k<='6'){ const gi=Number(k)-1; if(gi<simState.layerCount){ uiStack.push({type:'gas',gi}); uiCursor=0; renderUI(); return; } }
     if(k==='r'){ rebuild(); renderUI(); return; }
@@ -2523,6 +2545,66 @@ class LabUI {
 const gui = new LabUI(uiCtx);
 const guiRight = new LabUI(uiCtx, 0); // xOff set dynamically each frame
 
+function drawTransportBar(ctx, canvasW, canvasH, leftW, rightW){
+  const BAR_H = 36, BAR_W = 280, RADIUS = 6;
+  const x0 = leftW + Math.floor((canvasW - leftW - rightW - BAR_W) / 2);
+  const y0 = canvasH - BAR_H - 10;
+  if(x0 < leftW) return; // not enough space
+
+  const T = gui.T; // borrow theme
+  const paused = simState.paused;
+
+  // background pill
+  ctx.fillStyle = 'rgba(8,8,11,0.93)';
+  ctx.beginPath();
+  ctx.roundRect(x0, y0, BAR_W, BAR_H, RADIUS);
+  ctx.fill();
+  ctx.strokeStyle = T.border;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  // ── buttons ──────────────────────────────────────────
+  const BTN_H = 22, BTN_Y = y0 + (BAR_H - BTN_H) / 2;
+  let bx = x0 + 10;
+
+  // PLAY / PAUSE
+  const ppW = 64;
+  const ppHov = Input.x>=bx && Input.x<=bx+ppW && Input.y>=BTN_Y && Input.y<=BTN_Y+BTN_H;
+  ctx.fillStyle = ppHov ? T.accHov : T.acc;
+  ctx.fillRect(bx, BTN_Y, ppW, BTN_H);
+  ctx.fillStyle = T.btnText;
+  ctx.font = 'bold 10px "Courier New",monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText(paused ? '▶  PLAY' : '⏸  PAUSE', bx + ppW/2, BTN_Y + BTN_H*0.72);
+  if(ppHov && Input.clicked){ simState.paused = !simState.paused; }
+  bx += ppW + 6;
+
+  // STEP (only useful when paused)
+  const stW = 48;
+  const stAlpha = paused ? 1.0 : 0.35;
+  const stHov = paused && Input.x>=bx && Input.x<=bx+stW && Input.y>=BTN_Y && Input.y<=BTN_Y+BTN_H;
+  ctx.fillStyle = stHov ? T.accHov : `rgba(184,146,42,${stAlpha})`;
+  ctx.fillRect(bx, BTN_Y, stW, BTN_H);
+  ctx.fillStyle = stHov ? T.btnText : `rgba(13,13,14,${stAlpha})`;
+  ctx.fillText('STEP', bx + stW/2, BTN_Y + BTN_H*0.72);
+  if(stHov && Input.clicked){ simState._stepOnce = true; }
+  bx += stW + 12;
+
+  // status dot + step counter
+  ctx.textAlign = 'left';
+  ctx.fillStyle = paused ? '#e07040' : '#60c060';
+  ctx.beginPath(); ctx.arc(bx + 5, y0 + BAR_H/2, 4, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = T.dim;
+  ctx.font = '9px "Courier New",monospace';
+  ctx.fillText(paused ? 'PAUSED' : 'RUNNING', bx + 14, y0 + BAR_H/2 + 4);
+
+  // step count (right side)
+  ctx.textAlign = 'right';
+  ctx.fillStyle = T.dim;
+  ctx.fillText(`step ${_simStep}`, x0 + BAR_W - 10, y0 + BAR_H/2 + 4);
+  ctx.textAlign = 'left';
+}
+
 function drawCanvasUI(){
   if(_drawingUI) return;
   _drawingUI = true;
@@ -2637,6 +2719,9 @@ function drawCanvasUI(){
   }
 
   guiRight.endFrame();
+
+  // ── BOTTOM TRANSPORT BAR ───────────────────────────────
+  drawTransportBar(uiCtx, uiCanvas.width, uiCanvas.height, gui.W, guiRight.W);
 
   } finally { _drawingUI = false; }
 }
@@ -3108,40 +3193,44 @@ function frame(t){
   const emittersMoved = false;
   updateBrownSensors();
   const hasPointLayers = simState.gases.slice(0,simState.layerCount).some(g=>g.lc.mode==='point');
-  const substeps = Math.max(1, simState.simSubsteps||1);
-  const subDt = dt / substeps;
-  const encoder = device.createCommandEncoder();
-  let currentRead = readTrailIndex;
-  const isLight = bgLuma() > 0.5;
-  const [br,bg_,bb] = simState.bgColor;
-  const clearCol = {r:br,g:bg_,b:bb,a:1};
-  for(let si=0; si<substeps; si++){
-    _simStep++;
-    writeSimData(subDt);
-    const writeTrailIndex = 1 - currentRead;
-    const cpass = encoder.beginComputePass();
-    cpass.setPipeline(computePipeline); cpass.setBindGroup(0, computeBindGroups[currentRead]); cpass.dispatchWorkgroups(Math.ceil(particleCount / WORKGROUP));
-    if(hasPointLayers && amandaBindGroups[currentRead]){
-      cpass.setPipeline(amandaPipeline);
-      cpass.setBindGroup(0, amandaBindGroups[currentRead]);
-      cpass.dispatchWorkgroups(1);
+
+  if(!simState.paused || simState._stepOnce){
+    simState._stepOnce = false;
+    const substeps = Math.max(1, simState.simSubsteps||1);
+    const subDt = dt / substeps;
+    const encoder = device.createCommandEncoder();
+    let currentRead = readTrailIndex;
+    const isLight = bgLuma() > 0.5;
+    const [br,bg_,bb] = simState.bgColor;
+    const clearCol = {r:br,g:bg_,b:bb,a:1};
+    for(let si=0; si<substeps; si++){
+      _simStep++;
+      writeSimData(subDt);
+      const writeTrailIndex = 1 - currentRead;
+      const cpass = encoder.beginComputePass();
+      cpass.setPipeline(computePipeline); cpass.setBindGroup(0, computeBindGroups[currentRead]); cpass.dispatchWorkgroups(Math.ceil(particleCount / WORKGROUP));
+      if(hasPointLayers && amandaBindGroups[currentRead]){
+        cpass.setPipeline(amandaPipeline);
+        cpass.setBindGroup(0, amandaBindGroups[currentRead]);
+        cpass.dispatchWorkgroups(1);
+      }
+      cpass.end();
+      const fadePass = encoder.beginRenderPass({colorAttachments:[{view:trailViews[writeTrailIndex], clearValue:clearCol, loadOp:'clear', storeOp:'store'}]});
+      fadePass.setPipeline(fadePipeline); fadePass.setBindGroup(0, fadeBindGroups[currentRead]); fadePass.draw(3,1,0,0); fadePass.end();
+      const trailPass = encoder.beginRenderPass({colorAttachments:[{view:trailViews[writeTrailIndex], loadOp:'load', storeOp:'store'}]});
+      trailPass.setPipeline(isLight ? pointPipelineWhite : pointPipeline);
+      trailPass.setBindGroup(0, renderBindGroup); trailPass.draw(6, particleCount, 0, 0); trailPass.end();
+      currentRead = writeTrailIndex;
     }
-    cpass.end();
-    const fadePass = encoder.beginRenderPass({colorAttachments:[{view:trailViews[writeTrailIndex], clearValue:clearCol, loadOp:'clear', storeOp:'store'}]});
-    fadePass.setPipeline(fadePipeline); fadePass.setBindGroup(0, fadeBindGroups[currentRead]); fadePass.draw(3,1,0,0); fadePass.end();
-    const trailPass = encoder.beginRenderPass({colorAttachments:[{view:trailViews[writeTrailIndex], loadOp:'load', storeOp:'store'}]});
-    trailPass.setPipeline(isLight ? pointPipelineWhite : pointPipeline);
-    trailPass.setBindGroup(0, renderBindGroup); trailPass.draw(6, particleCount, 0, 0); trailPass.end();
-    currentRead = writeTrailIndex;
+    const view = context.getCurrentTexture().createView();
+    const displayPass = encoder.beginRenderPass({colorAttachments:[{view, clearValue:{r:0,g:0,b:0,a:1}, loadOp:'clear', storeOp:'store'}]});
+    displayPass.setPipeline(displayPipeline); displayPass.setBindGroup(0, displayBindGroups[currentRead]); displayPass.draw(3,1,0,0); displayPass.end();
+    if(hasPointLayers && amandaOutBuffer) amandaScheduleReadback(encoder);
+    device.queue.submit([encoder.finish()]);
+    readTrailIndex = currentRead;
+    if(hasPointLayers) amandaStartMapAsync();
   }
-  const view = context.getCurrentTexture().createView();
-  const displayPass = encoder.beginRenderPass({colorAttachments:[{view, clearValue:{r:0,g:0,b:0,a:1}, loadOp:'clear', storeOp:'store'}]});
-  displayPass.setPipeline(displayPipeline); displayPass.setBindGroup(0, displayBindGroups[currentRead]); displayPass.draw(3,1,0,0); displayPass.end();
-  if(hasPointLayers && amandaOutBuffer) amandaScheduleReadback(encoder);
-  device.queue.submit([encoder.finish()]);
-  readTrailIndex = currentRead;
-  if(hasPointLayers) amandaStartMapAsync();
-  if(emittersMoved) renderUI();
+
   if(simState.amandaMode) updateDnaDots();
   inputTick();
   renderOverlay();
