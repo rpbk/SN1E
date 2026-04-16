@@ -2521,6 +2521,7 @@ class LabUI {
     this.ctx.font = '11px "Inter",system-ui,sans-serif';
     this.ctx.fillText(param.label.substring(0, 21), p, this.y + 14);
     if(param.type === 'number') this._slider(id, param, x2, x3);
+    else if(param.type === 'list' && (param.opts||[]).length === 2) this._switch(id, param, x2, x3);
     else if(param.type === 'list') this._list(id, param, x2, x3);
     else if(param.type === 'color') this._color(id, param, x2, x3);
     this.y += rowH + gap;
@@ -2563,6 +2564,45 @@ class LabUI {
     ctx.fillStyle = act ? this.T.accHov : (hov ? 'rgba(184,146,42,0.5)' : this.T.accDim);
     ctx.fillRect(x3, this.y, this.wCtrl * t, this.rowH);
     ctx.strokeStyle = this.T.border; ctx.strokeRect(x3, this.y, this.wCtrl, this.rowH);
+  }
+
+  _switch(id, param, x2, x3){
+    const vi  = param.get();
+    const ctx = this.ctx;
+    const o   = param.opts || [];
+    const hw  = Math.floor(this.wCtrl / 2); // half width
+
+    // value index display
+    ctx.fillStyle = this.T.text;
+    ctx.font = '11px "Inter",system-ui,sans-serif';
+    ctx.fillText(`[${vi}]`, x2, this.y + 14);
+
+    for(let i = 0; i < 2; i++){
+      const bx  = x3 + i * hw;
+      const active = vi === i;
+      const hov  = this.isHov(bx, this.y, hw - 1, this.rowH);
+
+      // background
+      ctx.fillStyle = active
+        ? (hov ? this.T.accHov : this.T.acc)
+        : (hov ? 'rgba(60,60,66,0.9)' : 'rgba(22,22,26,0.85)');
+      ctx.fillRect(bx, this.y, hw - 1, this.rowH);
+
+      // border
+      ctx.strokeStyle = active ? this.T.acc : this.T.border;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(bx, this.y, hw - 1, this.rowH);
+
+      // label
+      ctx.fillStyle = active ? this.T.btnText : this.T.dim;
+      ctx.font = (active ? '600 ' : '') + '10px "Inter",system-ui,sans-serif';
+      ctx.textAlign = 'center';
+      const lbl = (o[i] || '').substring(0, 8);
+      ctx.fillText(lbl, bx + (hw - 1) / 2, this.y + 14);
+      ctx.textAlign = 'left';
+
+      if(hov && Input.clicked && !this.dropdown) param.set(i);
+    }
   }
 
   _list(id, param, x2, x3){
