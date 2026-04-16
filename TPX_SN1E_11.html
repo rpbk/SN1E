@@ -1979,6 +1979,7 @@ function toggleSection(row){ const k=collapseKey(row.ctxType,row.name,row.gi??-1
 function applyHudVisibility(){
   const top=document.getElementById('overlayTop'); const hud=document.querySelector('.hud');
   if(top) top.style.display=simState.hideHud?'none':'';
+  if(top) top.style.right = (gui.totalW + 16) + 'px';
   if(hud) hud.style.display=simState.hideHud?'none':'';
 }
 
@@ -2193,8 +2194,9 @@ function inputTick(){
 }
 
 class LabUI {
-  constructor(ctx){
+  constructor(ctx, xOff=0){
     this.ctx = ctx;
+    this.xOff = xOff;
     this.wLabel = 128; this.wVal = 62; this.wCtrl = 148;
     this.p = 12;   // padding
     this.gap = 4;
@@ -2219,6 +2221,7 @@ class LabUI {
     this.targetScrollY = 0;
     this.maxScroll = 0;
     this.y = 0;
+    this.sectionOpen = {}; // id -> bool (default true)
   }
 
   get H(){ return this.ctx.canvas.height; }
@@ -2226,34 +2229,40 @@ class LabUI {
 
   beginFrame(){
     // Note: Input.clicked/wasDown managed by inputTick() called once per RAF
-    if(Input.x < this.W){
+    const lx = Input.x - this.xOff;
+    if(lx >= 0 && lx < this.W){
       this.targetScrollY -= Input.wheelDelta * 0.75;
       this.targetScrollY = Math.min(0, Math.max(this.targetScrollY, -this.maxScroll));
     }
-    Input.wheelDelta = 0;
     this.scrollY += (this.targetScrollY - this.scrollY) * 0.18;
     this.y = Math.round(this.scrollY) + 8;
 
     const ctx = this.ctx;
-    ctx.clearRect(0, 0, this.W, this.H);
+    ctx.clearRect(this.xOff, 0, this.W, this.H);
+
+    ctx.save(); // outer: translate
+    ctx.translate(this.xOff, 0);
+
     ctx.fillStyle = this.T.panelBg;
     ctx.fillRect(0, 0, this.W, this.H);
     ctx.strokeStyle = this.T.border;
     ctx.lineWidth = 1;
     ctx.beginPath(); ctx.moveTo(this.W - 0.5, 0); ctx.lineTo(this.W - 0.5, this.H); ctx.stroke();
 
-    ctx.save();
+    ctx.save(); // inner: clip
     ctx.beginPath(); ctx.rect(0, 0, this.W, this.H); ctx.clip();
   }
 
   endFrame(){
     this.maxScroll = Math.max(0, (this.y - this.scrollY) - this.H + 40);
-    this.ctx.restore();
+    this.ctx.restore(); // inner: clip
+    // translate still active — dropdown draws in local coords
     if(this.dropdown){
       this._drawDD();
       const openedThisFrame = this.dropdown && this.dropdown.openedAt === this.frameToken;
       if(Input.clicked && !openedThisFrame && !this._inDD()) this.dropdown = null;
     }
+    this.ctx.restore(); // outer: translate
     if(!Input.isDown) this.activeId = null;
   }
 
@@ -2263,12 +2272,14 @@ class LabUI {
     const hDD = d.opts.length * this.rowH;
     const x0 = d.clampedX ?? d.x;
     const y0 = d.clampedY ?? d.y;
-    return Input.x>=x0 && Input.x<=x0+d.w && Input.y>=y0 && Input.y<=y0+hDD;
+    const lx = Input.x - this.xOff;
+    return lx>=x0 && lx<=x0+d.w && Input.y>=y0 && Input.y<=y0+hDD;
   }
 
   isHov(x, y, w, h){
     if(this.dropdown && this._inDD()) return false;
-    return Input.x>=x && Input.x<=x+w && Input.y>=y && Input.y<=y+h;
+    const lx = Input.x - this.xOff;
+    return lx>=x && lx<=x+w && Input.y>=y && Input.y<=y+h;
   }
 
   header(title){
@@ -2279,6 +2290,62 @@ class LabUI {
     ctx.font = 'bold 11px "Courier New",monospace';
     ctx.fillText(title, this.p, this.y + 16);
     this.y += 28;
+  }
+
+  // Tweakpane-style section: colored left bar, collapsible
+  // returns true if open (caller wraps content in if block)
+  section(id, label, color){
+    const col = color || this.T.acc;
+    const ctx = this.ctx;
+    const isOpen = this.sectionOpen[id] !== false; // default open
+    const h = 20;
+    const hov = this.isHov(0, this.y, this.W, h);
+    if(hov && Input.clicked && !this.dropdown){
+      this.sectionOpen[id] = !isOpen;
+    }
+    ctx.fillStyle = hov ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.28)';
+    ctx.fillRect(0, this.y, this.W, h);
+    // colored left accent bar
+    ctx.fillStyle = col;
+    ctx.fillRect(0, this.y, 3, h);
+    // label
+    ctx.fillStyle = col;
+    ctx.font = 'bold 9px "Courier New",monospace';
+    ctx.fillText(label, this.p, this.y + 13);
+    // chevron
+    ctx.fillStyle = col;
+    ctx.font = '9px "Courier New",monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText(isOpen ? '▾' : '▸', this.W - 6, this.y + 13);
+    ctx.textAlign = 'left';
+    this.y += h + 3;
+    return isOpen;
+  }
+
+  // Colored gas tab switcher — returns newly selected index (or current)
+  gasTabs(gases, selected){
+    const n = gases.length;
+    const ctx = this.ctx;
+    const tw = Math.floor((this.W - this.p*2) / n);
+    const th = 24;
+    let newSel = selected;
+    for(let i = 0; i < n; i++){
+      const tx = this.p + i * tw;
+      const col = gases[i].color || this.T.acc;
+      const active = i === selected;
+      const hov = this.isHov(tx, this.y, tw - 2, th);
+      if(hov && Input.clicked && !this.dropdown) newSel = i;
+      ctx.fillStyle = active ? col : (hov ? col + '55' : col + '22');
+      ctx.fillRect(tx, this.y, tw - 2, th);
+      if(active){ ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.strokeRect(tx, this.y, tw - 2, th); }
+      ctx.fillStyle = active ? '#000' : col;
+      ctx.font = (active ? 'bold ' : '') + '10px "Courier New",monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('G' + (i + 1), tx + (tw - 2) / 2, this.y + 15);
+      ctx.textAlign = 'left';
+    }
+    this.y += th + 6;
+    return newSel;
   }
 
   btn(label, x, y, w, h){
@@ -2442,6 +2509,7 @@ class LabUI {
 }
 
 const gui = new LabUI(uiCtx);
+const guiRight = new LabUI(uiCtx, 0); // xOff set dynamically each frame
 
 function drawCanvasUI(){
   if(_drawingUI) return;
@@ -2451,11 +2519,13 @@ function drawCanvasUI(){
     uiCtx.clearRect(0, 0, uiCanvas.width, uiCanvas.height);
     return;
   }
+
+  // ── LEFT PANEL: GLOBAL ──────────────────────────────────
   gui.beginFrame();
   const p = gui.p;
-
-  // ── Title ──
   const ctx = gui.ctx;
+
+  // Title
   ctx.fillStyle = 'rgba(0,0,0,0.5)';
   ctx.fillRect(0, gui.y, gui.W, 26);
   ctx.fillStyle = gui.T.accHov;
@@ -2463,72 +2533,99 @@ function drawCanvasUI(){
   ctx.fillText('LATENT SPACE  v2', p, gui.y + 17);
   gui.y += 30;
 
-  // ── Action buttons ──
+  // Action buttons
   const bw = Math.floor((gui.W - p*3) / 2);
   if(gui.btn('REBUILD', p, gui.y, bw, 20)) _uiPending.rebuild=true;
   if(gui.btn('RANDOMIZE', p*2+bw, gui.y, bw, 20)) _uiPending.randomize=true;
   gui.y += 26;
 
-  // ── GLOBAL ──
-  gui.header('GLOBAL');
-  gui.row('sim.layers', REG.params['sim.layers']);
-  gui.row('sim.perLayer', REG.params['sim.perLayer']);
-  gui.row('sim.decay', REG.params['sim.decay']);
-  gui.row('sim.bgColor', REG.params['sim.bgColor']);
-  gui.row('sim.bgAlpha', REG.params['sim.bgAlpha']);
-  gui.row('sim.simRes', REG.params['sim.simRes']);
-  gui.row('sim.substeps', REG.params['sim.substeps']);
-  gui.row('sim.worldScale', REG.params['sim.worldScale']);
-  gui.row('sim.commonMap', REG.params['sim.commonMap']);
-  gui.row('sim.amanda', REG.params['sim.amanda']);
-  gui.row('sim.brownMode', REG.params['sim.brownMode']);
-  gui.row('sim.observerLink', REG.params['sim.observerLink']);
-  gui.row('sim.reversed', REG.params['sim.reversed']);
-  gui.row('sim.particleTopology', REG.params['sim.particleTopology']);
-  gui.row('sim.sensorTopology', REG.params['sim.sensorTopology']);
-  gui.row('sim.emitterTopology', REG.params['sim.emitterTopology']);
-
-  // ── GAS header with ← → ──
-  const gi = selectedLayer;
-  ctx.fillStyle = 'rgba(0,0,0,0.38)'; ctx.fillRect(0, gui.y, gui.W, 24);
-  ctx.fillStyle = gui.T.acc; ctx.font = 'bold 11px "Courier New",monospace';
-  ctx.fillText(`GAS ${GAS_NAMES[gi]}  (${gi+1}/${simState.layerCount})`, p, gui.y + 16);
-  const btnW=22, btnH=18, btnY=gui.y+3;
-  const bRx=gui.W - p - btnW, bLx=bRx - btnW - 4;
-  if(gui.btn('←', bLx, btnY, btnW, btnH)){ selectedLayer=(selectedLayer-1+simState.layerCount)%simState.layerCount; updateSensorViz(); }
-  if(gui.btn('→', bRx, btnY, btnW, btnH)){ selectedLayer=(selectedLayer+1)%simState.layerCount; updateSensorViz(); }
-  gui.y += 28;
-
-  // ── Previews ──
-  gui.previewsRow([{label:'DNA',cvEl:dnaMini},{label:'SENSOR',cvEl:sensorMini},{label:'COMMON',cvEl:commonMini}]);
-
-  // ── Gas identity ──
-  gui.row(`g${gi}.color`,     REG.params[`g${gi}.color`]);
-  gui.row(`g${gi}.f.dna`,     REG.params[`g${gi}.f.dna`]);
-  gui.row(`g${gi}.f.bits`,    REG.params[`g${gi}.f.bits`]);
-  gui.row(`g${gi}.s.preset`,  REG.params[`g${gi}.s.preset`]);
-  gui.row(`g${gi}.s.scale`,   REG.params[`g${gi}.s.scale`]);
-  gui.row(`g${gi}.s.wDna`,    REG.params[`g${gi}.s.wDna`]);
-  gui.row(`g${gi}.s.wTrail`,  REG.params[`g${gi}.s.wTrail`]);
-  gui.row(`g${gi}.s.zeroSense`, REG.params[`g${gi}.s.zeroSense`]);
-
-  // ── Relations & Behaviour ──
-  gui.header('RELATIONS & BEHAVIOUR');
-  gui.row(`g${gi}.d.beh`,       REG.params[`g${gi}.d.beh`]);
-  gui.row(`g${gi}.s.selfBias`,  REG.params[`g${gi}.s.selfBias`]);
-  gui.row(`g${gi}.s.otherBias`, REG.params[`g${gi}.s.otherBias`]);
-  gui.row(`g${gi}.s.emptyBias`, REG.params[`g${gi}.s.emptyBias`]);
-  gui.row(`g${gi}.b.bodyRange`, REG.params[`g${gi}.b.bodyRange`]);
-  gui.row(`g${gi}.b.threshold`, REG.params[`g${gi}.b.threshold`]);
-  gui.row(`g${gi}.b.stepFraction`, REG.params[`g${gi}.b.stepFraction`]);
-
-  // ── Life & Spawn ──
-  gui.header('LIFE & SPAWN');
-  gui.row(`g${gi}.life.preset`, REG.params[`g${gi}.life.preset`]);
-  gui.row(`g${gi}.m.lifespan`,  REG.params[`g${gi}.m.lifespan`]);
-  gui.row(`g${gi}.l.mode`,      REG.params[`g${gi}.l.mode`]);
+  if(gui.section('sim','SYMULACJA','#5b8dd9')){
+    gui.row('sim.layers',   REG.params['sim.layers']);
+    gui.row('sim.perLayer', REG.params['sim.perLayer']);
+    gui.row('sim.substeps', REG.params['sim.substeps']);
+    gui.row('sim.simRes',   REG.params['sim.simRes']);
+    gui.row('sim.worldScale', REG.params['sim.worldScale']);
+  }
+  if(gui.section('disp','WYŚWIETLANIE','#7db87d')){
+    gui.row('sim.decay',   REG.params['sim.decay']);
+    gui.row('sim.bgColor', REG.params['sim.bgColor']);
+    gui.row('sim.bgAlpha', REG.params['sim.bgAlpha']);
+  }
+  if(gui.section('modes','TRYBY','#b87db8')){
+    gui.row('sim.commonMap',         REG.params['sim.commonMap']);
+    gui.row('sim.amanda',            REG.params['sim.amanda']);
+    gui.row('sim.brownMode',         REG.params['sim.brownMode']);
+    gui.row('sim.observerLink',      REG.params['sim.observerLink']);
+    gui.row('sim.reversed',          REG.params['sim.reversed']);
+    gui.row('sim.particleTopology',  REG.params['sim.particleTopology']);
+    gui.row('sim.sensorTopology',    REG.params['sim.sensorTopology']);
+    gui.row('sim.emitterTopology',   REG.params['sim.emitterTopology']);
+  }
 
   gui.endFrame();
+  Input.wheelDelta = 0; // cleared once after both panels read it
+
+  // ── RIGHT PANEL: GAS ───────────────────────────────────
+  const RIGHT_W = gui.W; // same width as left
+  guiRight.xOff = uiCanvas.width - RIGHT_W;
+  guiRight.beginFrame();
+
+  const gi = selectedLayer;
+  const gasColor = simState.gases[gi].color || guiRight.T.acc;
+  const rc = guiRight.ctx;
+
+  // Title bar with gas color accent
+  rc.fillStyle = 'rgba(0,0,0,0.5)';
+  rc.fillRect(0, guiRight.y, guiRight.W, 26);
+  rc.fillStyle = gasColor;
+  rc.fillRect(0, guiRight.y, 3, 26);
+  rc.fillStyle = guiRight.T.text;
+  rc.font = 'bold 12px "Courier New",monospace';
+  rc.fillText(`GAS ${GAS_NAMES[gi]}  (${gi+1}/${simState.layerCount})`, guiRight.p, guiRight.y + 17);
+  // ← → buttons
+  const btnW=22, btnH=18, btnY=guiRight.y+4;
+  const bRx=guiRight.W - guiRight.p - btnW, bLx=bRx - btnW - 4;
+  if(guiRight.btn('←', bLx, btnY, btnW, btnH)){ selectedLayer=(gi-1+simState.layerCount)%simState.layerCount; updateSensorViz(); }
+  if(guiRight.btn('→', bRx, btnY, btnW, btnH)){ selectedLayer=(gi+1)%simState.layerCount; updateSensorViz(); }
+  guiRight.y += 30;
+
+  // Gas tabs
+  const gasesForTab = Array.from({length: simState.layerCount}, (_,i) => ({color: simState.gases[i].color}));
+  const newSel = guiRight.gasTabs(gasesForTab, selectedLayer);
+  if(newSel !== selectedLayer){ selectedLayer = newSel; updateSensorViz(); }
+
+  // Previews
+  guiRight.previewsRow([{label:'DNA',cvEl:dnaMini},{label:'SENSOR',cvEl:sensorMini},{label:'COMMON',cvEl:commonMini}]);
+
+  if(guiRight.section('g.id','TOŻSAMOŚĆ', gasColor)){
+    guiRight.row(`g${gi}.color`,    REG.params[`g${gi}.color`]);
+    guiRight.row(`g${gi}.f.dna`,    REG.params[`g${gi}.f.dna`]);
+    guiRight.row(`g${gi}.f.bits`,   REG.params[`g${gi}.f.bits`]);
+    guiRight.row(`g${gi}.s.preset`, REG.params[`g${gi}.s.preset`]);
+    guiRight.row(`g${gi}.s.scale`,  REG.params[`g${gi}.s.scale`]);
+  }
+  if(guiRight.section('g.perc','PERCEPCJA','#5b8dd9')){
+    guiRight.row(`g${gi}.s.wDna`,      REG.params[`g${gi}.s.wDna`]);
+    guiRight.row(`g${gi}.s.wTrail`,    REG.params[`g${gi}.s.wTrail`]);
+    guiRight.row(`g${gi}.s.zeroSense`, REG.params[`g${gi}.s.zeroSense`]);
+  }
+  if(guiRight.section('g.rel','RELACJE & ZACHOWANIE','#7db87d')){
+    guiRight.row(`g${gi}.d.beh`,          REG.params[`g${gi}.d.beh`]);
+    guiRight.row(`g${gi}.s.selfBias`,     REG.params[`g${gi}.s.selfBias`]);
+    guiRight.row(`g${gi}.s.otherBias`,    REG.params[`g${gi}.s.otherBias`]);
+    guiRight.row(`g${gi}.s.emptyBias`,    REG.params[`g${gi}.s.emptyBias`]);
+    guiRight.row(`g${gi}.b.bodyRange`,    REG.params[`g${gi}.b.bodyRange`]);
+    guiRight.row(`g${gi}.b.threshold`,    REG.params[`g${gi}.b.threshold`]);
+    guiRight.row(`g${gi}.b.stepFraction`, REG.params[`g${gi}.b.stepFraction`]);
+  }
+  if(guiRight.section('g.life','ŻYCIE & SPAWN','#b87db8')){
+    guiRight.row(`g${gi}.life.preset`, REG.params[`g${gi}.life.preset`]);
+    guiRight.row(`g${gi}.m.lifespan`,  REG.params[`g${gi}.m.lifespan`]);
+    guiRight.row(`g${gi}.l.mode`,      REG.params[`g${gi}.l.mode`]);
+  }
+
+  guiRight.endFrame();
+
   } finally { _drawingUI = false; }
 }
 
@@ -2604,7 +2701,8 @@ window.addEventListener('pointercancel', e=>{
   if(activeUiTouchPointers.has(e.pointerId)) activeUiTouchPointers.delete(e.pointerId);
 },{passive:true});
 cvWrap.addEventListener('pointerdown', e=>{
-  if (e.clientX < gui.totalW) return; // block canvas under IMGUI panel
+  if (e.clientX < gui.totalW) return; // block canvas under left panel
+  if (e.clientX > uiCanvas.width - guiRight.totalW) return; // block canvas under right panel
   if(e.pointerType==='touch'){
     const now = performance.now();
     if(activeUiTouchPointers.size>0 || (lastUiTouchTs>=0 && (now-lastUiTouchTs)<220)) return;
@@ -2685,6 +2783,7 @@ window.addEventListener('pointermove', e=>{
 },{passive:false});
 cvWrap.addEventListener('wheel', e=>{
   if (e.clientX < gui.totalW) return;
+  if (e.clientX > uiCanvas.width - guiRight.totalW) return;
   e.preventDefault(); zoomAtClient(e.clientX, e.clientY, e.deltaY<0?1.12:1/1.12);
 }, {passive:false});
 window.addEventListener('resize', ()=>{
