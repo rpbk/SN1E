@@ -201,7 +201,7 @@ const DNA_OPTIONS = [
   {v:4,lbl:'4  A>B   - asymetria AB'},
   {v:5,lbl:'5  NOT-B - negacja B'},
   {v:6,lbl:'6  XOR   - fraktal'},
-  {v:7,lbl:'7  NAND  - inv narozniki'},
+  {v:7,lbl:'7  NAND  - inv. narożniki'},
   {v:8,lbl:'8  AND   - narozniki'},
   {v:9,lbl:'9  XNOR  - inv fraktal'},
   {v:10,lbl:'10 B     - pasy poziome'},
@@ -209,7 +209,7 @@ const DNA_OPTIONS = [
   {v:12,lbl:'12 A     - pasy pionowe'},
   {v:13,lbl:'13 B->A  - impl. odwrotna'},
   {v:14,lbl:'14 OR    - korytarze'},
-  {v:15,lbl:'15 ONE   - wolnosc totalna'},
+  {v:15,lbl:'15 ONE   - wolność totalna'},
   {v:16,lbl:'16 SUB   - różnica mod 2^n'},
   {v:17,lbl:'17 ABS   - |a-b|'},
   {v:18,lbl:'18 ADD   - suma mod 2^n'},
@@ -222,10 +222,10 @@ const BEH_OPTIONS = [
   {v:3,lbl:'Dr M Levin - grad. napięć'},
 ];
 const TRAIL_OPTIONS = [
-  {v:'raw',       lbl:'RAW - absolutny'},
-  {v:'territory', lbl:'TERYTORIUM - swój'},
-  {v:'blend',     lbl:'MIESZANINA - mix'},
-  {v:'cosine',    lbl:'KOSINUS - kąt'},
+  {v:'raw',       lbl:'Surowy · absolutny'},
+  {v:'territory', lbl:'Terytorium · własny'},
+  {v:'blend',     lbl:'Mieszanina · mix'},
+  {v:'cosine',    lbl:'Cosinus · kąt'},
 ];
 const DEG = Math.PI / 180;
 const SENSOR_UNIT_PX = 12;
@@ -276,8 +276,8 @@ const SENSOR_PRESETS = [
 ];
 
 const SPAWN_OPTIONS = [
-  {v:'chaos', lbl:'Chaos - wszędzie'},
-  {v:'point', lbl:'Punkt - emiter'},
+  {v:'chaos', lbl:'Chaos · wszędzie'},
+  {v:'point', lbl:'Punkt · emiter'},
 ];
 
 const simState = {
@@ -366,34 +366,34 @@ function clamp(v,a,b){return Math.min(b,Math.max(a,v));}
 // ── LIFE PRESETS ─────────────────────────────────────────────────────────
 // deathMode: none|age   respawnMode: none|emitter|same_pos   velocityMode: random|keep|emitter
 const LIFE_PRESETS = [
-  { id:'immortal',       lbl:'IMMORTAL · wieczna',
+  { id:'immortal',       lbl:'Wieczna',
     deathMode:'none',  respawnMode:'none',    velocityMode:'emitter', spawnRate:0.0,
     note:'nie umiera, zachowuje prędkość' },
-  { id:'rebirth',        lbl:'REBIRTH · odrodzenie',
+  { id:'rebirth',        lbl:'Odrodzenie',
     deathMode:'age',   respawnMode:'same_pos',velocityMode:'random',  spawnRate:0.0,
     note:'umiera ze starości, rodzi się w tym samym miejscu, losowa prędkość' },
-  { id:'reincarnation',  lbl:'REINCARNATION · wędrówka',
+  { id:'reincarnation',  lbl:'Wędrówka',
     deathMode:'age',   respawnMode:'emitter', velocityMode:'emitter', spawnRate:0.0,
     note:'umiera, teleportuje do emitera z jego prędkością' },
-  { id:'stream',         lbl:'STREAM · strumień',
+  { id:'stream',         lbl:'Strumień',
     deathMode:'age',   respawnMode:'none',    velocityMode:'emitter', spawnRate:0.015,
     note:'umiera i znika, stały strumień z emitera' },
-  { id:'fountain',       lbl:'FOUNTAIN · fontanna',
+  { id:'fountain',       lbl:'Fontanna',
     deathMode:'age',   respawnMode:'none',    velocityMode:'random',  spawnRate:0.02,
     note:'umiera i znika, losowa prędkość spawnu, szybki strumień' },
-  { id:'ghost',          lbl:'GHOST · duch',
+  { id:'ghost',          lbl:'Duch',
     deathMode:'none',  respawnMode:'none',    velocityMode:'keep',    spawnRate:0.0,
     note:'nie umiera, zachowuje prędkość — dryfuje w nieskończoność' },
-  { id:'echo',           lbl:'ECHO · echo',
+  { id:'echo',           lbl:'Echo',
     deathMode:'age',   respawnMode:'same_pos',velocityMode:'keep',    spawnRate:0.0,
     note:'umiera, rodzi się w miejscu śmierci, zachowuje pęd' },
-  { id:'pulse',          lbl:'PULSE · puls',
+  { id:'pulse',          lbl:'Puls',
     deathMode:'age',   respawnMode:'emitter', velocityMode:'random',  spawnRate:0.0,
     note:'umiera, wraca do emitera, losowa nowa prędkość' },
-  { id:'spawn',          lbl:'SPAWN · tarło',
+  { id:'spawn',          lbl:'Tarło',
     deathMode:'none',  respawnMode:'none',    velocityMode:'emitter', spawnRate:0.008,
     note:'nie umiera, stały dopływ nowych z emitera' },
-  { id:'mayfly',         lbl:'MAYFLY · jętka',
+  { id:'mayfly',         lbl:'Jętka',
     deathMode:'age',   respawnMode:'emitter', velocityMode:'keep',    spawnRate:0.025,
     note:'krótkie życie, szybki respawn przy emiterze, zachowuje pęd' },
 ];
@@ -1941,15 +1941,15 @@ function rebuildDebounced(delay=180){
   _rebuildTimer = setTimeout(()=>{ rebuild(); }, delay);
 }
 
-regParam({id:'sim.layers',label:'warstwy',type:'number',min:1,max:MAX_LAYERS,step:1,get:()=>simState.layerCount,set:v=>{simState.layerCount=clamp(Math.round(v),1,MAX_LAYERS); simState.perLayer=Math.min(simState.perLayer,getMaxPerLayerByApi(simState.layerCount)); if(selectedLayer>=simState.layerCount) selectedLayer=simState.layerCount-1; invalidateCommonGpuCache(); rebuildDebounced(120); renderUI();}});
-regParam({id:'sim.perLayer',label:'cząstki / warstwę',type:'number',min:1,max:()=>getMaxPerLayerByApi(simState.layerCount),step:10000,get:()=>simState.perLayer,set:v=>{simState.perLayer=clamp(Math.round(v),1,getMaxPerLayerByApi(simState.layerCount)); rebuildDebounced(180); renderUI();}});
-regParam({id:'sim.decay',label:'zanikanie śladu [0..255]',type:'number',min:0,max:255,step:1,fmt:v=>saneDecay(v)+' · '+(saneDecay(v)/255).toFixed(3),get:()=>simState.blurDecay,set:v=>{simState.blurDecay=saneDecay(v);}});
-regParam({id:'sim.commonMap',label:'THE COMMONMAP',type:'list',opts:['OFF','ON'],get:()=>simState.commonMap?1:0,set:v=>{simState.commonMap=!!v; invalidateCommonGpuCache(); updateSensorViz(); renderUI();}});
-regParam({id:'sim.amanda',label:'TRYB AMANDY',type:'list',opts:['OFF','ON'],get:()=>simState.amandaMode?1:0,set:v=>{simState.amandaMode=!!v; renderUI();}});
-regParam({id:'sim.brownMode',label:'BROWN MODE',type:'list',opts:['off','colony','individual'],
+regParam({id:'sim.layers',label:'Gazy',type:'number',min:1,max:MAX_LAYERS,step:1,get:()=>simState.layerCount,set:v=>{simState.layerCount=clamp(Math.round(v),1,MAX_LAYERS); simState.perLayer=Math.min(simState.perLayer,getMaxPerLayerByApi(simState.layerCount)); if(selectedLayer>=simState.layerCount) selectedLayer=simState.layerCount-1; invalidateCommonGpuCache(); rebuildDebounced(120); renderUI();}});
+regParam({id:'sim.perLayer',label:'Cząstki / gaz',type:'number',min:1,max:()=>getMaxPerLayerByApi(simState.layerCount),step:10000,get:()=>simState.perLayer,set:v=>{simState.perLayer=clamp(Math.round(v),1,getMaxPerLayerByApi(simState.layerCount)); rebuildDebounced(180); renderUI();}});
+regParam({id:'sim.decay',label:'Zanikanie śladu',type:'number',min:0,max:255,step:1,fmt:v=>saneDecay(v)+' · '+(saneDecay(v)/255).toFixed(3),get:()=>simState.blurDecay,set:v=>{simState.blurDecay=saneDecay(v);}});
+regParam({id:'sim.commonMap',label:'Wspólna mapa',type:'list',opts:['OFF','ON'],get:()=>simState.commonMap?1:0,set:v=>{simState.commonMap=!!v; invalidateCommonGpuCache(); updateSensorViz(); renderUI();}});
+regParam({id:'sim.amanda',label:'Tryb Amandy',type:'list',opts:['OFF','ON'],get:()=>simState.amandaMode?1:0,set:v=>{simState.amandaMode=!!v; renderUI();}});
+regParam({id:'sim.brownMode',label:'Tryb Browna',type:'list',opts:['Wył','Kolonia','Indywidualny'],
   get:()=>['off','colony','individual'].indexOf(simState.brownMode),
   set:v=>{simState.brownMode=['off','colony','individual'][v]; renderUI();}});
-regParam({id:'sim.brownFirst',label:'BROWN · pierwsza noga',type:'list',opts:['left','right'],
+regParam({id:'sim.brownFirst',label:'Browna · pierwsza noga',type:'list',opts:['Lewo','Prawo'],
   get:()=>simState.brownFirst==='right'?1:0,
   set:v=>{simState.brownFirst=v?'right':'left';}});
 regParam({id:'sim.observerLink',label:'👁 powiąż zoom z obserwatorem',type:'list',opts:['OFF','ON'],
@@ -1959,123 +1959,123 @@ regParam({id:'sim.observerLink',label:'👁 powiąż zoom z obserwatorem',type:'
     if(v) simState.observerBaseScale=scale;
     renderUI();
   }});
-regParam({id:'sim.worldScale',label:'ROZMIAR ŚWIATA',type:'number',min:10,max:400,step:5,
+regParam({id:'sim.worldScale',label:'Rozmiar świata',type:'number',min:10,max:400,step:5,
   fmt:v=>(v/100).toFixed(2)+'×  · '+(v<100?'sensory dalej':'v>100'?'sensory bliżej':'canvas=świat'),
   get:()=>Math.round((simState.worldScale||1.0)*100),
   set:v=>{simState.worldScale=clamp(v/100, 0.05, 4.0);}});
-regParam({id:'sim.simRes',label:'ROZDZIELCZOŚĆ SYMULACJI',type:'list',
-  opts:['AUTO · ekran','1K · 1024²','2K · 2048²','4K · 4096² (test)'],
+regParam({id:'sim.simRes',label:'Rozdzielczość symulacji',type:'list',
+  opts:['Auto · ekran','1K · 1024px','2K · 2048px','4K · 4096px'],
   get:()=>['auto','1K','2K','4K'].indexOf(simState.simRes||'auto'),
   set:v=>{simState.simRes=['auto','1K','2K','4K'][v]; createTrailTargets(); createCommonMapTarget(); rebuildTrailBindGroups(); writeSimData(); renderUI();}});
-regParam({id:'sim.substeps',label:'SUBSTEPS / FRAME',type:'number',min:1,max:16,step:1,
+regParam({id:'sim.substeps',label:'Substepy / klatka',type:'number',min:1,max:16,step:1,
   fmt:v=>`${Math.round(v)}× sim`,
   get:()=>simState.simSubsteps||1,
   set:v=>{simState.simSubsteps=clamp(Math.round(v),1,16); renderUI();}});
 regParam({id:'sim.hideHud',label:'HUD',type:'list',opts:['POKAŻ','SCHOWAJ'],
   get:()=>simState.hideHud?1:0,
   set:v=>{simState.hideHud=!!v; applyHudVisibility(); renderUI();}});
-regParam({id:'sim.bgColor',label:'KOLOR TŁA',type:'color',
+regParam({id:'sim.bgColor',label:'Kolor tła',type:'color',
   get:()=>bgHex(),
   set:v=>{
     const h=v.replace('#','');
     simState.bgColor=[parseInt(h.slice(0,2),16)/255,parseInt(h.slice(2,4),16)/255,parseInt(h.slice(4,6),16)/255];
     if(device) writeSimData(); renderUI();
   }});
-regParam({id:'sim.bgAlpha',label:'PRZEZROCZYSTOŚĆ TŁA',type:'number',min:0,max:100,step:5,
+regParam({id:'sim.bgAlpha',label:'Przezroczystość tła',type:'number',min:0,max:100,step:5,
   fmt:v=>v===0?'PEŁNA':v===100?'BRAK':(100-v)+'%',
   get:()=>Math.round((simState.bgAlpha??1)*100),
   set:v=>{simState.bgAlpha=v/100; if(device) writeSimData(); renderUI();}});
-regParam({id:'sim.reversed',label:'KIERUNEK CZASU',type:'list',opts:['→ PRZÓD','← TYŁ'],
+regParam({id:'sim.reversed',label:'Kierunek czasu',type:'list',opts:['→ Przód','← Wstecz'],
   get:()=>simState.reversed?1:0,
   set:v=>{simState.reversed=!!v; renderUI();}});
-regParam({id:'sim.particleTopology',label:'CZĄSTKA topologia',type:'list',opts:['TOROID','KOŁO','KOŁO+WORMHOLE'],
+regParam({id:'sim.particleTopology',label:'Topologia cząstek',type:'list',opts:['Toroid','Koło','Koło + wormhole'],
   get:()=>simState.particleTopology||0,
   set:v=>{simState.particleTopology=v; renderUI();}});
-regParam({id:'sim.sensorTopology',label:'SENSOR topologia',type:'list',opts:['TOROID','KOŁO','KOŁO+WORMHOLE'],
+regParam({id:'sim.sensorTopology',label:'Topologia sensorów',type:'list',opts:['Toroid','Koło','Koło + wormhole'],
   get:()=>simState.sensorTopology||0,
   set:v=>{simState.sensorTopology=v; renderUI();}});
-regParam({id:'sim.emitterTopology',label:'EMITER topologia',type:'list',opts:['TOROID','KOŁO','KOŁO+WORMHOLE'],
+regParam({id:'sim.emitterTopology',label:'Topologia emiterów',type:'list',opts:['Toroid','Koło','Koło + wormhole'],
   get:()=>simState.emitterTopology||0,
   set:v=>{simState.emitterTopology=v; renderUI();}});
-regParam({id:'sim.circleRadius',label:'promień świata',type:'number',min:10,max:49,step:1,
+regParam({id:'sim.circleRadius',label:'Promień świata',type:'number',min:10,max:49,step:1,
   fmt:v=>(v/100).toFixed(2),
   get:()=>Math.round((simState.circleRadius??0.45)*100),
   set:v=>{simState.circleRadius=v/100;}});
-regParam({id:'sim.wormholeR',label:'wormhole promień',type:'number',min:1,max:49,step:1,
+regParam({id:'sim.wormholeR',label:'Promień wormhole',type:'number',min:1,max:49,step:1,
   fmt:v=>(v/100).toFixed(2),
   get:()=>Math.round((simState.wormholeR??0.04)*100),
   set:v=>{simState.wormholeR=v/100;}});
 for(let gi=0; gi<MAX_LAYERS; gi++){
   const g=()=>simState.gases[gi];
-  regParam({id:`g${gi}.color`,label:'kolor bytu',type:'color',
+  regParam({id:`g${gi}.color`,label:'Kolor',type:'color',
     get:()=>g().color,
     set:v=>{g().color=v; layersDirty=true; writeLayerData(false); renderUI();}});
-  regParam({id:`g${gi}.f.dna`,label:'DNA regula',type:'list',opts:DNA_OPTIONS.map(o=>o.lbl),get:()=>g().field.dna,set:v=>{g().field.dna=v; layersDirty=true; writeLayerData(false); invalidateCommonGpuCache(); updateSensorViz();}});
-  regParam({id:`g${gi}.f.bits`,label:'glębia [bits]',type:'number',min:1,max:28,step:1,get:()=>g().field.bits,set:v=>{g().field.bits=v; layersDirty=true; writeLayerData(false); invalidateCommonGpuCache(); updateSensorViz();}});
-  regParam({id:`g${gi}.s.preset`,label:'sensor preset',type:'list',opts:SENSOR_PRESETS.map(p=>p.lbl),get:()=>SENSOR_PRESETS.findIndex(p=>p.id===g().sampler.preset),set:v=>{g().sampler.preset=SENSOR_PRESETS[v].id; layersDirty=true; writeLayerData(false); updateSensorViz(); renderUI();}});
-  regParam({id:`g${gi}.s.wDna`,label:'waga DNA [%]',type:'number',min:0,max:200,step:5,get:()=>g().sampler.wDna,set:v=>{g().sampler.wDna=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
-  regParam({id:`g${gi}.s.wTrail`,label:'waga śladów [%]',type:'number',min:0,max:200,step:5,get:()=>g().sampler.wTrail,set:v=>{g().sampler.wTrail=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
-  regParam({id:`g${gi}.s.trailMode`,label:'tryb śladu',type:'list',opts:TRAIL_OPTIONS.map(o=>o.lbl),get:()=>Math.max(0,TRAIL_OPTIONS.findIndex(o=>o.v===(g().sampler.trailMode||'raw'))),set:v=>{g().sampler.trailMode=TRAIL_OPTIONS[v].v; layersDirty=true; writeLayerData(false);}});
-  regParam({id:`g${gi}.s.zeroSense`,label:'0-sense mode',type:'list',opts:['RAW','INERTIA'],get:()=>g().sampler.zeroSense==='inertia'?1:0,set:v=>{g().sampler.zeroSense=v?'inertia':'raw'; layersDirty=true; writeLayerData(false); renderUI();}});
+  regParam({id:`g${gi}.f.dna`,label:'Reguła DNA',type:'list',opts:DNA_OPTIONS.map(o=>o.lbl),get:()=>g().field.dna,set:v=>{g().field.dna=v; layersDirty=true; writeLayerData(false); invalidateCommonGpuCache(); updateSensorViz();}});
+  regParam({id:`g${gi}.f.bits`,label:'Głębia bitowa',type:'number',min:1,max:28,step:1,get:()=>g().field.bits,set:v=>{g().field.bits=v; layersDirty=true; writeLayerData(false); invalidateCommonGpuCache(); updateSensorViz();}});
+  regParam({id:`g${gi}.s.preset`,label:'Preset sensora',type:'list',opts:SENSOR_PRESETS.map(p=>p.lbl),get:()=>SENSOR_PRESETS.findIndex(p=>p.id===g().sampler.preset),set:v=>{g().sampler.preset=SENSOR_PRESETS[v].id; layersDirty=true; writeLayerData(false); updateSensorViz(); renderUI();}});
+  regParam({id:`g${gi}.s.wDna`,label:'Waga DNA',type:'number',min:0,max:200,step:5,get:()=>g().sampler.wDna,set:v=>{g().sampler.wDna=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
+  regParam({id:`g${gi}.s.wTrail`,label:'Waga śladów',type:'number',min:0,max:200,step:5,get:()=>g().sampler.wTrail,set:v=>{g().sampler.wTrail=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
+  regParam({id:`g${gi}.s.trailMode`,label:'Tryb śladu',type:'list',opts:TRAIL_OPTIONS.map(o=>o.lbl),get:()=>Math.max(0,TRAIL_OPTIONS.findIndex(o=>o.v===(g().sampler.trailMode||'raw'))),set:v=>{g().sampler.trailMode=TRAIL_OPTIONS[v].v; layersDirty=true; writeLayerData(false);}});
+  regParam({id:`g${gi}.s.zeroSense`,label:'Czujnik zera',type:'list',opts:['Surowy','Bezwładność'],get:()=>g().sampler.zeroSense==='inertia'?1:0,set:v=>{g().sampler.zeroSense=v?'inertia':'raw'; layersDirty=true; writeLayerData(false); renderUI();}});
   // TRYB ŚLADU — jak interpretuję cudzą obecność w trail
   // raw: absolutna wartość kanału (dotychczasowe zachowanie, nigdy nie usuwać)
   // territory: dominacja mojego kanału — szukam gdzie jestem u siebie (moje terytorium)
-  regParam({id:`g${gi}.s.scale`,label:'mnożnik dystansu sensora',type:'number',min:25,max:400,step:5,fmt:v=>(v/100).toFixed(2)+'x',get:()=>Math.round((g().sampler.sensorScale||1)*100),set:v=>{g().sampler.sensorScale=v/100; layersDirty=true; writeLayerData(false); updateSensorViz();}});
-  regParam({id:`g${gi}.s.selfBias`,label:'JA',type:'number',min:-100,max:100,step:5,
+  regParam({id:`g${gi}.s.scale`,label:'Zasięg sensora',type:'number',min:25,max:400,step:5,fmt:v=>(v/100).toFixed(2)+'x',get:()=>Math.round((g().sampler.sensorScale||1)*100),set:v=>{g().sampler.sensorScale=v/100; layersDirty=true; writeLayerData(false); updateSensorViz();}});
+  regParam({id:`g${gi}.s.selfBias`,label:'Ja',type:'number',min:-100,max:100,step:5,
     fmt:v=>(v/100).toFixed(2),
     get:()=>Math.round((g().sampler.selfBias??1.0)*100),
     set:v=>{g().sampler.selfBias=v/100; layersDirty=true; writeLayerData(false);}});
-  regParam({id:`g${gi}.s.otherBias`,label:'NIE JA',type:'number',min:-100,max:100,step:5,
+  regParam({id:`g${gi}.s.otherBias`,label:'Nie ja',type:'number',min:-100,max:100,step:5,
     fmt:v=>(v/100).toFixed(2),
     get:()=>Math.round((g().sampler.otherBias??-0.3)*100),
     set:v=>{g().sampler.otherBias=v/100; layersDirty=true; writeLayerData(false);}});
-  regParam({id:`g${gi}.s.emptyBias`,label:'NIC',type:'number',min:-100,max:100,step:5,
+  regParam({id:`g${gi}.s.emptyBias`,label:'Nic',type:'number',min:-100,max:100,step:5,
     fmt:v=>(v/100).toFixed(2),
     get:()=>Math.round((g().sampler.emptyBias??0.0)*100),
     set:v=>{g().sampler.emptyBias=v/100; layersDirty=true; writeLayerData(false);}});
-  regParam({id:`g${gi}.d.beh`,label:'zachowanie',type:'list',opts:BEH_OPTIONS.map(o=>o.lbl),get:()=>g().dec.behavior,set:v=>{g().dec.behavior=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
-  regParam({id:`g${gi}.m.lifespan`,label:'lifespan [0=∞]',type:'number',min:0,max:6000,step:30,
+  regParam({id:`g${gi}.d.beh`,label:'Zachowanie',type:'list',opts:BEH_OPTIONS.map(o=>o.lbl),get:()=>g().dec.behavior,set:v=>{g().dec.behavior=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
+  regParam({id:`g${gi}.m.lifespan`,label:'Długość życia',type:'number',min:0,max:6000,step:30,
     fmt:v=>v===0?'∞':String(v),
     get:()=>g().motion.lifespan||0,
     set:v=>{g().motion.lifespan=Math.max(0,Math.round(v)); layersDirty=true; writeLayerData(false);}});
-  regParam({id:`g${gi}.life.preset`,label:'preset życia',type:'list',
+  regParam({id:`g${gi}.life.preset`,label:'Preset życia',type:'list',
     opts:LIFE_PRESETS.map(p=>p.lbl),
     get:()=>{ const id=(g().life&&g().life.preset)||'immortal'; const i=LIFE_PRESETS.findIndex(p=>p.id===id); return i<0?0:i; },
     set:v=>{ applyLifePreset(g(), LIFE_PRESETS[v].id); layersDirty=true; writeLayerData(false); renderUI(); }});
   regParam({id:`g${gi}.life.info`,label:'opis',type:'info',
     get:()=>{ const id=(g().life&&g().life.preset)||'immortal'; const p=LIFE_PRESETS.find(x=>x.id===id); return p?p.note:''; }});
 
-  regParam({id:`g${gi}.life.deathMode`,label:'death mode',type:'list',
-    opts:['NONE · immortal','AGE · po lifespanie'],
+  regParam({id:`g${gi}.life.deathMode`,label:'Tryb śmierci',type:'list',
+    opts:['Brak · wieczna','Wiek · po lifespanie'],
     get:()=>((g().life&&g().life.deathMode)||'age')==='none'?0:1,
     set:v=>{ if(!g().life) applyLifePreset(g(),'rebirth'); g().life.deathMode=v===0?'none':'age'; layersDirty=true; writeLayerData(false); }});
-  regParam({id:`g${gi}.life.respawnMode`,label:'po śmierci',type:'list',
-    opts:['NONE · gaśnie','EMITTER · wraca do źródła','SAME POS · reset w miejscu'],
+  regParam({id:`g${gi}.life.respawnMode`,label:'Po śmierci',type:'list',
+    opts:['Brak · gaśnie','Emiter · wraca do źródła','Miejsce · reset w miejscu'],
     get:()=>{ const m=(g().life&&g().life.respawnMode)||'same_pos'; return m==='none'?0:m==='emitter'?1:2; },
     set:v=>{ if(!g().life) applyLifePreset(g(),'rebirth'); g().life.respawnMode=['none','emitter','same_pos'][v]; layersDirty=true; writeLayerData(false); }});
-  regParam({id:`g${gi}.life.velocityMode`,label:'prędkość po narodzinach',type:'list',
-    opts:['RANDOM','KEEP PREV','EMITTER HEADING'],
+  regParam({id:`g${gi}.life.velocityMode`,label:'Prędkość narodzin',type:'list',
+    opts:['Losowa','Zachowana','Kierunek emitra'],
     get:()=>{ const m=(g().life&&g().life.velocityMode)||'random'; return m==='random'?0:m==='keep'?1:2; },
     set:v=>{ if(!g().life) applyLifePreset(g(),'rebirth'); g().life.velocityMode=['random','keep','emitter'][v]; layersDirty=true; writeLayerData(false); }});
-  regParam({id:`g${gi}.life.spawnRate`,label:'spawnRate [%/frame]',type:'number',min:0,max:10,step:0.1,
+  regParam({id:`g${gi}.life.spawnRate`,label:'Tempo spawnu',type:'number',min:0,max:10,step:0.1,
     fmt:v=>Number(v).toFixed(1)+'%',
     get:()=>Math.round((((g().life&&g().life.spawnRate)||0)*1000))/10,
     set:v=>{ if(!g().life) applyLifePreset(g(),'rebirth'); g().life.spawnRate=Math.max(0,Math.min(0.10, Number(v)/100)); layersDirty=true; writeLayerData(false); }});
-  regParam({id:`g${gi}.b.stepFraction`,label:'krok [× dist sensora]',type:'number',min:5,max:300,step:5,
+  regParam({id:`g${gi}.b.stepFraction`,label:'Krok ruchu',type:'number',min:5,max:300,step:5,
     fmt:v=>(v/100).toFixed(2)+'×',
     get:()=>Math.round((g().body.stepFraction||1.0)*100),
     set:v=>{g().body.stepFraction=v/100; layersDirty=true; writeLayerData(false);}});
   // BODY / MIND / SOUL
-  regParam({id:`g${gi}.b.bodyRange`,label:'bodyRange [px]',type:'number',min:0,max:200,step:1,
+  regParam({id:`g${gi}.b.bodyRange`,label:'Zasięg ciała',type:'number',min:0,max:200,step:1,
     fmt:v=>v===0?'MIND ONLY':v>=999?'ALL BODY':v+'px',
     get:()=>g().body.bodyRange||30, set:v=>{g().body.bodyRange=v; layersDirty=true; writeLayerData(false);}});
-  regParam({id:`g${gi}.b.threshold`,label:'threshold (grawitacja)',type:'number',min:0,max:20,step:0.25,
+  regParam({id:`g${gi}.b.threshold`,label:'Próg grawitacji',type:'number',min:0,max:20,step:0.25,
     fmt:v=>v===0?'OFF':v.toFixed(2),
     get:()=>g().body.threshold||0, set:v=>{g().body.threshold=v; layersDirty=true; writeLayerData(false);}});
 
-  regParam({id:`g${gi}.l.mode`,label:'tryb spawnu',type:'list',opts:SPAWN_OPTIONS.map(o=>o.lbl),get:()=>SPAWN_OPTIONS.findIndex(o=>o.v===g().lc.mode),set:v=>{g().lc.mode=SPAWN_OPTIONS[v].v; layersDirty=true; rebuild(); updateSensorViz(); renderUI();}});
-  regParam({id:`g${gi}.p.x`,label:'emiter X',type:'number',min:0,max:1000,step:10,fmt:v=>(v/1000).toFixed(3),get:()=>Math.round(g().emitter.x*1000),set:v=>{g().emitter.x=v/1000; layersDirty=true; writeLayerData(false); updateSensorViz(); renderOverlay();}});
-  regParam({id:`g${gi}.p.y`,label:'emiter Y',type:'number',min:0,max:1000,step:10,fmt:v=>(v/1000).toFixed(3),get:()=>Math.round(g().emitter.y*1000),set:v=>{g().emitter.y=v/1000; layersDirty=true; writeLayerData(false); updateSensorViz(); renderOverlay();}});
+  regParam({id:`g${gi}.l.mode`,label:'Tryb spawnu',type:'list',opts:SPAWN_OPTIONS.map(o=>o.lbl),get:()=>SPAWN_OPTIONS.findIndex(o=>o.v===g().lc.mode),set:v=>{g().lc.mode=SPAWN_OPTIONS[v].v; layersDirty=true; rebuild(); updateSensorViz(); renderUI();}});
+  regParam({id:`g${gi}.p.x`,label:'Pozycja X',type:'number',min:0,max:1000,step:10,fmt:v=>(v/1000).toFixed(3),get:()=>Math.round(g().emitter.x*1000),set:v=>{g().emitter.x=v/1000; layersDirty=true; writeLayerData(false); updateSensorViz(); renderOverlay();}});
+  regParam({id:`g${gi}.p.y`,label:'Pozycja Y',type:'number',min:0,max:1000,step:10,fmt:v=>(v/1000).toFixed(3),get:()=>Math.round(g().emitter.y*1000),set:v=>{g().emitter.y=v/1000; layersDirty=true; writeLayerData(false); updateSensorViz(); renderOverlay();}});
 }
 
 const uiStack=[{type:'root'}];
@@ -2114,8 +2114,8 @@ function buildList(){
       {type:'note',label:'CommonMap = suma map logicznych wszystkich warstw, z uwzględnieniem observer zoom i aktualnej głębi bitowej.'}
     ]);
     pushSection('root','actions','akcje',[
-      {type:'action',label:'REBUILD BUFFERS',key:'r',act:'rebuild'},
-      {type:'action',label:'RANDOMIZE LAYERS',key:'~',act:'randomize'},
+      {type:'action',label:'Przebuduj bufory',key:'r',act:'rebuild'},
+      {type:'action',label:'Losuj emitory',key:'~',act:'randomize'},
       {type:'action',label: simState.hideHud ? 'POKAŻ HUD' : 'SCHOWAJ HUD', key:'h', act:'toggleHud'}
     ]);
     pushSection('root','gases','gazy', Array.from({length:simState.layerCount}, (_,i)=>({type:'nav',label:'GAS '+GAS_NAMES[i],value:layerComplexityLabel(i),key:String((i+1)%10),ctx:{type:'gas',gi:i},gas:i})));
@@ -2665,7 +2665,7 @@ function drawTransportBar(ctx, canvasW, canvasH, leftW, rightW){
   ctx.fillStyle = T.btnText;
   ctx.font = '600 11px "Inter",system-ui,sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText(paused ? '▶  PLAY' : '⏸  PAUSE', bx + ppW/2, BTN_Y + BTN_H*0.72);
+  ctx.fillText(paused ? '▶ Graj' : '⏸ Pauza', bx + ppW/2, BTN_Y + BTN_H*0.72);
   if(ppHov && Input.clicked){ simState.paused = !simState.paused; }
   bx += ppW + 6;
 
@@ -2676,7 +2676,7 @@ function drawTransportBar(ctx, canvasW, canvasH, leftW, rightW){
   ctx.fillStyle = stHov ? T.accHov : `rgba(184,146,42,${stAlpha})`;
   ctx.fillRect(bx, BTN_Y, stW, BTN_H);
   ctx.fillStyle = stHov ? T.btnText : `rgba(13,13,14,${stAlpha})`;
-  ctx.fillText('STEP', bx + stW/2, BTN_Y + BTN_H*0.72);
+  ctx.fillText('Krok', bx + stW/2, BTN_Y + BTN_H*0.72);
   if(stHov && Input.clicked){ simState._stepOnce = true; }
   bx += stW + 12;
 
@@ -2686,7 +2686,7 @@ function drawTransportBar(ctx, canvasW, canvasH, leftW, rightW){
   ctx.beginPath(); ctx.arc(bx + 5, y0 + BAR_H/2, 4, 0, Math.PI*2); ctx.fill();
   ctx.fillStyle = T.dim;
   ctx.font = '10px "Inter",system-ui,sans-serif';
-  ctx.fillText(paused ? 'PAUSED' : 'RUNNING', bx + 14, y0 + BAR_H/2 + 4);
+  ctx.fillText(paused ? 'Pauza' : 'Działa', bx + 14, y0 + BAR_H/2 + 4);
 
   // step count (right side)
   ctx.textAlign = 'right';
@@ -2714,39 +2714,41 @@ function drawCanvasUI(){
   ctx.fillRect(0, gui.y, gui.W, 26);
   ctx.fillStyle = gui.T.accHov;
   ctx.font = 'bold 13px "Inter",system-ui,sans-serif';
-  ctx.fillText('LATENT SPACE  v2', p, gui.y + 17);
+  ctx.fillText('Latent Space v2', p, gui.y + 17);
   gui.y += 30;
 
   // Action buttons
   const bw = Math.floor((gui.W - p*3) / 2);
-  if(gui.btn('REBUILD', p, gui.y, bw, 20)) _uiPending.rebuild=true;
-  if(gui.btn('RANDOMIZE', p*2+bw, gui.y, bw, 20)) _uiPending.randomize=true;
+  if(gui.btn('Przebuduj', p, gui.y, bw, 20)) _uiPending.rebuild=true;
+  if(gui.btn('Losuj', p*2+bw, gui.y, bw, 20)) _uiPending.randomize=true;
   gui.y += 26;
 
-  if(gui.section('sim','SYMULACJA','#5b8dd9')){
+  if(gui.section('sim','Symulacja','#5b8dd9')){
     gui.row('sim.layers',   REG.params['sim.layers']);
     gui.row('sim.perLayer', REG.params['sim.perLayer']);
     gui.row('sim.substeps', REG.params['sim.substeps']);
+  }
+  if(gui.section('world','Świat','#5bb8b8')){
     gui.row('sim.simRes',   REG.params['sim.simRes']);
     gui.row('sim.worldScale', REG.params['sim.worldScale']);
-  }
-  if(gui.section('disp','WYŚWIETLANIE','#7db87d')){
-    gui.row('sim.decay',   REG.params['sim.decay']);
-    gui.row('sim.bgColor', REG.params['sim.bgColor']);
-    gui.row('sim.bgAlpha', REG.params['sim.bgAlpha']);
-  }
-  if(gui.section('modes','TRYBY','#b87db8')){
-    gui.row('sim.commonMap',         REG.params['sim.commonMap']);
-    gui.row('sim.amanda',            REG.params['sim.amanda']);
-    gui.row('sim.brownMode',         REG.params['sim.brownMode']);
-    gui.row('sim.observerLink',      REG.params['sim.observerLink']);
-    gui.row('sim.reversed',          REG.params['sim.reversed']);
     gui.row('sim.particleTopology',  REG.params['sim.particleTopology']);
     gui.row('sim.sensorTopology',    REG.params['sim.sensorTopology']);
     gui.row('sim.emitterTopology',   REG.params['sim.emitterTopology']);
     const _topo = simState.particleTopology || 0;
     if(_topo >= 1) gui.row('sim.circleRadius', REG.params['sim.circleRadius']);
     if(_topo >= 2) gui.row('sim.wormholeR',    REG.params['sim.wormholeR']);
+  }
+  if(gui.section('disp','Obraz','#7db87d')){
+    gui.row('sim.decay',   REG.params['sim.decay']);
+    gui.row('sim.bgColor', REG.params['sim.bgColor']);
+    gui.row('sim.bgAlpha', REG.params['sim.bgAlpha']);
+  }
+  if(gui.section('modes','Tryby','#b87db8')){
+    gui.row('sim.commonMap',         REG.params['sim.commonMap']);
+    gui.row('sim.amanda',            REG.params['sim.amanda']);
+    gui.row('sim.brownMode',         REG.params['sim.brownMode']);
+    gui.row('sim.observerLink',      REG.params['sim.observerLink']);
+    gui.row('sim.reversed',          REG.params['sim.reversed']);
   }
 
   gui.endFrame();
@@ -2768,7 +2770,7 @@ function drawCanvasUI(){
   rc.fillRect(0, guiRight.y, 3, 26);
   rc.fillStyle = guiRight.T.text;
   rc.font = 'bold 13px "Inter",system-ui,sans-serif';
-  rc.fillText(`GAS ${GAS_NAMES[gi]}  (${gi+1}/${simState.layerCount})`, guiRight.p, guiRight.y + 17);
+  rc.fillText(`Gaz ${GAS_NAMES[gi]}  (${gi+1}/${simState.layerCount})`, guiRight.p, guiRight.y + 17);
   // ← → buttons
   const btnW=22, btnH=18, btnY=guiRight.y+4;
   const bRx=guiRight.W - guiRight.p - btnW, bLx=bRx - btnW - 4;
@@ -2782,22 +2784,22 @@ function drawCanvasUI(){
   if(newSel !== selectedLayer){ selectedLayer = newSel; updateSensorViz(); }
 
   // Previews
-  guiRight.previewsRow([{label:'DNA',cvEl:dnaMini},{label:'SENSOR',cvEl:sensorMini},{label:'COMMON',cvEl:commonMini}]);
+  guiRight.previewsRow([{label:'Dna',cvEl:dnaMini},{label:'Sensor',cvEl:sensorMini},{label:'Wspólna',cvEl:commonMini}]);
 
-  if(guiRight.section('g.id','TOŻSAMOŚĆ', gasColor)){
+  if(guiRight.section('g.id','Tożsamość', gasColor)){
     guiRight.row(`g${gi}.color`,    REG.params[`g${gi}.color`]);
     guiRight.row(`g${gi}.f.dna`,    REG.params[`g${gi}.f.dna`]);
     guiRight.row(`g${gi}.f.bits`,   REG.params[`g${gi}.f.bits`]);
     guiRight.row(`g${gi}.s.preset`, REG.params[`g${gi}.s.preset`]);
     guiRight.row(`g${gi}.s.scale`,  REG.params[`g${gi}.s.scale`]);
   }
-  if(guiRight.section('g.perc','PERCEPCJA','#5b8dd9')){
+  if(guiRight.section('g.perc','Obserwacja','#5b8dd9')){
     guiRight.row(`g${gi}.s.wDna`,      REG.params[`g${gi}.s.wDna`]);
     guiRight.row(`g${gi}.s.wTrail`,    REG.params[`g${gi}.s.wTrail`]);
     guiRight.row(`g${gi}.s.trailMode`, REG.params[`g${gi}.s.trailMode`]);
     guiRight.row(`g${gi}.s.zeroSense`, REG.params[`g${gi}.s.zeroSense`]);
   }
-  if(guiRight.section('g.rel','RELACJE & ZACHOWANIE','#7db87d')){
+  if(guiRight.section('g.rel','Decyzja','#7db87d')){
     guiRight.row(`g${gi}.d.beh`,          REG.params[`g${gi}.d.beh`]);
     guiRight.row(`g${gi}.s.selfBias`,     REG.params[`g${gi}.s.selfBias`]);
     guiRight.row(`g${gi}.s.otherBias`,    REG.params[`g${gi}.s.otherBias`]);
@@ -2806,7 +2808,7 @@ function drawCanvasUI(){
     guiRight.row(`g${gi}.b.threshold`,    REG.params[`g${gi}.b.threshold`]);
     guiRight.row(`g${gi}.b.stepFraction`, REG.params[`g${gi}.b.stepFraction`]);
   }
-  if(guiRight.section('g.life','ŻYCIE & SPAWN','#b87db8')){
+  if(guiRight.section('g.life','Cykl życia','#b87db8')){
     guiRight.row(`g${gi}.life.preset`,       REG.params[`g${gi}.life.preset`]);
     guiRight.row(`g${gi}.life.deathMode`,    REG.params[`g${gi}.life.deathMode`]);
     guiRight.row(`g${gi}.life.respawnMode`,  REG.params[`g${gi}.life.respawnMode`]);
