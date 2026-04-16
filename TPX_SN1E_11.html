@@ -2183,7 +2183,7 @@ const Input = { x:-100, y:-100, isDown:false, wasDown:false, clicked:false, whee
 let _uiPending = { rebuild: false, randomize: false };  // deferred actions
 let _drawingUI = false;  // re-entrancy guard
 window.addEventListener('pointermove', e => { Input.x = e.clientX; Input.y = e.clientY; });
-window.addEventListener('pointerdown', e => { Input.isDown = true; });
+window.addEventListener('pointerdown', e => { Input.x = e.clientX; Input.y = e.clientY; Input.isDown = true; });
 window.addEventListener('pointerup',   e => { Input.isDown = false; });
 window.addEventListener('pointercancel',e=>{ Input.isDown = false; });
 window.addEventListener('wheel', e => { Input.wheelDelta += e.deltaY; }, {passive:true});
@@ -2221,7 +2221,9 @@ class LabUI {
     this.targetScrollY = 0;
     this.maxScroll = 0;
     this.y = 0;
+    this.contentH = 400; // grows to real value after first frame
     this.sectionOpen = {}; // id -> bool (default true)
+    this._panelH = 0;     // content height from last frame, for dynamic sizing
   }
 
   get H(){ return this.ctx.canvas.height; }
@@ -2238,23 +2240,29 @@ class LabUI {
     this.y = Math.round(this.scrollY) + 8;
 
     const ctx = this.ctx;
+    // panelH: use last frame's content height, clamped to canvas H; pad 8px bottom
+    const panelH = Math.min(this._panelH + 8, this.H);
     ctx.clearRect(this.xOff, 0, this.W, this.H);
 
     ctx.save(); // outer: translate
     ctx.translate(this.xOff, 0);
 
     ctx.fillStyle = this.T.panelBg;
-    ctx.fillRect(0, 0, this.W, this.H);
+    ctx.fillRect(0, 0, this.W, panelH);
     ctx.strokeStyle = this.T.border;
     ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(this.W - 0.5, 0); ctx.lineTo(this.W - 0.5, this.H); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(this.W - 0.5, 0); ctx.lineTo(this.W - 0.5, panelH); ctx.stroke();
+    // bottom edge
+    ctx.beginPath(); ctx.moveTo(0, panelH - 0.5); ctx.lineTo(this.W, panelH - 0.5); ctx.stroke();
 
     ctx.save(); // inner: clip
-    ctx.beginPath(); ctx.rect(0, 0, this.W, this.H); ctx.clip();
+    ctx.beginPath(); ctx.rect(0, 0, this.W, panelH); ctx.clip();
   }
 
   endFrame(){
-    this.maxScroll = Math.max(0, (this.y - this.scrollY) - this.H + 40);
+    // record content height for next frame's background sizing
+    this._panelH = Math.max(0, this.y - this.scrollY);
+    this.maxScroll = Math.max(0, this._panelH - this.H + 40);
     this.ctx.restore(); // inner: clip
     // translate still active — dropdown draws in local coords
     if(this.dropdown){
@@ -2279,6 +2287,8 @@ class LabUI {
   isHov(x, y, w, h){
     if(this.dropdown && this._inDD()) return false;
     const lx = Input.x - this.xOff;
+    const panelH = Math.min(this._panelH + 8, this.H);
+    if(Input.y > panelH) return false; // below panel
     return lx>=x && lx<=x+w && Input.y>=y && Input.y<=y+h;
   }
 
@@ -2429,7 +2439,8 @@ class LabUI {
     const hov = this.isHov(x3, this.y, this.wCtrl, this.rowH);
     if(hov && Input.clicked && !this.dropdown) this.activeId = id;
     if(this.activeId === id && Input.isDown){
-      const t = Math.max(0, Math.min(1, (Input.x - x3) / this.wCtrl));
+      const lx = Input.x - this.xOff;
+      const t = Math.max(0, Math.min(1, (lx - x3) / this.wCtrl));
       let nv = min + t * (max - min);
       if(param.step) nv = Math.round(nv / param.step) * param.step;
       param.set(nv); val = param.get();
@@ -2495,11 +2506,12 @@ class LabUI {
     d.clampedX = clX;
     d.clampedY = clY;
     const ctx = this.ctx;
+    const lx = Input.x - this.xOff;
     ctx.fillStyle = 'rgba(12,12,16,0.98)'; ctx.fillRect(clX, clY, d.w, h);
     ctx.strokeStyle = this.T.acc; ctx.strokeRect(clX, clY, d.w, h);
     for(let i = 0; i < d.opts.length; i++){
       const iy = clY + i * this.rowH;
-      const hov = Input.x>=clX && Input.x<=clX+d.w && Input.y>=iy && Input.y<=iy+this.rowH;
+      const hov = lx>=clX && lx<=clX+d.w && Input.y>=iy && Input.y<=iy+this.rowH;
       if(hov){ ctx.fillStyle='rgba(48,48,54,0.95)'; ctx.fillRect(clX,iy,d.w,this.rowH); if(Input.clicked){ d.param.set(i); this.dropdown=null; break; } }
       ctx.fillStyle = d.param.get()===i ? this.T.accHov : this.T.text;
       ctx.font = '10px "Courier New",monospace';
