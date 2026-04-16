@@ -7,13 +7,14 @@
 <script src="https://cdn.jsdelivr.net/npm/eruda"></script>
 <script>eruda.init();</script>
 <style>
-:root{ --bg:#111; }
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap');
+:root{ --bg:#111; --ui-font:'Inter',system-ui,sans-serif; }
 *,*::before,*::after{box-sizing:border-box}
 body{
   margin:0;
   background:var(--bg);
   color:#fff;
-  font-family:'Courier New',monospace;
+  font-family:var(--ui-font);
   height:100vh;
   overflow:hidden;
   user-select:none;
@@ -41,7 +42,7 @@ canvas#uiCanvas{
 .hud{
   position:absolute;top:12px;right:14px;
   color:rgba(255,255,255,.22);
-  font-family:'Courier New',monospace;font-size:.68rem;
+  font-family:var(--ui-font);font-size:.68rem;
   pointer-events:none;text-align:right;
   z-index:20;
 }
@@ -219,6 +220,12 @@ const BEH_OPTIONS = [
   {v:1,lbl:'Krawędziarz - krawędź 0'},
   {v:2,lbl:'Kwantowy - tunel 20%'},
   {v:3,lbl:'Dr M Levin - grad. napięć'},
+];
+const TRAIL_OPTIONS = [
+  {v:'raw',       lbl:'RAW - absolutny'},
+  {v:'territory', lbl:'TERYTORIUM - swój'},
+  {v:'blend',     lbl:'MIESZANINA - mix'},
+  {v:'cosine',    lbl:'KOSINUS - kąt'},
 ];
 const DEG = Math.PI / 180;
 const SENSOR_UNIT_PX = 12;
@@ -795,7 +802,7 @@ function writeLayerData(randomize=false){
     layerData[base+14]= lifespan===0 ? 1e9 : Math.max(1, lifespan); layerData[base+15]=clamp(life.spawnRate||0,0,1);
     layerData[base+16]=g.sampler.wDna/100; layerData[base+17]=(g.lc.mode==='point') ? 1 : 0;
     layerData[base+18]=g.sampler.wTrail/100; layerData[base+19]=Math.max(0.05, g.sampler.sensorScale||1);
-    const trailModeIdx = 0;
+    const trailModeIdx = g.sampler.trailMode==='territory' ? 1 : g.sampler.trailMode==='blend' ? 2 : g.sampler.trailMode==='cosine' ? 3 : 0;
     layerData[base+20]=g.sampler.selfBias ?? 1.0;
     layerData[base+21]=g.sampler.otherBias ?? -0.3;
     layerData[base+22]=g.sampler.emptyBias ?? 0.0;
@@ -1767,7 +1774,7 @@ function drawSensorVizInto(canvasEl, gi, size=64){
     ctx.beginPath(); ctx.moveTo(CX,CY); ctx.lineTo(CX+R,CY); ctx.stroke();
     ctx.setLineDash([]); ctx.fillStyle='rgba(255,220,60,0.35)'; const ar=Math.max(3,size/26);
     ctx.beginPath(); ctx.moveTo(CX+R,CY); ctx.lineTo(CX+R-ar,CY-ar*0.5); ctx.lineTo(CX+R-ar,CY+ar*0.5); ctx.closePath(); ctx.fill();
-    if(size>=100){ ctx.fillStyle='rgba(255,220,60,0.45)'; ctx.font=`${Math.max(7,size/16)}px 'Courier New',monospace`; ctx.fillText('fwd',CX+R-Math.max(20,size/5)+2,CY-Math.max(4,size/20)); }
+    if(size>=100){ ctx.fillStyle='rgba(255,220,60,0.45)'; ctx.font=`${Math.max(7,size/16)}px 'Inter',system-ui,sans-serif`; ctx.fillText('fwd',CX+R-Math.max(20,size/5)+2,CY-Math.max(4,size/20)); }
     ctx.restore();
   }
   const maxD=Math.max(...preset.samples.map(s=>s[0]*sensorScale),1);
@@ -1792,7 +1799,7 @@ function drawSensorVizInto(canvasEl, gi, size=64){
     // sensor number label in big view
     if(size>=100){
       ctx.save(); ctx.fillStyle= rel ? 'rgba(255,220,80,0.75)' : 'rgba(180,180,255,0.65)';
-      ctx.font=`${Math.max(6,size/20)}px 'Courier New',monospace`;
+      ctx.font=`${Math.max(6,size/20)}px 'Inter',system-ui,sans-serif`;
       const nx=rawX===0?3:rawX>0?3:-3-Math.max(6,size/20)*0.6;
       ctx.fillText(String(si+1), sx+nx, sy-Math.max(3,size/28)); ctx.restore();
     }
@@ -1801,7 +1808,7 @@ function drawSensorVizInto(canvasEl, gi, size=64){
   ctx.fillStyle='rgba(255,255,255,.18)'; ctx.beginPath(); ctx.arc(CX,CY,Math.max(4,size/14),0,Math.PI*2); ctx.fill();
   // legend
   if(size>=100){
-    ctx.save(); ctx.font=`${Math.max(6,size/20)}px 'Courier New',monospace`;
+    ctx.save(); ctx.font=`${Math.max(6,size/20)}px 'Inter',system-ui,sans-serif`;
     ctx.fillStyle='rgba(255,220,60,0.6)'; ctx.fillText('● rel',CX-R+2,CY+R-Math.max(12,size/9));
     ctx.fillStyle='rgba(160,160,255,0.6)'; ctx.fillText('● abs',CX-R+2,CY+R-Math.max(2,size/18));
     ctx.restore();
@@ -2008,6 +2015,7 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
   regParam({id:`g${gi}.s.preset`,label:'sensor preset',type:'list',opts:SENSOR_PRESETS.map(p=>p.lbl),get:()=>SENSOR_PRESETS.findIndex(p=>p.id===g().sampler.preset),set:v=>{g().sampler.preset=SENSOR_PRESETS[v].id; layersDirty=true; writeLayerData(false); updateSensorViz(); renderUI();}});
   regParam({id:`g${gi}.s.wDna`,label:'waga DNA [%]',type:'number',min:0,max:200,step:5,get:()=>g().sampler.wDna,set:v=>{g().sampler.wDna=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
   regParam({id:`g${gi}.s.wTrail`,label:'waga śladów [%]',type:'number',min:0,max:200,step:5,get:()=>g().sampler.wTrail,set:v=>{g().sampler.wTrail=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
+  regParam({id:`g${gi}.s.trailMode`,label:'tryb śladu',type:'list',opts:TRAIL_OPTIONS.map(o=>o.lbl),get:()=>Math.max(0,TRAIL_OPTIONS.findIndex(o=>o.v===(g().sampler.trailMode||'raw'))),set:v=>{g().sampler.trailMode=TRAIL_OPTIONS[v].v; layersDirty=true; writeLayerData(false);}});
   regParam({id:`g${gi}.s.zeroSense`,label:'0-sense mode',type:'list',opts:['RAW','INERTIA'],get:()=>g().sampler.zeroSense==='inertia'?1:0,set:v=>{g().sampler.zeroSense=v?'inertia':'raw'; layersDirty=true; writeLayerData(false); renderUI();}});
   // TRYB ŚLADU — jak interpretuję cudzą obecność w trail
   // raw: absolutna wartość kanału (dotychczasowe zachowanie, nigdy nie usuwać)
@@ -2401,7 +2409,7 @@ class LabUI {
     ctx.fillStyle = 'rgba(0,0,0,0.38)';
     ctx.fillRect(0, this.y, this.W, 24);
     ctx.fillStyle = this.T.acc;
-    ctx.font = 'bold 11px "Courier New",monospace';
+    ctx.font = 'bold 11px "Inter",system-ui,sans-serif';
     ctx.fillText(title, this.p, this.y + 16);
     this.y += 28;
   }
@@ -2424,11 +2432,11 @@ class LabUI {
     ctx.fillRect(0, this.y, 3, h);
     // label
     ctx.fillStyle = col;
-    ctx.font = 'bold 9px "Courier New",monospace';
+    ctx.font = '600 10px "Inter",system-ui,sans-serif';
     ctx.fillText(label, this.p, this.y + 13);
     // chevron
     ctx.fillStyle = col;
-    ctx.font = '9px "Courier New",monospace';
+    ctx.font = '10px "Inter",system-ui,sans-serif';
     ctx.textAlign = 'right';
     ctx.fillText(isOpen ? '▾' : '▸', this.W - 6, this.y + 13);
     ctx.textAlign = 'left';
@@ -2453,7 +2461,7 @@ class LabUI {
       ctx.fillRect(tx, this.y, tw - 2, th);
       if(active){ ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.strokeRect(tx, this.y, tw - 2, th); }
       ctx.fillStyle = active ? '#000' : col;
-      ctx.font = (active ? 'bold ' : '') + '10px "Courier New",monospace';
+      ctx.font = (active ? 'bold ' : '') + '11px "Inter",system-ui,sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText('G' + (i + 1), tx + (tw - 2) / 2, this.y + 15);
       ctx.textAlign = 'left';
@@ -2467,7 +2475,7 @@ class LabUI {
     this.ctx.fillStyle = hov ? this.T.accHov : this.T.acc;
     this.ctx.fillRect(x, y, w, h);
     this.ctx.fillStyle = this.T.btnText;
-    this.ctx.font = 'bold 10px "Courier New",monospace';
+    this.ctx.font = '600 11px "Inter",system-ui,sans-serif';
     this.ctx.textAlign = 'center';
     this.ctx.fillText(label, x + w/2, y + h*0.72);
     this.ctx.textAlign = 'left';
@@ -2479,7 +2487,7 @@ class LabUI {
     const iw = 76, ih = 76;
     const ctx = this.ctx;
     ctx.fillStyle = this.T.dim;
-    ctx.font = '10px "Courier New",monospace';
+    ctx.font = '11px "Inter",system-ui,sans-serif';
     ctx.fillText(label, this.p, this.y + 13);
     ctx.drawImage(cvEl, this.p + 86, this.y, iw, ih);
     this.y += ih + 5;
@@ -2496,7 +2504,7 @@ class LabUI {
       ctx.fillStyle='rgba(20,20,24,0.8)'; ctx.fillRect(x, this.y, iw, ih);
       if(cvEl) ctx.drawImage(cvEl, x, this.y, iw, ih);
       ctx.fillStyle='rgba(0,0,0,0.55)'; ctx.fillRect(x, this.y+ih-14, iw, 14);
-      ctx.fillStyle=this.T.dim; ctx.font='9px "Courier New",monospace';
+      ctx.fillStyle=this.T.dim; ctx.font='10px "Inter",system-ui,sans-serif';
       ctx.textAlign='center'; ctx.fillText(label, x+iw/2, this.y+ih-4); ctx.textAlign='left';
     }
     this.y += ih + 6;
@@ -2510,7 +2518,7 @@ class LabUI {
     const hov = this.isHov(p, this.y, this.W - p, rowH) && !this.dropdown;
     if(hov){ this.ctx.fillStyle = this.T.rowHov; this.ctx.fillRect(p, this.y, this.W - p, rowH); }
     this.ctx.fillStyle = this.T.dim;
-    this.ctx.font = '10px "Courier New",monospace';
+    this.ctx.font = '11px "Inter",system-ui,sans-serif';
     this.ctx.fillText(param.label.substring(0, 21), p, this.y + 14);
     if(param.type === 'number') this._slider(id, param, x2, x3);
     else if(param.type === 'list') this._list(id, param, x2, x3);
@@ -2538,7 +2546,7 @@ class LabUI {
     const display = param.fmt ? param.fmt(val) : (Number.isInteger(val) ? String(val) : val.toFixed(2));
     const ctx = this.ctx;
     ctx.fillStyle = this.T.text;
-    ctx.font = '10px "Courier New",monospace';
+    ctx.font = '11px "Inter",system-ui,sans-serif';
     ctx.fillText(display.substring(0,10), x2, this.y + 14);
     const hov = this.isHov(x3, this.y, this.wCtrl, this.rowH);
     if(hov && Input.clicked && !this.dropdown) this.activeId = id;
@@ -2560,14 +2568,14 @@ class LabUI {
   _list(id, param, x2, x3){
     const vi = param.get(); const vs = (param.opts||[])[vi] || '?';
     const ctx = this.ctx;
-    ctx.fillStyle = this.T.text; ctx.font = '10px "Courier New",monospace';
+    ctx.fillStyle = this.T.text; ctx.font = '11px "Inter",system-ui,sans-serif';
     ctx.fillText(`[${vi}]`, x2, this.y + 14);
     const hov = this.isHov(x3, this.y, this.wCtrl, this.rowH);
     ctx.fillStyle = hov ? 'rgba(38,38,44,0.9)' : 'rgba(22,22,26,0.85)';
     ctx.fillRect(x3, this.y, this.wCtrl, this.rowH);
     ctx.strokeStyle = this.T.border; ctx.strokeRect(x3, this.y, this.wCtrl, this.rowH);
     ctx.fillStyle = this.T.acc;
-    ctx.fillText(vs.substring(0, 18), x3 + 4, this.y + 14);
+    ctx.fillText(vs.substring(0, 22), x3 + 4, this.y + 14);
     ctx.fillText('▼', x3 + this.wCtrl - 12, this.y + 14);
     if(hov && Input.clicked && !this.dropdown){
       const ddH = Math.max(this.rowH, (param.opts?.length || 1) * this.rowH);
@@ -2590,14 +2598,14 @@ class LabUI {
   _color(id, param, x2, x3){
     const hex = param.get();
     const ctx = this.ctx;
-    ctx.fillStyle = this.T.dim; ctx.font = '10px "Courier New",monospace';
+    ctx.fillStyle = this.T.dim; ctx.font = '11px "Inter",system-ui,sans-serif';
     ctx.fillText(hex, x2, this.y + 14);
     const hov = this.isHov(x3, this.y, this.wCtrl, this.rowH);
     if(hov && Input.clicked && !this.dropdown) this.expanded[id] = !this.expanded[id];
     ctx.fillStyle = hex; ctx.fillRect(x3, this.y, this.wCtrl, this.rowH);
     ctx.strokeStyle = this.T.border; ctx.strokeRect(x3, this.y, this.wCtrl, this.rowH);
     if(this.expanded[id]){
-      ctx.fillStyle = this.T.text; ctx.font = '10px "Courier New",monospace';
+      ctx.fillStyle = this.T.text; ctx.font = '11px "Inter",system-ui,sans-serif';
       ctx.fillText('▲', x3 + this.wCtrl - 12, this.y + 14);
     }
   }
@@ -2618,7 +2626,7 @@ class LabUI {
       const hov = lx>=clX && lx<=clX+d.w && Input.y>=iy && Input.y<=iy+this.rowH;
       if(hov){ ctx.fillStyle='rgba(48,48,54,0.95)'; ctx.fillRect(clX,iy,d.w,this.rowH); if(Input.clicked){ d.param.set(i); this.dropdown=null; break; } }
       ctx.fillStyle = d.param.get()===i ? this.T.accHov : this.T.text;
-      ctx.font = '10px "Courier New",monospace';
+      ctx.font = '11px "Inter",system-ui,sans-serif';
       ctx.fillText(d.opts[i].substring(0,26), clX + 5, iy + 14);
     }
   }
@@ -2655,7 +2663,7 @@ function drawTransportBar(ctx, canvasW, canvasH, leftW, rightW){
   ctx.fillStyle = ppHov ? T.accHov : T.acc;
   ctx.fillRect(bx, BTN_Y, ppW, BTN_H);
   ctx.fillStyle = T.btnText;
-  ctx.font = 'bold 10px "Courier New",monospace';
+  ctx.font = '600 11px "Inter",system-ui,sans-serif';
   ctx.textAlign = 'center';
   ctx.fillText(paused ? '▶  PLAY' : '⏸  PAUSE', bx + ppW/2, BTN_Y + BTN_H*0.72);
   if(ppHov && Input.clicked){ simState.paused = !simState.paused; }
@@ -2677,7 +2685,7 @@ function drawTransportBar(ctx, canvasW, canvasH, leftW, rightW){
   ctx.fillStyle = paused ? '#e07040' : '#60c060';
   ctx.beginPath(); ctx.arc(bx + 5, y0 + BAR_H/2, 4, 0, Math.PI*2); ctx.fill();
   ctx.fillStyle = T.dim;
-  ctx.font = '9px "Courier New",monospace';
+  ctx.font = '10px "Inter",system-ui,sans-serif';
   ctx.fillText(paused ? 'PAUSED' : 'RUNNING', bx + 14, y0 + BAR_H/2 + 4);
 
   // step count (right side)
@@ -2705,7 +2713,7 @@ function drawCanvasUI(){
   ctx.fillStyle = 'rgba(0,0,0,0.5)';
   ctx.fillRect(0, gui.y, gui.W, 26);
   ctx.fillStyle = gui.T.accHov;
-  ctx.font = 'bold 12px "Courier New",monospace';
+  ctx.font = 'bold 13px "Inter",system-ui,sans-serif';
   ctx.fillText('LATENT SPACE  v2', p, gui.y + 17);
   gui.y += 30;
 
@@ -2736,6 +2744,9 @@ function drawCanvasUI(){
     gui.row('sim.particleTopology',  REG.params['sim.particleTopology']);
     gui.row('sim.sensorTopology',    REG.params['sim.sensorTopology']);
     gui.row('sim.emitterTopology',   REG.params['sim.emitterTopology']);
+    const _topo = simState.particleTopology || 0;
+    if(_topo >= 1) gui.row('sim.circleRadius', REG.params['sim.circleRadius']);
+    if(_topo >= 2) gui.row('sim.wormholeR',    REG.params['sim.wormholeR']);
   }
 
   gui.endFrame();
@@ -2756,7 +2767,7 @@ function drawCanvasUI(){
   rc.fillStyle = gasColor;
   rc.fillRect(0, guiRight.y, 3, 26);
   rc.fillStyle = guiRight.T.text;
-  rc.font = 'bold 12px "Courier New",monospace';
+  rc.font = 'bold 13px "Inter",system-ui,sans-serif';
   rc.fillText(`GAS ${GAS_NAMES[gi]}  (${gi+1}/${simState.layerCount})`, guiRight.p, guiRight.y + 17);
   // ← → buttons
   const btnW=22, btnH=18, btnY=guiRight.y+4;
@@ -2783,6 +2794,7 @@ function drawCanvasUI(){
   if(guiRight.section('g.perc','PERCEPCJA','#5b8dd9')){
     guiRight.row(`g${gi}.s.wDna`,      REG.params[`g${gi}.s.wDna`]);
     guiRight.row(`g${gi}.s.wTrail`,    REG.params[`g${gi}.s.wTrail`]);
+    guiRight.row(`g${gi}.s.trailMode`, REG.params[`g${gi}.s.trailMode`]);
     guiRight.row(`g${gi}.s.zeroSense`, REG.params[`g${gi}.s.zeroSense`]);
   }
   if(guiRight.section('g.rel','RELACJE & ZACHOWANIE','#7db87d')){
@@ -2795,9 +2807,13 @@ function drawCanvasUI(){
     guiRight.row(`g${gi}.b.stepFraction`, REG.params[`g${gi}.b.stepFraction`]);
   }
   if(guiRight.section('g.life','ŻYCIE & SPAWN','#b87db8')){
-    guiRight.row(`g${gi}.life.preset`, REG.params[`g${gi}.life.preset`]);
-    guiRight.row(`g${gi}.m.lifespan`,  REG.params[`g${gi}.m.lifespan`]);
-    guiRight.row(`g${gi}.l.mode`,      REG.params[`g${gi}.l.mode`]);
+    guiRight.row(`g${gi}.life.preset`,       REG.params[`g${gi}.life.preset`]);
+    guiRight.row(`g${gi}.life.deathMode`,    REG.params[`g${gi}.life.deathMode`]);
+    guiRight.row(`g${gi}.life.respawnMode`,  REG.params[`g${gi}.life.respawnMode`]);
+    guiRight.row(`g${gi}.life.velocityMode`, REG.params[`g${gi}.life.velocityMode`]);
+    guiRight.row(`g${gi}.life.spawnRate`,    REG.params[`g${gi}.life.spawnRate`]);
+    guiRight.row(`g${gi}.m.lifespan`,        REG.params[`g${gi}.m.lifespan`]);
+    guiRight.row(`g${gi}.l.mode`,            REG.params[`g${gi}.l.mode`]);
   }
 
   guiRight.endFrame();
