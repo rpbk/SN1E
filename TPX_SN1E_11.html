@@ -319,6 +319,8 @@ let simBuffer, layerBuffer, particleBuffer, sensorBuffer, presetBuffer, brownSen
 let amandaStateBuffer = null;        // [vx,vy,active,pad] × MAX_LAYERS — CPU→GPU
 let amandaOutBuffer   = null;        // [dirX,dirY,metric,flags] × MAX_LAYERS — GPU→CPU
 let amandaReadBuf     = null;        // staging MAP_READ
+let observeStagingBuf = null;        // MAX_OBSERVED particles per-frame readback
+let observePickBuf    = null;        // one-time full readback for click-pick (lazy)
 let amandaPipeline    = null;
 let amandaBindGroups  = [];
 const amandaStateData = new Float32Array(6 * 4); // MAX_LAYERS=6, 4 floats each
@@ -547,6 +549,85 @@ function amandaStartMapAsync(){
     }).catch(()=>{ amandaGPU.readPending = false; });
   }
 
+}
+
+// ── Observation readback ───────────────────────────────────────────────────
+const observeGPU = { copyScheduled: false, readPending: false };
+const MAX_TRAIL = 4000; // max trail points per observed particle
+
+function observeScheduleReadback(encoder){
+  if(!observeStagingBuf || observed.particles.length === 0) return;
+  if(observeGPU.readPending || observeStagingBuf.mapState !== 'unmapped') return;
+  for(let i = 0; i < observed.particles.length; i++){
+    const idx = observed.particles[i].idx;
+    if(idx < particleCount){
+      encoder.copyBufferToBuffer(
+        particleBuffer, idx * PARTICLE_FLOATS * 4,
+        observeStagingBuf, i * PARTICLE_FLOATS * 4,
+        PARTICLE_FLOATS * 4
+      );
+    }
+  }
+  observeGPU.copyScheduled = true;
+}
+
+function observeStartMapAsync(){
+  if(!observeGPU.copyScheduled || observeGPU.readPending) return;
+  if(!observeStagingBuf || observeStagingBuf.mapState !== 'unmapped') return;
+  observeGPU.copyScheduled = false;
+  observeGPU.readPending = true;
+  observeStagingBuf.mapAsync(GPUMapMode.READ).then(()=>{
+    const raw = new Float32Array(observeStagingBuf.getMappedRange().slice(0));
+    observeStagingBuf.unmap();
+    observeGPU.readPending = false;
+    for(let i = 0; i < observed.particles.length; i++){
+      const base = i * PARTICLE_FLOATS;
+      const x = raw[base];     // pos.x
+      const y = raw[base + 1]; // pos.y
+      const p = observed.particles[i];
+      p.trail.push({x, y});
+      if(p.trail.length > MAX_TRAIL) p.trail.shift();
+    }
+  }).catch(()=>{ observeGPU.readPending = false; });
+}
+
+// Pick nearest particle to screen click — one-time async full readback
+function pickParticle(clientX, clientY){
+  if(!device || !particleBuffer || particleCount === 0) return;
+  const dpr = Math.min(devicePixelRatio||1, 2);
+  const wp  = s2w(clientX, clientY);
+  // wp is in GPU canvas pixels; normalize to [0,1]
+  const tx  = wp.x / Math.max(canvas.width, 1);
+  const ty  = wp.y / Math.max(canvas.height, 1);
+
+  const bufSize = particleCount * PARTICLE_FLOATS * 4;
+  // lazy create/resize pick buffer
+  if(!observePickBuf || observePickBuf.size < bufSize){
+    if(observePickBuf) observePickBuf.destroy();
+    observePickBuf = device.createBuffer({size: bufSize, usage: GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
+  }
+  if(observePickBuf.mapState !== 'unmapped') return;
+
+  const encoder = device.createCommandEncoder();
+  encoder.copyBufferToBuffer(particleBuffer, 0, observePickBuf, 0, bufSize);
+  device.queue.submit([encoder.finish()]);
+
+  observePickBuf.mapAsync(GPUMapMode.READ).then(()=>{
+    const raw = new Float32Array(observePickBuf.getMappedRange().slice(0));
+    observePickBuf.unmap();
+    let bestDist = Infinity, bestIdx = -1, bestLayer = 0;
+    for(let i = 0; i < particleCount; i++){
+      const base = i * PARTICLE_FLOATS;
+      const dx = raw[base]     - tx;
+      const dy = raw[base + 1] - ty;
+      const d  = dx*dx + dy*dy;
+      if(d < bestDist){ bestDist = d; bestIdx = i; bestLayer = Math.round(raw[base + 6]); }
+    }
+    if(bestIdx >= 0){
+      const col = simState.gases[bestLayer % simState.layerCount]?.color || '#fff';
+      observed.addByIndex(bestIdx, bestLayer, col);
+    }
+  }).catch(()=>{});
 }
 
 function amandaApplyPending(){
@@ -2171,6 +2252,7 @@ window.addEventListener('keydown', e=>{
   if(k==='h' || k==='H'){ simState.hideHud=!simState.hideHud; applyHudVisibility(); return; }
   if(k===' '){ e.preventDefault(); simState.paused = !simState.paused; return; }
   if(k==='.'){ e.preventDefault(); if(simState.paused){ simState._stepOnce = true; } return; }
+  if(k==='Backspace'){ e.preventDefault(); observed.clear(); return; }
   if(uiStack.length===1){
     if(k>='1' && k<='6'){ const gi=Number(k)-1; if(gi<simState.layerCount){ uiStack.push({type:'gas',gi}); uiCursor=0; renderUI(); return; } }
     if(k==='r'){ rebuild(); renderUI(); return; }
@@ -2774,6 +2856,32 @@ function renderOverlay(){
       }
     }
   }
+  // ── Observed particles overlay ──────────────────────────────────────────
+  for(const op of observed.particles){
+    if(op.trail.length < 2) continue;
+    overlayCtx.save();
+    overlayCtx.strokeStyle = op.color + 'cc';
+    overlayCtx.lineWidth = 1.5 * dpr;
+    overlayCtx.shadowColor = op.color;
+    overlayCtx.shadowBlur = 4;
+    overlayCtx.beginPath();
+    for(let i = 0; i < op.trail.length; i++){
+      const px = op.trail[i].x * canvas.width;
+      const py = op.trail[i].y * canvas.height;
+      i === 0 ? overlayCtx.moveTo(px, py) : overlayCtx.lineTo(px, py);
+    }
+    overlayCtx.stroke();
+    // kółko na aktualnej pozycji
+    const last = op.trail[op.trail.length - 1];
+    overlayCtx.shadowBlur = 8;
+    overlayCtx.beginPath();
+    overlayCtx.arc(last.x * canvas.width, last.y * canvas.height, 5 * dpr, 0, Math.PI*2);
+    overlayCtx.strokeStyle = op.color;
+    overlayCtx.lineWidth = 2 * dpr;
+    overlayCtx.stroke();
+    overlayCtx.restore();
+  }
+
   drawCanvasUI();
 }
 const activeCvPointers = new Map();
@@ -2797,6 +2905,14 @@ function clearCvDrag(){
 window.addEventListener('pointercancel', e=>{
   if(activeUiTouchPointers.has(e.pointerId)) activeUiTouchPointers.delete(e.pointerId);
 },{passive:true});
+cvWrap.addEventListener('dblclick', e=>{
+  if(e.clientX < gui.totalW) return;
+  if(e.clientX > uiCanvas.width - guiRight.totalW) return;
+  const hit = findEmitter(e.clientX, e.clientY);
+  if(hit >= 0) return; // don't pick when clicking emitter
+  pickParticle(e.clientX, e.clientY);
+});
+
 cvWrap.addEventListener('pointerdown', e=>{
   if (e.clientX < gui.totalW) return; // block canvas under left panel
   if (e.clientX > uiCanvas.width - guiRight.totalW) return; // block canvas under right panel
@@ -3006,6 +3122,8 @@ async function init(){
   amandaStateBuffer = device.createBuffer({size: 6 * 4 * 4, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
   amandaOutBuffer   = device.createBuffer({size: 6 * 2 * 4 * 4, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC});
   amandaReadBuf     = device.createBuffer({size: 6 * 2 * 4 * 4, usage: GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
+  if(observeStagingBuf) observeStagingBuf.destroy();
+  observeStagingBuf = device.createBuffer({size: MAX_OBSERVED * PARTICLE_FLOATS * 4, usage: GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
 
   const computeModule = device.createShaderModule({code: makeComputeShader(WORKGROUP)});
   computeModule.getCompilationInfo().then(info=>{
@@ -3113,7 +3231,7 @@ function rebuild(){
   particlesEl.textContent = particleCount.toLocaleString();
   setStatus(`Running. Trail RGB sense live · ${particleCount.toLocaleString()} particles · max API ${maxParticlesByApi.toLocaleString()} · WG ${WORKGROUP}`);
   if(particleBuffer){ try{ particleBuffer.destroy(); }catch{} }
-  particleBuffer = device.createBuffer({size: particleCount * PARTICLE_FLOATS * 4, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
+  particleBuffer = device.createBuffer({size: particleCount * PARTICLE_FLOATS * 4, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC});
   createCommonMapTarget();
   writePresetBuffers();
   writeLayerData(false);
@@ -3226,9 +3344,11 @@ function frame(t){
     const displayPass = encoder.beginRenderPass({colorAttachments:[{view, clearValue:{r:0,g:0,b:0,a:1}, loadOp:'clear', storeOp:'store'}]});
     displayPass.setPipeline(displayPipeline); displayPass.setBindGroup(0, displayBindGroups[currentRead]); displayPass.draw(3,1,0,0); displayPass.end();
     if(hasPointLayers && amandaOutBuffer) amandaScheduleReadback(encoder);
+    observeScheduleReadback(encoder);
     device.queue.submit([encoder.finish()]);
     readTrailIndex = currentRead;
     if(hasPointLayers) amandaStartMapAsync();
+    observeStartMapAsync();
   }
 
   if(simState.amandaMode) updateDnaDots();
