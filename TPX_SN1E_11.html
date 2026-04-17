@@ -3038,19 +3038,21 @@ function recStart(opts={}){
 
   recState._canvas = Object.assign(document.createElement('canvas'), {width:W, height:H});
   recState._ctx    = recState._canvas.getContext('2d', {alpha:false, desynchronized:true});
-  recState._stream = recState._canvas.captureStream(0);
-  recState._track  = recState._stream.getVideoTracks()[0];
+  recState._stream = recState._canvas.captureStream(fps);
+  recState._track  = recState._stream.getVideoTracks()[0] || null;
   recState.chunks  = [];
   recState.captureFps = fps;
   recState.frameCount = 0;
   recState.kind = opts.kind || 'quick-live';
   recState.stopAtMs = Math.max(0, opts.stopAtMs || 0);
 
+  composeOutputTo(recState._ctx, recState._canvas.width, recState._canvas.height, false);
+
   recState.recorder = new MediaRecorder(recState._stream, {mimeType:mime, videoBitsPerSecond:bitrate});
   recState.recorder.ondataavailable = e => { if(e.data?.size > 0) recState.chunks.push(e.data); };
   recState.recorder.onstop = async () => {
     const ts         = Date.now();
-    const durationMs = recDurationMsFromFrames() || recElapsedMs();
+    const durationMs = recState.kind === 'offline-export' ? (recDurationMsFromFrames() || recElapsedMs()) : recElapsedMs();
     const seed       = SESSION_SEED.toString(16).toUpperCase();
     const nameBase   = recState.kind === 'offline-export' ? 'latentspace_offline' : 'latentspace';
     const name       = `${nameBase}_${seed}_${ts}`;
@@ -3096,9 +3098,8 @@ function recStart(opts={}){
   return true;
 }
 function recCopyFrame(){
-  if(recState.mode !== 'recording' || !recState._ctx || !recState._track) return;
+  if(recState.mode !== 'recording' || !recState._ctx) return;
   composeOutputTo(recState._ctx, recState._canvas.width, recState._canvas.height, false);
-  recState._track.requestFrame();
   recState.frameCount++;
 }
 function recPause(){
@@ -3134,6 +3135,9 @@ function stopConfiguredExport(){
 async function nextAnimationFrame(){
   await new Promise(resolve => requestAnimationFrame(resolve));
 }
+async function sleepMs(ms){
+  await new Promise(resolve => setTimeout(resolve, ms));
+}
 async function startOfflineExport(){
   if(exportState.active || recState.mode !== 'idle') return;
   const totalFrames = Math.max(1, Math.round(exportCfg.fps * exportCfg.durationSec));
@@ -3152,6 +3156,8 @@ async function startOfflineExport(){
     if(exportState.cancelRequested || recState.mode === 'idle') break;
     const dt = 1 / Math.max(1, exportCfg.fps);
     advanceSimulationAndPresent(dt, true);
+    await device.queue.onSubmittedWorkDone();
+    await nextAnimationFrame();
     if(simState.amandaMode) amandaApplyPending();
     if(simState.amandaMode) updateDnaDots();
     renderOverlay();
@@ -3159,7 +3165,7 @@ async function startOfflineExport(){
     exportState.frame = i + 1;
     exportState.status = `offline ${i+1}/${totalFrames}`;
     renderUI();
-    await nextAnimationFrame();
+    await sleepMs(Math.max(0, 1000 / Math.max(1, exportCfg.fps)));
   }
   if(recState.mode !== 'idle') recStop();
 }
@@ -4395,8 +4401,8 @@ function frame(t){
   inputTick();
   renderOverlay();
   if(recState.mode === 'recording'){
-    recCopyFrame();
-    if(recState.stopAtMs > 0 && recEffectiveDurationMs() >= recState.stopAtMs) recStop();
+    if(recState.kind !== 'offline-export') recCopyFrame();
+    if(recState.stopAtMs > 0 && recElapsedMs() >= recState.stopAtMs) recStop();
     if(exportState.active) exportState.frame = Math.min(exportState.totalFrames || recState.frameCount, recState.frameCount);
   }
   // flush deferred UI actions (called outside drawCanvasUI to avoid re-entrancy)
