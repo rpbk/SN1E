@@ -2916,6 +2916,31 @@ const winManager = {
 // ── Window instances (created in drawCanvasUI on first call) ──────────
 let _winsReady = false;
 
+
+// ── WebM duration patcher ─────────────────────────────────────────────
+// MediaRecorder nie wpisuje długości do nagłówka WebM.
+// Szukamy Duration EBML element (ID 0x44 0x89) i wpisujemy rzeczywisty czas.
+async function fixWebmDuration(blob, durationMs){
+  const buf  = await blob.arrayBuffer();
+  const data = new Uint8Array(buf);
+  const sec  = durationMs / 1000;
+
+  for(let i = 0; i < data.length - 12; i++){
+    if(data[i] === 0x44 && data[i+1] === 0x89){
+      const sizeCode = data[i+2];
+      if(sizeCode === 0x88){        // VINT(8) → float64
+        new DataView(buf, i+3, 8).setFloat64(0, sec, false);
+        return new Blob([buf], {type: blob.type});
+      } else if(sizeCode === 0x84){ // VINT(4) → float32
+        new DataView(buf, i+3, 4).setFloat32(0, sec, false);
+        return new Blob([buf], {type: blob.type});
+      }
+    }
+  }
+  console.warn('[rec] Duration EBML element not found — plik bez duration');
+  return blob;
+}
+
 // ── Stan nagrywania WebM ──────────────────────────────────────────────
 const recState = {
   mode:      'idle',   // 'idle' | 'recording' | 'paused'
@@ -2925,6 +2950,7 @@ const recState = {
   _canvas:   null,     // offscreen canvas — źródło streamu (fix duration)
   _ctx:      null,
   _stream:   null,
+  _track:    null,     // CanvasCaptureMediaStreamTrack — requestFrame()
   _startMs:  0,        // kiedy zaczęto (bez pauzy)
   _pausedMs: 0,        // akumulowane ms pauzy
   _pausedAt: 0,        // kiedy bieżąca pauza się zaczęła
@@ -2963,24 +2989,30 @@ function recStart(){
   // Główny canvas renderuje live; ten łapie każdą klatkę przez recCopyFrame().
   recState._canvas = Object.assign(document.createElement('canvas'), {width:W, height:H});
   recState._ctx    = recState._canvas.getContext('2d', {alpha:false});
-  recState._stream = recState._canvas.captureStream(60);
+  // captureStream(0) = manual frame control via requestFrame()
+  // Każda klatka nagrywana dokładnie wtedy gdy GPU ją skończy → brak dropów
+  recState._stream = recState._canvas.captureStream(0);
+  recState._track  = recState._stream.getVideoTracks()[0];
   recState.chunks  = [];
 
   recState.recorder = new MediaRecorder(recState._stream, {mimeType:mime, videoBitsPerSecond:bitrate});
   recState.recorder.ondataavailable = e => { if(e.data?.size > 0) recState.chunks.push(e.data); };
-  recState.recorder.onstop = () => {
-    const ts   = Date.now();
-    const seed = SESSION_SEED.toString(16).toUpperCase();
-    const name = `latentspace_${seed}_${ts}`;
-    // Wideo
-    const blob = new Blob(recState.chunks, {type:mime});
-    const url  = URL.createObjectURL(blob);
+  recState.recorder.onstop = async () => {
+    const ts         = Date.now();
+    const durationMs = recElapsedMs();
+    const seed       = SESSION_SEED.toString(16).toUpperCase();
+    const name       = `latentspace_${seed}_${ts}`;
+    // Patch duration w nagłówku WebM → plik przewijalny
+    const rawBlob = new Blob(recState.chunks, {type:mime});
+    const blob    = await fixWebmDuration(rawBlob, durationMs);
+    const url     = URL.createObjectURL(blob);
     Object.assign(document.createElement('a'), {href:url, download:`${name}.webm`}).click();
     URL.revokeObjectURL(url);
-    // Sidecar JSON z metadanymi
+    // Sidecar JSON
     const meta = {
       name, seed, codec: mime,
       recordedAt:  new Date(ts).toISOString(),
+      durationMs,
       resolution:  `${W}×${H}`,
       particles:   particleCount,
       layerCount:  simState.layerCount,
@@ -2994,7 +3026,7 @@ function recStart(){
     // Cleanup
     recState._stream.getTracks().forEach(t => t.stop());
     recState.mode='idle'; recState.recorder=null; recState.chunks=[];
-    recState._canvas=null; recState._ctx=null; recState._stream=null;
+    recState._canvas=null; recState._ctx=null; recState._stream=null; recState._track=null;
   };
   recState._startMs = Date.now();
   recState._pausedMs = 0;
@@ -3003,10 +3035,12 @@ function recStart(){
   recState.mode = 'recording';
 }
 
-// Wywoływane każdą klatkę gdy nagrywamy — kopiuje gpuCanvas do offscreen
+// Wywoływane każdą klatkę po device.queue.submit() — kopiuje GPU frame do offscreen.
+// requestFrame() mówi MediaRecorderowi "ta klatka jest gotowa, nagraj ją teraz".
 function recCopyFrame(){
-  if(recState.mode !== 'recording' || !recState._ctx) return;
+  if(recState.mode !== 'recording' || !recState._ctx || !recState._track) return;
   recState._ctx.drawImage(canvas, 0, 0);
+  recState._track.requestFrame();
 }
 function recPause(){
   if(recState.mode === 'recording'){
