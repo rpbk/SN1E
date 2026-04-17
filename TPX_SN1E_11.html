@@ -39,19 +39,7 @@ canvas#uiCanvas{
   pointer-events:auto;
   z-index:15;
 }
-.hud{
-  position:absolute;top:12px;right:14px;
-  color:rgba(255,255,255,.22);
-  font-family:var(--ui-font);font-size:.68rem;
-  pointer-events:none;text-align:right;
-  z-index:20;
-}
-.hud span{color:rgba(255,255,255,.38)}
-#overlayTop{
-  position:absolute;top:12px;left:412px;
-  color:rgba(255,255,255,.3);font-size:.68rem;
-  pointer-events:none;z-index:20;
-}
+/* .hud i #overlayTop zastąpione przez FloatWin Debug */
 #sensorBigWrap{
   position:absolute;right:14px;bottom:14px;
   width:222px;height:222px;
@@ -65,8 +53,6 @@ canvas#uiCanvas{
 #sensorBigWrap.show{display:block}
 #sensorBig{width:206px;height:206px;display:block;image-rendering:pixelated}
 @media (max-width: 768px) {
-  .hud{font-size:.6rem;top:8px;right:8px}
-  #overlayTop{display:none}
   #sensorBigWrap{width:158px;height:158px;right:8px;bottom:8px}
   #sensorBig{width:142px;height:142px}
 }
@@ -77,14 +63,7 @@ canvas#uiCanvas{
   <canvas id="gpuCanvas"></canvas>
   <canvas id="overlayCanvas"></canvas>
   <canvas id="uiCanvas"></canvas>
-  <div id="overlayTop">MMB drag pan · wheel zoom · Q E rotate · F reset · V sensor · H hide · C wyczyść ślad</div>
   <div id="sensorBigWrap"><canvas id="sensorBig" width="210" height="210"></canvas></div>
-  <div class="hud">
-    <span id="statusHint">booting…</span><br><br>
-    <b id="particlesStat">-</b> cząstek<br>
-    <b id="fpsStat">0</b> fps · <b id="msStat">0</b> ms<br>
-    seed <b id="seedStat">-</b> · <b id="logStat">0</b>Δ
-  </div>
 </div>
 <div id="previewStash" style="display:none">
   <canvas id="dnaMini" width="100" height="100"></canvas>
@@ -104,10 +83,13 @@ const dnaMini = document.getElementById('dnaMini');
 const sensorBig = document.getElementById('sensorBig');
 const sensorBigWrap = document.getElementById('sensorBigWrap');
 const commonMini = document.getElementById('commonMini');
-const particlesEl = document.getElementById('particlesStat');
-const fpsEl = document.getElementById('fpsStat');
-const msEl = document.getElementById('msStat');
-const statusHint = document.getElementById('statusHint');
+// Debug stats — trzymane w JS, wyświetlane przez FloatWin Debug
+const debugStats = { particles:'–', fps:'0', ms:'0', seed:'–', log:0, status:'booting…', zoom:'1.00×' };
+// Kompat: setStatus i textContent ops teraz zapisują do debugStats
+const particlesEl = { set textContent(v){ debugStats.particles=v; } };
+const fpsEl       = { set textContent(v){ debugStats.fps=v; } };
+const msEl        = { set textContent(v){ debugStats.ms=v; } };
+const statusHint  = { set textContent(v){ debugStats.status=v; } };
 
 const MAX_LAYERS = 32;
 const MAX_SAMPLES = 64;
@@ -2075,9 +2057,8 @@ function sectionRow(name,label,ctxType,gi=-1){ return {type:'section',name,label
 function sectionOpen(ctxType,name,gi=-1){ const k=collapseKey(ctxType,name,gi); return uiCollapsed[k]!==false; }
 function toggleSection(row){ const k=collapseKey(row.ctxType,row.name,row.gi??-1); uiCollapsed[k]=!sectionOpen(row.ctxType,row.name,row.gi??-1); }
 function applyHudVisibility(){
-  const top=document.getElementById('overlayTop'); const hud=document.querySelector('.hud');
-  if(top) top.style.display=simState.hideHud?'none':'';
-  if(hud) hud.style.display=simState.hideHud?'none':'';
+  const dbg = winManager.get('debug');
+  if(dbg) dbg.collapsed = simState.hideHud;
 }
 
 function buildList(){
@@ -2256,7 +2237,7 @@ window.addEventListener('keydown', e=>{
   }
 });
 
-function applyTransform(){ const deg=rotation*180/Math.PI; const tr=`translate(${panX}px,${panY}px) rotate(${deg}deg) scale(${scale})`; canvas.style.transform=tr; overlayCanvas.style.transform=tr; invalidateCommonGpuCache(); statusHint.textContent=`zoom ${scale.toFixed(2)}x${rotation!==0?` · ${Math.round(deg)}°`:''}${showBigSensor?' · sensor':''}`; }
+function applyTransform(){ const deg=rotation*180/Math.PI; const tr=`translate(${panX}px,${panY}px) rotate(${deg}deg) scale(${scale})`; canvas.style.transform=tr; overlayCanvas.style.transform=tr; invalidateCommonGpuCache(); debugStats.zoom=`${scale.toFixed(2)}×${rotation!==0?` · ${Math.round(deg)}°`:''}`; }
 function fitToView(){
   const dpr=Math.min(devicePixelRatio||1,2);
   const rect=cvWrap.getBoundingClientRect();
@@ -3251,6 +3232,34 @@ function drawParticlesPanel(ui){
   }
 }
 
+// ── Panel Debug — live stats ─────────────────────────────────────────
+function drawDebugPanel(ui){
+  ui.display('Cząstki',   debugStats.particles);
+  ui.display('FPS · ms',  debugStats.fps + ' fps · ' + debugStats.ms + ' ms');
+  ui.display('Zoom',      debugStats.zoom);
+  ui.display('Seed',      debugStats.seed);
+  ui.display('Log Δ',     debugStats.log);
+  if(debugStats.status && debugStats.status !== 'booting…'){
+    // Status — zawijamy do max 32 znaków
+    const s = String(debugStats.status);
+    ui.display('Status', s.length > 32 ? s.substring(0,30)+'…' : s);
+  }
+  // Skróty klawiszowe
+  if(ui.section('dbg.keys', 'Skróty', LAYOUT.theme.dim)){
+    ui.display('MMB drag',  'pan widoku');
+    ui.display('Scroll',    'zoom');
+    ui.display('Q / E',     'obróć');
+    ui.display('F',         'fit do ekranu');
+    ui.display('Spacja',    'pauza');
+    ui.display('. (kropka)','krok x1');
+    ui.display('C',         'wyczyść ślad');
+    ui.display('H',         'schowaj/pokaż');
+    ui.display('[ / ]',     'zmień gaz');
+    ui.display('Dwuklik',   'śledź cząstkę');
+    ui.display('Backspace', 'wyczyść śledzenie');
+  }
+}
+
 // ── Lazy init windows once uiCanvas dimensions are known ──────────────
 function ensureWins(){
   if(_winsReady) return;
@@ -3293,6 +3302,16 @@ function ensureWins(){
     color: '#60c080',
     collapsed: true,
     content: drawParticlesPanel,
+  }));
+  const dbgW = 220;
+  winManager.add(new FloatWin({
+    id: 'debug',
+    x: uiCanvas.width - dbgW - 10, y: 10,
+    title: 'Debug',
+    color: LAYOUT.theme.dim,
+    w: dbgW,
+    collapsed: false,
+    content: drawDebugPanel,
   }));
 }
 
@@ -3837,8 +3856,8 @@ function frame(t){
   }
   if(_frameCount===60) console.log('[frame 60] fps=',fpsSmooth.toFixed(1),'canvas=',canvas.width+'×'+canvas.height);
   fpsEl.textContent = fpsSmooth.toFixed(1); msEl.textContent = (dt*1000).toFixed(2);
-  document.getElementById('seedStat').textContent = SESSION_SEED.toString(16).toUpperCase();
-  document.getElementById('logStat').textContent = sessionLog.events.length;
+  debugStats.seed = SESSION_SEED.toString(16).toUpperCase();
+  debugStats.log = sessionLog.events.length;
   if(simState.amandaMode) amandaApplyPending();
   if(layersDirty) writeLayerData(false);
   const emittersMoved = false;
