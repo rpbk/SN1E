@@ -565,7 +565,16 @@ function amandaStartMapAsync(){
 
 // ── Observation readback ───────────────────────────────────────────────────
 const observeGPU = { copyScheduled: false, readPending: false };
-const MAX_TRAIL = 4000; // max trail points per observed particle
+const MAX_TRAIL = 4000; // absolutne max punktów w tablicy trail
+// Ustawienia rysowania śladów obserwowanych cząstek
+// (zmieniane z panelu Cząstki → Kreska)
+const trailStyle = {
+  length:   800,   // ile ostatnich punktów rysować (1..MAX_TRAIL)
+  width:    1.5,   // grubość kreski w px (przed dpr)
+  opacity:  0.85,  // alfa kreski 0..1
+  glow:     4,     // rozmycie glow (0 = wyłączone)
+  dotR:     5,     // promień kółka na czubku
+};
 
 function observeScheduleReadback(encoder){
   if(!observeStagingBuf || observed.particles.length === 0) return;
@@ -2255,6 +2264,7 @@ window.addEventListener('keydown', e=>{
   if(k==='h' || k==='H'){ simState.hideHud=!simState.hideHud; applyHudVisibility(); return; }
   if(k===' '){ e.preventDefault(); simState.paused = !simState.paused; return; }
   if(k==='.'){ e.preventDefault(); if(simState.paused){ simState._stepOnce = true; } return; }
+  if(k==='c' || k==='C'){ e.preventDefault(); clearTrailNow(); return; }
   if(k==='Backspace'){ e.preventDefault(); observed.clear(); return; }
   if(uiStack.length===1){
     if(k>='1' && k<='6'){ const gi=Number(k)-1; if(gi<simState.layerCount){ uiStack.push({type:'gas',gi}); uiCursor=0; renderUI(); return; } }
@@ -3111,18 +3121,19 @@ function drawCameraPanel(ui){
 function drawTransportPanel(ui){
   const p=ui.p;
   const paused=simState.paused;
-  // Play/Pauza button (full width minus padding)
+  // Wiersz 1: Graj/Pauza + Krok
   const ppW=Math.floor((ui.W-p*3)/2);
   if(ui.btn(paused ? '▶ Graj' : '⏸ Pauza', p, ui.y, ppW, 22)) simState.paused=!simState.paused;
-  // Krok (tylko przy pauzie)
-  const stX=p*2+ppW;
-  const stW=ui.W-stX-p;
+  const stX=p*2+ppW, stW=ui.W-stX-p;
   const ctx2=ui.ctx;
-  const stAlpha=paused?1.0:0.3;
-  ctx2.globalAlpha=stAlpha;
+  ctx2.globalAlpha=paused?1.0:0.3;
   if(ui.btn('Krok .', stX, ui.y, stW, 22) && paused) simState._stepOnce=true;
   ctx2.globalAlpha=1.0;
   ui.y+=28;
+  // Wiersz 2: Wyczyść ślad
+  const clW=ui.W-p*2;
+  if(ui.btn('Wyczyść ślad  C', p, ui.y, clW, 20)) clearTrailNow();
+  ui.y+=26;
   // Status dot + info
   const dotX=p+6, dotY=ui.y+9;
   ctx2.fillStyle=paused?'#e07040':'#60c060';
@@ -3216,6 +3227,34 @@ function drawParticlesPanel(ui){
       selectedObserved = Math.max(0, selectedObserved-1);
     }
     ui.y += 26;
+  }
+
+  if(ui.section('cp.trail','Kreska', '#aaaaaa')){
+    ui.row('trl.length', {
+      label:'Długość śladu', type:'number', min:2, max:MAX_TRAIL, step:50,
+      fmt: v=>Math.round(v)+' pkt',
+      get:()=>trailStyle.length, set:v=>{trailStyle.length=Math.round(v);}
+    });
+    ui.row('trl.width', {
+      label:'Grubość', type:'number', min:5, max:100, step:5,
+      fmt: v=>(v/10).toFixed(1)+'px',
+      get:()=>Math.round(trailStyle.width*10), set:v=>{trailStyle.width=v/10;}
+    });
+    ui.row('trl.opacity', {
+      label:'Przeźroczystość', type:'number', min:0, max:100, step:5,
+      fmt: v=>v+'%',
+      get:()=>Math.round(trailStyle.opacity*100), set:v=>{trailStyle.opacity=v/100;}
+    });
+    ui.row('trl.glow', {
+      label:'Poświata', type:'number', min:0, max:30, step:1,
+      fmt: v=>v===0?'wył':v+'px',
+      get:()=>Math.round(trailStyle.glow), set:v=>{trailStyle.glow=v;}
+    });
+    ui.row('trl.dotR', {
+      label:'Kółko czubka', type:'number', min:1, max:20, step:1,
+      fmt: v=>v+'px',
+      get:()=>Math.round(trailStyle.dotR), set:v=>{trailStyle.dotR=v;}
+    });
   }
 }
 
@@ -3332,23 +3371,26 @@ function renderOverlay(){
   // ── Observed particles overlay ──────────────────────────────────────────
   for(const op of observed.particles){
     if(op.trail.length < 2) continue;
+    const tLen = Math.max(2, Math.min(op.trail.length, trailStyle.length));
+    const startI = op.trail.length - tLen;
+    const alphaHex = Math.round(trailStyle.opacity * 255).toString(16).padStart(2,'0');
     overlayCtx.save();
-    overlayCtx.strokeStyle = op.color + 'cc';
-    overlayCtx.lineWidth = 1.5 * dpr;
+    overlayCtx.strokeStyle = op.color + alphaHex;
+    overlayCtx.lineWidth = trailStyle.width * dpr;
     overlayCtx.shadowColor = op.color;
-    overlayCtx.shadowBlur = 4;
+    overlayCtx.shadowBlur = trailStyle.glow;
     overlayCtx.beginPath();
-    for(let i = 0; i < op.trail.length; i++){
+    for(let i = startI; i < op.trail.length; i++){
       const px = op.trail[i].x * canvas.width;
       const py = op.trail[i].y * canvas.height;
-      i === 0 ? overlayCtx.moveTo(px, py) : overlayCtx.lineTo(px, py);
+      i === startI ? overlayCtx.moveTo(px, py) : overlayCtx.lineTo(px, py);
     }
     overlayCtx.stroke();
     // kółko na aktualnej pozycji
     const last = op.trail[op.trail.length - 1];
-    overlayCtx.shadowBlur = 8;
+    overlayCtx.shadowBlur = trailStyle.glow * 2;
     overlayCtx.beginPath();
-    overlayCtx.arc(last.x * canvas.width, last.y * canvas.height, 5 * dpr, 0, Math.PI*2);
+    overlayCtx.arc(last.x * canvas.width, last.y * canvas.height, trailStyle.dotR * dpr, 0, Math.PI*2);
     overlayCtx.strokeStyle = op.color;
     overlayCtx.lineWidth = 2 * dpr;
     overlayCtx.stroke();
@@ -3468,6 +3510,10 @@ window.addEventListener('pointermove', e=>{
   } else if(dragMode==='emitter'){
     moveEmitter(e);
     if(e.pointerType==='touch') e.preventDefault();
+  } else if(dragMode==='none' && !winManager.hitAny(e.clientX, e.clientY)){
+    // Hover cursor — pokaż wskaźnik gdy mysz nad emiterem (tryb punktowy)
+    const hovEmit = findEmitter(e.clientX, e.clientY);
+    cvWrap.style.cursor = hovEmit >= 0 ? 'crosshair' : 'default';
   }
 },{passive:false});
 cvWrap.addEventListener('auxclick', e=>{ if(e.button===1) e.preventDefault(); });
@@ -3504,6 +3550,20 @@ function createTrailTargets(){
   const encoder = device.createCommandEncoder();
   for(const view of trailViews){
     const pass = encoder.beginRenderPass({colorAttachments:[{view, clearValue:{r:0,g:0,b:0,a:1}, loadOp:'clear', storeOp:'store'}]});
+    pass.end();
+  }
+  device.queue.submit([encoder.finish()]);
+}
+
+// Natychmiastowe wyczyszczenie obu buforów trail do aktualnego koloru tła.
+// Usuwa akumulację z poprzednich klatek — przydatne przy kroku x1.
+function clearTrailNow(){
+  if(!device || !trailViews.length) return;
+  const [br,bg,bb] = simState.bgColor;
+  const clearCol = {r:br, g:bg, b:bb, a:1};
+  const encoder = device.createCommandEncoder();
+  for(const view of trailViews){
+    const pass = encoder.beginRenderPass({colorAttachments:[{view, clearValue:clearCol, loadOp:'clear', storeOp:'store'}]});
     pass.end();
   }
   device.queue.submit([encoder.finish()]);
