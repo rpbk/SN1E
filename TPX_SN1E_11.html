@@ -6,6 +6,7 @@
 <title>Latent Space WebGPU V2 · IMGUI</title>
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap');
+/* CSS baseline — canvas i HUD używają tych zmiennych */
 :root{ --bg:#111; --ui-font:'Inter',system-ui,sans-serif; }
 *,*::before,*::after{box-sizing:border-box}
 body{
@@ -76,10 +77,9 @@ canvas#uiCanvas{
   <canvas id="gpuCanvas"></canvas>
   <canvas id="overlayCanvas"></canvas>
   <canvas id="uiCanvas"></canvas>
-  <div id="overlayTop">shift+drag pan · wheel zoom · Q E rotate · F reset · V sensor · H hide</div>
+  <div id="overlayTop">MMB drag pan · wheel zoom · Q E rotate · F reset · V sensor · H hide · C wyczyść ślad</div>
   <div id="sensorBigWrap"><canvas id="sensorBig" width="210" height="210"></canvas></div>
   <div class="hud">
-    <span id="overlayInfo">gas 0</span><br>
     <span id="statusHint">booting…</span><br><br>
     <b id="particlesStat">-</b> cząstek<br>
     <b id="fpsStat">0</b> fps · <b id="msStat">0</b> ms<br>
@@ -91,7 +91,6 @@ canvas#uiCanvas{
   <canvas id="sensorMini" width="100" height="100"></canvas>
   <canvas id="commonMini" width="100" height="100"></canvas>
 </div>
-<div style="display:none"><span id="backend">-</span><span id="canvasStat">-</span></div>
 <input type="color" id="col-proxy" style="position:fixed;opacity:0;pointer-events:none;top:0;left:0">
 <script type="module">
 const canvas = document.getElementById('gpuCanvas');
@@ -105,12 +104,9 @@ const dnaMini = document.getElementById('dnaMini');
 const sensorBig = document.getElementById('sensorBig');
 const sensorBigWrap = document.getElementById('sensorBigWrap');
 const commonMini = document.getElementById('commonMini');
-const backendEl = document.getElementById('backend');
 const particlesEl = document.getElementById('particlesStat');
 const fpsEl = document.getElementById('fpsStat');
 const msEl = document.getElementById('msStat');
-const canvasEl = document.getElementById('canvasStat');
-const overlayInfo = document.getElementById('overlayInfo');
 const statusHint = document.getElementById('statusHint');
 
 const MAX_LAYERS = 32;
@@ -140,18 +136,7 @@ function hslToHex(h,s,l){
 const palette = genPalette(MAX_LAYERS);
 const GAS_NAMES = Array.from({length:MAX_LAYERS},(_,i)=>String(i+1));
 
-// Inject .row--gasN CSS for all layers
-function injectGasCss(){
-  const el = document.getElementById('gasCssTag') || Object.assign(document.createElement('style'),{id:'gasCssTag'});
-  // On white bg: use a slightly darker/more saturated version of each palette color for the border
-  el.textContent = palette.map((c,i)=>{
-    const h = Math.round((i/MAX_LAYERS)*360);
-    const borderCol = hslToHex(h, 60, 38);  // darker than palette for visibility on white
-    return `.row--gas${i}{border-left:2px solid ${borderCol}}`;
-  }).join('');
-  if(!el.parentNode) document.head.appendChild(el);
-}
-injectGasCss();
+
 
 // ── Session log ──────────────────────────────────────────────────────────────
 // Lightweight sparse log: seed + timestamped param changes only.
@@ -760,7 +745,6 @@ function resize(){
   const cssW=Math.floor(rect.width), cssH=Math.floor(rect.height);
   if(uiCanvas.width!==cssW||uiCanvas.height!==cssH){ uiCanvas.width=cssW; uiCanvas.height=cssH; }
   uiCanvas.style.width=cssW+'px'; uiCanvas.style.height=cssH+'px';
-  canvasEl.textContent=`${w}×${h}`;
   if(!cameraInited){ cameraInited=true; fitToView(); return; }
   applyTransform(); renderOverlay();
   const ctx2=canvas.getContext('2d');
@@ -2343,11 +2327,25 @@ const LAYOUT = {
   labelW:     128,   // label column width
   valW:        62,   // value display column
   ctrlW:      148,   // control (slider/list) column
-  // Typography (CSS font shorthand fragments)
+  // Typography
   fontSm:  '10px',
   fontMd:  '11px',
   fontLg:  '13px',
   fontBold: '600 ',
+
+  // ── Kolory — zmień tu, działa wszędzie ─────────────────────────────
+  // Żeby zmienić schemat kolorów: wystarczy ta sekcja.
+  theme: {
+    bg:      'rgba(8,8,11,0.93)',      // tło panelu
+    rowHov:  'rgba(48,48,54,0.85)',    // hover wiersza
+    text:    '#e8e4dc',                // tekst główny
+    dim:     '#7a766f',                // etykiety / tekst drugorzędny
+    acc:     '#b8922a',                // akcent (złoty)
+    accHov:  '#d4b86a',                // akcent hover
+    accDim:  'rgba(184,146,42,0.28)', // akcent przygaszony
+    border:  '#242428',               // obramowania
+    btnText: '#0d0d0e',               // tekst na przycisku (ciemny na złotym)
+  },
 };
 
 class LabUI {
@@ -2363,16 +2361,17 @@ class LabUI {
     this.gap = LAYOUT.rowGap;
     this.rowH = LAYOUT.rowH;
     this.totalW = this.p*2 + this.wLabel + this.wVal + this.wCtrl + this.gap*2; // ≈ 378px
+    // Temat z LAYOUT — jedno źródło prawdy dla kolorów
     this.T = {
-      panelBg: 'rgba(8,8,11,0.93)',
-      rowHov: 'rgba(48,48,54,0.85)',
-      text: '#e8e4dc',
-      dim: '#7a766f',
-      acc: '#b8922a',
-      accHov: '#d4b86a',
-      accDim: 'rgba(184,146,42,0.28)',
-      border: '#242428',
-      btnText: '#0d0d0e',
+      panelBg: LAYOUT.theme.bg,
+      rowHov:  LAYOUT.theme.rowHov,
+      text:    LAYOUT.theme.text,
+      dim:     LAYOUT.theme.dim,
+      acc:     LAYOUT.theme.acc,
+      accHov:  LAYOUT.theme.accHov,
+      accDim:  LAYOUT.theme.accDim,
+      border:  LAYOUT.theme.border,
+      btnText: LAYOUT.theme.btnText,
     };
     this.activeId = null;
     this.expanded = {};
@@ -3127,10 +3126,7 @@ function drawTransportPanel(ui){
   if(ui.btn('Krok .', stX, ui.y, stW, 22) && paused) simState._stepOnce=true;
   ctx2.globalAlpha=1.0;
   ui.y+=28;
-  // Wiersz 2: Wyczyść ślad
-  const clW=ui.W-p*2;
-  if(ui.btn('Wyczyść ślad  C', p, ui.y, clW, 20)) clearTrailNow();
-  ui.y+=26;
+
   // Status dot + info
   const dotX=p+6, dotY=ui.y+9;
   ctx2.fillStyle=paused?'#e07040':'#60c060';
@@ -3647,7 +3643,6 @@ async function init(){
   format = navigator.gpu.getPreferredCanvasFormat();
   resize();  // ← najpierw poprawny rozmiar, potem configure
   context.configure({device,format,alphaMode:'premultiplied'});
-  backendEl.textContent='WebGPU';
   console.log('[init] WebGPU OK, format=', format, 'canvas=', canvas.width+'×'+canvas.height);
 
   simBuffer = device.createBuffer({size: simData.byteLength, usage: GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
