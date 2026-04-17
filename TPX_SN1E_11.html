@@ -2286,7 +2286,7 @@ function fitToView(){
   applyTransform();
 }
 function s2w(ex,ey){ const rect=cvWrap.getBoundingClientRect(); const dx=(ex-rect.left)-panX, dy=(ey-rect.top)-panY; const c=Math.cos(-rotation), s=Math.sin(-rotation); const dpr=Math.min(devicePixelRatio||1,2); return {x:((dx*c-dy*s)*dpr)/scale, y:((dx*s+dy*c)*dpr)/scale}; }
-function emitterScreenPos(gi){ const g=simState.gases[gi]; const dpr=Math.min(devicePixelRatio||1,2); const x=(g.emitter.x*canvas.width)/dpr, y=(g.emitter.y*canvas.height)/dpr; const c=Math.cos(rotation), s=Math.sin(rotation); return {x:panX + x*c - y*s, y:panY + x*s + y*c}; }
+function emitterScreenPos(gi){ const g=simState.gases[gi]; const dpr=Math.min(devicePixelRatio||1,2); const x=(g.emitter.x*canvas.width)/dpr*scale, y=(g.emitter.y*canvas.height)/dpr*scale; const c=Math.cos(rotation), s=Math.sin(rotation); return {x:panX + x*c - y*s, y:panY + x*s + y*c}; }
 function findEmitter(ex,ey){ const rect=cvWrap.getBoundingClientRect(); for(let gi=simState.layerCount-1; gi>=0; gi--){ const pt=emitterScreenPos(gi); if(Math.hypot(ex-rect.left-pt.x, ey-rect.top-pt.y) < 16) return gi; } return -1; }
 let lastEmitterUiSync=0;
 function moveEmitter(e){
