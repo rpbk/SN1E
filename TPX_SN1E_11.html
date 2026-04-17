@@ -2856,7 +2856,7 @@ function drawTransportBar(ctx, canvasW, canvasH){
   const y0 = canvasH - BAR_H - 10;
   if(BAR_W > canvasW) return; // not enough space
 
-  const T = gui.T; // borrow theme
+  const T = (winManager.get('sim') || {T:{acc:'#b8922a',accHov:'#d4b86a',border:'#242428',btnText:'#0d0d0e',dim:'#7a766f'}}).T;
   const paused = simState.paused;
 
   // background pill
