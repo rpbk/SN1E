@@ -2287,7 +2287,7 @@ function fitToView(){
 }
 function s2w(ex,ey){ const rect=cvWrap.getBoundingClientRect(); const dx=(ex-rect.left)-panX, dy=(ey-rect.top)-panY; const c=Math.cos(-rotation), s=Math.sin(-rotation); const dpr=Math.min(devicePixelRatio||1,2); return {x:((dx*c-dy*s)*dpr)/scale, y:((dx*s+dy*c)*dpr)/scale}; }
 function emitterScreenPos(gi){ const g=simState.gases[gi]; const dpr=Math.min(devicePixelRatio||1,2); const x=(g.emitter.x*canvas.width)/dpr, y=(g.emitter.y*canvas.height)/dpr; const c=Math.cos(rotation), s=Math.sin(rotation); return {x:panX + x*c - y*s, y:panY + x*s + y*c}; }
-function findEmitter(ex,ey){ const rect=cvWrap.getBoundingClientRect(); for(let gi=simState.layerCount-1; gi>=0; gi--){ const g=simState.gases[gi]; if(g.lc.mode!=='point') continue; const pt=emitterScreenPos(gi); if(Math.hypot(ex-rect.left-pt.x, ey-rect.top-pt.y) < 16) return gi; } return -1; }
+function findEmitter(ex,ey){ const rect=cvWrap.getBoundingClientRect(); for(let gi=simState.layerCount-1; gi>=0; gi--){ const pt=emitterScreenPos(gi); if(Math.hypot(ex-rect.left-pt.x, ey-rect.top-pt.y) < 16) return gi; } return -1; }
 let lastEmitterUiSync=0;
 function moveEmitter(e){
   const gi=dragEmitGi>=0?dragEmitGi:selectedLayer;
@@ -3337,12 +3337,18 @@ function renderOverlay(){
   }
   for(let gi=0; gi<simState.layerCount; gi++){
     const g=simState.gases[gi];
-    if(g.lc.mode!=='point') continue;
+    const isPoint = g.lc.mode==='point';
     const px=g.emitter.x*overlayCanvas.width, py=g.emitter.y*overlayCanvas.height;
-    overlayCtx.strokeStyle=g.color+(gi===selectedLayer?'':'88');
-    overlayCtx.lineWidth=2*dpr;
-    overlayCtx.beginPath(); overlayCtx.arc(px,py,10*dpr,0,Math.PI*2); overlayCtx.stroke();
-    overlayCtx.beginPath(); overlayCtx.moveTo(px-14*dpr,py); overlayCtx.lineTo(px+14*dpr,py); overlayCtx.moveTo(px,py-14*dpr); overlayCtx.lineTo(px,py+14*dpr); overlayCtx.stroke();
+    const active = gi===selectedLayer;
+    const alpha = isPoint ? (active?'':'88') : (active?'55':'33');
+    overlayCtx.strokeStyle = g.color + alpha;
+    overlayCtx.lineWidth = isPoint ? 2*dpr : 1*dpr;
+    if(!isPoint) overlayCtx.setLineDash([4*dpr, 4*dpr]);
+    const r = isPoint ? 10*dpr : 7*dpr;
+    overlayCtx.beginPath(); overlayCtx.arc(px,py,r,0,Math.PI*2); overlayCtx.stroke();
+    const arm = isPoint ? 14*dpr : 10*dpr;
+    overlayCtx.beginPath(); overlayCtx.moveTo(px-arm,py); overlayCtx.lineTo(px+arm,py); overlayCtx.moveTo(px,py-arm); overlayCtx.lineTo(px,py+arm); overlayCtx.stroke();
+    if(!isPoint) overlayCtx.setLineDash([]);
     if(gi===selectedLayer){
       const preset=SENSOR_PRESETS.find(p=>p.id===g.sampler.preset)||SENSOR_PRESETS[0];
       const sensorScale=Math.max(0.05, g.sampler.sensorScale||1);
