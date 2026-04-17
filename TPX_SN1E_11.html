@@ -348,7 +348,7 @@ let computePipeline, pointPipeline, pointPipelineWhite, fadePipeline, displayPip
 let computeBindGroups = [], renderBindGroup, fadeBindGroups = [], displayBindGroups = [];
 let readTrailIndex = 0;
 const TRAIL_FORMAT = 'rgba8unorm';
-let particleCount = 0, perLayerCount = 0, selectedLayer = 0;
+let particleCount = 0, perLayerCount = 0, selectedLayer = 0, selectedObserved = 0;
 let lastTime = 0, fpsSmooth = 0, dragging = false, _frameCount = 0;
 let scale=1, panX=0, panY=0, rotation=0, dragMode='none', dragSX=0, dragSY=0, dragEmitGi=-1;
 let cameraInited=false;
@@ -594,10 +594,22 @@ function observeStartMapAsync(){
     observeGPU.readPending = false;
     for(let i = 0; i < observed.particles.length; i++){
       const base = i * PARTICLE_FLOATS;
-      const x = raw[base];     // pos.x
-      const y = raw[base + 1]; // pos.y
       const p = observed.particles[i];
-      p.trail.push({x, y});
+      // Pełny snapshot — wszystkie 12 floatów cząstki
+      p.latest = {
+        x:         raw[base],
+        y:         raw[base+1],
+        vx:        raw[base+2],
+        vy:        raw[base+3],
+        life:      raw[base+4],
+        // base+5 = seed (pomijamy)
+        // base+6 = layer (mamy w p.gasLayer)
+        energy:    raw[base+8],
+        age:       raw[base+9],
+        character: raw[base+10],
+        memory:    raw[base+11],
+      };
+      p.trail.push({x: p.latest.x, y: p.latest.y});
       if(p.trail.length > MAX_TRAIL) p.trail.shift();
     }
   }).catch(()=>{ observeGPU.readPending = false; });
@@ -2716,6 +2728,39 @@ class LabUI {
       ctx.fillText(d.opts[i].substring(0,26), clX + 5, iy + 14);
     }
   }
+
+  // Wiersz tylko do odczytu — etykieta + wartość
+  display(label, value, color){
+    const { p, wLabel, wVal, wCtrl, rowH, gap } = this;
+    const x2 = p + wLabel + gap;
+    const ctx = this.ctx;
+    ctx.fillStyle = this.T.dim;
+    ctx.font = '11px "Inter",system-ui,sans-serif';
+    ctx.fillText(String(label).substring(0,22), p, this.y+14);
+    ctx.fillStyle = color || this.T.text;
+    ctx.font = '600 11px "Inter",system-ui,sans-serif';
+    ctx.fillText(String(value).substring(0,20), x2, this.y+14);
+    this.y += rowH + gap;
+  }
+
+  // Pasek postępu (energia, wiek itd.)
+  bar(label, value, min=0, max=1, color){
+    const { p, wLabel, wVal, wCtrl, rowH, gap } = this;
+    const x2 = p + wLabel + gap;
+    const x3 = x2 + wVal + gap;
+    const ctx = this.ctx;
+    ctx.fillStyle = this.T.dim;
+    ctx.font = '11px "Inter",system-ui,sans-serif';
+    ctx.fillText(String(label).substring(0,22), p, this.y+14);
+    ctx.fillStyle = this.T.text;
+    ctx.font = '11px "Inter",system-ui,sans-serif';
+    ctx.fillText(typeof value==='number' ? value.toFixed(3) : value, x2, this.y+14);
+    const t = Math.max(0, Math.min(1, (value-min)/Math.max(0.0001, max-min)));
+    ctx.fillStyle='rgba(25,25,30,0.85)'; ctx.fillRect(x3, this.y+2, wCtrl, rowH-4);
+    ctx.fillStyle=color||this.T.accDim; ctx.fillRect(x3, this.y+2, wCtrl*t, rowH-4);
+    ctx.strokeStyle=this.T.border; ctx.strokeRect(x3, this.y+2, wCtrl, rowH-4);
+    this.y += rowH + gap;
+  }
 }
 
 
@@ -3091,6 +3136,89 @@ function drawTransportPanel(ui){
   ui.y+=20;
 }
 
+// ── Panel obserwowanych cząstek ──────────────────────────────────────
+function drawParticlesPanel(ui){
+  const obs = observed.particles;
+
+  if(obs.length === 0){
+    ui.display('Brak obserwowanych', '');
+    ui.display('Dwuklik na cząstkę', '→ śledź');
+    ui.display('Backspace', '→ wyczyść');
+    return;
+  }
+
+  // Zakładki poziome: C1, C2, ...
+  const n = obs.length;
+  const ctx = ui.ctx;
+  const p = ui.p;
+  const tw = Math.floor((ui.W - p*2) / n);
+  const th = 22;
+  for(let i = 0; i < n; i++){
+    const tx = p + i*tw;
+    const col = obs[i].color || '#fff';
+    const active = i === selectedObserved;
+    const hov = ui.isHov(tx, ui.y, tw-2, th);
+    if(hov && Input.clicked && !ui.dropdown) selectedObserved = i;
+    ctx.fillStyle = active ? col : (hov ? col+'55' : col+'22');
+    ctx.fillRect(tx, ui.y, tw-2, th);
+    if(active){ ctx.strokeStyle=col; ctx.lineWidth=1; ctx.strokeRect(tx,ui.y,tw-2,th); }
+    ctx.fillStyle = active ? '#000' : col;
+    ctx.font=(active?'bold ':'')+'11px "Inter",system-ui,sans-serif';
+    ctx.textAlign='center';
+    ctx.fillText('C'+(i+1), tx+(tw-2)/2, ui.y+14);
+    ctx.textAlign='left';
+  }
+  ui.y += th + 6;
+
+  // Wyrównaj selectedObserved do zakresu
+  if(selectedObserved >= obs.length) selectedObserved = obs.length - 1;
+  const op = obs[selectedObserved];
+  if(!op) return;
+
+  const L = op.latest;
+  const gasName = 'Gaz '+(op.gasLayer+1);
+
+  ui.section('cp.info','Tożsamość', op.color);
+  ui.display('Indeks',   '#'+op.idx);
+  ui.display('Warstwa',  gasName);
+  ui.display('Pozycja',  L ? `${L.x.toFixed(3)}, ${L.y.toFixed(3)}` : '—');
+  const speed = L ? Math.hypot(L.vx, L.vy) : 0;
+  ui.display('Prędkość', L ? speed.toFixed(5) : '—');
+
+  if(ui.section('cp.vitals','Cykl życia', '#7db87d')){
+    if(L){
+      ui.bar('Energia',   L.energy,    0, 1, '#60c080');
+      ui.bar('Wiek',      L.age,       0, 6000, '#8080c0');
+      ui.bar('Charakter', L.character, -1, 1, L.character >= 0 ? '#c08040' : '#4080c0');
+      ui.bar('Pamięć',    L.memory,    0, 1, '#c06080');
+    } else {
+      ui.display('(oczekiwanie na GPU)', '');
+    }
+  }
+
+  if(ui.section('cp.actions','Akcje', '#b87db8')){
+    const bw = ui.W - ui.p*2;
+    // Akcja: teleportuj emiter gazu tej cząstki do jej aktualnej pozycji
+    if(ui.btn('Postaw emiter gazu na mnie', ui.p, ui.y, bw, 20) && L){
+      const gi = op.gasLayer % simState.layerCount;
+      const g = simState.gases[gi];
+      const nx = L.x, ny = L.y;
+      g.emitter.x = nx; g.emitter.y = ny;
+      const base = gi*LAYER_FLOATS;
+      layerData[base+0]=nx; layerData[base+1]=ny;
+      if(device&&layerBuffer) device.queue.writeBuffer(layerBuffer, base*4, layerData.subarray(base, base+LAYER_FLOATS));
+      if(device&&particleBuffer) device.queue.writeBuffer(particleBuffer, gi*PARTICLE_FLOATS*4, new Float32Array([nx, ny]));
+    }
+    ui.y += 26;
+    // Akcja: usuń z obserwowanych
+    if(ui.btn('Przestań śledzić C'+(selectedObserved+1), ui.p, ui.y, bw, 20)){
+      observed.remove(op.idx);
+      selectedObserved = Math.max(0, selectedObserved-1);
+    }
+    ui.y += 26;
+  }
+}
+
 // ── Lazy init windows once uiCanvas dimensions are known ──────────────
 function ensureWins(){
   if(_winsReady) return;
@@ -3125,6 +3253,14 @@ function ensureWins(){
     color: '#7a766f',
     w: tW,
     content: drawTransportPanel,
+  }));
+  winManager.add(new FloatWin({
+    id: 'particles',
+    x: Math.floor((uiCanvas.width - LAYOUT.winW) / 2), y: 60,
+    title: 'Cząstki',
+    color: '#60c080',
+    collapsed: true,
+    content: drawParticlesPanel,
   }));
 }
 
