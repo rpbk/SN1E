@@ -159,6 +159,18 @@ function exportSessionLog(){
 window._sessionLog = sessionLog;
 window._exportLog = exportSessionLog;
 
+// ── Session stack v1 ───────────────────────────────────────────────────────
+const sessionStack = { mode:'idle', startedAt:0, stoppedAt:0, frames:[] };
+function sessionStackSnapshot(){ return { step:_simStep, t:Date.now(), simState:JSON.parse(JSON.stringify(simState)) }; }
+function sessionStackStart(){ sessionStack.mode='recording'; sessionStack.startedAt=Date.now(); sessionStack.stoppedAt=0; sessionStack.frames=[]; }
+function sessionStackStop(){ if(sessionStack.mode!=='recording') return; sessionStack.mode='stopped'; sessionStack.stoppedAt=Date.now(); }
+function sessionStackCaptureStep(){ if(sessionStack.mode!=='recording') return; sessionStack.frames.push(sessionStackSnapshot()); }
+function exportLightFile(){ const payload={version:1, exportedAt:new Date().toISOString(), seed:SESSION_SEED, sessionStack:JSON.parse(JSON.stringify(sessionStack))}; const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}); const url=URL.createObjectURL(blob); Object.assign(document.createElement('a'),{href:url,download:`latentspace_${Date.now()}.light`}).click(); URL.revokeObjectURL(url); }
+window._sessionStack = sessionStack;
+window._sessionStackStart = sessionStackStart;
+window._sessionStackStop = sessionStackStop;
+window._exportLightFile = exportLightFile;
+
 const DNA_OPTIONS = [
   {v:0,lbl:'0  ZERO  - mur absolutny'},
   {v:1,lbl:'1  NOR   - negacja sumy'},
@@ -2921,37 +2933,68 @@ let _winsReady = false;
 // MediaRecorder nie wpisuje długości do nagłówka WebM.
 // Szukamy Duration EBML element (ID 0x44 0x89) i wpisujemy rzeczywisty czas.
 async function fixWebmDuration(blob, durationMs){
-  const buf  = await blob.arrayBuffer();
+  const buf = await blob.arrayBuffer();
   const data = new Uint8Array(buf);
-  const sec  = durationMs / 1000;
+  const targetSec = Math.max(0, durationMs / 1000);
 
+  function readVint(arr, off){
+    const first = arr[off];
+    if(!first) return null;
+    let mask = 0x80, len = 1;
+    while(len <= 8 && (first & mask) === 0){ mask >>= 1; len++; }
+    if(len > 8) return null;
+    let value = first & (mask - 1);
+    for(let i=1;i<len;i++) value = (value * 256) + arr[off+i];
+    return { length: len, value };
+  }
+  function writeVintSameWidth(value, width){
+    const out = new Uint8Array(width);
+    let v = Math.max(0, Number(value) || 0);
+    for(let i=width-1;i>=0;i--){ out[i] = v & 0xFF; v = Math.floor(v / 256); }
+    out[0] |= (1 << (8 - width));
+    return out;
+  }
+  function makeDurationPayload(sec){
+    const out = new Uint8Array(11);
+    out[0] = 0x44; out[1] = 0x89; out[2] = 0x88;
+    new DataView(out.buffer).setFloat64(3, sec, false);
+    return out;
+  }
   for(let i = 0; i < data.length - 12; i++){
     if(data[i] === 0x44 && data[i+1] === 0x89){
       const sizeCode = data[i+2];
-      if(sizeCode === 0x88){        // VINT(8) → float64
-        new DataView(buf, i+3, 8).setFloat64(0, sec, false);
-        return new Blob([buf], {type: blob.type});
-      } else if(sizeCode === 0x84){ // VINT(4) → float32
-        new DataView(buf, i+3, 4).setFloat32(0, sec, false);
-        return new Blob([buf], {type: blob.type});
-      }
+      if(sizeCode === 0x88){ new DataView(buf, i+3, 8).setFloat64(0, targetSec, false); return new Blob([buf], {type: blob.type}); }
+      if(sizeCode === 0x84){ new DataView(buf, i+3, 4).setFloat32(0, targetSec, false); return new Blob([buf], {type: blob.type}); }
     }
   }
-  console.warn('[rec] Duration EBML element not found — plik bez duration');
+  for(let i = 0; i < data.length - 8; i++){
+    if(data[i]===0x15 && data[i+1]===0x49 && data[i+2]===0xA9 && data[i+3]===0x66){
+      const size = readVint(data, i+4);
+      if(!size) break;
+      const sizeOff = i + 4;
+      const payloadOff = sizeOff + size.length;
+      const payloadEnd = payloadOff + size.value;
+      if(payloadEnd > data.length) break;
+      const dur = makeDurationPayload(targetSec);
+      const newInfoSize = size.value + dur.length;
+      const maxForWidth = Math.pow(2, 7 * size.length) - 2;
+      if(newInfoSize > maxForWidth) break;
+      const out = new Uint8Array(data.length + dur.length);
+      out.set(data.slice(0, payloadEnd), 0);
+      out.set(dur, payloadEnd);
+      out.set(data.slice(payloadEnd), payloadEnd + dur.length);
+      out.set(writeVintSameWidth(newInfoSize, size.length), sizeOff);
+      return new Blob([out], {type: blob.type});
+    }
+  }
+  console.warn('[rec] Duration EBML element not found and injection failed — plik bez duration');
   return blob;
 }
 
+
 // ── Stan nagrywania WebM ──────────────────────────────────────────────
-// First-class export path: jedna ścieżka compositingu dla WebM i PNG.
-// Kluczowe zasady:
-// 1) nagrywamy TYLKO po submit GPU (gotowa klatka),
-// 2) duration liczymy z rzeczywiście zapisanych klatek, nie z wall-clocka,
-// 3) gdy renderer nie nadąża, możemy dopisać duplikaty ostatniej klatki,
-//    żeby zachować stały timeline filmu zamiast psuć metadata/scrubbing.
-const EXPORT_VIDEO_FPS = 30;
-const EXPORT_DUPLICATE_CAP = 3;
 const recState = {
-  mode:      'idle',   // 'idle' | 'recording' | 'paused'
+  mode:      'idle',   // 'idle' | 'recording' | 'paused' | 'stopping'
   recorder:  null,
   chunks:    [],
   _blink:    false,
@@ -2962,20 +3005,12 @@ const recState = {
   _startMs:  0,
   _pausedMs: 0,
   _pausedAt: 0,
-  _fps:      EXPORT_VIDEO_FPS,
-  _frameMs:  1000 / EXPORT_VIDEO_FPS,
+  _fps:      30,
   _frameCount: 0,
-  _nextFrameAt: 0,
-  _lastFrameTs: 0,
-  _dupFrames: 0,
+  _mime:     '',
+  _ext:      'webm',
 };
 function recElapsedMs(){
-  if(recState.mode === 'idle') return 0;
-  const total = Date.now() - recState._startMs;
-  const paused = recState._pausedMs + (recState.mode==='paused' ? Date.now()-recState._pausedAt : 0);
-  return Math.max(0, total - paused);
-}
-function recWallClockMs(){
   if(recState.mode === 'idle') return 0;
   const total = Date.now() - recState._startMs;
   const paused = recState._pausedMs + (recState.mode==='paused' ? Date.now()-recState._pausedAt : 0);
@@ -2990,107 +3025,103 @@ function recMB(){
   const bytes = recState.chunks.reduce((s,c)=>s+c.size, 0);
   return (bytes / 1048576).toFixed(1);
 }
-function exportDrawComposite(ctx, targetW, targetH){
-  if(!ctx) return;
-  ctx.save();
-  ctx.setTransform(1,0,0,1,0,0);
-  ctx.globalCompositeOperation = 'source-over';
-  ctx.clearRect(0, 0, targetW, targetH);
-  const [br,bg,bb] = simState.bgColor || [0,0,0];
-  const bgAlpha = simState.bgAlpha ?? 1.0;
-  if(bgAlpha > 0){
-    ctx.fillStyle = `rgba(${Math.round(br*255)}, ${Math.round(bg*255)}, ${Math.round(bb*255)}, ${bgAlpha})`;
-    ctx.fillRect(0, 0, targetW, targetH);
-  }
-  ctx.drawImage(canvas, 0, 0, targetW, targetH);
-  ctx.drawImage(overlayCanvas, 0, 0, targetW, targetH);
-  ctx.restore();
-}
 
 function recStart(){
   if(recState.mode !== 'idle') return;
   if(!('MediaRecorder' in window)){ alert('Brak MediaRecorder — użyj Chrome/Edge.'); return; }
 
-  let mime = 'video/webm;codecs=vp9';
-  if(!MediaRecorder.isTypeSupported(mime)) mime = 'video/webm;codecs=vp8';
-  if(!MediaRecorder.isTypeSupported(mime)) mime = 'video/webm';
-  if(!MediaRecorder.isTypeSupported(mime)){ alert('Przeglądarka nie wspiera WebM.'); return; }
+  const mimeCandidates = [
+    ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'mp4'],
+    ['video/mp4;codecs=avc1.42E01E', 'mp4'],
+    ['video/mp4', 'mp4'],
+    ['video/webm;codecs=vp9', 'webm'],
+    ['video/webm;codecs=vp8', 'webm'],
+    ['video/webm', 'webm'],
+  ];
+  let mime = '', ext = 'webm';
+  for(const [cand, e2] of mimeCandidates){
+    if(MediaRecorder.isTypeSupported(cand)){ mime = cand; ext = e2; break; }
+  }
+  if(!mime){ alert('Przeglądarka nie wspiera nagrywania video.'); return; }
 
   const W = canvas.width, H = canvas.height;
   const bitrate = Math.round((W * H) / (1920 * 1080) * 160_000_000);
-
+  recState._fps = 30;
+  recState._frameCount = 0;
+  recState._mime = mime;
+  recState._ext = ext;
   recState._canvas = Object.assign(document.createElement('canvas'), {width:W, height:H});
   recState._ctx    = recState._canvas.getContext('2d', {alpha:false, desynchronized:false});
   recState._stream = recState._canvas.captureStream(recState._fps);
   recState._track  = recState._stream.getVideoTracks()[0];
   recState.chunks  = [];
-  recState._fps = EXPORT_VIDEO_FPS;
-  recState._frameMs = 1000 / recState._fps;
-  recState._frameCount = 0;
-  recState._dupFrames = 0;
-  recState._nextFrameAt = 0;
-  recState._lastFrameTs = 0;
 
   recState.recorder = new MediaRecorder(recState._stream, {mimeType:mime, videoBitsPerSecond:bitrate});
   recState.recorder.ondataavailable = e => { if(e.data?.size > 0) recState.chunks.push(e.data); };
   recState.recorder.onstop = async () => {
     const ts         = Date.now();
     const durationMs = recElapsedMs();
-    const wallMs     = recWallClockMs();
     const seed       = SESSION_SEED.toString(16).toUpperCase();
     const name       = `latentspace_${seed}_${ts}`;
-    const blob    = new Blob(recState.chunks, {type:mime});
+    let blob = new Blob(recState.chunks, {type:mime});
+    if(recState._ext === 'webm') blob = await fixWebmDuration(blob, durationMs);
     const url     = URL.createObjectURL(blob);
-    Object.assign(document.createElement('a'), {href:url, download:`${name}.webm`}).click();
-    setTimeout(()=>URL.revokeObjectURL(url), 60_000);
+    Object.assign(document.createElement('a'), {href:url, download:`${name}.${recState._ext}`}).click();
+    setTimeout(()=>URL.revokeObjectURL(url), 60000);
     const meta = {
       name, seed, codec: mime,
       recordedAt:  new Date(ts).toISOString(),
       durationMs,
-      wallClockMs: wallMs,
-      captureFps:  recState._fps,
-      capturedFrames: recState._frameCount,
-      duplicatedFrames: recState._dupFrames,
       resolution:  `${W}×${H}`,
       particles:   particleCount,
       layerCount:  simState.layerCount,
+      capturedFrames: recState._frameCount,
       simState:    JSON.parse(JSON.stringify(simState)),
       sessionLog:  JSON.parse(JSON.stringify(sessionLog)),
+      sessionStack: JSON.parse(JSON.stringify(sessionStack)),
     };
     const mjson = new Blob([JSON.stringify(meta, null, 2)], {type:'application/json'});
     const murl  = URL.createObjectURL(mjson);
     Object.assign(document.createElement('a'), {href:murl, download:`${name}.json`}).click();
-    setTimeout(()=>URL.revokeObjectURL(murl), 60_000);
+    setTimeout(()=>URL.revokeObjectURL(murl), 60000);
     recState._stream.getTracks().forEach(t => t.stop());
+    sessionStackStop();
     recState.mode='idle'; recState.recorder=null; recState.chunks=[];
     recState._canvas=null; recState._ctx=null; recState._stream=null; recState._track=null;
   };
   recState._startMs = Date.now();
   recState._pausedMs = 0;
   recState._pausedAt = 0;
-  recState.recorder.start(1000);
+  recState.recorder.start();
+  sessionStackStart();
   recState.mode = 'recording';
 }
 
-function recCopyFrame(now = performance.now()){
+
+// Wywoływane każdą klatkę po device.queue.submit() — kopiuje GPU frame do offscreen.
+// Timed stream source niesie timestampy; my tylko kompozytujemy gotową klatkę.
+function recCopyFrame(){
   if(recState.mode !== 'recording' || !recState._ctx) return;
-  exportDrawComposite(recState._ctx, recState._canvas.width, recState._canvas.height);
+  recState._ctx.drawImage(canvas, 0, 0);
   recState._frameCount++;
-  recState._lastFrameTs = now;
 }
 function recPause(){
   if(recState.mode === 'recording'){
     recState.recorder.pause(); recState._pausedAt = Date.now(); recState.mode = 'paused';
   } else if(recState.mode === 'paused'){
-    const delta = Date.now() - recState._pausedAt;
-    recState._pausedMs += delta;
-    recState._nextFrameAt += delta;
-    recState.recorder.resume(); recState.mode = 'recording';
+    recState._pausedMs += Date.now() - recState._pausedAt; recState.recorder.resume(); recState.mode = 'recording';
   }
 }
 function recStop(){
-  if(recState.mode === 'idle') return;
-  recState.recorder.stop();
+  if(recState.mode === 'idle' || recState.mode === 'stopping') return;
+  if(recState.mode === 'paused'){
+    recState._pausedMs += Date.now() - recState._pausedAt;
+    recState.recorder.resume();
+  }
+  recState.mode = 'stopping';
+  if(recState._ctx && recState._canvas) recState._ctx.drawImage(canvas, 0, 0);
+  try { recState.recorder.requestData(); } catch(_){}
+  setTimeout(() => { try { recState.recorder.stop(); } catch(_){} }, 120);
 }
 
 // ── Eksport / import stanu ────────────────────────────────────────────
@@ -3101,6 +3132,7 @@ function exportState(){
     seed:       SESSION_SEED,
     simState:   JSON.parse(JSON.stringify(simState)),
     sessionLog: JSON.parse(JSON.stringify(sessionLog)),
+    sessionStack: JSON.parse(JSON.stringify(sessionStack)),
   };
   const blob = new Blob([JSON.stringify(snap, null, 2)], {type:'application/json'});
   const url  = URL.createObjectURL(blob);
@@ -3119,6 +3151,12 @@ function importStateFromFile(){
         if(!snap.simState) throw new Error('Brak simState');
         // Przywróć simState — nadpisz pola selektywnie (zachowaj defaults dla nowych pól)
         Object.assign(simState, snap.simState);
+        if(snap.sessionStack){
+          sessionStack.mode = snap.sessionStack.mode || 'stopped';
+          sessionStack.startedAt = snap.sessionStack.startedAt || 0;
+          sessionStack.stoppedAt = snap.sessionStack.stoppedAt || 0;
+          sessionStack.frames = Array.isArray(snap.sessionStack.frames) ? snap.sessionStack.frames : [];
+        }
         // Gazy — upewnij się że mamy MAX_LAYERS wpisów
         while(simState.gases.length < MAX_LAYERS)
           simState.gases.push(JSON.parse(JSON.stringify(simState.gases[0])));
@@ -3132,9 +3170,11 @@ function importStateFromFile(){
   inp.click();
 }
 function exportPng(){
+  // Łączy gpuCanvas + overlayCanvas (bez UI)
   const tmp = Object.assign(document.createElement('canvas'), {width:canvas.width, height:canvas.height});
-  const ctx = tmp.getContext('2d', {alpha:true});
-  exportDrawComposite(ctx, tmp.width, tmp.height);
+  const ctx = tmp.getContext('2d');
+  ctx.drawImage(canvas, 0, 0);
+  ctx.drawImage(overlayCanvas, 0, 0);
   tmp.toBlob(blob => {
     const url = URL.createObjectURL(blob);
     const a   = Object.assign(document.createElement('a'), {href:url, download:`latentspace_${Date.now()}.png`});
@@ -4226,6 +4266,7 @@ function frame(t){
   debugStats.log = sessionLog.events.length;
   if(simState.amandaMode) amandaApplyPending();
   if(layersDirty) writeLayerData(false);
+  recCopyFrame(); // kopia klatki do offscreen dla MediaRecorder
   const emittersMoved = false;
   updateBrownSensors();
   const hasPointLayers = simState.gases.slice(0,simState.layerCount).some(g=>g.lc.mode==='point');
@@ -4241,6 +4282,7 @@ function frame(t){
     const clearCol = {r:br,g:bg_,b:bb,a:1};
     for(let si=0; si<substeps; si++){
       _simStep++;
+      sessionStackCaptureStep();
       writeSimData(subDt);
       const writeTrailIndex = 1 - currentRead;
       const cpass = encoder.beginComputePass();
@@ -4264,7 +4306,7 @@ function frame(t){
     if(hasPointLayers && amandaOutBuffer) amandaScheduleReadback(encoder);
     observeScheduleReadback(encoder);
     device.queue.submit([encoder.finish()]);
-    recCopyFrame(t); // tylko po submicie — gotowa klatka GPU
+    recCopyFrame(); // po submicie — GPU zdążył wyrenderować klatkę
     readTrailIndex = currentRead;
     if(hasPointLayers) amandaStartMapAsync();
     observeStartMapAsync();
