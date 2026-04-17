@@ -2057,8 +2057,8 @@ function sectionRow(name,label,ctxType,gi=-1){ return {type:'section',name,label
 function sectionOpen(ctxType,name,gi=-1){ const k=collapseKey(ctxType,name,gi); return uiCollapsed[k]!==false; }
 function toggleSection(row){ const k=collapseKey(row.ctxType,row.name,row.gi??-1); uiCollapsed[k]=!sectionOpen(row.ctxType,row.name,row.gi??-1); }
 function applyHudVisibility(){
-  const dbg = winManager.get('debug');
-  if(dbg) dbg.collapsed = simState.hideHud;
+  // H chowa/pokazuje wszystkie okna za jednym razem
+  for(const win of winManager._wins) win.visible = !simState.hideHud;
 }
 
 function buildList(){
@@ -2771,6 +2771,7 @@ class FloatWin {
     this.title     = title;
     this.color     = color;
     this.collapsed = collapsed;
+    this.visible   = true;   // false = całkowicie ukryty (dock toggle)
     this.totalW    = w ?? LAYOUT.winW;  // legacy compat alias
     this.maxH      = maxH;
     this.content   = content;           // fn(ui) called each frame when open
@@ -2790,6 +2791,7 @@ class FloatWin {
   }
 
   containsPoint(cx, cy){
+    if(!this.visible) return false;
     return cx >= this.x && cx <= this.x + this.totalW
         && cy >= this.y && cy <= this.y + this.visibleH;
   }
@@ -2845,6 +2847,7 @@ class FloatWin {
   }
 
   render(ctx){
+    if(!this.visible) return;
     this.drawTitleBar(ctx);
     if(this.collapsed) return;
     const effectiveMaxH = this.maxH ?? (uiCanvas.height - this.y - this.titleH - 10);
@@ -2929,10 +2932,27 @@ function recStart(){
   recState.recorder = new MediaRecorder(stream, {mimeType:'video/webm;codecs=vp9'});
   recState.recorder.ondataavailable = e => { if(e.data.size > 0) recState.chunks.push(e.data); };
   recState.recorder.onstop = () => {
+    const ts   = Date.now();
+    const seed = SESSION_SEED.toString(16).toUpperCase();
+    const name = `latentspace_${seed}_${ts}`;
+    // Eksport wideo
     const blob = new Blob(recState.chunks, {type:'video/webm'});
     const url  = URL.createObjectURL(blob);
-    const a    = Object.assign(document.createElement('a'), {href:url, download:`latentspace_${Date.now()}.webm`});
-    a.click(); URL.revokeObjectURL(url);
+    Object.assign(document.createElement('a'), {href:url, download:`${name}.webm`}).click();
+    URL.revokeObjectURL(url);
+    // Sidecar JSON z pełnymi metadanymi stanu
+    const meta = {
+      name, seed,
+      recordedAt:  new Date(ts).toISOString(),
+      particles:   particleCount,
+      layerCount:  simState.layerCount,
+      simState:    JSON.parse(JSON.stringify(simState)),
+      sessionLog:  JSON.parse(JSON.stringify(sessionLog)),
+    };
+    const mjson = new Blob([JSON.stringify(meta, null, 2)], {type:'application/json'});
+    const murl  = URL.createObjectURL(mjson);
+    Object.assign(document.createElement('a'), {href:murl, download:`${name}.json`}).click();
+    URL.revokeObjectURL(murl);
     recState.mode = 'idle'; recState.recorder = null; recState.chunks = [];
   };
   recState.recorder.start(200); // chunk co 200ms
@@ -3453,10 +3473,10 @@ function drawDock(ctx, W, H){
   for(const {id, label} of wins){
     const win = winManager.get(id);
     if(!win) continue;
-    const active = !win.collapsed;
+    const active = win.visible && !win.collapsed;
     const w = ctx.measureText(label).width + PAD*2 + 2;
     const hov = Input.x >= cx && Input.x <= cx+w && Input.y >= BY && Input.y <= BY+BH;
-    if(pill(label, w, active, hov, win.color)) win.collapsed = !win.collapsed;
+    if(pill(label, w, active, hov, win.color)) win.visible = !win.visible;
   }
 
   sep();
