@@ -2313,6 +2313,8 @@ const LAYOUT = {
   fontMd:  '11px',
   fontLg:  '13px',
   fontBold: '600 ',
+  dockH:    40,   // wysokość paska dock
+  dockBtnH: 26,   // wysokość przycisku w docku
 
   // ── Kolory — zmień tu, działa wszędzie ─────────────────────────────
   // Żeby zmienić schemat kolorów: wystarczy ta sekcja.
@@ -2718,15 +2720,21 @@ class LabUI {
 
   // Wiersz tylko do odczytu — etykieta + wartość
   display(label, value, color){
-    const { p, wLabel, wVal, wCtrl, rowH, gap } = this;
-    const x2 = p + wLabel + gap;
+    const { p, rowH, gap } = this;
+    // Split proporcjonalny do szerokości okna — etykieta 42%, wartość reszta
+    const x2 = p + Math.floor((this.W - p*2) * 0.42);
+    const maxValPx = this.W - x2 - p;
     const ctx = this.ctx;
     ctx.fillStyle = this.T.dim;
     ctx.font = '11px "Inter",system-ui,sans-serif';
     ctx.fillText(String(label).substring(0,22), p, this.y+14);
     ctx.fillStyle = color || this.T.text;
     ctx.font = '600 11px "Inter",system-ui,sans-serif';
-    ctx.fillText(String(value).substring(0,20), x2, this.y+14);
+    // Przytnij wartość żeby zmieściła się w dostępnej szerokości
+    ctx.save();
+    ctx.rect(x2, this.y, maxValPx, rowH); ctx.clip();
+    ctx.fillText(String(value), x2, this.y+14);
+    ctx.restore();
     this.y += rowH + gap;
   }
 
@@ -2872,8 +2880,11 @@ const winManager = {
     return null;
   },
 
-  // True if any window covers this point (use to block canvas input)
-  hitAny(cx, cy){ return !!this.hitTest(cx, cy); },
+  // True if any window or the dock covers this point
+  hitAny(cx, cy, canvasH){
+    if(canvasH && cy >= canvasH - LAYOUT.dockH) return true; // dock
+    return !!this.hitTest(cx, cy);
+  },
 
   onPointerDown(cx, cy){
     const win = this.hitTest(cx, cy);
@@ -2901,6 +2912,91 @@ const winManager = {
 };
 // ── Window instances (created in drawCanvasUI on first call) ──────────
 let _winsReady = false;
+
+// ── Stan nagrywania WebM ──────────────────────────────────────────────
+const recState = {
+  mode:     'idle',   // 'idle' | 'recording' | 'paused'
+  recorder: null,
+  chunks:   [],
+  _blink:   false,    // migający wskaźnik REC
+};
+
+function recStart(){
+  if(recState.mode !== 'idle') return;
+  recState.chunks = [];
+  // Nagrywamy tylko gpuCanvas (bez UI), 60fps
+  const stream = canvas.captureStream(60);
+  recState.recorder = new MediaRecorder(stream, {mimeType:'video/webm;codecs=vp9'});
+  recState.recorder.ondataavailable = e => { if(e.data.size > 0) recState.chunks.push(e.data); };
+  recState.recorder.onstop = () => {
+    const blob = new Blob(recState.chunks, {type:'video/webm'});
+    const url  = URL.createObjectURL(blob);
+    const a    = Object.assign(document.createElement('a'), {href:url, download:`latentspace_${Date.now()}.webm`});
+    a.click(); URL.revokeObjectURL(url);
+    recState.mode = 'idle'; recState.recorder = null; recState.chunks = [];
+  };
+  recState.recorder.start(200); // chunk co 200ms
+  recState.mode = 'recording';
+}
+function recPause(){
+  if(recState.mode === 'recording'){ recState.recorder.pause(); recState.mode = 'paused'; }
+  else if(recState.mode === 'paused'){ recState.recorder.resume(); recState.mode = 'recording'; }
+}
+function recStop(){
+  if(recState.mode === 'idle') return;
+  recState.recorder.stop(); // onstop wyśle plik
+}
+
+// ── Eksport / import stanu ────────────────────────────────────────────
+function exportState(){
+  const snap = {
+    version:    1,
+    exportedAt: new Date().toISOString(),
+    seed:       SESSION_SEED,
+    simState:   JSON.parse(JSON.stringify(simState)),
+    sessionLog: JSON.parse(JSON.stringify(sessionLog)),
+  };
+  const blob = new Blob([JSON.stringify(snap, null, 2)], {type:'application/json'});
+  const url  = URL.createObjectURL(blob);
+  const a    = Object.assign(document.createElement('a'), {href:url, download:`latentspace_${Date.now()}.json`});
+  a.click(); URL.revokeObjectURL(url);
+}
+function importStateFromFile(){
+  const inp = document.createElement('input');
+  inp.type='file'; inp.accept='.json';
+  inp.onchange = e => {
+    const file = e.target.files[0]; if(!file) return;
+    const reader = new FileReader();
+    reader.onload = ev => {
+      try {
+        const snap = JSON.parse(ev.target.result);
+        if(!snap.simState) throw new Error('Brak simState');
+        // Przywróć simState — nadpisz pola selektywnie (zachowaj defaults dla nowych pól)
+        Object.assign(simState, snap.simState);
+        // Gazy — upewnij się że mamy MAX_LAYERS wpisów
+        while(simState.gases.length < MAX_LAYERS)
+          simState.gases.push(JSON.parse(JSON.stringify(simState.gases[0])));
+        rebuild();
+        renderOverlay(); updateSensorViz();
+        setStatus('Stan wczytany · ' + (snap.exportedAt || '?'));
+      } catch(err) { alert('Błąd importu: ' + err.message); }
+    };
+    reader.readAsText(file);
+  };
+  inp.click();
+}
+function exportPng(){
+  // Łączy gpuCanvas + overlayCanvas (bez UI)
+  const tmp = Object.assign(document.createElement('canvas'), {width:canvas.width, height:canvas.height});
+  const ctx = tmp.getContext('2d');
+  ctx.drawImage(canvas, 0, 0);
+  ctx.drawImage(overlayCanvas, 0, 0);
+  tmp.toBlob(blob => {
+    const url = URL.createObjectURL(blob);
+    const a   = Object.assign(document.createElement('a'), {href:url, download:`latentspace_${Date.now()}.png`});
+    a.click(); URL.revokeObjectURL(url);
+  }, 'image/png');
+}
 
 function drawTransportBar(ctx, canvasW, canvasH){
   const BAR_H = 36, BAR_W = 280, RADIUS = 6;
@@ -3264,55 +3360,162 @@ function drawDebugPanel(ui){
 function ensureWins(){
   if(_winsReady) return;
   _winsReady = true;
+  const W = uiCanvas.width, H = uiCanvas.height;
+  const PW = LAYOUT.winW;  // panel width = 378
+
   winManager.add(new FloatWin({
-    id: 'sim',
-    x: 0, y: 0,
-    title: 'Latent Space v2',
-    color: '#b8922a',
+    id: 'sim', x: 0, y: 0,
+    title: 'Latent Space v2', color: '#b8922a',
     content: drawSimPanel,
   }));
   winManager.add(new FloatWin({
-    id: 'gas',
-    x: uiCanvas.width - LAYOUT.winW, y: 0,
-    title: 'Gaz 1',
-    color: simState.gases[0].color || '#b8922a',
+    id: 'gas', x: W - PW, y: 0,
+    title: 'Gaz 1', color: simState.gases[0].color || '#b8922a',
     content: drawGasPanel,
   }));
+
+  // Kamera — lewy dół nad dockiem, zwinięta
   winManager.add(new FloatWin({
     id: 'camera',
-    x: Math.floor((uiCanvas.width - LAYOUT.winW) / 2), y: uiCanvas.height - 200,
-    title: 'Kamera',
-    color: '#5b8dd9',
-    collapsed: true,
+    x: 0, y: H - LAYOUT.dockH - 200,
+    title: 'Kamera', color: '#5b8dd9', collapsed: true,
     content: drawCameraPanel,
   }));
-  const tW = 280;
-  winManager.add(new FloatWin({
-    id: 'transport',
-    x: Math.floor((uiCanvas.width - tW) / 2), y: uiCanvas.height - 130,
-    title: 'Transport',
-    color: '#7a766f',
-    w: tW,
-    content: drawTransportPanel,
-  }));
+
+  // Cząstki — środek góra, zwinięte
   winManager.add(new FloatWin({
     id: 'particles',
-    x: Math.floor((uiCanvas.width - LAYOUT.winW) / 2), y: 60,
-    title: 'Cząstki',
-    color: '#60c080',
-    collapsed: true,
+    x: Math.floor((W - PW) / 2), y: 0,
+    title: 'Cząstki', color: '#60c080', collapsed: true,
     content: drawParticlesPanel,
   }));
-  const dbgW = 220;
+
+  // Debug — prawy dół nad transportem, szerszy żeby wartości się mieściły
+  const dbgW = 260;
   winManager.add(new FloatWin({
     id: 'debug',
-    x: uiCanvas.width - dbgW - 10, y: 10,
-    title: 'Debug',
-    color: LAYOUT.theme.dim,
-    w: dbgW,
-    collapsed: false,
+    x: W - dbgW - 10, y: H - LAYOUT.dockH - 340,
+    title: 'Debug', color: LAYOUT.theme.dim, w: dbgW,
     content: drawDebugPanel,
   }));
+}
+
+
+// ══════════════════════════════════════════════════════════════════════
+// DOCK — stały pasek na dole ekranu
+// Sekcje (od lewej): okna | transport | nagrywanie | eksport | stan
+// ══════════════════════════════════════════════════════════════════════
+function drawDock(ctx, W, H){
+  const T   = LAYOUT.theme;
+  const DH  = LAYOUT.dockH;
+  const BH  = LAYOUT.dockBtnH;
+  const y0  = H - DH;
+  const BY  = y0 + Math.floor((DH - BH) / 2);  // Y przycisku w pasku
+
+  // Tło
+  ctx.fillStyle = 'rgba(6,6,9,0.96)';
+  ctx.fillRect(0, y0, W, DH);
+  ctx.strokeStyle = T.border;
+  ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(0, y0 + 0.5); ctx.lineTo(W, y0 + 0.5); ctx.stroke();
+
+  let cx = 10; // kursor x
+  const PAD = 8; // padding poziomy przycisku
+
+  // ── pomocnik: narysuj pigułkę ──────────────────────────────────────
+  function pill(label, w, active, hov, accent){
+    const bg = active ? (accent || T.acc) : (hov ? 'rgba(48,48,54,0.95)' : 'rgba(22,22,26,0.85)');
+    ctx.fillStyle = bg;
+    ctx.fillRect(cx, BY, w, BH);
+    ctx.strokeStyle = active ? (accent || T.acc) : T.border;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(cx, BY, w, BH);
+    ctx.fillStyle = active ? T.btnText : (hov ? T.text : T.dim);
+    ctx.font = (active ? LAYOUT.fontBold : '') + LAYOUT.fontMd + ' "Inter",system-ui,sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(label, cx + w/2, BY + BH * 0.7);
+    ctx.textAlign = 'left';
+    const clicked = Input.clicked && Input.x >= cx && Input.x <= cx+w && Input.y >= BY && Input.y <= BY+BH;
+    cx += w + 4;
+    return clicked;
+  }
+
+  function sep(){ cx += 6; ctx.strokeStyle=T.border; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(cx,y0+6); ctx.lineTo(cx,y0+DH-6); ctx.stroke(); cx += 10; }
+
+  // ── 1. Pigułki okien ───────────────────────────────────────────────
+  const wins = [
+    {id:'sim',    label:'Sym'},
+    {id:'gas',    label:'Gaz'},
+    {id:'particles', label:'Cząst'},
+    {id:'camera', label:'Kam'},
+    {id:'debug',  label:'Debug'},
+  ];
+  for(const {id, label} of wins){
+    const win = winManager.get(id);
+    if(!win) continue;
+    const active = !win.collapsed;
+    const w = ctx.measureText(label).width + PAD*2 + 2;
+    const hov = Input.x >= cx && Input.x <= cx+w && Input.y >= BY && Input.y <= BY+BH;
+    if(pill(label, w, active, hov, win.color)) win.collapsed = !win.collapsed;
+  }
+
+  sep();
+
+  // ── 2. Transport ───────────────────────────────────────────────────
+  const paused = simState.paused;
+  const ppW = 72;
+  const ppHov = Input.x >= cx && Input.x <= cx+ppW && Input.y >= BY && Input.y <= BY+BH;
+  if(pill(paused ? '▶ Graj' : '⏸ Pauza', ppW, false, ppHov)) simState.paused = !simState.paused;
+
+  const stW = 56;
+  const stHov = Input.x >= cx && Input.x <= cx+stW && Input.y >= BY && Input.y <= BY+BH;
+  ctx.globalAlpha = paused ? 1.0 : 0.35;
+  if(pill('Krok .', stW, false, stHov) && paused) simState._stepOnce = true;
+  ctx.globalAlpha = 1.0;
+
+  sep();
+
+  // ── 3. Nagrywanie ──────────────────────────────────────────────────
+  recState._blink = (_frameCount % 60) < 30; // miga co pół sekundy
+  const rm = recState.mode;
+
+  if(rm === 'idle'){
+    const rW = 56;
+    const rHov = Input.x >= cx && Input.x <= cx+rW && Input.y >= BY && Input.y <= BY+BH;
+    if(pill('⏺ REC', rW, false, rHov, '#c04040')) recStart();
+  } else {
+    // Wskaźnik REC (miga gdy recording)
+    if(rm === 'recording' && recState._blink){
+      ctx.fillStyle = '#e03030';
+      ctx.beginPath(); ctx.arc(cx+8, BY+BH/2, 5, 0, Math.PI*2); ctx.fill();
+    }
+    cx += 20;
+
+    const pLabel = rm === 'recording' ? '⏸' : '▶';
+    const pW = 36;
+    const pHov = Input.x >= cx && Input.x <= cx+pW && Input.y >= BY && Input.y <= BY+BH;
+    if(pill(pLabel, pW, rm === 'paused', pHov, '#c08020')) recPause();
+
+    const sW = 36;
+    const sHov = Input.x >= cx && Input.x <= cx+sW && Input.y >= BY && Input.y <= BY+BH;
+    if(pill('⏹', sW, false, sHov, '#c04040')) recStop();
+  }
+
+  sep();
+
+  // ── 4. Eksport PNG ─────────────────────────────────────────────────
+  const pngW = 52;
+  const pngHov = Input.x >= cx && Input.x <= cx+pngW && Input.y >= BY && Input.y <= BY+BH;
+  if(pill('PNG', pngW, false, pngHov)) exportPng();
+
+  sep();
+
+  // ── 5. Stan save / load ────────────────────────────────────────────
+  const svW = 60, ldW = 68;
+  const svHov = Input.x >= cx && Input.x <= cx+svW && Input.y >= BY && Input.y <= BY+BH;
+  if(pill('💾 Zapisz', svW, false, svHov)) exportState();
+  const ldHov = Input.x >= cx && Input.x <= cx+ldW && Input.y >= BY && Input.y <= BY+BH;
+  if(pill('📂 Wczytaj', ldW, false, ldHov)) importStateFromFile();
 }
 
 function drawCanvasUI(){
@@ -3328,7 +3531,7 @@ function drawCanvasUI(){
     const gasWin = winManager.get('gas');
     if(gasWin) gasWin.color = simState.gases[selectedLayer].color || '#b8922a';
     winManager.render(uiCtx);
-    // transport bar is now a FloatWin ('transport')
+    drawDock(uiCtx, uiCanvas.width, uiCanvas.height);
   } finally { _drawingUI = false; }
 }
 
@@ -3440,14 +3643,14 @@ window.addEventListener('pointercancel', e=>{
   if(activeUiTouchPointers.has(e.pointerId)) activeUiTouchPointers.delete(e.pointerId);
 },{passive:true});
 cvWrap.addEventListener('dblclick', e=>{
-  if(winManager.hitAny(e.clientX, e.clientY)) return;
+  if(winManager.hitAny(e.clientX, e.clientY, uiCanvas.height)) return;
   const hit = findEmitter(e.clientX, e.clientY);
   if(hit >= 0) return; // don't pick when clicking emitter
   pickParticle(e.clientX, e.clientY);
 });
 
 cvWrap.addEventListener('pointerdown', e=>{
-  if(winManager.hitAny(e.clientX, e.clientY)) return; // block canvas under any window
+  if(winManager.hitAny(e.clientX, e.clientY, uiCanvas.height)) return; // block canvas + dock
   if(e.pointerType==='touch'){
     const now = performance.now();
     if(activeUiTouchPointers.size>0 || (lastUiTouchTs>=0 && (now-lastUiTouchTs)<220)) return;
@@ -3527,7 +3730,7 @@ window.addEventListener('pointermove', e=>{
   } else if(dragMode==='emitter'){
     moveEmitter(e);
     if(e.pointerType==='touch') e.preventDefault();
-  } else if(dragMode==='none' && !winManager.hitAny(e.clientX, e.clientY)){
+  } else if(dragMode==='none' && !winManager.hitAny(e.clientX, e.clientY, uiCanvas.height)){
     // Hover cursor — pokaż wskaźnik gdy mysz nad emiterem (tryb punktowy)
     const hovEmit = findEmitter(e.clientX, e.clientY);
     cvWrap.style.cursor = hovEmit >= 0 ? 'crosshair' : 'default';
@@ -3535,7 +3738,7 @@ window.addEventListener('pointermove', e=>{
 },{passive:false});
 cvWrap.addEventListener('auxclick', e=>{ if(e.button===1) e.preventDefault(); });
 cvWrap.addEventListener('wheel', e=>{
-  if(winManager.hitAny(e.clientX, e.clientY)) return;
+  if(winManager.hitAny(e.clientX, e.clientY, uiCanvas.height)) return;
   e.preventDefault(); zoomAtClient(e.clientX, e.clientY, e.deltaY<0?1.12:1/1.12);
 }, {passive:false});
 window.addEventListener('resize', ()=>{
