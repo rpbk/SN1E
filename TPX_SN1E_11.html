@@ -3569,7 +3569,7 @@ function drawExportPanel(ui){
     ui.display('Postęp', exportState.active ? `${exportState.frame} / ${exportState.totalFrames}` : '0 / 0');
     ui.display('Plik', exportCfg.mode==='offline' ? 'Dock → EXP' : 'Dock → EXP / REC');
     const ratio = exportState.active && exportState.totalFrames > 0 ? (exportState.frame / exportState.totalFrames) : 0;
-    ui.progress('Render', ratio, '#7db87d');
+    ui.bar('Render', ratio, 0, 1, '#7db87d');
   }
 }
 
