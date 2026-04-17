@@ -3165,7 +3165,7 @@ async function startOfflineExport(){
 }
 
 // ── Eksport / import stanu ────────────────────────────────────────────
-function exportState(){
+function exportSimState(){
   const snap = {
     version:    1,
     exportedAt: new Date().toISOString(),
@@ -3792,7 +3792,7 @@ function drawDock(ctx, W, H){
   // ── 5. Stan save / load ────────────────────────────────────────────
   const svW = 60, ldW = 68;
   const svHov = Input.x >= cx && Input.x <= cx+svW && Input.y >= BY && Input.y <= BY+BH;
-  if(pill('💾 Zapisz', svW, false, svHov)) exportState();
+  if(pill('💾 Zapisz', svW, false, svHov)) exportSimState();
   const ldHov = Input.x >= cx && Input.x <= cx+ldW && Input.y >= BY && Input.y <= BY+BH;
   if(pill('📂 Wczytaj', ldW, false, ldHov)) importStateFromFile();
 }
