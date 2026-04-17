@@ -2941,19 +2941,40 @@ async function fixWebmDuration(blob, durationMs){
   return blob;
 }
 
+// ── Export / capture state ────────────────────────────────────────────
+const exportCfg = {
+  mode: 'offline',   // 'live' | 'offline'
+  fps: 24,
+  durationSec: 5,
+};
+const exportState = {
+  active: false,
+  cancelRequested: false,
+  mode: 'idle',      // 'idle' | 'live' | 'offline'
+  totalFrames: 0,
+  frame: 0,
+  status: 'gotowy',
+  lastPreviewAt: 0,
+  _pausedBefore: false,
+};
+
 // ── Stan nagrywania WebM ──────────────────────────────────────────────
 const recState = {
   mode:      'idle',   // 'idle' | 'recording' | 'paused'
+  kind:      'quick-live', // quick-live | live-export | offline-export
   recorder:  null,
   chunks:    [],
-  _blink:    false,    // migający wskaźnik REC
-  _canvas:   null,     // offscreen canvas — źródło streamu (fix duration)
+  _blink:    false,
+  _canvas:   null,
   _ctx:      null,
   _stream:   null,
-  _track:    null,     // CanvasCaptureMediaStreamTrack — requestFrame()
-  _startMs:  0,        // kiedy zaczęto (bez pauzy)
-  _pausedMs: 0,        // akumulowane ms pauzy
-  _pausedAt: 0,        // kiedy bieżąca pauza się zaczęła
+  _track:    null,
+  _startMs:  0,
+  _pausedMs: 0,
+  _pausedAt: 0,
+  captureFps: 24,
+  frameCount: 0,
+  stopAtMs: 0,
 };
 function recElapsedMs(){
   if(recState.mode === 'idle') return 0;
@@ -2961,8 +2982,15 @@ function recElapsedMs(){
   const paused = recState._pausedMs + (recState.mode==='paused' ? Date.now()-recState._pausedAt : 0);
   return Math.max(0, total - paused);
 }
+function recDurationMsFromFrames(){
+  const fps = Math.max(1, recState.captureFps || 24);
+  return Math.round((recState.frameCount / fps) * 1000);
+}
+function recEffectiveDurationMs(){
+  return Math.max(recDurationMsFromFrames(), recElapsedMs());
+}
 function recElapsedStr(){
-  const ms = recElapsedMs();
+  const ms = recEffectiveDurationMs();
   const s = Math.floor(ms/1000), m = Math.floor(s/60);
   return String(m).padStart(2,'0') + ':' + String(s%60).padStart(2,'0');
 }
@@ -2970,50 +2998,76 @@ function recMB(){
   const bytes = recState.chunks.reduce((s,c)=>s+c.size, 0);
   return (bytes / 1048576).toFixed(1);
 }
-
-function recStart(){
-  if(recState.mode !== 'idle') return;
-  if(!('MediaRecorder' in window)){ alert('Brak MediaRecorder — użyj Chrome/Edge.'); return; }
-
-  // Codec fallback: vp9 → vp8 → webm bez kodeka
+function getExportResolution(){
+  return { w: canvas.width, h: canvas.height };
+}
+function composeOutputTo(ctx, w, h, includeUI=false){
+  if(!ctx) return;
+  if(ctx.canvas.width !== w) ctx.canvas.width = w;
+  if(ctx.canvas.height !== h) ctx.canvas.height = h;
+  ctx.clearRect(0,0,w,h);
+  ctx.drawImage(canvas, 0, 0, w, h);
+  ctx.drawImage(overlayCanvas, 0, 0, w, h);
+  if(includeUI) ctx.drawImage(uiCanvas, 0, 0, w, h);
+}
+function getCaptureMime(){
   let mime = 'video/webm;codecs=vp9';
   if(!MediaRecorder.isTypeSupported(mime)) mime = 'video/webm;codecs=vp8';
   if(!MediaRecorder.isTypeSupported(mime)) mime = 'video/webm';
-  if(!MediaRecorder.isTypeSupported(mime)){ alert('Przeglądarka nie wspiera WebM.'); return; }
+  return MediaRecorder.isTypeSupported(mime) ? mime : '';
+}
+function resetExportProcess(){
+  exportState.active = false;
+  exportState.cancelRequested = false;
+  exportState.totalFrames = 0;
+  exportState.frame = 0;
+  exportState.mode = 'idle';
+  if(typeof exportState._pausedBefore === 'boolean') simState.paused = exportState._pausedBefore;
+  exportState._pausedBefore = false;
+}
+function recStart(opts={}){
+  if(recState.mode !== 'idle') return false;
+  if(!('MediaRecorder' in window)){ alert('Brak MediaRecorder — użyj Chrome/Edge.'); return false; }
 
-  // Bitrate proporcjonalny do rozdzielczości (jak w Tempoluxie)
-  const W = canvas.width, H = canvas.height;
-  const bitrate = Math.round((W * H) / (1920 * 1080) * 160_000_000);
+  const mime = getCaptureMime();
+  if(!mime){ alert('Przeglądarka nie wspiera WebM.'); return false; }
 
-  // Oddzielny offscreen canvas jako źródło streamu — daje prawidłowe timestampy i duration.
-  // Główny canvas renderuje live; ten łapie każdą klatkę przez recCopyFrame().
+  const {w:W, h:H} = getExportResolution();
+  const fps = clamp(Math.round(opts.fps || exportCfg.fps || 24), 1, 60);
+  const bitrate = Math.max(4_000_000, Math.round((W * H) / (1920 * 1080) * 160_000_000));
+
   recState._canvas = Object.assign(document.createElement('canvas'), {width:W, height:H});
-  recState._ctx    = recState._canvas.getContext('2d', {alpha:false});
-  // captureStream(0) = manual frame control via requestFrame()
-  // Każda klatka nagrywana dokładnie wtedy gdy GPU ją skończy → brak dropów
+  recState._ctx    = recState._canvas.getContext('2d', {alpha:false, desynchronized:true});
   recState._stream = recState._canvas.captureStream(0);
   recState._track  = recState._stream.getVideoTracks()[0];
   recState.chunks  = [];
+  recState.captureFps = fps;
+  recState.frameCount = 0;
+  recState.kind = opts.kind || 'quick-live';
+  recState.stopAtMs = Math.max(0, opts.stopAtMs || 0);
 
   recState.recorder = new MediaRecorder(recState._stream, {mimeType:mime, videoBitsPerSecond:bitrate});
   recState.recorder.ondataavailable = e => { if(e.data?.size > 0) recState.chunks.push(e.data); };
   recState.recorder.onstop = async () => {
     const ts         = Date.now();
-    const durationMs = recElapsedMs();
+    const durationMs = recDurationMsFromFrames() || recElapsedMs();
     const seed       = SESSION_SEED.toString(16).toUpperCase();
-    const name       = `latentspace_${seed}_${ts}`;
-    // Patch duration w nagłówku WebM → plik przewijalny
+    const nameBase   = recState.kind === 'offline-export' ? 'latentspace_offline' : 'latentspace';
+    const name       = `${nameBase}_${seed}_${ts}`;
     const rawBlob = new Blob(recState.chunks, {type:mime});
     const blob    = await fixWebmDuration(rawBlob, durationMs);
     const url     = URL.createObjectURL(blob);
     Object.assign(document.createElement('a'), {href:url, download:`${name}.webm`}).click();
     URL.revokeObjectURL(url);
-    // Sidecar JSON
     const meta = {
       name, seed, codec: mime,
       recordedAt:  new Date(ts).toISOString(),
       durationMs,
+      wallClockMs: recElapsedMs(),
+      captureFps:  recState.captureFps,
+      capturedFrames: recState.frameCount,
       resolution:  `${W}×${H}`,
+      mode:        recState.kind,
       particles:   particleCount,
       layerCount:  simState.layerCount,
       simState:    JSON.parse(JSON.stringify(simState)),
@@ -3023,24 +3077,29 @@ function recStart(){
     const murl  = URL.createObjectURL(mjson);
     Object.assign(document.createElement('a'), {href:murl, download:`${name}.json`}).click();
     URL.revokeObjectURL(murl);
-    // Cleanup
-    recState._stream.getTracks().forEach(t => t.stop());
+    if(recState._stream) recState._stream.getTracks().forEach(t => t.stop());
+    const finishedKind = recState.kind;
     recState.mode='idle'; recState.recorder=null; recState.chunks=[];
     recState._canvas=null; recState._ctx=null; recState._stream=null; recState._track=null;
+    recState.frameCount=0; recState.stopAtMs=0; recState.kind='quick-live';
+    if(finishedKind === 'offline-export' || finishedKind === 'live-export'){
+      exportState.status = 'eksport gotowy';
+      resetExportProcess();
+      renderUI();
+    }
   };
   recState._startMs = Date.now();
   recState._pausedMs = 0;
   recState._pausedAt = 0;
-  recState.recorder.start(500); // chunk co 500ms dla dokładniejszego MB counter
+  recState.recorder.start(500);
   recState.mode = 'recording';
+  return true;
 }
-
-// Wywoływane każdą klatkę po device.queue.submit() — kopiuje GPU frame do offscreen.
-// requestFrame() mówi MediaRecorderowi "ta klatka jest gotowa, nagraj ją teraz".
 function recCopyFrame(){
   if(recState.mode !== 'recording' || !recState._ctx || !recState._track) return;
-  recState._ctx.drawImage(canvas, 0, 0);
+  composeOutputTo(recState._ctx, recState._canvas.width, recState._canvas.height, false);
   recState._track.requestFrame();
+  recState.frameCount++;
 }
 function recPause(){
   if(recState.mode === 'recording'){
@@ -3051,7 +3110,58 @@ function recPause(){
 }
 function recStop(){
   if(recState.mode === 'idle') return;
-  recState.recorder.stop(); // onstop wyśle plik
+  recState.recorder.stop();
+}
+function startConfiguredExport(){
+  if(exportState.active || recState.mode !== 'idle') return;
+  exportState.status = 'start…';
+  if(exportCfg.mode === 'live'){
+    if(recStart({fps: exportCfg.fps, stopAtMs: exportCfg.durationSec * 1000, kind:'live-export'})){
+      exportState.active = true;
+      exportState.mode = 'live';
+      exportState.totalFrames = Math.max(1, Math.round(exportCfg.durationSec * exportCfg.fps));
+      exportState.frame = 0;
+      exportState.status = 'live export';
+    }
+  } else {
+    startOfflineExport();
+  }
+}
+function stopConfiguredExport(){
+  if(exportState.mode === 'offline') exportState.cancelRequested = true;
+  if(recState.mode !== 'idle' && (recState.kind === 'live-export' || recState.kind === 'offline-export')) recStop();
+}
+async function nextAnimationFrame(){
+  await new Promise(resolve => requestAnimationFrame(resolve));
+}
+async function startOfflineExport(){
+  if(exportState.active || recState.mode !== 'idle') return;
+  const totalFrames = Math.max(1, Math.round(exportCfg.fps * exportCfg.durationSec));
+  if(!recStart({fps: exportCfg.fps, kind:'offline-export'})) return;
+  exportState.active = true;
+  exportState.cancelRequested = false;
+  exportState.mode = 'offline';
+  exportState.totalFrames = totalFrames;
+  exportState.frame = 0;
+  exportState.status = 'offline render';
+  exportState._pausedBefore = !!simState.paused;
+  simState.paused = true;
+  renderUI();
+
+  for(let i=0; i<totalFrames; i++){
+    if(exportState.cancelRequested || recState.mode === 'idle') break;
+    const dt = 1 / Math.max(1, exportCfg.fps);
+    advanceSimulationAndPresent(dt, true);
+    if(simState.amandaMode) amandaApplyPending();
+    if(simState.amandaMode) updateDnaDots();
+    renderOverlay();
+    recCopyFrame();
+    exportState.frame = i + 1;
+    exportState.status = `offline ${i+1}/${totalFrames}`;
+    renderUI();
+    await nextAnimationFrame();
+  }
+  if(recState.mode !== 'idle') recStop();
 }
 
 // ── Eksport / import stanu ────────────────────────────────────────────
@@ -3093,11 +3203,10 @@ function importStateFromFile(){
   inp.click();
 }
 function exportPng(){
-  // Łączy gpuCanvas + overlayCanvas (bez UI)
-  const tmp = Object.assign(document.createElement('canvas'), {width:canvas.width, height:canvas.height});
+  const {w,h} = getExportResolution();
+  const tmp = Object.assign(document.createElement('canvas'), {width:w, height:h});
   const ctx = tmp.getContext('2d');
-  ctx.drawImage(canvas, 0, 0);
-  ctx.drawImage(overlayCanvas, 0, 0);
+  composeOutputTo(ctx, w, h, false);
   tmp.toBlob(blob => {
     const url = URL.createObjectURL(blob);
     const a   = Object.assign(document.createElement('a'), {href:url, download:`latentspace_${Date.now()}.png`});
@@ -3436,6 +3545,34 @@ function drawParticlesPanel(ui){
 }
 
 // ── Panel Debug — live stats ─────────────────────────────────────────
+
+function drawExportPanel(ui){
+  if(ui.section('exp.setup','Eksport', '#d98d5b')){
+    ui.row('exp.mode', {
+      label:'Tryb', type:'list', opts:['Live','Offline'],
+      get:()=>exportCfg.mode==='offline'?1:0,
+      set:v=>{ exportCfg.mode = v ? 'offline' : 'live'; renderUI(); }
+    });
+    ui.row('exp.fps', {
+      label:'FPS', type:'number', min:1, max:60, step:1,
+      get:()=>exportCfg.fps,
+      set:v=>{ exportCfg.fps = clamp(Math.round(v),1,60); renderUI(); }
+    });
+    ui.row('exp.dur', {
+      label:'Sekundy', type:'number', min:1, max:300, step:1,
+      get:()=>exportCfg.durationSec,
+      set:v=>{ exportCfg.durationSec = clamp(Math.round(v),1,300); renderUI(); }
+    });
+  }
+  if(ui.section('exp.state','Proces', '#7db87d')){
+    ui.display('Status', exportState.status || 'gotowy');
+    ui.display('Postęp', exportState.active ? `${exportState.frame} / ${exportState.totalFrames}` : '0 / 0');
+    ui.display('Plik', exportCfg.mode==='offline' ? 'Dock → EXP' : 'Dock → EXP / REC');
+    const ratio = exportState.active && exportState.totalFrames > 0 ? (exportState.frame / exportState.totalFrames) : 0;
+    ui.progress('Render', ratio, '#7db87d');
+  }
+}
+
 function drawDebugPanel(ui){
   ui.display('Cząstki',   debugStats.particles);
   ui.display('FPS · ms',  debugStats.fps + ' fps · ' + debugStats.ms + ' ms');
@@ -3495,6 +3632,14 @@ function ensureWins(){
     x: Math.floor((W - PW) / 2), y: LAYOUT.dockH,
     title: 'Cząstki', color: '#60c080', collapsed: true,
     content: drawParticlesPanel,
+  }));
+
+  // Eksport — dół środek, zwinięte
+  winManager.add(new FloatWin({
+    id: 'export',
+    x: Math.floor((W - PW) / 2), y: H - 260,
+    title: 'Eksport', color: '#d98d5b', collapsed: true,
+    content: drawExportPanel,
   }));
 
   // Debug — prawy dół nad transportem, szerszy żeby wartości się mieściły
@@ -3629,7 +3774,15 @@ function drawDock(ctx, W, H){
 
   sep();
 
-  // ── 4. Eksport PNG ─────────────────────────────────────────────────
+  // ── 4. Eksport / PNG ───────────────────────────────────────────────
+  const expLabel = exportState.active ? '⏹ EXP' : '🎞 EXP';
+  const expW = 66;
+  const expHov = Input.x >= cx && Input.x <= cx+expW && Input.y >= BY && Input.y <= BY+BH;
+  if(pill(expLabel, expW, exportState.active, expHov, '#d98d5b')){
+    if(exportState.active) stopConfiguredExport();
+    else startConfiguredExport();
+  }
+
   const pngW = 52;
   const pngHov = Input.x >= cx && Input.x <= cx+pngW && Input.y >= BY && Input.y <= BY+BH;
   if(pill('PNG', pngW, false, pngHov)) exportPng();
@@ -4170,31 +4323,10 @@ function randomizeEmitters(){
   renderOverlay(); updateSensorViz(); renderUI();
 }
 
-function frame(t){
-  _frameCount++;
-  const dt = Math.min(0.05, lastTime ? (t-lastTime)/1000 : 1/60); lastTime = t; fpsSmooth = fpsSmooth ? fpsSmooth*0.9 + (1/dt)*0.1 : 1/dt;
-  if(_frameCount===1){
-    console.log('[frame 1] canvas=',canvas.width+'×'+canvas.height,
-      'particles=',particleCount,
-      'trails=',trailTextures.length,
-      'trailW=',trailTextures[0]?.width,'trailH=',trailTextures[0]?.height,
-      'computeBG=',computeBindGroups.length,
-      'renderBG=',!!renderBindGroup,
-      'fadeBG=',fadeBindGroups.length,
-      'displayBG=',displayBindGroups.length);
-  }
-  if(_frameCount===60) console.log('[frame 60] fps=',fpsSmooth.toFixed(1),'canvas=',canvas.width+'×'+canvas.height);
-  fpsEl.textContent = fpsSmooth.toFixed(1); msEl.textContent = (dt*1000).toFixed(2);
-  debugStats.seed = SESSION_SEED.toString(16).toUpperCase();
-  debugStats.log = sessionLog.events.length;
-  if(simState.amandaMode) amandaApplyPending();
-  if(layersDirty) writeLayerData(false);
-  recCopyFrame(); // kopia klatki do offscreen dla MediaRecorder
-  const emittersMoved = false;
-  updateBrownSensors();
+function advanceSimulationAndPresent(dt, forceStep=false){
   const hasPointLayers = simState.gases.slice(0,simState.layerCount).some(g=>g.lc.mode==='point');
-
-  if(!simState.paused || simState._stepOnce){
+  updateBrownSensors();
+  if(!simState.paused || simState._stepOnce || forceStep){
     simState._stepOnce = false;
     const substeps = Math.max(1, simState.simSubsteps||1);
     const subDt = dt / substeps;
@@ -4228,15 +4360,45 @@ function frame(t){
     if(hasPointLayers && amandaOutBuffer) amandaScheduleReadback(encoder);
     observeScheduleReadback(encoder);
     device.queue.submit([encoder.finish()]);
-    recCopyFrame(); // po submicie — GPU zdążył wyrenderować klatkę
     readTrailIndex = currentRead;
     if(hasPointLayers) amandaStartMapAsync();
     observeStartMapAsync();
+    return true;
+  }
+  return false;
+}
+
+function frame(t){
+  _frameCount++;
+  const dt = Math.min(0.05, lastTime ? (t-lastTime)/1000 : 1/60); lastTime = t; fpsSmooth = fpsSmooth ? fpsSmooth*0.9 + (1/dt)*0.1 : 1/dt;
+  if(_frameCount===1){
+    console.log('[frame 1] canvas=',canvas.width+'×'+canvas.height,
+      'particles=',particleCount,
+      'trails=',trailTextures.length,
+      'trailW=',trailTextures[0]?.width,'trailH=',trailTextures[0]?.height,
+      'computeBG=',computeBindGroups.length,
+      'renderBG=',!!renderBindGroup,
+      'fadeBG=',fadeBindGroups.length,
+      'displayBG=',displayBindGroups.length);
+  }
+  if(_frameCount===60) console.log('[frame 60] fps=',fpsSmooth.toFixed(1),'canvas=',canvas.width+'×'+canvas.height);
+  fpsEl.textContent = fpsSmooth.toFixed(1); msEl.textContent = (dt*1000).toFixed(2);
+  debugStats.seed = SESSION_SEED.toString(16).toUpperCase();
+  debugStats.log = sessionLog.events.length;
+  if(simState.amandaMode) amandaApplyPending();
+  if(layersDirty) writeLayerData(false);
+  if(!simState.paused || simState._stepOnce){
+    advanceSimulationAndPresent(dt, false);
   }
 
   if(simState.amandaMode) updateDnaDots();
   inputTick();
   renderOverlay();
+  if(recState.mode === 'recording'){
+    recCopyFrame();
+    if(recState.stopAtMs > 0 && recEffectiveDurationMs() >= recState.stopAtMs) recStop();
+    if(exportState.active) exportState.frame = Math.min(exportState.totalFrames || recState.frameCount, recState.frameCount);
+  }
   // flush deferred UI actions (called outside drawCanvasUI to avoid re-entrancy)
   if(_uiPending.rebuild){ _uiPending.rebuild=false; rebuild(); }
   if(_uiPending.randomize){ _uiPending.randomize=false; randomizeEmitters(); }
