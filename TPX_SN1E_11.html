@@ -2918,32 +2918,52 @@ let _winsReady = false;
 
 // ── Stan nagrywania WebM ──────────────────────────────────────────────
 const recState = {
-  mode:     'idle',   // 'idle' | 'recording' | 'paused'
-  recorder: null,
-  chunks:   [],
-  _blink:   false,    // migający wskaźnik REC
+  mode:      'idle',   // 'idle' | 'recording' | 'paused'
+  recorder:  null,
+  chunks:    [],
+  _blink:    false,    // migający wskaźnik REC
+  _canvas:   null,     // offscreen canvas — źródło streamu (fix duration)
+  _ctx:      null,
+  _stream:   null,
 };
 
 function recStart(){
   if(recState.mode !== 'idle') return;
-  recState.chunks = [];
-  // Nagrywamy tylko gpuCanvas (bez UI), 60fps
-  const stream = canvas.captureStream(60);
-  recState.recorder = new MediaRecorder(stream, {mimeType:'video/webm;codecs=vp9'});
-  recState.recorder.ondataavailable = e => { if(e.data.size > 0) recState.chunks.push(e.data); };
+  if(!('MediaRecorder' in window)){ alert('Brak MediaRecorder — użyj Chrome/Edge.'); return; }
+
+  // Codec fallback: vp9 → vp8 → webm bez kodeka
+  let mime = 'video/webm;codecs=vp9';
+  if(!MediaRecorder.isTypeSupported(mime)) mime = 'video/webm;codecs=vp8';
+  if(!MediaRecorder.isTypeSupported(mime)) mime = 'video/webm';
+  if(!MediaRecorder.isTypeSupported(mime)){ alert('Przeglądarka nie wspiera WebM.'); return; }
+
+  // Bitrate proporcjonalny do rozdzielczości (jak w Tempoluxie)
+  const W = canvas.width, H = canvas.height;
+  const bitrate = Math.round((W * H) / (1920 * 1080) * 160_000_000);
+
+  // Oddzielny offscreen canvas jako źródło streamu — daje prawidłowe timestampy i duration.
+  // Główny canvas renderuje live; ten łapie każdą klatkę przez recCopyFrame().
+  recState._canvas = Object.assign(document.createElement('canvas'), {width:W, height:H});
+  recState._ctx    = recState._canvas.getContext('2d', {alpha:false});
+  recState._stream = recState._canvas.captureStream(60);
+  recState.chunks  = [];
+
+  recState.recorder = new MediaRecorder(recState._stream, {mimeType:mime, videoBitsPerSecond:bitrate});
+  recState.recorder.ondataavailable = e => { if(e.data?.size > 0) recState.chunks.push(e.data); };
   recState.recorder.onstop = () => {
     const ts   = Date.now();
     const seed = SESSION_SEED.toString(16).toUpperCase();
     const name = `latentspace_${seed}_${ts}`;
-    // Eksport wideo
-    const blob = new Blob(recState.chunks, {type:'video/webm'});
+    // Wideo
+    const blob = new Blob(recState.chunks, {type:mime});
     const url  = URL.createObjectURL(blob);
     Object.assign(document.createElement('a'), {href:url, download:`${name}.webm`}).click();
     URL.revokeObjectURL(url);
-    // Sidecar JSON z pełnymi metadanymi stanu
+    // Sidecar JSON z metadanymi
     const meta = {
-      name, seed,
+      name, seed, codec: mime,
       recordedAt:  new Date(ts).toISOString(),
+      resolution:  `${W}×${H}`,
       particles:   particleCount,
       layerCount:  simState.layerCount,
       simState:    JSON.parse(JSON.stringify(simState)),
@@ -2953,10 +2973,19 @@ function recStart(){
     const murl  = URL.createObjectURL(mjson);
     Object.assign(document.createElement('a'), {href:murl, download:`${name}.json`}).click();
     URL.revokeObjectURL(murl);
-    recState.mode = 'idle'; recState.recorder = null; recState.chunks = [];
+    // Cleanup
+    recState._stream.getTracks().forEach(t => t.stop());
+    recState.mode='idle'; recState.recorder=null; recState.chunks=[];
+    recState._canvas=null; recState._ctx=null; recState._stream=null;
   };
-  recState.recorder.start(200); // chunk co 200ms
+  recState.recorder.start();
   recState.mode = 'recording';
+}
+
+// Wywoływane każdą klatkę gdy nagrywamy — kopiuje gpuCanvas do offscreen
+function recCopyFrame(){
+  if(recState.mode !== 'recording' || !recState._ctx) return;
+  recState._ctx.drawImage(canvas, 0, 0);
 }
 function recPause(){
   if(recState.mode === 'recording'){ recState.recorder.pause(); recState.mode = 'paused'; }
@@ -4083,6 +4112,7 @@ function frame(t){
   debugStats.log = sessionLog.events.length;
   if(simState.amandaMode) amandaApplyPending();
   if(layersDirty) writeLayerData(false);
+  recCopyFrame(); // kopia klatki do offscreen dla MediaRecorder
   const emittersMoved = false;
   updateBrownSensors();
   const hasPointLayers = simState.gases.slice(0,simState.layerCount).some(g=>g.lc.mode==='point');
