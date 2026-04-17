@@ -22,9 +22,10 @@ body{
   position:fixed;inset:0;
   background:#111;
   overflow:hidden;
-  cursor:grab;
+  cursor:default;
   touch-action:none;
 }
+#cv-wrap.panning{cursor:grabbing}
 #cv-wrap.dragging-emitter{cursor:crosshair}
 canvas#gpuCanvas,canvas#overlayCanvas{
   position:absolute;top:0;left:0;
@@ -3015,6 +3016,34 @@ function drawGasPanel(ui){
   }
 }
 
+// ── Camera panel content ──────────────────────────────────────────────
+function drawCameraPanel(ui){
+  ui.row('cam.zoom', {
+    label:'Zoom', type:'number', min:10, max:2000, step:5,
+    fmt: v => (v/100).toFixed(2)+'×',
+    get: () => Math.round(scale*100),
+    set: v  => { const s=Math.max(0.1,Math.min(20,v/100)); zoomAtClient(uiCanvas.width/2,uiCanvas.height/2,s/scale); },
+  });
+  ui.row('cam.panX', {
+    label:'Pan X', type:'number', min:-4000, max:4000, step:10,
+    get: () => Math.round(panX), set: v=>{ panX=v; applyTransform(); },
+  });
+  ui.row('cam.panY', {
+    label:'Pan Y', type:'number', min:-4000, max:4000, step:10,
+    get: () => Math.round(panY), set: v=>{ panY=v; applyTransform(); },
+  });
+  ui.row('cam.rot', {
+    label:'Obrót', type:'number', min:-180, max:180, step:1,
+    fmt: v => v+'°',
+    get: () => Math.round(rotation*180/Math.PI),
+    set: v  => { rotation=v*Math.PI/180; applyTransform(); },
+  });
+  const p=ui.p, bw=Math.floor((ui.W-p*3)/2);
+  if(ui.btn('Fit  F', p, ui.y, bw, 20)) fitToView();
+  if(ui.btn('Reset', p*2+bw, ui.y, bw, 20)){ scale=1; panX=0; panY=0; rotation=0; applyTransform(); }
+  ui.y += 26;
+}
+
 // ── Lazy init windows once uiCanvas dimensions are known ──────────────
 function ensureWins(){
   if(_winsReady) return;
@@ -3032,6 +3061,14 @@ function ensureWins(){
     title: 'Gaz 1',
     color: simState.gases[0].color || '#b8922a',
     content: drawGasPanel,
+  }));
+  winManager.add(new FloatWin({
+    id: 'camera',
+    x: Math.floor((uiCanvas.width - LAYOUT.winW) / 2), y: uiCanvas.height - 200,
+    title: 'Kamera',
+    color: '#5b8dd9',
+    collapsed: true,   // starts collapsed — open when needed
+    content: drawCameraPanel,
   }));
 }
 
@@ -3145,6 +3182,7 @@ function clearCvDrag(){
   dragEmitGi=-1;
   pinchState=null;
   cvWrap.classList.remove('dragging-emitter');
+  cvWrap.classList.remove('panning');
 }
 window.addEventListener('pointercancel', e=>{
   if(activeUiTouchPointers.has(e.pointerId)) activeUiTouchPointers.delete(e.pointerId);
@@ -3182,11 +3220,15 @@ cvWrap.addEventListener('pointerdown', e=>{
     cvWrap.classList.add('dragging-emitter');
     renderUI();
     moveEmitter(e);
-  } else {
+  } else if(e.button===1 || e.pointerType==='touch'){
+    // Middle mouse or touch = pan
+    if(e.button===1) e.preventDefault();
     dragMode='pan';
+    cvWrap.classList.add('panning');
     dragSX=e.clientX-panX;
     dragSY=e.clientY-panY;
   }
+  // LMB on empty canvas = nothing (reserved for future selection)
 });
 window.addEventListener('pointerup', e=>{
   if(activeCvPointers.has(e.pointerId)) activeCvPointers.delete(e.pointerId);
@@ -3236,6 +3278,7 @@ window.addEventListener('pointermove', e=>{
     if(e.pointerType==='touch') e.preventDefault();
   }
 },{passive:false});
+cvWrap.addEventListener('auxclick', e=>{ if(e.button===1) e.preventDefault(); });
 cvWrap.addEventListener('wheel', e=>{
   if(winManager.hitAny(e.clientX, e.clientY)) return;
   e.preventDefault(); zoomAtClient(e.clientX, e.clientY, e.deltaY<0?1.12:1/1.12);
