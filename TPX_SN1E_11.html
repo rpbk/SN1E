@@ -2267,7 +2267,26 @@ function s2w(ex,ey){ const rect=cvWrap.getBoundingClientRect(); const dx=(ex-rec
 function emitterScreenPos(gi){ const g=simState.gases[gi]; const dpr=Math.min(devicePixelRatio||1,2); const x=(g.emitter.x*canvas.width)/dpr, y=(g.emitter.y*canvas.height)/dpr; const c=Math.cos(rotation), s=Math.sin(rotation); return {x:panX + x*c - y*s, y:panY + x*s + y*c}; }
 function findEmitter(ex,ey){ const rect=cvWrap.getBoundingClientRect(); for(let gi=simState.layerCount-1; gi>=0; gi--){ const g=simState.gases[gi]; if(g.lc.mode!=='point') continue; const pt=emitterScreenPos(gi); if(Math.hypot(ex-rect.left-pt.x, ey-rect.top-pt.y) < 16) return gi; } return -1; }
 let lastEmitterUiSync=0;
-function moveEmitter(e){ const gi=dragEmitGi>=0?dragEmitGi:selectedLayer; const wp=s2w(e.clientX,e.clientY); const _rx=wp.x/Math.max(canvas.width,1), _ry=wp.y/Math.max(canvas.height,1); const _cw=clampToWorld(_rx,_ry); const g=simState.gases[gi]; g.emitter.x=_cw.x; g.emitter.y=_cw.y; const base=gi*LAYER_FLOATS; layerData[base+0]=_cw.x; layerData[base+1]=_cw.y; if(device&&layerBuffer){ device.queue.writeBuffer(layerBuffer, base*4, layerData.subarray(base, base+LAYER_FLOATS)); } layersDirty=false; renderOverlay(); updateSensorViz(); const now=performance.now(); if(uiStack[uiStack.length-1]?.type==='gas'&&uiStack[uiStack.length-1].gi===gi && now-lastEmitterUiSync>80){ lastEmitterUiSync=now; renderUI(); } }
+function moveEmitter(e){
+  const gi=dragEmitGi>=0?dragEmitGi:selectedLayer;
+  const wp=s2w(e.clientX,e.clientY);
+  const _rx=wp.x/Math.max(canvas.width,1), _ry=wp.y/Math.max(canvas.height,1);
+  const _cw=clampToWorld(_rx,_ry);
+  const g=simState.gases[gi];
+  g.emitter.x=_cw.x; g.emitter.y=_cw.y;
+  // layerBuffer: pozycja spawnu nowych cząstek
+  const base=gi*LAYER_FLOATS;
+  layerData[base+0]=_cw.x; layerData[base+1]=_cw.y;
+  if(device&&layerBuffer){ device.queue.writeBuffer(layerBuffer, base*4, layerData.subarray(base, base+LAYER_FLOATS)); }
+  // particleBuffer: pozycja samej cząstki-emitera na GPU (particle[gi], tylko pos.x/pos.y = 8 bajtów)
+  if(device&&particleBuffer){
+    device.queue.writeBuffer(particleBuffer, gi*PARTICLE_FLOATS*4, new Float32Array([_cw.x, _cw.y]));
+  }
+  layersDirty=false;
+  renderOverlay(); updateSensorViz();
+  const now=performance.now();
+  if(uiStack[uiStack.length-1]?.type==='gas'&&uiStack[uiStack.length-1].gi===gi && now-lastEmitterUiSync>80){ lastEmitterUiSync=now; renderUI(); }
+}
 // ══════════════════════════════════════════════════════════════════════════════
 // CANVAS IMGUI — LabUI
 // Renders directly onto uiCanvas (fixed, non-transformed). 
@@ -3038,10 +3057,38 @@ function drawCameraPanel(ui){
     get: () => Math.round(rotation*180/Math.PI),
     set: v  => { rotation=v*Math.PI/180; applyTransform(); },
   });
-  const p=ui.p, bw=Math.floor((ui.W-p*3)/2);
-  if(ui.btn('Fit  F', p, ui.y, bw, 20)) fitToView();
-  if(ui.btn('Reset', p*2+bw, ui.y, bw, 20)){ scale=1; panX=0; panY=0; rotation=0; applyTransform(); }
+  const p=ui.p, bw=ui.W-p*2;
+  if(ui.btn('Resetuj widok', p, ui.y, bw, 20)) fitToView();
   ui.y += 26;
+}
+
+// ── Transport panel content ───────────────────────────────────────────
+function drawTransportPanel(ui){
+  const p=ui.p;
+  const paused=simState.paused;
+  // Play/Pauza button (full width minus padding)
+  const ppW=Math.floor((ui.W-p*3)/2);
+  if(ui.btn(paused ? '▶ Graj' : '⏸ Pauza', p, ui.y, ppW, 22)) simState.paused=!simState.paused;
+  // Krok (tylko przy pauzie)
+  const stX=p*2+ppW;
+  const stW=ui.W-stX-p;
+  const ctx2=ui.ctx;
+  const stAlpha=paused?1.0:0.3;
+  ctx2.globalAlpha=stAlpha;
+  if(ui.btn('Krok .', stX, ui.y, stW, 22) && paused) simState._stepOnce=true;
+  ctx2.globalAlpha=1.0;
+  ui.y+=28;
+  // Status dot + info
+  const dotX=p+6, dotY=ui.y+9;
+  ctx2.fillStyle=paused?'#e07040':'#60c060';
+  ctx2.beginPath(); ctx2.arc(dotX,dotY,4,0,Math.PI*2); ctx2.fill();
+  ctx2.fillStyle=ui.T.dim;
+  ctx2.font='10px "Inter",system-ui,sans-serif';
+  ctx2.fillText(paused?'Pauza':'Działa', p+16, ui.y+13);
+  ctx2.textAlign='right';
+  ctx2.fillText('step '+_simStep, ui.W-p, ui.y+13);
+  ctx2.textAlign='left';
+  ui.y+=20;
 }
 
 // ── Lazy init windows once uiCanvas dimensions are known ──────────────
@@ -3067,8 +3114,17 @@ function ensureWins(){
     x: Math.floor((uiCanvas.width - LAYOUT.winW) / 2), y: uiCanvas.height - 200,
     title: 'Kamera',
     color: '#5b8dd9',
-    collapsed: true,   // starts collapsed — open when needed
+    collapsed: true,
     content: drawCameraPanel,
+  }));
+  const tW = 280;
+  winManager.add(new FloatWin({
+    id: 'transport',
+    x: Math.floor((uiCanvas.width - tW) / 2), y: uiCanvas.height - 130,
+    title: 'Transport',
+    color: '#7a766f',
+    w: tW,
+    content: drawTransportPanel,
   }));
 }
 
@@ -3085,7 +3141,7 @@ function drawCanvasUI(){
     const gasWin = winManager.get('gas');
     if(gasWin) gasWin.color = simState.gases[selectedLayer].color || '#b8922a';
     winManager.render(uiCtx);
-    drawTransportBar(uiCtx, uiCanvas.width, uiCanvas.height);
+    // transport bar is now a FloatWin ('transport')
   } finally { _drawingUI = false; }
 }
 
