@@ -2885,7 +2885,7 @@ const winManager = {
 
   // True if any window or the dock covers this point
   hitAny(cx, cy, canvasH){
-    if(canvasH && cy >= canvasH - LAYOUT.dockH) return true; // dock
+    if(canvasH && cy <= LAYOUT.dockH) return true; // dock (góra)
     return !!this.hitTest(cx, cy);
   },
 
@@ -2925,7 +2925,25 @@ const recState = {
   _canvas:   null,     // offscreen canvas — źródło streamu (fix duration)
   _ctx:      null,
   _stream:   null,
+  _startMs:  0,        // kiedy zaczęto (bez pauzy)
+  _pausedMs: 0,        // akumulowane ms pauzy
+  _pausedAt: 0,        // kiedy bieżąca pauza się zaczęła
 };
+function recElapsedMs(){
+  if(recState.mode === 'idle') return 0;
+  const total = Date.now() - recState._startMs;
+  const paused = recState._pausedMs + (recState.mode==='paused' ? Date.now()-recState._pausedAt : 0);
+  return Math.max(0, total - paused);
+}
+function recElapsedStr(){
+  const ms = recElapsedMs();
+  const s = Math.floor(ms/1000), m = Math.floor(s/60);
+  return String(m).padStart(2,'0') + ':' + String(s%60).padStart(2,'0');
+}
+function recMB(){
+  const bytes = recState.chunks.reduce((s,c)=>s+c.size, 0);
+  return (bytes / 1048576).toFixed(1);
+}
 
 function recStart(){
   if(recState.mode !== 'idle') return;
@@ -2978,7 +2996,10 @@ function recStart(){
     recState.mode='idle'; recState.recorder=null; recState.chunks=[];
     recState._canvas=null; recState._ctx=null; recState._stream=null;
   };
-  recState.recorder.start();
+  recState._startMs = Date.now();
+  recState._pausedMs = 0;
+  recState._pausedAt = 0;
+  recState.recorder.start(500); // chunk co 500ms dla dokładniejszego MB counter
   recState.mode = 'recording';
 }
 
@@ -2988,8 +3009,11 @@ function recCopyFrame(){
   recState._ctx.drawImage(canvas, 0, 0);
 }
 function recPause(){
-  if(recState.mode === 'recording'){ recState.recorder.pause(); recState.mode = 'paused'; }
-  else if(recState.mode === 'paused'){ recState.recorder.resume(); recState.mode = 'recording'; }
+  if(recState.mode === 'recording'){
+    recState.recorder.pause(); recState._pausedAt = Date.now(); recState.mode = 'paused';
+  } else if(recState.mode === 'paused'){
+    recState._pausedMs += Date.now() - recState._pausedAt; recState.recorder.resume(); recState.mode = 'recording';
+  }
 }
 function recStop(){
   if(recState.mode === 'idle') return;
@@ -3413,12 +3437,12 @@ function ensureWins(){
   const PW = LAYOUT.winW;  // panel width = 378
 
   winManager.add(new FloatWin({
-    id: 'sim', x: 0, y: 0,
+    id: 'sim', x: 0, y: LAYOUT.dockH,
     title: 'Latent Space v2', color: '#b8922a',
     content: drawSimPanel,
   }));
   winManager.add(new FloatWin({
-    id: 'gas', x: W - PW, y: 0,
+    id: 'gas', x: W - PW, y: LAYOUT.dockH,
     title: 'Gaz 1', color: simState.gases[0].color || '#b8922a',
     content: drawGasPanel,
   }));
@@ -3426,7 +3450,7 @@ function ensureWins(){
   // Kamera — lewy dół nad dockiem, zwinięta
   winManager.add(new FloatWin({
     id: 'camera',
-    x: 0, y: H - LAYOUT.dockH - 200,
+    x: 0, y: H - 200,
     title: 'Kamera', color: '#5b8dd9', collapsed: true,
     content: drawCameraPanel,
   }));
@@ -3434,7 +3458,7 @@ function ensureWins(){
   // Cząstki — środek góra, zwinięte
   winManager.add(new FloatWin({
     id: 'particles',
-    x: Math.floor((W - PW) / 2), y: 0,
+    x: Math.floor((W - PW) / 2), y: LAYOUT.dockH,
     title: 'Cząstki', color: '#60c080', collapsed: true,
     content: drawParticlesPanel,
   }));
@@ -3443,7 +3467,7 @@ function ensureWins(){
   const dbgW = 260;
   winManager.add(new FloatWin({
     id: 'debug',
-    x: W - dbgW - 10, y: H - LAYOUT.dockH - 340,
+    x: W - dbgW - 10, y: H - 340,
     title: 'Debug', color: LAYOUT.theme.dim, w: dbgW,
     content: drawDebugPanel,
   }));
@@ -3458,7 +3482,7 @@ function drawDock(ctx, W, H){
   const T   = LAYOUT.theme;
   const DH  = LAYOUT.dockH;
   const BH  = LAYOUT.dockBtnH;
-  const y0  = H - DH;
+  const y0  = 0;
   const BY  = y0 + Math.floor((DH - BH) / 2);  // Y przycisku w pasku
 
   // Tło
@@ -3466,7 +3490,7 @@ function drawDock(ctx, W, H){
   ctx.fillRect(0, y0, W, DH);
   ctx.strokeStyle = T.border;
   ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.moveTo(0, y0 + 0.5); ctx.lineTo(W, y0 + 0.5); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(0, y0 + DH - 0.5); ctx.lineTo(W, y0 + DH - 0.5); ctx.stroke();
 
   let cx = 10; // kursor x
   const PAD = 8; // padding poziomy przycisku
@@ -3479,7 +3503,9 @@ function drawDock(ctx, W, H){
     ctx.strokeStyle = active ? (accent || T.acc) : T.border;
     ctx.lineWidth = 1;
     ctx.strokeRect(cx, BY, w, BH);
-    ctx.fillStyle = active ? T.btnText : (hov ? T.text : T.dim);
+    // Jasny tekst na ciemnych akcentach, ciemny na jasnych (np. złoty)
+    const isLight = accent && /^#[c-f][0-9a-f]/i.test(accent);
+    ctx.fillStyle = active ? (isLight ? T.btnText : '#fff') : (hov ? T.text : T.dim);
     ctx.font = (active ? LAYOUT.fontBold : '') + LAYOUT.fontMd + ' "Inter",system-ui,sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(label, cx + w/2, BY + BH * 0.7);
@@ -3533,19 +3559,36 @@ function drawDock(ctx, W, H){
     const rHov = Input.x >= cx && Input.x <= cx+rW && Input.y >= BY && Input.y <= BY+BH;
     if(pill('⏺ REC', rW, false, rHov, '#c04040')) recStart();
   } else {
-    // Wskaźnik REC (miga gdy recording)
+    // Migający wskaźnik ●
     if(rm === 'recording' && recState._blink){
       ctx.fillStyle = '#e03030';
       ctx.beginPath(); ctx.arc(cx+8, BY+BH/2, 5, 0, Math.PI*2); ctx.fill();
+    } else if(rm === 'paused'){
+      ctx.fillStyle = '#c08020';
+      ctx.beginPath(); ctx.arc(cx+8, BY+BH/2, 5, 0, Math.PI*2); ctx.fill();
     }
-    cx += 20;
+    cx += 18;
+
+    // Timer MM:SS
+    ctx.fillStyle = rm==='paused' ? T.dim : T.text;
+    ctx.font = LAYOUT.fontBold + LAYOUT.fontMd + ' "Inter",system-ui,sans-serif';
+    const timerStr = recElapsedStr();
+    ctx.fillText(timerStr, cx, BY + BH*0.7);
+    cx += ctx.measureText(timerStr).width + 6;
+
+    // MB counter
+    ctx.fillStyle = T.dim;
+    ctx.font = LAYOUT.fontSm + ' "Inter",system-ui,sans-serif';
+    const mbStr = recMB() + ' MB';
+    ctx.fillText(mbStr, cx, BY + BH*0.7);
+    cx += ctx.measureText(mbStr).width + 8;
 
     const pLabel = rm === 'recording' ? '⏸' : '▶';
-    const pW = 36;
+    const pW = 32;
     const pHov = Input.x >= cx && Input.x <= cx+pW && Input.y >= BY && Input.y <= BY+BH;
     if(pill(pLabel, pW, rm === 'paused', pHov, '#c08020')) recPause();
 
-    const sW = 36;
+    const sW = 32;
     const sHov = Input.x >= cx && Input.x <= cx+sW && Input.y >= BY && Input.y <= BY+BH;
     if(pill('⏹', sW, false, sHov, '#c04040')) recStop();
   }
@@ -4151,6 +4194,7 @@ function frame(t){
     if(hasPointLayers && amandaOutBuffer) amandaScheduleReadback(encoder);
     observeScheduleReadback(encoder);
     device.queue.submit([encoder.finish()]);
+    recCopyFrame(); // po submicie — GPU zdążył wyrenderować klatkę
     readTrailIndex = currentRead;
     if(hasPointLayers) amandaStartMapAsync();
     observeStartMapAsync();
