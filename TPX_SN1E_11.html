@@ -3000,8 +3000,10 @@ async function fixWebmDuration(blob, durationMs){
   }
 
   // Znajdź Info (0x1549A966) wśród dzieci Segment; przerwij przy Cluster.
+  // Po drodze zapamiętaj też SeekHead (0x114D9B74) — potrzebne jeśli insertujemy.
   const segEnd = segSizeUnknown ? data.length : segDataStart + segSize.value;
   let infoIdPos = -1, infoSizePos = -1, infoSizeLen = 0, infoSizeVal = 0, infoDataStart = 0;
+  let seekHeadDataStart = -1, seekHeadDataEnd = -1;
   pos = segDataStart;
   while(pos < segEnd && pos < data.length - 1){
     const e = readId(pos);       if(!e) break;
@@ -3009,6 +3011,10 @@ async function fixWebmDuration(blob, durationMs){
     const s = readVint(pos);     if(!s) break;
     const sPos = pos; pos += s.len;
     const dStart = pos;
+    if(e.id === 0x114D9B74){
+      seekHeadDataStart = dStart;
+      seekHeadDataEnd   = dStart + s.value;
+    }
     if(e.id === 0x1549A966){
       infoIdPos = ePos; infoSizePos = sPos; infoSizeLen = s.len;
       infoSizeVal = s.value; infoDataStart = dStart;
@@ -3079,6 +3085,58 @@ async function fixWebmDuration(blob, durationMs){
     } else {
       console.warn('[rec] Segment size VINT musiałby urosnąć — plik może być uszkodzony');
     }
+  }
+
+  // ── SeekHead offset patch ──────────────────────────────────────────
+  // SeekHead zawiera SeekPosition → offset od segDataStart do elementu top-level
+  // (Info/Tracks/Cues/Clusters...). Po insercie wszystko co jest w pliku za
+  // miejscem insertu (infoDataStart) przesuwa się o +11. SeekPosition entries
+  // które były >= (infoDataStart - segDataStart) muszą dostać +11.
+  // Bez tego player ładuje Tracks ze starego offsetu i odrzuca metadata.
+  if(seekHeadDataStart >= 0){
+    const insertPosFromSeg = infoDataStart - segDataStart;
+    // SeekHead offset w nowym buforze: SeekHead jest PRZED Info, więc offset się nie zmienia
+    let p = seekHeadDataStart;
+    while(p < seekHeadDataEnd){
+      const e = readId(p); if(!e) break;
+      p += e.len;
+      const s = readVint(p); if(!s) break;
+      p += s.len;
+      const entryDataStart = p;
+      const entryDataEnd   = p + s.value;
+      if(e.id === 0x4DBB){
+        // SeekEntry — walk children for SeekPosition (0x53AC)
+        let q = entryDataStart;
+        while(q < entryDataEnd){
+          const ce = readId(q); if(!ce) break;
+          q += ce.len;
+          const cs = readVint(q); if(!cs) break;
+          q += cs.len;
+          if(ce.id === 0x53AC){
+            // Odczytaj wartość (big-endian uint, cs.value bajtów)
+            let seekPos = 0;
+            for(let k = 0; k < cs.value; k++) seekPos = seekPos * 256 + data[q + k];
+            if(seekPos >= insertPosFromSeg){
+              const newPos = seekPos + 11;
+              const maxVal = Math.pow(2, 8 * cs.value) - 1;
+              if(newPos > maxVal){
+                console.warn('[rec] SeekPosition przekracza rozmiar pola uint, plik może być uszkodzony');
+              } else {
+                // Big-endian write, rozmiar = cs.value bajtów
+                let v = newPos;
+                for(let k = cs.value - 1; k >= 0; k--){
+                  out[q + k] = v & 0xFF;
+                  v = Math.floor(v / 256);
+                }
+              }
+            }
+          }
+          q += cs.value;
+        }
+      }
+      p = entryDataEnd;
+    }
+    console.log('[rec] SeekHead patched (+11 dla pozycji >= ' + insertPosFromSeg + ')');
   }
 
   console.log(`[rec] Duration inserted: ${sec.toFixed(3)}s`);
@@ -3265,12 +3323,19 @@ const sessionRec = {
 };
 function sessionRecStart(){
   if(sessionRec.mode !== 'idle') return;
-  sessionRec.states   = [];
-  sessionRec.startMs  = Date.now();
-  sessionRec.bytes    = 0;
+  // NIE KASUJEMY states — dokładamy. Timeline kontynuujemy od ostatniego zapisanego t,
+  // żeby wykres czasowy był monotoniczny między sesjami nagrywania.
+  const lastT = sessionRec.states.length > 0
+    ? sessionRec.states[sessionRec.states.length - 1].t
+    : 0;
+  sessionRec.startMs  = Date.now() - lastT;
   sessionRec._counter = 0;
   sessionRec.mode     = 'recording';
-  setStatus('SESSION · REC start');
+  if(sessionRec.states.length > 0){
+    setStatus(`SESSION · dokładam do ${sessionRec.states.length} stanów`);
+  } else {
+    setStatus('SESSION · REC start');
+  }
 }
 function sessionRecStop(){
   if(sessionRec.mode !== 'recording') return;
@@ -3783,6 +3848,64 @@ function drawDebugPanel(ui){
   }
 }
 
+// ── SESSION panel content ─────────────────────────────────────────────
+function drawSessionPanel(ui){
+  const p = ui.p;
+  const mode = sessionRec.mode;
+  const hasStates = sessionRec.states.length > 0;
+
+  // Top button: REC lub STOP (dokłada — nie czyści)
+  const bw = ui.W - p*2;
+  if(mode === 'idle'){
+    const label = hasStates
+      ? `⏺  Nagrywaj dalej  (masz ${sessionRec.states.length} stanów)`
+      : '⏺  Nagrywaj';
+    if(ui.btn(label, p, ui.y, bw, 24)) sessionRecStart();
+  } else {
+    if(ui.btn('⏹  Stop', p, ui.y, bw, 24)) sessionRecStop();
+  }
+  ui.y += 30;
+
+  // Status section
+  const statusColor = mode === 'recording' ? '#a070e0' : (hasStates ? '#7d7db8' : '#555');
+  if(ui.section('ses.stats','Stan', statusColor)){
+    ui.display('Tryb',    mode === 'recording' ? '● NAGRYWA' : '○ bezczynny');
+    ui.display('Stanów',  sessionRec.states.length);
+    ui.display('Pamięć',  sessionRecMB() + ' MB');
+    if(hasStates){
+      const first = sessionRec.states[0];
+      const last  = sessionRec.states[sessionRec.states.length-1];
+      const durSec = (last.t - first.t) / 1000;
+      ui.display('Czas',      durSec.toFixed(1) + ' s');
+      ui.display('Śr / stan', (sessionRec.bytes / sessionRec.states.length / 1024).toFixed(2) + ' KB');
+    }
+  }
+
+  // Dyskietka section
+  if(ui.section('ses.light','Dyskietka .light','#8860c0')){
+    ui.y += 2;
+    const half = Math.floor((ui.W - p*3) / 2);
+    const prevAlpha = ui.ctx.globalAlpha;
+    ui.ctx.globalAlpha = hasStates ? 1.0 : 0.4;
+    if(ui.btn('💾 Zapisz', p, ui.y, half, 22) && hasStates) sessionExportLight();
+    ui.ctx.globalAlpha = prevAlpha;
+    if(ui.btn('📂 Wczytaj', p*2 + half, ui.y, half, 22)) sessionImportLight();
+    ui.y += 28;
+  }
+
+  // Zarządzanie — wyczyść pamięć
+  if(ui.section('ses.clear','Zarządzanie','#555')){
+    const canClear = hasStates && mode === 'idle';
+    const prevAlpha = ui.ctx.globalAlpha;
+    ui.ctx.globalAlpha = canClear ? 1.0 : 0.4;
+    if(ui.btn('✕  Wyczyść pamięć sesji', p, ui.y, ui.W - p*2, 22) && canClear){
+      if(confirm(`Wyczyścić ${sessionRec.states.length} stanów z pamięci?`)) sessionRecClear();
+    }
+    ui.ctx.globalAlpha = prevAlpha;
+    ui.y += 28;
+  }
+}
+
 // ── Lazy init windows once uiCanvas dimensions are known ──────────────
 function ensureWins(){
   if(_winsReady) return;
@@ -3824,6 +3947,14 @@ function ensureWins(){
     x: W - dbgW - 10, y: H - 340,
     title: 'Debug', color: LAYOUT.theme.dim, w: dbgW,
     content: drawDebugPanel,
+  }));
+
+  // Sesja — nad Kamerą (lewy dół), zwinięta domyślnie
+  winManager.add(new FloatWin({
+    id: 'session',
+    x: 0, y: H - 460,
+    title: 'Sesja', color: '#8860c0', collapsed: true,
+    content: drawSessionPanel,
   }));
 }
 
@@ -3873,11 +4004,12 @@ function drawDock(ctx, W, H){
 
   // ── 1. Pigułki okien ───────────────────────────────────────────────
   const wins = [
-    {id:'sim',    label:'Sym'},
-    {id:'gas',    label:'Gaz'},
+    {id:'sim',       label:'Sym'},
+    {id:'gas',       label:'Gaz'},
     {id:'particles', label:'Cząst'},
-    {id:'camera', label:'Kam'},
-    {id:'debug',  label:'Debug'},
+    {id:'camera',    label:'Kam'},
+    {id:'session',   label:'Sesja'},
+    {id:'debug',     label:'Debug'},
   ];
   for(const {id, label} of wins){
     const win = winManager.get(id);
@@ -3949,54 +4081,7 @@ function drawDock(ctx, W, H){
 
   sep();
 
-  // ── 4. Sesja (session recorder + .light) ───────────────────────────
-  const sm = sessionRec.mode;
-  if(sm === 'idle'){
-    const sRecW = 60;
-    const sRecHov = Input.x >= cx && Input.x <= cx+sRecW && Input.y >= BY && Input.y <= BY+BH;
-    if(pill('⏺ SES', sRecW, false, sRecHov, '#8860c0')) sessionRecStart();
-  } else {
-    // Wskaźnik nagrywania (fioletowy, żeby odróżnić od REC wideo)
-    if((_frameCount % 60) < 30){
-      ctx.fillStyle = '#a070e0';
-      ctx.beginPath(); ctx.arc(cx+8, BY+BH/2, 5, 0, Math.PI*2); ctx.fill();
-    }
-    cx += 18;
-    // Stop
-    const sStopW = 32;
-    const sStopHov = Input.x >= cx && Input.x <= cx+sStopW && Input.y >= BY && Input.y <= BY+BH;
-    if(pill('⏹', sStopW, false, sStopHov, '#8860c0')) sessionRecStop();
-  }
-
-  // Licznik stanów + MB (zawsze widoczny jeśli cokolwiek jest w pamięci)
-  if(sessionRec.states.length > 0){
-    ctx.fillStyle = T.dim;
-    ctx.font = LAYOUT.fontSm + ' "Inter",system-ui,sans-serif';
-    const statesStr = `${sessionRec.states.length}st · ${sessionRecMB()} MB`;
-    ctx.fillText(statesStr, cx, BY + BH*0.7);
-    cx += ctx.measureText(statesStr).width + 8;
-  }
-
-  // Dyskietka: export / import / clear (dostępne nawet w trybie idle)
-  const dExpW = 64;
-  const dExpHov = Input.x >= cx && Input.x <= cx+dExpW && Input.y >= BY && Input.y <= BY+BH;
-  ctx.globalAlpha = sessionRec.states.length > 0 ? 1.0 : 0.4;
-  if(pill('💾 .light', dExpW, false, dExpHov) && sessionRec.states.length > 0) sessionExportLight();
-  ctx.globalAlpha = 1.0;
-
-  const dImpW = 68;
-  const dImpHov = Input.x >= cx && Input.x <= cx+dImpW && Input.y >= BY && Input.y <= BY+BH;
-  if(pill('📂 .light', dImpW, false, dImpHov)) sessionImportLight();
-
-  if(sessionRec.states.length > 0 && sm === 'idle'){
-    const clrW = 28;
-    const clrHov = Input.x >= cx && Input.x <= cx+clrW && Input.y >= BY && Input.y <= BY+BH;
-    if(pill('✕', clrW, false, clrHov)) sessionRecClear();
-  }
-
-  sep();
-
-  // ── 5. Eksport PNG ─────────────────────────────────────────────────
+  // ── 4. Eksport PNG ─────────────────────────────────────────────────
   const pngW = 52;
   const pngHov = Input.x >= cx && Input.x <= cx+pngW && Input.y >= BY && Input.y <= BY+BH;
   if(pill('PNG', pngW, false, pngHov)) exportPng();
