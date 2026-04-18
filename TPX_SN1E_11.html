@@ -2849,7 +2849,7 @@ class LabUI {
 // Content is defined as a callback:  fn(ui: LabUI) => void
 // ══════════════════════════════════════════════════════════════════════
 class FloatWin {
-  constructor({ id, x, y, title, color=UI_COLORS.black, w, maxH=null, collapsed=false, content, headerVisible=true }){
+  constructor({ id, x, y, title, color=UI_COLORS.black, w, maxH=null, collapsed=false, content, headerVisible=true, autoWidth=false, autoCenterX=false }){
     this.id        = id;
     this.x         = x;
     this.y         = y;
@@ -2858,6 +2858,8 @@ class FloatWin {
     this.collapsed = collapsed;
     this.visible   = true;   // false = całkowicie ukryty (dock toggle)
     this.headerVisible = headerVisible; // false = brak paska tytułu → nieprzesuwalne
+    this.autoWidth = autoWidth;  // gdy true: totalW liczy się z content per frame
+    this.autoCenterX = autoCenterX; // gdy true + autoWidth: x = centered on canvas
     this.totalW    = w ?? LAYOUT.winW;  // legacy compat alias
     this.maxH      = maxH;
     this.content   = content;           // fn(ui) called each frame when open
@@ -2936,6 +2938,30 @@ class FloatWin {
 
   render(ctx){
     if(!this.visible) return;
+
+    // ── Measure pass (dry) dla autoWidth ────────────────────────────
+    // Zbiera szerokość content bez rysowania. Content function widzi
+    // ui._dryRun === true i używa _barPillHelper(ui) które w dry mode
+    // inkrementuje tylko kursor. Na końcu ustawia ui.contentW.
+    if(this.autoWidth && this.content && !this.collapsed){
+      this._ui._dryRun  = true;
+      this._ui.contentW = 0;
+      // Save ctx state bo content może ustawiać font/fillStyle
+      ctx.save();
+      this.content(this._ui);
+      ctx.restore();
+      this._ui._dryRun = false;
+      const cw = this._ui.contentW;
+      if(cw > 0 && cw !== this.totalW){
+        this.totalW     = cw;
+        this._ui.totalW = cw;
+      }
+      if(this.autoCenterX){
+        const newX = Math.floor((uiCanvas.width - this.totalW) / 2);
+        if(newX !== this.x) this.x = newX;
+      }
+    }
+
     this.drawTitleBar(ctx);
     if(this.collapsed) return;
     const effectiveMaxH = this.maxH ?? (uiCanvas.height - this.y - this.titleH - 10);
@@ -4007,28 +4033,26 @@ function ensureWins(){
   const PW = LAYOUT.winW;  // panel width = 378
 
   // ── Systemowe paski (header off → nieprzesuwalne) ─────────────────
-  // topBar nad bottomBar, oba wyśrodkowane poziomo, blisko górnej krawędzi.
-  const TOP_BAR_W = 560;
-  const BOT_BAR_W = 580;
+  // Paski dostają autoWidth + autoCenterX — szerokość liczy się z contentu,
+  // pozycja X re-centruje się automatycznie. Oddolna budowa: pigułki
+  // mówią jakiej szerokości potrzebują, kontener się pod to układa.
   const TOP_BAR_Y = 12;
   const BOT_BAR_Y = TOP_BAR_Y + BAR_H + 8;
 
   winManager.add(new FloatWin({
     id: '__topbar__',
-    x: Math.max(0, Math.floor((W - TOP_BAR_W) / 2)),
-    y: TOP_BAR_Y,
+    x: 0, y: TOP_BAR_Y,   // x zostanie nadpisane przez autoCenterX
     title: '', color: UI_COLORS.ink,
-    w: TOP_BAR_W,
     headerVisible: false,
+    autoWidth: true, autoCenterX: true,
     content: drawTopBarContent,
   }));
   winManager.add(new FloatWin({
     id: '__bottombar__',
-    x: Math.max(0, Math.floor((W - BOT_BAR_W) / 2)),
-    y: BOT_BAR_Y,
+    x: 0, y: BOT_BAR_Y,
     title: '', color: UI_COLORS.ink,
-    w: BOT_BAR_W,
     headerVisible: false,
+    autoWidth: true, autoCenterX: true,
     content: drawBottomBarContent,
   }));
 
@@ -4118,41 +4142,47 @@ const BAR_BTN_H = 26;       // wysokość przycisku/pigułki
 const BAR_PAD = 8;          // poziomy padding wewnątrz pigułki
 
 // Shared pill renderer dla content-funkcji baru.
-// Zwraca { pill(label, w, active, hov, accent), sep(), measure(label),
-//          hovAt(w), getX(), setX(v) }.
+// Wspiera tryb "dry" (ui._dryRun=true) używany przez FloatWin autoWidth:
+// w dry mode pill/sep/text/dot nie rysują, tylko inkrementują kursor,
+// żeby getTotalWidth() zwróciła dokładną szerokość zawartości.
 function _barPillHelper(ui){
   const ctx = ui.ctx;
   const T   = ui.T;
   const BY  = Math.floor((BAR_H - BAR_BTN_H) / 2);
-  const lx  = Input.x - ui._winX;
-  const ly  = Input.y - (ui._winY + ui._titleH);
+  const dry = !!ui._dryRun;
+  const lx  = dry ? 0 : (Input.x - ui._winX);
+  const ly  = dry ? 0 : (Input.y - (ui._winY + ui._titleH));
   const state = { cx: BAR_PAD };
 
   function pill(label, w, active, hov, accent){
     const cx = state.cx;
-    const bg = active ? (accent || T.acc) : (hov ? UI_COLORS.blockHover : UI_COLORS.noBg);
-    ctx.fillStyle = bg;
-    ctx.fillRect(cx, BY, w, BAR_BTN_H);
-    ctx.strokeStyle = active ? (accent || T.acc) : T.border;
-    ctx.lineWidth = 1;
-    ctx.strokeRect(cx, BY, w, BAR_BTN_H);
-    ctx.fillStyle = active ? readableTextOn(accent || T.acc) : (hov ? T.text : T.dim);
-    ctx.font = (active ? LAYOUT.fontBold : '') + LAYOUT.fontMd + ' "Inter",system-ui,sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(label, cx + w/2, BY + BAR_BTN_H * 0.7);
-    ctx.textAlign = 'left';
-    const clicked = Input.clicked && lx >= cx && lx <= cx+w && ly >= BY && ly <= BY+BAR_BTN_H;
+    if(!dry){
+      const bg = active ? (accent || T.acc) : (hov ? UI_COLORS.blockHover : UI_COLORS.noBg);
+      ctx.fillStyle = bg;
+      ctx.fillRect(cx, BY, w, BAR_BTN_H);
+      ctx.strokeStyle = active ? (accent || T.acc) : T.border;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(cx, BY, w, BAR_BTN_H);
+      ctx.fillStyle = active ? readableTextOn(accent || T.acc) : (hov ? T.text : T.dim);
+      ctx.font = (active ? LAYOUT.fontBold : '') + LAYOUT.fontMd + ' "Inter",system-ui,sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(label, cx + w/2, BY + BAR_BTN_H * 0.7);
+      ctx.textAlign = 'left';
+    }
     state.cx += w + 4;
-    return clicked;
+    if(dry) return false;
+    return Input.clicked && lx >= cx && lx <= cx+w && ly >= BY && ly <= BY+BAR_BTN_H;
   }
   function sep(){
     state.cx += 6;
-    ctx.strokeStyle = T.border;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(state.cx, 6);
-    ctx.lineTo(state.cx, BAR_H - 6);
-    ctx.stroke();
+    if(!dry){
+      ctx.strokeStyle = T.border;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(state.cx, 6);
+      ctx.lineTo(state.cx, BAR_H - 6);
+      ctx.stroke();
+    }
     state.cx += 10;
   }
   function measure(label){
@@ -4160,12 +4190,37 @@ function _barPillHelper(ui){
     return ctx.measureText(label).width + BAR_PAD*2 + 2;
   }
   function hovAt(w){
+    if(dry) return false;
     const cx = state.cx;
     return lx >= cx && lx <= cx+w && ly >= BY && ly <= BY+BAR_BTN_H;
   }
+  // Wolny tekst (np. timer, MB) — cursor rośnie w obu trybach
+  function text(str, opts){
+    const o = opts || {};
+    const cx = state.cx;
+    ctx.font = (o.bold ? LAYOUT.fontBold : '') + (o.small ? LAYOUT.fontSm : LAYOUT.fontMd) + ' "Inter",system-ui,sans-serif';
+    if(!dry){
+      ctx.fillStyle = o.dim ? T.dim : T.text;
+      ctx.textAlign = 'left';
+      ctx.fillText(str, cx, BY + BAR_BTN_H * 0.7);
+    }
+    state.cx += ctx.measureText(str).width + (o.gap != null ? o.gap : 6);
+  }
+  // Okrągła kropka wskaźnika (używana przez rec state)
+  function dot(color){
+    const cx = state.cx;
+    if(!dry && color && color !== 'transparent'){
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(cx + 8, BY + BAR_BTN_H/2, 5, 0, Math.PI*2);
+      ctx.fill();
+    }
+    state.cx += 18;
+  }
   function getX(){ return state.cx; }
   function setX(v){ state.cx = v; }
-  return { pill, sep, measure, hovAt, getX, setX, BY };
+  function getTotalWidth(){ return state.cx + BAR_PAD; }
+  return { pill, sep, measure, hovAt, text, dot, getX, setX, BY, getTotalWidth };
 }
 
 // ── Top bar content: pigułki okien ON/OFF ────────────────────────────
@@ -4183,17 +4238,17 @@ function drawTopBarContent(ui){
   for(const {id, label} of wins){
     const win = winManager.get(id);
     if(!win) continue;
-    const active = win.visible && !win.collapsed;
+    const active = win.visible;
     const w = h.measure(label);
     if(h.pill(label, w, active, h.hovAt(w), win.color)) win.visible = !win.visible;
   }
-  ui.y = BAR_H; // claim height for FloatWin visibleH computation
+  ui.contentW = h.getTotalWidth();
+  ui.y = BAR_H;
 }
 
 // ── Bottom bar content: transport | nagrywanie | zdjęcie | stan ──────
 function drawBottomBarContent(ui){
   const ctx = ui.ctx;
-  const T   = ui.T;
   const h   = _barPillHelper(ui);
 
   // Transport
@@ -4202,9 +4257,10 @@ function drawBottomBarContent(ui){
   if(h.pill(paused ? '▶ Graj' : '⏸ Pauza', ppW, false, h.hovAt(ppW))) simState.paused = !simState.paused;
 
   const stW = 64;
+  const prevAlpha = ctx.globalAlpha;
   ctx.globalAlpha = paused ? 1.0 : 0.35;
   if(h.pill('▷ Krok', stW, false, h.hovAt(stW)) && paused) simState._stepOnce = true;
-  ctx.globalAlpha = 1.0;
+  ctx.globalAlpha = prevAlpha;
 
   h.sep();
 
@@ -4215,31 +4271,11 @@ function drawBottomBarContent(ui){
     const rW = 84;
     if(h.pill('⏺ Nagrywaj', rW, false, h.hovAt(rW), '#c04040')) recStart();
   } else {
-    // wskaźnik (kropka)
-    const dotX = h.getX();
-    if(rm === 'recording' && recState._blink){
-      ctx.fillStyle = '#e03030';
-      ctx.beginPath(); ctx.arc(dotX + 8, h.BY + BAR_BTN_H/2, 5, 0, Math.PI*2); ctx.fill();
-    } else if(rm === 'paused'){
-      ctx.fillStyle = '#c08020';
-      ctx.beginPath(); ctx.arc(dotX + 8, h.BY + BAR_BTN_H/2, 5, 0, Math.PI*2); ctx.fill();
-    }
-    h.setX(dotX + 18);
-
-    // timer
-    ctx.fillStyle = rm === 'paused' ? T.dim : T.text;
-    ctx.font = LAYOUT.fontBold + LAYOUT.fontMd + ' "Inter",system-ui,sans-serif';
-    const timerStr = recElapsedStr();
-    ctx.fillText(timerStr, h.getX(), h.BY + BAR_BTN_H*0.7);
-    h.setX(h.getX() + ctx.measureText(timerStr).width + 6);
-
-    // MB
-    ctx.fillStyle = T.dim;
-    ctx.font = LAYOUT.fontSm + ' "Inter",system-ui,sans-serif';
-    const mbStr = recMB() + ' MB';
-    ctx.fillText(mbStr, h.getX(), h.BY + BAR_BTN_H*0.7);
-    h.setX(h.getX() + ctx.measureText(mbStr).width + 8);
-
+    // Kropka wskaźnika — kolor zależy od trybu/migania
+    const dotColor = rm === 'paused' ? '#c08020' : (recState._blink ? '#e03030' : 'transparent');
+    h.dot(dotColor);
+    h.text(recElapsedStr(), { bold: true, dim: rm === 'paused' });
+    h.text(recMB() + ' MB', { small: true, dim: true });
     const pLabel = rm === 'recording' ? '⏸' : '▶';
     const pW = 32;
     if(h.pill(pLabel, pW, rm === 'paused', h.hovAt(pW), '#c08020')) recPause();
@@ -4261,6 +4297,7 @@ function drawBottomBarContent(ui){
   const ldW = 76;
   if(h.pill('📂 Wczytaj', ldW, false, h.hovAt(ldW))) importStateFromFile();
 
+  ui.contentW = h.getTotalWidth();
   ui.y = BAR_H;
 }
 
