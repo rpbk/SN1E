@@ -38,7 +38,18 @@ canvas#uiCanvas{
   position:absolute;top:0;left:0;
   pointer-events:auto;
   z-index:15;
+  transition:opacity 120ms ease;
 }
+#uiBusyFade{
+  position:absolute;inset:0;
+  background:rgba(244,244,242,0.33);
+  opacity:0;
+  pointer-events:none;
+  transition:opacity 120ms ease;
+  z-index:14;
+}
+#cv-wrap.busy #uiBusyFade{opacity:1}
+#cv-wrap.busy canvas#uiCanvas{opacity:0.66}
 /* .hud i #overlayTop zastąpione przez FloatWin Debug */
 #sensorBigWrap{
   position:absolute;right:14px;bottom:14px;
@@ -62,6 +73,7 @@ canvas#uiCanvas{
 <div id="cv-wrap">
   <canvas id="gpuCanvas"></canvas>
   <canvas id="overlayCanvas"></canvas>
+  <div id="uiBusyFade"></div>
   <canvas id="uiCanvas"></canvas>
   <div id="sensorBigWrap"><canvas id="sensorBig" width="210" height="210"></canvas></div>
 </div>
@@ -78,6 +90,13 @@ const overlayCtx = overlayCanvas.getContext('2d');
 const uiCanvas = document.getElementById('uiCanvas');
 const uiCtx = uiCanvas.getContext('2d', { alpha: true });
 const cvWrap = document.getElementById('cv-wrap');
+const uiBusyFade = document.getElementById('uiBusyFade');
+let rebuildQueued = false;
+let rebuildRunning = false;
+function setBusyUi(active){
+  cvWrap.classList.toggle('busy', !!active);
+  if(active) debugStats.status = 'rebuild…';
+}
 const sensorMini = document.getElementById('sensorMini');
 const dnaMini = document.getElementById('dnaMini');
 const sensorBig = document.getElementById('sensorBig');
@@ -5093,28 +5112,42 @@ async function init(){
 }
 
 function rebuild(){
-  resize();
-  sanitizeParticleConfig();
-  pool.max = getMaxParticlesByApi();
-  perLayerCount = Math.round(getTotalParticles() / Math.max(1, simState.layerCount));
-  setStatus(`Running. Trail RGB sense live · pool ${pool.max.toLocaleString()} · live ${particleCount.toLocaleString()} · WG ${WORKGROUP}`);
-  if(particleBuffer){ try{ particleBuffer.destroy(); }catch{} }
-  particleBuffer = device.createBuffer({size: pool.max * PARTICLE_FLOATS * 4, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC});
-  createCommonMapTarget();
-  writePresetBuffers();
-  resetPoolState(pool.max);
-  writeLayerData(false);
-  resetAllParticlesFromState();
-  writeSimData();
-  renderBindGroup = device.createBindGroup({layout: pointPipeline.getBindGroupLayout(0), entries:[
-    {binding:0, resource:{buffer:particleBuffer}}, {binding:1, resource:{buffer:simBuffer}}, {binding:2, resource:{buffer:layerBuffer}}
-  ]});
-  createTrailTargets();
-  rebuildTrailBindGroups();
-  refreshParticleBudgetUI();
-  updateGasCountInfoParams();
-  renderOverlay();
-  updateSensorViz();
+  if(rebuildRunning){ rebuildQueued = true; return; }
+  rebuildRunning = true;
+  setBusyUi(true);
+  requestAnimationFrame(()=>{
+    try{
+      resize();
+      sanitizeParticleConfig();
+      pool.max = getMaxParticlesByApi();
+      perLayerCount = Math.round(getTotalParticles() / Math.max(1, simState.layerCount));
+      setStatus(`Running. Trail RGB sense live · pool ${pool.max.toLocaleString()} · live ${particleCount.toLocaleString()} · WG ${WORKGROUP}`);
+      if(particleBuffer){ try{ particleBuffer.destroy(); }catch{} }
+      particleBuffer = device.createBuffer({size: pool.max * PARTICLE_FLOATS * 4, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC});
+      createCommonMapTarget();
+      writePresetBuffers();
+      resetPoolState(pool.max);
+      writeLayerData(false);
+      resetAllParticlesFromState();
+      writeSimData();
+      renderBindGroup = device.createBindGroup({layout: pointPipeline.getBindGroupLayout(0), entries:[
+        {binding:0, resource:{buffer:particleBuffer}}, {binding:1, resource:{buffer:simBuffer}}, {binding:2, resource:{buffer:layerBuffer}}
+      ]});
+      createTrailTargets();
+      rebuildTrailBindGroups();
+      refreshParticleBudgetUI();
+      updateGasCountInfoParams();
+      renderOverlay();
+      updateSensorViz();
+    } finally {
+      rebuildRunning = false;
+      setBusyUi(false);
+      if(rebuildQueued){
+        rebuildQueued = false;
+        rebuild();
+      }
+    }
+  });
 }
 
 function randomizeEmitters(){
@@ -5227,9 +5260,13 @@ function frame(t){
       cpass.end();
       const fadePass = encoder.beginRenderPass({colorAttachments:[{view:trailViews[writeTrailIndex], clearValue:clearCol, loadOp:'clear', storeOp:'store'}]});
       fadePass.setPipeline(fadePipeline); fadePass.setBindGroup(0, fadeBindGroups[currentRead]); fadePass.draw(3,1,0,0); fadePass.end();
-      const trailPass = encoder.beginRenderPass({colorAttachments:[{view:trailViews[writeTrailIndex], loadOp:'load', storeOp:'store'}]});
-      trailPass.setPipeline(isLight ? pointPipelineWhite : pointPipeline);
-      trailPass.setBindGroup(0, renderBindGroup); trailPass.draw(6, pool.highWater, 0, 0); trailPass.end();
+      if(pool.highWater > 0){
+        const trailPass = encoder.beginRenderPass({colorAttachments:[{view:trailViews[writeTrailIndex], loadOp:'load', storeOp:'store'}]});
+        trailPass.setPipeline(isLight ? pointPipelineWhite : pointPipeline);
+        trailPass.setBindGroup(0, renderBindGroup);
+        trailPass.draw(6, pool.highWater, 0, 0);
+        trailPass.end();
+      }
       currentRead = writeTrailIndex;
     }
     const view = context.getCurrentTexture().createView();
