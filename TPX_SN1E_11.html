@@ -335,6 +335,68 @@ let layersDirty = true;
 function hexToRgb01(hex){const h=hex.replace('#','');return [parseInt(h.slice(0,2),16)/255,parseInt(h.slice(2,4),16)/255,parseInt(h.slice(4,6),16)/255];}
 function clamp(v,a,b){return Math.min(b,Math.max(a,v));}
 
+const UI_COLORS = {
+  ink: '#111111',
+  paper: 'rgba(244,244,242,0.96)',
+  paperSolid: '#f4f4f2',
+  line: '#cdcdc8',
+  lineStrong: '#96928b',
+  text: '#1d1d1b',
+  dim: '#66625c',
+  dimSoft: '#8f8b84',
+  hover: 'rgba(0,0,0,0.035)',
+  block: '#ecece8',
+  blockHover: '#e4e4df',
+  black: '#111111',
+  white: '#f7f7f4',
+  positive: '#2f8f5b',
+  negative: '#d85c57',
+  neutral: '#8f8b84',
+  simulator: '#111111',
+  gas: '#e0b72f',
+  particle: '#4dbd74',
+  amanda: '#e05a5a',
+  session: '#e59bd2',
+  music: '#d993df',
+  camera: '#6fa3ff',
+  debug: '#a46bff',
+  yesBg: '#111111',
+  yesText: '#f7f7f4',
+  noBg: '#f4f4f2',
+  noText: '#1d1d1b',
+  barBg: '#ecece8',
+  previewLabelBg: 'rgba(255,255,255,0.72)',
+  previewFrame: '#cfcfc9',
+};
+
+function semanticValueColor(v){
+  const n = Number(v);
+  if(!Number.isFinite(n)) return UI_COLORS.text;
+  if(n > 0.001) return UI_COLORS.positive;
+  if(n < -0.001) return UI_COLORS.negative;
+  return UI_COLORS.neutral;
+}
+
+function readableTextOn(bg){
+  if(typeof bg !== 'string') return UI_COLORS.white;
+  const m = bg.match(/^#([0-9a-f]{6})$/i);
+  if(!m) return UI_COLORS.white;
+  const hex = m[1];
+  const r = parseInt(hex.slice(0,2),16);
+  const g = parseInt(hex.slice(2,4),16);
+  const b = parseInt(hex.slice(4,6),16);
+  const luma = (0.299*r + 0.587*g + 0.114*b) / 255;
+  return luma > 0.63 ? UI_COLORS.ink : UI_COLORS.white;
+}
+
+function withAlpha(hex, alpha){
+  const h = (hex || '#000000').replace('#','');
+  const r = parseInt(h.slice(0,2),16) || 0;
+  const g = parseInt(h.slice(2,4),16) || 0;
+  const b = parseInt(h.slice(4,6),16) || 0;
+  return `rgba(${r},${g},${b},${alpha})`;
+}
+
 // ── LIFE PRESETS ─────────────────────────────────────────────────────────
 // deathMode: none|age   respawnMode: none|emitter|same_pos   velocityMode: random|keep|emitter
 const LIFE_PRESETS = [
@@ -2319,15 +2381,15 @@ const LAYOUT = {
   // ── Kolory — zmień tu, działa wszędzie ─────────────────────────────
   // Żeby zmienić schemat kolorów: wystarczy ta sekcja.
   theme: {
-    bg:      'rgba(8,8,11,0.93)',      // tło panelu
-    rowHov:  'rgba(48,48,54,0.85)',    // hover wiersza
-    text:    '#e8e4dc',                // tekst główny
-    dim:     '#7a766f',                // etykiety / tekst drugorzędny
-    acc:     '#b8922a',                // akcent (złoty)
-    accHov:  '#d4b86a',                // akcent hover
-    accDim:  'rgba(184,146,42,0.28)', // akcent przygaszony
-    border:  '#242428',               // obramowania
-    btnText: '#0d0d0e',               // tekst na przycisku (ciemny na złotym)
+    bg:      UI_COLORS.paper,
+    rowHov:  UI_COLORS.hover,
+    text:    UI_COLORS.text,
+    dim:     UI_COLORS.dim,
+    acc:     UI_COLORS.black,
+    accHov:  '#2a2a2a',
+    accDim:  'rgba(17,17,17,0.16)',
+    border:  UI_COLORS.line,
+    btnText: UI_COLORS.white,
   },
 };
 
@@ -2452,7 +2514,7 @@ class LabUI {
 
   header(title){
     const ctx = this.ctx;
-    ctx.fillStyle = 'rgba(0,0,0,0.38)';
+    ctx.fillStyle = UI_COLORS.block;
     ctx.fillRect(0, this.y, this.W, 24);
     ctx.fillStyle = this.T.acc;
     ctx.font = 'bold 11px "Inter",system-ui,sans-serif';
@@ -2471,7 +2533,7 @@ class LabUI {
     if(hov && Input.clicked && !this.dropdown){
       this.sectionOpen[id] = !isOpen;
     }
-    ctx.fillStyle = hov ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.28)';
+    ctx.fillStyle = hov ? UI_COLORS.blockHover : UI_COLORS.paperSolid;
     ctx.fillRect(0, this.y, this.W, h);
     // colored left accent bar
     ctx.fillStyle = col;
@@ -2503,10 +2565,12 @@ class LabUI {
       const active = i === selected;
       const hov = this.isHov(tx, this.y, tw - 2, th);
       if(hov && Input.clicked && !this.dropdown) newSel = i;
-      ctx.fillStyle = active ? col : (hov ? col + '55' : col + '22');
+      ctx.fillStyle = active ? col : (hov ? withAlpha(col, 0.18) : UI_COLORS.noBg);
       ctx.fillRect(tx, this.y, tw - 2, th);
-      if(active){ ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.strokeRect(tx, this.y, tw - 2, th); }
-      ctx.fillStyle = active ? '#000' : col;
+      ctx.strokeStyle = active ? col : UI_COLORS.line;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(tx + 0.5, this.y + 0.5, tw - 3, th - 1);
+      ctx.fillStyle = active ? readableTextOn(col) : col;
       ctx.font = (active ? 'bold ' : '') + '11px "Inter",system-ui,sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText('G' + (i + 1), tx + (tw - 2) / 2, this.y + 15);
@@ -2547,9 +2611,9 @@ class LabUI {
     for(let i=0; i<n; i++){
       const x = this.p + i*(iw+gap);
       const {label, cvEl} = items[i];
-      ctx.fillStyle='rgba(20,20,24,0.8)'; ctx.fillRect(x, this.y, iw, ih);
+      ctx.fillStyle=UI_COLORS.paperSolid; ctx.fillRect(x, this.y, iw, ih); ctx.strokeStyle=UI_COLORS.previewFrame; ctx.strokeRect(x+0.5, this.y+0.5, iw-1, ih-1);
       if(cvEl) ctx.drawImage(cvEl, x, this.y, iw, ih);
-      ctx.fillStyle='rgba(0,0,0,0.55)'; ctx.fillRect(x, this.y+ih-14, iw, 14);
+      ctx.fillStyle=UI_COLORS.previewLabelBg; ctx.fillRect(x, this.y+ih-14, iw, 14);
       ctx.fillStyle=this.T.dim; ctx.font='10px "Inter",system-ui,sans-serif';
       ctx.textAlign='center'; ctx.fillText(label, x+iw/2, this.y+ih-4); ctx.textAlign='left';
     }
@@ -2606,8 +2670,8 @@ class LabUI {
     }
     const t = Math.max(0, Math.min(1, (val - min) / ((max - min) || 1)));
     const act = this.activeId === id;
-    ctx.fillStyle = 'rgba(25,25,30,0.85)'; ctx.fillRect(x3, this.y, this.wCtrl, this.rowH);
-    ctx.fillStyle = act ? this.T.accHov : (hov ? 'rgba(184,146,42,0.5)' : this.T.accDim);
+    ctx.fillStyle = UI_COLORS.barBg; ctx.fillRect(x3, this.y, this.wCtrl, this.rowH);
+    ctx.fillStyle = act ? this.T.acc : (hov ? withAlpha(this.T.acc, 0.24) : this.T.accDim);
     ctx.fillRect(x3, this.y, this.wCtrl * t, this.rowH);
     ctx.strokeStyle = this.T.border; ctx.strokeRect(x3, this.y, this.wCtrl, this.rowH);
   }
@@ -2628,23 +2692,25 @@ class LabUI {
       const active = vi === i;
       const hov  = this.isHov(bx, this.y, hw - 1, this.rowH);
 
+      const isYes = i === 1;
+      const activeBg = isYes ? UI_COLORS.yesBg : UI_COLORS.noBg;
+      const inactiveBg = hov ? UI_COLORS.blockHover : UI_COLORS.noBg;
       // background
-      ctx.fillStyle = active
-        ? (hov ? this.T.accHov : this.T.acc)
-        : (hov ? 'rgba(60,60,66,0.9)' : 'rgba(22,22,26,0.85)');
+      ctx.fillStyle = active ? activeBg : inactiveBg;
       ctx.fillRect(bx, this.y, hw - 1, this.rowH);
 
       // border
-      ctx.strokeStyle = active ? this.T.acc : this.T.border;
+      ctx.strokeStyle = active ? (isYes ? UI_COLORS.black : UI_COLORS.lineStrong) : this.T.border;
       ctx.lineWidth = 1;
       ctx.strokeRect(bx, this.y, hw - 1, this.rowH);
 
       // label
-      ctx.fillStyle = active ? this.T.btnText : this.T.dim;
+      ctx.fillStyle = active ? (isYes ? UI_COLORS.yesText : UI_COLORS.noText) : UI_COLORS.noText;
       ctx.font = (active ? '600 ' : '') + '10px "Inter",system-ui,sans-serif';
       ctx.textAlign = 'center';
       const lbl = (o[i] || '').substring(0, 8);
-      ctx.fillText(lbl, bx + (hw - 1) / 2, this.y + 14);
+      const marker = active ? (isYes ? '☑ ' : '☐ ') : '';
+      ctx.fillText(marker + lbl, bx + (hw - 1) / 2, this.y + 14);
       ctx.textAlign = 'left';
 
       if(hov && Input.clicked && !this.dropdown) param.set(i);
@@ -2657,10 +2723,10 @@ class LabUI {
     ctx.fillStyle = this.T.text; ctx.font = '11px "Inter",system-ui,sans-serif';
     ctx.fillText(`[${vi}]`, x2, this.y + 14);
     const hov = this.isHov(x3, this.y, this.wCtrl, this.rowH);
-    ctx.fillStyle = hov ? 'rgba(38,38,44,0.9)' : 'rgba(22,22,26,0.85)';
+    ctx.fillStyle = hov ? UI_COLORS.blockHover : UI_COLORS.noBg;
     ctx.fillRect(x3, this.y, this.wCtrl, this.rowH);
     ctx.strokeStyle = this.T.border; ctx.strokeRect(x3, this.y, this.wCtrl, this.rowH);
-    ctx.fillStyle = this.T.acc;
+    ctx.fillStyle = this.T.text;
     ctx.fillText(vs.substring(0, 22), x3 + 4, this.y + 14);
     ctx.fillText('▼', x3 + this.wCtrl - 12, this.y + 14);
     if(hov && Input.clicked && !this.dropdown){
@@ -2706,13 +2772,13 @@ class LabUI {
     const ctx = this.ctx;
     const lx = Input.x - this._winX;
     const ly = Input.y - (this._winY + this._titleH);
-    ctx.fillStyle = 'rgba(12,12,16,0.98)'; ctx.fillRect(clX, clY, d.w, h);
+    ctx.fillStyle = UI_COLORS.paperSolid; ctx.fillRect(clX, clY, d.w, h);
     ctx.strokeStyle = this.T.acc; ctx.strokeRect(clX, clY, d.w, h);
     for(let i = 0; i < d.opts.length; i++){
       const iy = clY + i * this.rowH;
       const hov = lx>=clX && lx<=clX+d.w && ly>=iy && ly<=iy+this.rowH;
-      if(hov){ ctx.fillStyle='rgba(48,48,54,0.95)'; ctx.fillRect(clX,iy,d.w,this.rowH); if(Input.clicked){ d.param.set(i); this.dropdown=null; break; } }
-      ctx.fillStyle = d.param.get()===i ? this.T.accHov : this.T.text;
+      if(hov){ ctx.fillStyle=UI_COLORS.blockHover; ctx.fillRect(clX,iy,d.w,this.rowH); if(Input.clicked){ d.param.set(i); this.dropdown=null; break; } }
+      ctx.fillStyle = d.param.get()===i ? this.T.acc : this.T.text;
       ctx.font = '11px "Inter",system-ui,sans-serif';
       ctx.fillText(d.opts[i].substring(0,26), clX + 5, iy + 14);
     }
@@ -2751,7 +2817,7 @@ class LabUI {
     ctx.font = '11px "Inter",system-ui,sans-serif';
     ctx.fillText(typeof value==='number' ? value.toFixed(3) : value, x2, this.y+14);
     const t = Math.max(0, Math.min(1, (value-min)/Math.max(0.0001, max-min)));
-    ctx.fillStyle='rgba(25,25,30,0.85)'; ctx.fillRect(x3, this.y+2, wCtrl, rowH-4);
+    ctx.fillStyle=UI_COLORS.barBg; ctx.fillRect(x3, this.y+2, wCtrl, rowH-4);
     ctx.fillStyle=color||this.T.accDim; ctx.fillRect(x3, this.y+2, wCtrl*t, rowH-4);
     ctx.strokeStyle=this.T.border; ctx.strokeRect(x3, this.y+2, wCtrl, rowH-4);
     this.y += rowH + gap;
@@ -2764,7 +2830,7 @@ class LabUI {
 // Content is defined as a callback:  fn(ui: LabUI) => void
 // ══════════════════════════════════════════════════════════════════════
 class FloatWin {
-  constructor({ id, x, y, title, color='#b8922a', w, maxH=null, collapsed=false, content }){
+  constructor({ id, x, y, title, color=UI_COLORS.black, w, maxH=null, collapsed=false, content }){
     this.id        = id;
     this.x         = x;
     this.y         = y;
@@ -3509,7 +3575,7 @@ function drawTransportBar(ctx, canvasW, canvasH){
   const y0 = canvasH - BAR_H - 10;
   if(BAR_W > canvasW) return; // not enough space
 
-  const T = (winManager.get('sim') || {T:{acc:'#b8922a',accHov:'#d4b86a',border:'#242428',btnText:'#0d0d0e',dim:'#7a766f'}}).T;
+  const T = (winManager.get('sim') || {T:{acc:UI_COLORS.black,accHov:'#2a2a2a',border:UI_COLORS.line,btnText:UI_COLORS.white,dim:UI_COLORS.dim}}).T;
   const paused = simState.paused;
 
   // background pill
@@ -3572,12 +3638,12 @@ function drawSimPanel(ui){
   if(ui.btn('Losuj', p*2+bw, ui.y, bw, 20)) _uiPending.randomize=true;
   ui.y += 26;
 
-  if(ui.section('sim','Symulacja','#5b8dd9')){
+  if(ui.section('sim','Symulacja',UI_COLORS.simulator)){
     ui.row('sim.layers',   REG.params['sim.layers']);
     ui.row('sim.perLayer', REG.params['sim.perLayer']);
     ui.row('sim.substeps', REG.params['sim.substeps']);
   }
-  if(ui.section('world','Świat','#5bb8b8')){
+  if(ui.section('world','Świat',UI_COLORS.simulator)){
     ui.row('sim.simRes',          REG.params['sim.simRes']);
     ui.row('sim.worldScale',      REG.params['sim.worldScale']);
     ui.row('sim.voltageScale',    REG.params['sim.voltageScale']);
@@ -3588,12 +3654,12 @@ function drawSimPanel(ui){
     if(_topo >= 1) ui.row('sim.circleRadius', REG.params['sim.circleRadius']);
     if(_topo >= 2) ui.row('sim.wormholeR',    REG.params['sim.wormholeR']);
   }
-  if(ui.section('disp','Obraz','#7db87d')){
+  if(ui.section('disp','Obraz',UI_COLORS.simulator)){
     ui.row('sim.decay',   REG.params['sim.decay']);
     ui.row('sim.bgColor', REG.params['sim.bgColor']);
     ui.row('sim.bgAlpha', REG.params['sim.bgAlpha']);
   }
-  if(ui.section('modes','Tryby','#b87db8')){
+  if(ui.section('modes','Tryby',UI_COLORS.amanda)){
     ui.row('sim.commonMap',   REG.params['sim.commonMap']);
     ui.row('sim.amanda',      REG.params['sim.amanda']);
     if(simState.amandaMode){
@@ -3642,13 +3708,13 @@ function drawGasPanel(ui){
     ui.row(`g${gi}.s.preset`, REG.params[`g${gi}.s.preset`]);
     ui.row(`g${gi}.s.scale`,  REG.params[`g${gi}.s.scale`]);
   }
-  if(ui.section('g.perc','Obserwacja','#5b8dd9')){
+  if(ui.section('g.perc','Obserwacja',UI_COLORS.camera)){
     ui.row(`g${gi}.s.wDna`,      REG.params[`g${gi}.s.wDna`]);
     ui.row(`g${gi}.s.wTrail`,    REG.params[`g${gi}.s.wTrail`]);
     ui.row(`g${gi}.s.trailMode`, REG.params[`g${gi}.s.trailMode`]);
     ui.row(`g${gi}.s.zeroSense`, REG.params[`g${gi}.s.zeroSense`]);
   }
-  if(ui.section('g.rel','Decyzja','#7db87d')){
+  if(ui.section('g.rel','Decyzja',UI_COLORS.particle)){
     ui.row(`g${gi}.d.beh`,          REG.params[`g${gi}.d.beh`]);
     ui.row(`g${gi}.s.selfBias`,     REG.params[`g${gi}.s.selfBias`]);
     ui.row(`g${gi}.s.otherBias`,    REG.params[`g${gi}.s.otherBias`]);
@@ -3657,7 +3723,7 @@ function drawGasPanel(ui){
     ui.row(`g${gi}.b.threshold`,    REG.params[`g${gi}.b.threshold`]);
     ui.row(`g${gi}.b.stepFraction`, REG.params[`g${gi}.b.stepFraction`]);
   }
-  if(ui.section('g.life','Cykl życia','#b87db8')){
+  if(ui.section('g.life','Cykl życia',UI_COLORS.amanda)){
     ui.row(`g${gi}.life.preset`,       REG.params[`g${gi}.life.preset`]);
     ui.row(`g${gi}.life.deathMode`,    REG.params[`g${gi}.life.deathMode`]);
     ui.row(`g${gi}.life.respawnMode`,  REG.params[`g${gi}.life.respawnMode`]);
@@ -3771,18 +3837,18 @@ function drawParticlesPanel(ui){
   const speed = L ? Math.hypot(L.vx, L.vy) : 0;
   ui.display('Prędkość', L ? speed.toFixed(5) : '—');
 
-  if(ui.section('cp.vitals','Cykl życia', '#7db87d')){
+  if(ui.section('cp.vitals','Parametry', UI_COLORS.particle)){
     if(L){
-      ui.bar('Energia',   L.energy,    0, 1, '#60c080');
-      ui.bar('Wiek',      L.age,       0, 6000, '#8080c0');
-      ui.bar('Charakter', L.character, -1, 1, L.character >= 0 ? '#c08040' : '#4080c0');
-      ui.bar('Pamięć',    L.memory,    0, 1, '#c06080');
+      ui.bar('Energia',   L.energy,    0, 1, UI_COLORS.positive);
+      ui.bar('Wiek',      L.age,       0, 6000, UI_COLORS.camera);
+      ui.bar('Charakter', L.character, -1, 1, semanticValueColor(L.character));
+      ui.bar('Pamięć',    L.memory,    0, 1, UI_COLORS.session);
     } else {
       ui.display('(oczekiwanie na GPU)', '');
     }
   }
 
-  if(ui.section('cp.actions','Akcje', '#b87db8')){
+  if(ui.section('cp.actions','Akcje', UI_COLORS.amanda)){
     const bw = ui.W - ui.p*2;
     // Akcja: teleportuj emiter gazu tej cząstki do jej aktualnej pozycji
     if(ui.btn('Postaw emiter gazu na mnie', ui.p, ui.y, bw, 20) && L){
@@ -3846,7 +3912,7 @@ function drawDebugPanel(ui){
     ui.display('Status', s.length > 32 ? s.substring(0,30)+'…' : s);
   }
   // Skróty klawiszowe
-  if(ui.section('dbg.keys', 'Skróty', LAYOUT.theme.dim)){
+  if(ui.section('dbg.keys', 'Skróty', UI_COLORS.debug)){
     ui.display('MMB drag',  'pan widoku');
     ui.display('Scroll',    'zoom');
     ui.display('Q / E',     'obróć');
@@ -3880,7 +3946,7 @@ function drawSessionPanel(ui){
   ui.y += 30;
 
   // Status section
-  const statusColor = mode === 'recording' ? '#a070e0' : (hasStates ? '#7d7db8' : '#555');
+  const statusColor = mode === 'recording' ? UI_COLORS.session : (hasStates ? UI_COLORS.camera : UI_COLORS.neutral);
   if(ui.section('ses.stats','Stan', statusColor)){
     ui.display('Tryb',    mode === 'recording' ? '● NAGRYWA' : '○ bezczynny');
     ui.display('Stanów',  sessionRec.states.length);
@@ -3895,7 +3961,7 @@ function drawSessionPanel(ui){
   }
 
   // Dyskietka section
-  if(ui.section('ses.light','Dyskietka .light','#8860c0')){
+  if(ui.section('ses.light','Dyskietka .light',UI_COLORS.session)){
     ui.y += 2;
     const half = Math.floor((ui.W - p*3) / 2);
     const prevAlpha = ui.ctx.globalAlpha;
@@ -3907,7 +3973,7 @@ function drawSessionPanel(ui){
   }
 
   // Zarządzanie — wyczyść pamięć
-  if(ui.section('ses.clear','Zarządzanie','#555')){
+  if(ui.section('ses.clear','Zarządzanie',UI_COLORS.neutral)){
     const canClear = hasStates && mode === 'idle';
     const prevAlpha = ui.ctx.globalAlpha;
     ui.ctx.globalAlpha = canClear ? 1.0 : 0.4;
@@ -3928,12 +3994,12 @@ function ensureWins(){
 
   winManager.add(new FloatWin({
     id: 'sim', x: 0, y: LAYOUT.dockH,
-    title: 'Latent Space v2', color: '#b8922a',
+    title: 'Symulator', color: UI_COLORS.simulator,
     content: drawSimPanel,
   }));
   winManager.add(new FloatWin({
     id: 'gas', x: W - PW, y: LAYOUT.dockH,
-    title: 'Gaz 1', color: simState.gases[0].color || '#b8922a',
+    title: 'Gaz 1', color: simState.gases[0].color || UI_COLORS.gas,
     content: drawGasPanel,
   }));
 
@@ -3941,7 +4007,7 @@ function ensureWins(){
   winManager.add(new FloatWin({
     id: 'camera',
     x: 0, y: H - 200,
-    title: 'Kamera', color: '#5b8dd9', collapsed: true,
+    title: 'Kamera', color: UI_COLORS.camera, collapsed: true,
     content: drawCameraPanel,
   }));
 
@@ -3949,7 +4015,7 @@ function ensureWins(){
   winManager.add(new FloatWin({
     id: 'particles',
     x: Math.floor((W - PW) / 2), y: LAYOUT.dockH,
-    title: 'Cząstki', color: '#60c080', collapsed: true,
+    title: 'Cząstki', color: UI_COLORS.particle, collapsed: true,
     content: drawParticlesPanel,
   }));
 
@@ -3958,7 +4024,7 @@ function ensureWins(){
   winManager.add(new FloatWin({
     id: 'debug',
     x: W - dbgW - 10, y: H - 340,
-    title: 'Debug', color: LAYOUT.theme.dim, w: dbgW,
+    title: 'Debóg', color: UI_COLORS.debug, w: dbgW,
     content: drawDebugPanel,
   }));
 
@@ -3966,7 +4032,7 @@ function ensureWins(){
   winManager.add(new FloatWin({
     id: 'session',
     x: 0, y: H - 460,
-    title: 'Sesja', color: '#8860c0', collapsed: true,
+    title: 'Sesja', color: UI_COLORS.session, collapsed: true,
     content: drawSessionPanel,
   }));
 }
@@ -3984,7 +4050,7 @@ function drawDock(ctx, W, H){
   const BY  = y0 + Math.floor((DH - BH) / 2);  // Y przycisku w pasku
 
   // Tło
-  ctx.fillStyle = 'rgba(6,6,9,0.96)';
+  ctx.fillStyle = 'rgba(244,244,242,0.98)';
   ctx.fillRect(0, y0, W, DH);
   ctx.strokeStyle = T.border;
   ctx.lineWidth = 1;
@@ -3995,15 +4061,14 @@ function drawDock(ctx, W, H){
 
   // ── pomocnik: narysuj pigułkę ──────────────────────────────────────
   function pill(label, w, active, hov, accent){
-    const bg = active ? (accent || T.acc) : (hov ? 'rgba(48,48,54,0.95)' : 'rgba(22,22,26,0.85)');
+    const bg = active ? (accent || T.acc) : (hov ? UI_COLORS.blockHover : UI_COLORS.noBg);
     ctx.fillStyle = bg;
     ctx.fillRect(cx, BY, w, BH);
     ctx.strokeStyle = active ? (accent || T.acc) : T.border;
     ctx.lineWidth = 1;
     ctx.strokeRect(cx, BY, w, BH);
     // Jasny tekst na ciemnych akcentach, ciemny na jasnych (np. złoty)
-    const isLight = accent && /^#[c-f][0-9a-f]/i.test(accent);
-    ctx.fillStyle = active ? (isLight ? T.btnText : '#fff') : (hov ? T.text : T.dim);
+    ctx.fillStyle = active ? readableTextOn(accent || T.acc) : (hov ? T.text : T.dim);
     ctx.font = (active ? LAYOUT.fontBold : '') + LAYOUT.fontMd + ' "Inter",system-ui,sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(label, cx + w/2, BY + BH * 0.7);
@@ -4120,7 +4185,7 @@ function drawCanvasUI(){
     ensureWins();
     // Update gas window accent color each frame
     const gasWin = winManager.get('gas');
-    if(gasWin) gasWin.color = simState.gases[selectedLayer].color || '#b8922a';
+    if(gasWin) gasWin.color = simState.gases[selectedLayer].color || UI_COLORS.gas;
     winManager.render(uiCtx);
     drawDock(uiCtx, uiCanvas.width, uiCanvas.height);
   } finally { _drawingUI = false; }
