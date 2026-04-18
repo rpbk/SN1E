@@ -2917,44 +2917,172 @@ const winManager = {
 let _winsReady = false;
 
 
-// ── WebM duration patcher ─────────────────────────────────────────────
-// MediaRecorder nie wpisuje długości do nagłówka WebM.
-// Szukamy Duration EBML element (ID 0x44 0x89) i wpisujemy rzeczywisty czas.
-// ── WebM duration patcher v2 ──────────────────────────────────────────
+// ── WebM duration patcher v3 — EBML-aware ─────────────────────────────
+// Prawdziwy parser EBML tree (nie brute-force search po całym pliku).
+// Dwie ścieżki:
+//   A) Duration istnieje w Info (zwykle Chrome pisze go z wartością 0) → update-in-place
+//   B) Duration nie istnieje → insert 11 bajtów + rebuild VINTów Info/Segment
+// Walk: EBML header → Segment → (children) → Info → (children) → Duration.
 async function fixWebmDuration(blob, durationMs){
   const buf  = await blob.arrayBuffer();
   const data = new Uint8Array(buf);
-  const view = new DataView(buf);
   const sec  = durationMs / 1000;
 
-  // Ograniczamy search do strefy header (przed pierwszym Cluster ID 0x1F43B675)
-  let headerEnd = data.length;
-  for(let i = 0; i < data.length - 4; i++){
-    if(data[i]===0x1F && data[i+1]===0x43 && data[i+2]===0xB6 && data[i+3]===0x75){
-      headerEnd = i; break;
+  // VINT size: zwraca {value, len}. Pierwszy bit '1' z lewej to wskaźnik długości; zeruje się.
+  function readVint(off){
+    const b0 = data[off];
+    if(!b0) return null;
+    let len = 1;
+    for(let mask = 0x80; !(b0 & mask); mask >>= 1){
+      len++;
+      if(len > 8) return null;
+    }
+    let v = b0 & ((1 << (8 - len)) - 1);
+    for(let i = 1; i < len; i++) v = v * 256 + data[off + i];
+    return { value: v, len };
+  }
+  // Element ID: jak VINT ale BEZ zerowania length-bit (bit jest częścią identyfikatora).
+  function readId(off){
+    const b0 = data[off];
+    if(!b0) return null;
+    let len = 1;
+    for(let mask = 0x80; !(b0 & mask); mask >>= 1){
+      len++;
+      if(len > 4) return null;
+    }
+    let id = 0;
+    for(let i = 0; i < len; i++) id = id * 256 + data[off + i];
+    return { id, len };
+  }
+  // Zakoduj wartość jako VINT o *zadanej* długości (null jeśli nie mieści).
+  function encVint(val, len){
+    const maxVal = Math.pow(2, 7 * len) - 1;
+    if(val > maxVal) return null;
+    const out = new Uint8Array(len);
+    const markerBit = 1 << (8 - len);
+    const highMask  = markerBit - 1;
+    out[0] = markerBit | (Math.floor(val / Math.pow(2, 8 * (len - 1))) & highMask);
+    for(let i = 1; i < len; i++){
+      out[i] = Math.floor(val / Math.pow(2, 8 * (len - 1 - i))) & 0xFF;
+    }
+    return out;
+  }
+
+  // Sprawdź EBML header (0x1A45DFA3)
+  const hdr = readId(0);
+  if(!hdr || hdr.id !== 0x1A45DFA3){
+    console.warn('[rec] Not a valid EBML/WebM file');
+    return blob;
+  }
+  const hdrSize = readVint(hdr.len);
+  if(!hdrSize) return blob;
+  let pos = hdr.len + hdrSize.len + hdrSize.value;
+
+  // Segment (0x18538067)
+  const seg = readId(pos);
+  if(!seg || seg.id !== 0x18538067){
+    console.warn('[rec] Segment not found after EBML header');
+    return blob;
+  }
+  const segIdEnd   = pos + seg.len;
+  const segSize    = readVint(segIdEnd);
+  if(!segSize) return blob;
+  const segSizePos = segIdEnd;
+  const segSizeLen = segSize.len;
+  const segDataStart = segIdEnd + segSize.len;
+
+  // Segment size często jest 'unknown' (wszystkie bity wartości = 1)
+  let segSizeUnknown = true;
+  const vMask0 = (1 << (8 - segSize.len)) - 1;
+  if((data[segSizePos] & vMask0) !== vMask0) segSizeUnknown = false;
+  else for(let i = 1; i < segSize.len; i++){
+    if(data[segSizePos + i] !== 0xFF){ segSizeUnknown = false; break; }
+  }
+
+  // Znajdź Info (0x1549A966) wśród dzieci Segment; przerwij przy Cluster.
+  const segEnd = segSizeUnknown ? data.length : segDataStart + segSize.value;
+  let infoIdPos = -1, infoSizePos = -1, infoSizeLen = 0, infoSizeVal = 0, infoDataStart = 0;
+  pos = segDataStart;
+  while(pos < segEnd && pos < data.length - 1){
+    const e = readId(pos);       if(!e) break;
+    const ePos = pos; pos += e.len;
+    const s = readVint(pos);     if(!s) break;
+    const sPos = pos; pos += s.len;
+    const dStart = pos;
+    if(e.id === 0x1549A966){
+      infoIdPos = ePos; infoSizePos = sPos; infoSizeLen = s.len;
+      infoSizeVal = s.value; infoDataStart = dStart;
+      break;
+    }
+    if(e.id === 0x1F43B675) break; // Cluster — Info już nie będzie
+    pos = dStart + s.value;
+  }
+
+  if(infoIdPos === -1){
+    console.warn('[rec] Info element not found in Segment');
+    return blob;
+  }
+
+  // Znajdź Duration (0x4489) wśród dzieci Info
+  const infoEnd = infoDataStart + infoSizeVal;
+  let durValuePos = -1, durValueLen = 0;
+  pos = infoDataStart;
+  while(pos < infoEnd && pos < data.length - 1){
+    const e = readId(pos);  if(!e) break;
+    pos += e.len;
+    const s = readVint(pos); if(!s) break;
+    pos += s.len;
+    if(e.id === 0x4489){ durValuePos = pos; durValueLen = s.value; break; }
+    pos += s.value;
+  }
+
+  if(durValuePos >= 0){
+    // ── Ścieżka A: update-in-place ──
+    const view = new DataView(buf);
+    if(durValueLen === 8)      view.setFloat64(durValuePos, sec, false);
+    else if(durValueLen === 4) view.setFloat32(durValuePos, sec, false);
+    else {
+      console.warn('[rec] Duration has unexpected size:', durValueLen);
+      return blob;
+    }
+    console.log(`[rec] Duration updated in-place: ${sec.toFixed(3)}s (${durValueLen}B)`);
+    return new Blob([buf], { type: blob.type });
+  }
+
+  // ── Ścieżka B: Duration nie istnieje — insertujemy na początku Info ──
+  console.log('[rec] Duration element absent — inserting');
+  // Nowy element: 0x4489 (ID 2B) + 0x88 (size VINT = 8) + 8B big-endian float64
+  const dur = new Uint8Array(11);
+  dur[0] = 0x44; dur[1] = 0x89; dur[2] = 0x88;
+  new DataView(dur.buffer).setFloat64(3, sec, false);
+
+  // Info size powiększa się o 11 — zakoduj ponownie (w tej samej długości VINT)
+  const newInfoSizeBytes = encVint(infoSizeVal + 11, infoSizeLen);
+  if(!newInfoSizeBytes){
+    console.warn('[rec] Info size VINT musiałby urosnąć — nie implementujemy tej ścieżki');
+    return blob;
+  }
+
+  // Zbuduj nowy buffer: wstaw Duration na początku dzieci Info, zaktualizuj VINT Info
+  const out = new Uint8Array(data.length + 11);
+  out.set(data.subarray(0, infoSizePos), 0);
+  out.set(newInfoSizeBytes, infoSizePos);
+  // infoDataStart = infoSizePos + infoSizeLen (z definicji — kolejne pola EBML)
+  out.set(dur, infoDataStart);
+  out.set(data.subarray(infoDataStart), infoDataStart + 11);
+
+  // Zaktualizuj też Segment size (jeśli nie jest unknown)
+  if(!segSizeUnknown){
+    const newSegSizeBytes = encVint(segSize.value + 11, segSizeLen);
+    if(newSegSizeBytes){
+      out.set(newSegSizeBytes, segSizePos);
+    } else {
+      console.warn('[rec] Segment size VINT musiałby urosnąć — plik może być uszkodzony');
     }
   }
 
-  const vintLen = b => b & 0x80 ? 1 : b & 0x40 ? 2 : b & 0x20 ? 3 : b & 0x10 ? 4 : 8;
-  const vintVal = (off, len) => {
-    let v = data[off] & ((1 << (8 - len)) - 1);
-    for(let k = 1; k < len; k++) v = v * 256 + data[off + k];
-    return v;
-  };
-
-  for(let i = 0; i < headerEnd - 3; i++){
-    if(data[i] !== 0x44 || data[i+1] !== 0x89) continue;
-    const sLen = vintLen(data[i+2]);
-    const sVal = vintVal(i+2, sLen);
-    const dStart = i + 2 + sLen;
-    if(sVal === 8){ view.setFloat64(dStart, sec, false); }
-    else if(sVal === 4){ view.setFloat32(dStart, sec, false); }
-    else continue;
-    console.log('[rec] Duration patched:', sec.toFixed(3), 's @ offset', dStart, 'size', sVal);
-    return new Blob([buf], {type: blob.type});
-  }
-  console.warn('[rec] Duration EBML element not found in header zone — plik bez duration. Próbuję fallback remux.');
-  return blob;
+  console.log(`[rec] Duration inserted: ${sec.toFixed(3)}s`);
+  return new Blob([out], { type: blob.type });
 }
 
 // ── Stan nagrywania WebM ──────────────────────────────────────────────
@@ -3119,6 +3247,133 @@ function recPause(){
 function recStop(){
   if(recState.mode === 'idle') return;
   recState.recorder.stop();
+}
+
+// ══════════════════════════════════════════════════════════════════════
+// SESSION RECORDER — snapshoty simState + viewportu klatka po klatce
+// REC/STOP (bez pauzy). Pełny stan symulacji = wszystko co wpływa z
+// interfejsu. Eksport jako dyskietka .light (JSON), import wczytuje
+// pierwszą klatkę jako aktualny stan żywej symulacji.
+// ══════════════════════════════════════════════════════════════════════
+const sessionRec = {
+  mode:     'idle',    // 'idle' | 'recording'
+  states:   [],        // [{step, t, sim, view}, ...]
+  startMs:  0,
+  bytes:    0,         // szacunkowy rozmiar JSON w bajtach (UTF-8)
+  every:    1,         // snapshot co N klatek (na razie 1 = każda)
+  _counter: 0,
+};
+function sessionRecStart(){
+  if(sessionRec.mode !== 'idle') return;
+  sessionRec.states   = [];
+  sessionRec.startMs  = Date.now();
+  sessionRec.bytes    = 0;
+  sessionRec._counter = 0;
+  sessionRec.mode     = 'recording';
+  setStatus('SESSION · REC start');
+}
+function sessionRecStop(){
+  if(sessionRec.mode !== 'recording') return;
+  sessionRec.mode = 'idle';
+  setStatus(`SESSION · stop · ${sessionRec.states.length} stanów · ${sessionRecMB()} MB`);
+}
+function sessionRecTick(){
+  // Wywoływane w głównej pętli PO submit GPU (razem z recCopyFrame).
+  if(sessionRec.mode !== 'recording') return;
+  sessionRec._counter++;
+  if(sessionRec._counter % sessionRec.every !== 0) return;
+  const snap = {
+    step: _simStep,
+    t:    Date.now() - sessionRec.startMs,
+    sim:  JSON.parse(JSON.stringify(simState)),
+    view: { scale, panX, panY, rotation, selectedLayer, selectedObserved },
+  };
+  // Szybki licznik rozmiaru — stringify snap'a (ASCII/UTF-8 ≈ bajty)
+  sessionRec.bytes += JSON.stringify(snap).length;
+  sessionRec.states.push(snap);
+}
+function sessionRecMB(){
+  return (sessionRec.bytes / 1048576).toFixed(2);
+}
+function sessionRecClear(){
+  sessionRec.states   = [];
+  sessionRec.bytes    = 0;
+  sessionRec._counter = 0;
+  setStatus('SESSION · wyczyszczono');
+}
+
+// ── Dyskietka .light — eksport ────────────────────────────────────────
+function sessionExportLight(){
+  if(sessionRec.states.length === 0){
+    setStatus('.light · brak stanów — zacznij od ⏺ REC w sekcji SESJA');
+    return;
+  }
+  const first = sessionRec.states[0];
+  const last  = sessionRec.states[sessionRec.states.length - 1];
+  const cassette = {
+    magic:      'tempolux.light/1',
+    seed:       SESSION_SEED,
+    createdAt:  new Date().toISOString(),
+    every:      sessionRec.every,
+    frames:     sessionRec.states.length,
+    durationMs: last.t - first.t,
+    sessionLog: JSON.parse(JSON.stringify(sessionLog)),
+    states:     sessionRec.states,
+  };
+  const json = JSON.stringify(cassette);
+  const blob = new Blob([json], { type: 'application/json' });
+  const url  = URL.createObjectURL(blob);
+  const seed = SESSION_SEED.toString(16).toUpperCase();
+  const a    = Object.assign(document.createElement('a'), {
+    href: url, download: `latentspace_${seed}_${Date.now()}.light`
+  });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  setStatus(`.light · zapisano ${cassette.frames} klatek · ${(json.length/1048576).toFixed(2)} MB`);
+}
+
+// ── Dyskietka .light — import ─────────────────────────────────────────
+function sessionImportLight(){
+  const inp = document.createElement('input');
+  inp.type = 'file'; inp.accept = '.light,application/json';
+  inp.onchange = async (e) => {
+    const file = e.target.files[0];
+    if(!file) return;
+    try {
+      const text = await file.text();
+      const cassette = JSON.parse(text);
+      if(!cassette || cassette.magic !== 'tempolux.light/1'){
+        alert('.light · zły format — brak magic "tempolux.light/1"');
+        return;
+      }
+      sessionRec.states   = cassette.states || [];
+      sessionRec.every    = cassette.every ?? 1;
+      sessionRec.bytes    = text.length;
+      sessionRec._counter = 0;
+      // Zastosuj pierwszy stan z kasety do żywej symulacji
+      const first = cassette.states?.[0];
+      if(first && first.sim){
+        Object.assign(simState, first.sim);
+        while(simState.gases.length < MAX_LAYERS)
+          simState.gases.push(JSON.parse(JSON.stringify(simState.gases[0])));
+        if(first.view){
+          scale           = first.view.scale           ?? scale;
+          panX            = first.view.panX            ?? panX;
+          panY            = first.view.panY            ?? panY;
+          rotation        = first.view.rotation        ?? rotation;
+          selectedLayer   = first.view.selectedLayer   ?? selectedLayer;
+          selectedObserved= first.view.selectedObserved?? selectedObserved;
+        }
+        _uiPending.rebuild = true;
+      }
+      const seedHex = (cassette.seed ?? 0).toString(16).toUpperCase();
+      setStatus(`.light · wczytano ${cassette.frames} klatek · seed ${seedHex}`);
+    } catch(err){
+      console.error('[.light import]', err);
+      alert('.light · błąd parsowania: ' + err.message);
+    }
+  };
+  inp.click();
 }
 
 // ── Eksport / import stanu ────────────────────────────────────────────
@@ -3694,7 +3949,54 @@ function drawDock(ctx, W, H){
 
   sep();
 
-  // ── 4. Eksport PNG ─────────────────────────────────────────────────
+  // ── 4. Sesja (session recorder + .light) ───────────────────────────
+  const sm = sessionRec.mode;
+  if(sm === 'idle'){
+    const sRecW = 60;
+    const sRecHov = Input.x >= cx && Input.x <= cx+sRecW && Input.y >= BY && Input.y <= BY+BH;
+    if(pill('⏺ SES', sRecW, false, sRecHov, '#8860c0')) sessionRecStart();
+  } else {
+    // Wskaźnik nagrywania (fioletowy, żeby odróżnić od REC wideo)
+    if((_frameCount % 60) < 30){
+      ctx.fillStyle = '#a070e0';
+      ctx.beginPath(); ctx.arc(cx+8, BY+BH/2, 5, 0, Math.PI*2); ctx.fill();
+    }
+    cx += 18;
+    // Stop
+    const sStopW = 32;
+    const sStopHov = Input.x >= cx && Input.x <= cx+sStopW && Input.y >= BY && Input.y <= BY+BH;
+    if(pill('⏹', sStopW, false, sStopHov, '#8860c0')) sessionRecStop();
+  }
+
+  // Licznik stanów + MB (zawsze widoczny jeśli cokolwiek jest w pamięci)
+  if(sessionRec.states.length > 0){
+    ctx.fillStyle = T.dim;
+    ctx.font = LAYOUT.fontSm + ' "Inter",system-ui,sans-serif';
+    const statesStr = `${sessionRec.states.length}st · ${sessionRecMB()} MB`;
+    ctx.fillText(statesStr, cx, BY + BH*0.7);
+    cx += ctx.measureText(statesStr).width + 8;
+  }
+
+  // Dyskietka: export / import / clear (dostępne nawet w trybie idle)
+  const dExpW = 64;
+  const dExpHov = Input.x >= cx && Input.x <= cx+dExpW && Input.y >= BY && Input.y <= BY+BH;
+  ctx.globalAlpha = sessionRec.states.length > 0 ? 1.0 : 0.4;
+  if(pill('💾 .light', dExpW, false, dExpHov) && sessionRec.states.length > 0) sessionExportLight();
+  ctx.globalAlpha = 1.0;
+
+  const dImpW = 68;
+  const dImpHov = Input.x >= cx && Input.x <= cx+dImpW && Input.y >= BY && Input.y <= BY+BH;
+  if(pill('📂 .light', dImpW, false, dImpHov)) sessionImportLight();
+
+  if(sessionRec.states.length > 0 && sm === 'idle'){
+    const clrW = 28;
+    const clrHov = Input.x >= cx && Input.x <= cx+clrW && Input.y >= BY && Input.y <= BY+BH;
+    if(pill('✕', clrW, false, clrHov)) sessionRecClear();
+  }
+
+  sep();
+
+  // ── 5. Eksport PNG ─────────────────────────────────────────────────
   const pngW = 52;
   const pngHov = Input.x >= cx && Input.x <= cx+pngW && Input.y >= BY && Input.y <= BY+BH;
   if(pill('PNG', pngW, false, pngHov)) exportPng();
@@ -4293,6 +4595,7 @@ function frame(t){
     observeScheduleReadback(encoder);
     device.queue.submit([encoder.finish()]);
     recCopyFrame(t); // tylko po submicie — gotowa klatka GPU
+    sessionRecTick(); // snapshot simState/view jeśli SESSION RECORDER aktywny
     readTrailIndex = currentRead;
     if(hasPointLayers) amandaStartMapAsync();
     observeStartMapAsync();
