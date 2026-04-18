@@ -156,106 +156,14 @@ function ensureGasStorage(){
 }
 
 function setLayerCountFromGasMenu(nextCount, nextSelected=selectedLayer){
-  simState.layerCount = clamp(Math.round(nextCount)||1, 1, MAX_LAYERS);
+  nextCount = clamp(Math.round(nextCount)||1, 1, MAX_LAYERS);
+  while(simState.layerCount < nextCount) addGasSoft();
+  while(simState.layerCount > nextCount) removeGasSoft(simState.layerCount-1);
   selectedLayer = clamp(Math.round(nextSelected)||0, 0, simState.layerCount-1);
-  ensureGasStorage();
-
-// === DYNAMIC PARTICLE POOL (PATCH) ===
-let MAX_PARTICLES = 0;
-const pool = {
-  free: [],
-  alive: new Uint8Array(1),
-};
-
-function initParticlePool(){
-  MAX_PARTICLES = getMaxParticlesByApi();
-  pool.free = [];
-  for(let i=0;i<MAX_PARTICLES;i++) pool.free.push(i);
-  pool.alive = new Uint8Array(MAX_PARTICLES);
-}
-
-function spawnParticleAtIndex(gi, idx){
-  const g = simState.gases[gi];
-  const tmp = new Float32Array(PARTICLE_FLOATS);
-
-  const a = Math.random()*Math.PI*2;
-  const r = Math.random()*0.04;
-
-  tmp[0] = clamp(g.emitter.x + Math.cos(a)*r,0,0.999);
-  tmp[1] = clamp(g.emitter.y + Math.sin(a)*r,0,0.999);
-  tmp[2] = Math.cos(a)*0.0015;
-  tmp[3] = Math.sin(a)*0.0015;
-  tmp[4] = 1.0;
-  tmp[6] = gi;
-  tmp[8] = 1.0;
-
-  device.queue.writeBuffer(
-    particleBuffer,
-    idx * PARTICLE_FLOATS * 4,
-    tmp
-  );
-
-  pool.alive[idx] = 1;
-}
-
-function killParticle(idx){
-  const tmp = new Float32Array(PARTICLE_FLOATS);
-  tmp[4] = 0.0;
-  device.queue.writeBuffer(
-    particleBuffer,
-    idx * PARTICLE_FLOATS * 4,
-    tmp
-  );
-  pool.alive[idx] = 0;
-  pool.free.push(idx);
-}
-
-function requestParticles(gi, target){
-  const current = simState.gases[gi].particleCount|0;
-
-  if(target > current){
-    let add = target - current;
-    while(add-- > 0 && pool.free.length){
-      const idx = pool.free.pop();
-      spawnParticleAtIndex(gi, idx);
-    }
-  } else {
-    let remove = current - target;
-    for(let i=0;i<MAX_PARTICLES && remove>0;i++){
-      if(pool.alive[i] && Math.round(layerData[i*LAYER_FLOATS+6])===gi){
-        killParticle(i);
-        remove--;
-      }
-    }
-  }
-
-  simState.gases[gi].particleCount = target;
-}
-// === END PATCH ===
-
-  sanitizeGasParticleCounts();
-  invalidateCommonGpuCache();
-  rebuild();
   renderUI();
 }
 
-function addGasFromMenu(sourceIndex=null){
-  if(simState.layerCount >= MAX_LAYERS) return;
-  const newIndex = simState.layerCount;
-  const sourceGas = Number.isInteger(sourceIndex) && sourceIndex >= 0 && sourceIndex < simState.layerCount ? simState.gases[sourceIndex] : null;
-  const newGas = sourceGas ? cloneGas(sourceGas) : createDefaultGas(newIndex);
-  if(!sourceGas){
-    const angle = (newIndex / Math.max(1, newIndex + 1)) * Math.PI * 2;
-    const radius = 0.22;
-    newGas.emitter.x = 0.5 + Math.cos(angle) * radius;
-    newGas.emitter.y = 0.5 + Math.sin(angle) * radius;
-  } else {
-    newGas.emitter.x = clamp(newGas.emitter.x + 0.03, 0.02, 0.98);
-    newGas.emitter.y = clamp(newGas.emitter.y + 0.03, 0.02, 0.98);
-  }
-  simState.gases[newIndex] = newGas;
-  setLayerCountFromGasMenu(newIndex + 1, newIndex);
-}
+function addGasFromMenu(sourceIndex=null){ addGasSoft(sourceIndex); }
 
 function duplicateSelectedGas(){
   addGasFromMenu(selectedLayer);
@@ -264,9 +172,7 @@ function duplicateSelectedGas(){
 function removeSelectedGas(){
   if(simState.layerCount <= 1) return;
   const removeAt = clamp(selectedLayer, 0, simState.layerCount - 1);
-  simState.gases.splice(removeAt, 1);
-  simState.gases.push(createDefaultGas(simState.gases.length));
-  setLayerCountFromGasMenu(simState.layerCount - 1, Math.max(0, removeAt - (removeAt >= simState.layerCount - 1 ? 1 : 0)));
+  removeGasSoft(removeAt);
 }
 
 
@@ -429,80 +335,6 @@ const simState = {
 };
 ensureGasStorage();
 
-// === DYNAMIC PARTICLE POOL (PATCH) ===
-let MAX_PARTICLES = 0;
-const pool = {
-  free: [],
-  alive: new Uint8Array(1),
-};
-
-function initParticlePool(){
-  MAX_PARTICLES = getMaxParticlesByApi();
-  pool.free = [];
-  for(let i=0;i<MAX_PARTICLES;i++) pool.free.push(i);
-  pool.alive = new Uint8Array(MAX_PARTICLES);
-}
-
-function spawnParticleAtIndex(gi, idx){
-  const g = simState.gases[gi];
-  const tmp = new Float32Array(PARTICLE_FLOATS);
-
-  const a = Math.random()*Math.PI*2;
-  const r = Math.random()*0.04;
-
-  tmp[0] = clamp(g.emitter.x + Math.cos(a)*r,0,0.999);
-  tmp[1] = clamp(g.emitter.y + Math.sin(a)*r,0,0.999);
-  tmp[2] = Math.cos(a)*0.0015;
-  tmp[3] = Math.sin(a)*0.0015;
-  tmp[4] = 1.0;
-  tmp[6] = gi;
-  tmp[8] = 1.0;
-
-  device.queue.writeBuffer(
-    particleBuffer,
-    idx * PARTICLE_FLOATS * 4,
-    tmp
-  );
-
-  pool.alive[idx] = 1;
-}
-
-function killParticle(idx){
-  const tmp = new Float32Array(PARTICLE_FLOATS);
-  tmp[4] = 0.0;
-  device.queue.writeBuffer(
-    particleBuffer,
-    idx * PARTICLE_FLOATS * 4,
-    tmp
-  );
-  pool.alive[idx] = 0;
-  pool.free.push(idx);
-}
-
-function requestParticles(gi, target){
-  const current = simState.gases[gi].particleCount|0;
-
-  if(target > current){
-    let add = target - current;
-    while(add-- > 0 && pool.free.length){
-      const idx = pool.free.pop();
-      spawnParticleAtIndex(gi, idx);
-    }
-  } else {
-    let remove = current - target;
-    for(let i=0;i<MAX_PARTICLES && remove>0;i++){
-      if(pool.alive[i] && Math.round(layerData[i*LAYER_FLOATS+6])===gi){
-        killParticle(i);
-        remove--;
-      }
-    }
-  }
-
-  simState.gases[gi].particleCount = target;
-}
-// === END PATCH ===
-
-
 let device, context, format;
 let simBuffer, layerBuffer, particleBuffer, sensorBuffer, presetBuffer, brownSensorBuffer;
 // ── AMANDA GPU buffers ──────────────────────────────────────────────────
@@ -534,7 +366,7 @@ let showBigSensor=false;
 let activeUiTouchPointers = new Set();
 let lastUiTouchTs = -1;
 
-const simData = new Float32Array(24);
+const simData = new Float32Array(28);
 const LAYER_FLOATS = 28;
 const layerData = new Float32Array(MAX_LAYERS * LAYER_FLOATS);
 const presetsData = new Uint32Array(MAX_PRESETS * 4);
@@ -1011,80 +843,6 @@ function recomputeGasParticleStarts(){
 
 function sanitizeGasParticleCounts(){
   ensureGasStorage();
-
-// === DYNAMIC PARTICLE POOL (PATCH) ===
-let MAX_PARTICLES = 0;
-const pool = {
-  free: [],
-  alive: new Uint8Array(1),
-};
-
-function initParticlePool(){
-  MAX_PARTICLES = getMaxParticlesByApi();
-  pool.free = [];
-  for(let i=0;i<MAX_PARTICLES;i++) pool.free.push(i);
-  pool.alive = new Uint8Array(MAX_PARTICLES);
-}
-
-function spawnParticleAtIndex(gi, idx){
-  const g = simState.gases[gi];
-  const tmp = new Float32Array(PARTICLE_FLOATS);
-
-  const a = Math.random()*Math.PI*2;
-  const r = Math.random()*0.04;
-
-  tmp[0] = clamp(g.emitter.x + Math.cos(a)*r,0,0.999);
-  tmp[1] = clamp(g.emitter.y + Math.sin(a)*r,0,0.999);
-  tmp[2] = Math.cos(a)*0.0015;
-  tmp[3] = Math.sin(a)*0.0015;
-  tmp[4] = 1.0;
-  tmp[6] = gi;
-  tmp[8] = 1.0;
-
-  device.queue.writeBuffer(
-    particleBuffer,
-    idx * PARTICLE_FLOATS * 4,
-    tmp
-  );
-
-  pool.alive[idx] = 1;
-}
-
-function killParticle(idx){
-  const tmp = new Float32Array(PARTICLE_FLOATS);
-  tmp[4] = 0.0;
-  device.queue.writeBuffer(
-    particleBuffer,
-    idx * PARTICLE_FLOATS * 4,
-    tmp
-  );
-  pool.alive[idx] = 0;
-  pool.free.push(idx);
-}
-
-function requestParticles(gi, target){
-  const current = simState.gases[gi].particleCount|0;
-
-  if(target > current){
-    let add = target - current;
-    while(add-- > 0 && pool.free.length){
-      const idx = pool.free.pop();
-      spawnParticleAtIndex(gi, idx);
-    }
-  } else {
-    let remove = current - target;
-    for(let i=0;i<MAX_PARTICLES && remove>0;i++){
-      if(pool.alive[i] && Math.round(layerData[i*LAYER_FLOATS+6])===gi){
-        killParticle(i);
-        remove--;
-      }
-    }
-  }
-
-  simState.gases[gi].particleCount = target;
-}
-// === END PATCH ===
-
   for(let i=0;i<simState.layerCount;i++) simState.gases[i].particleCount = getGasParticleCount(i);
   let total = getTotalParticles();
   const maxTotal = getMaxParticlesByApi();
@@ -1105,6 +863,219 @@ function sanitizeParticleConfig(){
   simState.layerCount = clamp(Math.round(Number(simState.layerCount) || 1), 1, MAX_LAYERS);
   sanitizeGasParticleCounts();
   simState.blurDecay = saneDecay(simState.blurDecay);
+}
+
+const pool = {
+  max: 0,
+  highWater: 0,
+  free: [],
+  alive: new Uint8Array(1),
+  gasIndices: Array.from({length:MAX_LAYERS}, ()=>[]),
+  gasChunks: Array.from({length:MAX_LAYERS}, ()=>[]),
+};
+
+function resetPoolState(maxParticles){
+  pool.max = Math.max(1, maxParticles|0);
+  pool.highWater = 0;
+  pool.free = [];
+  pool.alive = new Uint8Array(pool.max);
+  pool.gasIndices = Array.from({length:MAX_LAYERS}, ()=>[]);
+  pool.gasChunks = Array.from({length:MAX_LAYERS}, ()=>[]);
+}
+
+function rebuildGasChunks(gi){
+  const arr = pool.gasIndices[gi];
+  arr.sort((a,b)=>a-b);
+  const chunks = [];
+  let start = -1, prev = -1;
+  for(const idx of arr){
+    if(start < 0){ start = prev = idx; continue; }
+    if(idx === prev + 1){ prev = idx; continue; }
+    chunks.push({start, count: prev - start + 1});
+    start = prev = idx;
+  }
+  if(start >= 0) chunks.push({start, count: prev - start + 1});
+  pool.gasChunks[gi] = chunks;
+}
+
+function allocParticleIndex(){
+  if(pool.free.length) return pool.free.pop();
+  if(pool.highWater < pool.max) return pool.highWater++;
+  return -1;
+}
+
+function releaseParticleIndex(idx){
+  if(idx < 0 || idx >= pool.max) return;
+  pool.alive[idx] = 0;
+  pool.free.push(idx);
+}
+
+function trimHighWater(){
+  while(pool.highWater > 0){
+    const idx = pool.highWater - 1;
+    if(pool.alive[idx]) break;
+    const freeIdx = pool.free.indexOf(idx);
+    if(freeIdx >= 0) pool.free.splice(freeIdx, 1);
+    pool.highWater--;
+  }
+  particleCount = pool.highWater;
+}
+
+function buildDeadParticleRecord(){
+  const out = new Float32Array(PARTICLE_FLOATS);
+  out[0] = -1.0;
+  out[1] = -1.0;
+  out[4] = 0.0;
+  out[6] = 0.0;
+  out[8] = 0.0;
+  return out;
+}
+const DEAD_PARTICLE_RECORD = buildDeadParticleRecord();
+
+function buildSpawnParticleRecord(gi){
+  const g = simState.gases[gi];
+  const out = new Float32Array(PARTICLE_FLOATS);
+  const a = Math.random() * Math.PI * 2;
+  if(g.lc.mode==='chaos'){
+    if((simState.particleTopology||0) >= 1){
+      const cr = simState.circleRadius ?? 0.45;
+      const r2 = Math.sqrt(Math.random()) * cr * 0.98;
+      out[0] = 0.5 + Math.cos(a) * r2;
+      out[1] = 0.5 + Math.sin(a) * r2;
+    } else {
+      out[0] = Math.random() * 0.9999;
+      out[1] = Math.random() * 0.9999;
+    }
+  } else {
+    const r = Math.random() * 0.04;
+    out[0] = clamp(g.emitter.x + Math.cos(a)*r, 0, 0.9999);
+    out[1] = clamp(g.emitter.y + Math.sin(a)*r, 0, 0.9999);
+  }
+  out[2] = Math.cos(a) * 0.0015;
+  out[3] = Math.sin(a) * 0.0015;
+  out[4] = 1.0;
+  out[5] = Math.random() * 1000;
+  out[6] = gi;
+  out[7] = 0;
+  out[8] = 0.5 + Math.random() * 0.5;
+  out[9] = 0;
+  out[10]= (Math.random()*2)-1;
+  out[11]= 0;
+  return out;
+}
+
+function writeParticleRecord(idx, record){
+  if(!device || !particleBuffer || idx < 0) return;
+  device.queue.writeBuffer(particleBuffer, idx * PARTICLE_FLOATS * 4, record);
+}
+
+function spawnParticleAtIndex(gi, idx){
+  const rec = buildSpawnParticleRecord(gi);
+  writeParticleRecord(idx, rec);
+  pool.alive[idx] = 1;
+}
+
+function killParticleAtIndex(idx){
+  writeParticleRecord(idx, DEAD_PARTICLE_RECORD);
+  releaseParticleIndex(idx);
+}
+
+function rewriteParticleLayer(idx, gi){
+  if(!device || !particleBuffer || idx < 0) return;
+  const tmp = new Float32Array(1);
+  tmp[0] = gi;
+  device.queue.writeBuffer(particleBuffer, idx * PARTICLE_FLOATS * 4 + 6 * 4, tmp);
+}
+
+function refreshParticleBudgetUI(){
+  particlesEl.textContent = `${particleCount.toLocaleString()} / ${pool.max.toLocaleString()}`;
+  debugStats.particles = particlesEl.textContent;
+}
+
+function updateGasCountInfoParams(){
+  if(typeof REG === 'undefined' || !REG?.params) return;
+  for(let gi=0; gi<MAX_LAYERS; gi++){
+    const id = `g${gi}.particleInfo`;
+    if(REG.params[id]) REG.params[id].label = `Aktywne · ${pool.gasIndices[gi].length} / cel ${getGasParticleCount(gi)}`;
+  }
+}
+
+function requestParticles(gi, target){
+  target = Math.round(Number(target) || 0);
+  const allowZero = target <= 0;
+  target = allowZero ? 0 : clamp(target, 1, getGasParticleBudget(gi));
+  const arr = pool.gasIndices[gi];
+  while(arr.length < target){
+    const idx = allocParticleIndex();
+    if(idx < 0) break;
+    arr.push(idx);
+    spawnParticleAtIndex(gi, idx);
+  }
+  while(arr.length > target){
+    const idx = arr.pop();
+    killParticleAtIndex(idx);
+  }
+  simState.gases[gi].particleCount = arr.length;
+  rebuildGasChunks(gi);
+  trimHighWater();
+  refreshParticleBudgetUI();
+  updateGasCountInfoParams();
+}
+
+function resetAllParticlesFromState(){
+  if(!device || !particleBuffer) return;
+  resetPoolState(pool.max || getMaxParticlesByApi());
+  for(let gi=0; gi<simState.layerCount; gi++) requestParticles(gi, getGasParticleCount(gi));
+}
+
+function addGasSoft(sourceIndex=null){
+  if(simState.layerCount >= MAX_LAYERS) return;
+  const newIndex = simState.layerCount;
+  const sourceGas = Number.isInteger(sourceIndex) && sourceIndex >= 0 && sourceIndex < simState.layerCount ? simState.gases[sourceIndex] : null;
+  const newGas = sourceGas ? cloneGas(sourceGas) : createDefaultGas(newIndex);
+  if(!sourceGas){
+    const angle = (newIndex / Math.max(1, newIndex + 1)) * Math.PI * 2;
+    const radius = 0.22;
+    newGas.emitter.x = 0.5 + Math.cos(angle) * radius;
+    newGas.emitter.y = 0.5 + Math.sin(angle) * radius;
+  } else {
+    newGas.emitter.x = clamp(newGas.emitter.x + 0.03, 0.02, 0.98);
+    newGas.emitter.y = clamp(newGas.emitter.y + 0.03, 0.02, 0.98);
+  }
+  simState.gases[newIndex] = newGas;
+  simState.layerCount++;
+  selectedLayer = newIndex;
+  sanitizeGasParticleCounts();
+  requestParticles(newIndex, getGasParticleCount(newIndex));
+  invalidateCommonGpuCache();
+  writeLayerData(false);
+  writeSimData();
+  renderUI();
+}
+
+function removeGasSoft(removeAt=selectedLayer){
+  if(simState.layerCount <= 1) return;
+  removeAt = clamp(removeAt|0, 0, simState.layerCount - 1);
+  requestParticles(removeAt, 0);
+  pool.gasIndices.splice(removeAt, 1);
+  pool.gasIndices.push([]);
+  pool.gasChunks.splice(removeAt, 1);
+  pool.gasChunks.push([]);
+  simState.gases.splice(removeAt, 1);
+  simState.gases.push(createDefaultGas(simState.gases.length));
+  simState.layerCount--;
+  for(let gi=removeAt; gi<simState.layerCount; gi++){
+    simState.gases[gi].particleCount = pool.gasIndices[gi].length;
+    for(const idx of pool.gasIndices[gi]) rewriteParticleLayer(idx, gi);
+    rebuildGasChunks(gi);
+  }
+  selectedLayer = Math.min(selectedLayer, simState.layerCount - 1);
+  sanitizeGasParticleCounts();
+  trimHighWater();
+  invalidateCommonGpuCache();
+  writeLayerData(false);
+  writeSimData();
+  renderUI();
 }
 function resize(){
   const dpr=Math.min(devicePixelRatio||1,2);
@@ -1271,6 +1242,11 @@ function writeSimData(dt=1/60){
   simData[20] = simState.sensorTopology|0;     // 0=toroid 1=circle 2=circle+wormhole
   simData[21] = clamp(simState.circleRadius ?? 0.45, 0.1, 0.499);
   simData[22] = Math.max(0.0, simState.voltageScale ?? 1.0);
+  simData[23] = 0.0;
+  simData[24] = particleCount;
+  simData[25] = pool.max || particleCount;
+  simData[26] = pool.highWater || particleCount;
+  simData[27] = 0.0;
   // update canvas bg
   const a = simState.bgAlpha ?? 1.0;
   cvWrap.style.background = a < 0.01 ? 'transparent'
@@ -1305,7 +1281,11 @@ struct SimParams {
   sensorTopo   : f32,     // slot 20
   circleRadius : f32,     // slot 21
   voltageScale : f32,     // slot 22
-  pad23        : f32,     // slot 23
+  dispatchStart: f32,     // slot 23
+  dispatchCount: f32,     // slot 24
+  poolMax      : f32,     // slot 25
+  poolHighWater: f32,     // slot 26
+  pad27        : f32,     // slot 27
 };`;
 
 function makeComputeShader(WORKGROUP_SIZE){ return /* wgsl */`
@@ -1596,8 +1576,8 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32)->vec4f{
 
 @compute @workgroup_size(${WORKGROUP_SIZE})
 fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
-  let i = gid.x;
-  if (f32(i) >= sim.particleCount) { return; }
+  let i = u32(sim.dispatchStart) + gid.x;
+  if (gid.x >= u32(sim.dispatchCount) || f32(i) >= sim.poolHighWater) { return; }
   var p = particles[i];
   let layerIndex = u32(p.layer) % max(1u, u32(sim.layerCount));
   let lp = layers[layerIndex];
@@ -2026,14 +2006,14 @@ fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) 
   let lp = layers[layerIndex];
   var quad = array<vec2f,6>(vec2f(-1,-1),vec2f(1,-1),vec2f(-1,1),vec2f(-1,1),vec2f(1,-1),vec2f(1,1));
   let q = quad[v];
-  let dense = sim.particleCount > 300000.0;
-  let huge = sim.particleCount > 900000.0;
+  let dense = sim.poolHighWater > 300000.0;
+  let huge = sim.poolHighWater > 900000.0;
   let baseSize = select(3.5, 2.4, dense);
   let finalBase = select(baseSize, 1.5, huge);
   let size = finalBase + select(0.0, 1.2, layerIndex == u32(sim.selectedLayer));
   let px = vec2f(size / sim.canvasSize.x, size / sim.canvasSize.y);
   var out:VSOut;
-  let dead = p.pos.x < -0.5;
+  let dead = p.pos.x < -0.5 || p.life <= 0.0;
   let ndc = select(vec2f(p.pos.x * 2.0 - 1.0, 1.0 - p.pos.y * 2.0), vec2f(-4.0, -4.0), dead);
   out.pos = vec4f(ndc + q * vec2f(px.x, -px.y), 0, 1);
   out.color = lp.color;
@@ -2303,8 +2283,8 @@ function rebuildDebounced(delay=180){
   _rebuildTimer = setTimeout(()=>{ rebuild(); }, delay);
 }
 
-regParam({id:'sim.layers',label:'Gazy',type:'number',min:1,max:MAX_LAYERS,step:1,get:()=>simState.layerCount,set:v=>{simState.layerCount=clamp(Math.round(v),1,MAX_LAYERS); if(selectedLayer>=simState.layerCount) selectedLayer=simState.layerCount-1; sanitizeGasParticleCounts(); invalidateCommonGpuCache(); rebuildDebounced(120); renderUI();}});
-regParam({id:'sim.perLayer',label:'Cząstki / gaz',type:'number',min:1,max:()=>getMaxPerLayerByApi(simState.layerCount),step:10000,get:()=>Math.round(getTotalParticles()/Math.max(1,simState.layerCount)),set:v=>{const next=clamp(Math.round(v),1,getMaxPerLayerByApi(simState.layerCount)); for(let i=0;i<simState.layerCount;i++) simState.gases[i].particleCount=next; sanitizeGasParticleCounts(); rebuildDebounced(180); renderUI();}});
+regParam({id:'sim.layers',label:'Gazy',type:'number',min:1,max:MAX_LAYERS,step:1,get:()=>simState.layerCount,set:v=>{ const next=clamp(Math.round(v),1,MAX_LAYERS); while(simState.layerCount < next) addGasSoft(); while(simState.layerCount > next) removeGasSoft(simState.layerCount-1); renderUI(); }});
+regParam({id:'sim.perLayer',label:'Cząstki / gaz',type:'number',min:1,max:()=>getMaxPerLayerByApi(simState.layerCount),step:10000,get:()=>Math.round(getTotalParticles()/Math.max(1,simState.layerCount)),set:v=>{const next=clamp(Math.round(v),1,getMaxPerLayerByApi(simState.layerCount)); for(let i=0;i<simState.layerCount;i++) requestParticles(i, next); sanitizeGasParticleCounts(); writeLayerData(false); writeSimData(); renderUI();}});
 regParam({id:'sim.decay',label:'Zanikanie śladu',type:'number',min:0,max:255,step:1,fmt:v=>saneDecay(v)+' · '+(saneDecay(v)/255).toFixed(3),get:()=>simState.blurDecay,set:v=>{simState.blurDecay=saneDecay(v);}});
 regParam({id:'sim.commonMap',label:'Wspólna mapa',type:'list',opts:['OFF','ON'],get:()=>simState.commonMap?1:0,set:v=>{simState.commonMap=!!v; invalidateCommonGpuCache(); updateSensorViz(); renderUI();}});
 regParam({id:'sim.amanda',label:'Tryb Amandy',type:'list',opts:['Nie','Tak'],get:()=>simState.amandaMode?1:0,set:v=>{simState.amandaMode=!!v; renderUI();}});
@@ -2382,7 +2362,8 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     get:()=>g().color,
     set:v=>{g().color=v; layersDirty=true; writeLayerData(false); renderUI();}});
   regParam({id:`g${gi}.f.dna`,label:'Reguła DNA',type:'list',opts:DNA_OPTIONS.map(o=>o.lbl),get:()=>g().field.dna,set:v=>{g().field.dna=v; layersDirty=true; writeLayerData(false); invalidateCommonGpuCache(); updateSensorViz();}});
-  regParam({id:`g${gi}.particleCount`,label:'Cząstki',type:'number',min:1,max:()=>getGasParticleBudget(gi),step:1000,get:()=>g().particleCount||1,set:v=>{g().particleCount=clamp(Math.round(v)||1,1,getGasParticleBudget(gi)); sanitizeGasParticleCounts(); rebuildDebounced(120); renderUI();}});
+  regParam({id:`g${gi}.particleCount`,label:'Cząstki',type:'number',min:1,max:()=>getGasParticleBudget(gi),step:1000,get:()=>g().particleCount||1,set:v=>{requestParticles(gi, v); sanitizeGasParticleCounts(); writeLayerData(false); writeSimData(); renderUI();}});
+  regParam({id:`g${gi}.particleInfo`,label:'Aktywne',type:'info',get:()=>`${pool.gasIndices[gi].length} / cel ${getGasParticleCount(gi)}`});
   regParam({id:`g${gi}.f.bits`,label:'Głębia bitowa',type:'number',min:1,max:28,step:1,get:()=>g().field.bits,set:v=>{g().field.bits=v; layersDirty=true; writeLayerData(false); invalidateCommonGpuCache(); updateSensorViz();}});
   regParam({id:`g${gi}.s.preset`,label:'Preset sensora',type:'list',opts:SENSOR_PRESETS.map(p=>p.lbl),get:()=>SENSOR_PRESETS.findIndex(p=>p.id===g().sampler.preset),set:v=>{g().sampler.preset=SENSOR_PRESETS[v].id; layersDirty=true; writeLayerData(false); updateSensorViz(); renderUI();}});
   regParam({id:`g${gi}.s.wDna`,label:'Waga DNA',type:'number',min:0,max:200,step:5,get:()=>g().sampler.wDna,set:v=>{g().sampler.wDna=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
@@ -2992,6 +2973,7 @@ class LabUI {
     else if(param.type === 'list' && (param.opts||[]).length === 2) this._switch(id, param, x2, x3);
     else if(param.type === 'list') this._list(id, param, x2, x3);
     else if(param.type === 'color') this._color(id, param, x2, x3);
+    else if(param.type === 'info'){ this.ctx.fillStyle = this.T.text; this.ctx.font = '600 11px "Inter",system-ui,sans-serif'; this.ctx.fillText(String(param.get ? param.get() : ''), x2, this.y + 14); }
     this.y += rowH + gap;
     // inline color expand
     if(param.type === 'color' && this.expanded[id]){
@@ -4092,6 +4074,7 @@ function drawGasPanel(ui){
   if(ui.section('g.id','Tożsamość', gasColor)){
     ui.row(`g${gi}.color`,         REG.params[`g${gi}.color`]);
     ui.row(`g${gi}.particleCount`, REG.params[`g${gi}.particleCount`]);
+    ui.row(`g${gi}.particleInfo`,  REG.params[`g${gi}.particleInfo`]);
     ui.row(`g${gi}.f.dna`,         REG.params[`g${gi}.f.dna`]);
     ui.row(`g${gi}.f.bits`,        REG.params[`g${gi}.f.bits`]);
     ui.row(`g${gi}.s.preset`,      REG.params[`g${gi}.s.preset`]);
@@ -5112,22 +5095,24 @@ async function init(){
 function rebuild(){
   resize();
   sanitizeParticleConfig();
-  particleCount = Math.min(sanitizeGasParticleCounts(), getMaxParticlesByApi());
-  perLayerCount = Math.round(particleCount / Math.max(1, simState.layerCount));
-  particlesEl.textContent = particleCount.toLocaleString();
-  setStatus(`Running. Trail RGB sense live · ${particleCount.toLocaleString()} particles · max API ${maxParticlesByApi.toLocaleString()} · WG ${WORKGROUP}`);
+  pool.max = getMaxParticlesByApi();
+  perLayerCount = Math.round(getTotalParticles() / Math.max(1, simState.layerCount));
+  setStatus(`Running. Trail RGB sense live · pool ${pool.max.toLocaleString()} · live ${particleCount.toLocaleString()} · WG ${WORKGROUP}`);
   if(particleBuffer){ try{ particleBuffer.destroy(); }catch{} }
-  particleBuffer = device.createBuffer({size: particleCount * PARTICLE_FLOATS * 4, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC});
+  particleBuffer = device.createBuffer({size: pool.max * PARTICLE_FLOATS * 4, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC});
   createCommonMapTarget();
   writePresetBuffers();
+  resetPoolState(pool.max);
   writeLayerData(false);
+  resetAllParticlesFromState();
   writeSimData();
-  device.queue.writeBuffer(particleBuffer, 0, buildParticles(particleCount, simState.layerCount));
   renderBindGroup = device.createBindGroup({layout: pointPipeline.getBindGroupLayout(0), entries:[
     {binding:0, resource:{buffer:particleBuffer}}, {binding:1, resource:{buffer:simBuffer}}, {binding:2, resource:{buffer:layerBuffer}}
   ]});
   createTrailTargets();
   rebuildTrailBindGroups();
+  refreshParticleBudgetUI();
+  updateGasCountInfoParams();
   renderOverlay();
   updateSensorViz();
 }
@@ -5171,7 +5156,12 @@ function randomizeEmitters(){
     g.emitter.vy = (Math.random()*2-1) * 0.004;
   }
   writeLayerData(true);
-  if(device && particleBuffer){ device.queue.writeBuffer(particleBuffer, 0, buildParticles(particleCount, simState.layerCount)); }
+  if(device && particleBuffer){
+    for(let gi=0; gi<simState.layerCount; gi++){
+      for(const idx of pool.gasIndices[gi]) spawnParticleAtIndex(gi, idx);
+      rebuildGasChunks(gi);
+    }
+  }
   renderOverlay(); updateSensorViz(); renderUI();
 }
 
@@ -5212,7 +5202,23 @@ function frame(t){
       writeSimData(subDt);
       const writeTrailIndex = 1 - currentRead;
       const cpass = encoder.beginComputePass();
-      cpass.setPipeline(computePipeline); cpass.setBindGroup(0, computeBindGroups[currentRead]); cpass.dispatchWorkgroups(Math.ceil(particleCount / WORKGROUP));
+      cpass.setPipeline(computePipeline);
+      cpass.setBindGroup(0, computeBindGroups[currentRead]);
+      for(let gi=0; gi<simState.layerCount; gi++){
+        const chunks = pool.gasChunks[gi];
+        for(let ci=0; ci<chunks.length; ci++){
+          const chunk = chunks[ci];
+          simData[23] = chunk.start;
+          simData[24] = chunk.count;
+          simData[25] = pool.max;
+          simData[26] = pool.highWater;
+          device.queue.writeBuffer(simBuffer, 0, simData);
+          cpass.dispatchWorkgroups(Math.ceil(chunk.count / WORKGROUP));
+        }
+      }
+      simData[23] = 0.0;
+      simData[24] = particleCount;
+      device.queue.writeBuffer(simBuffer, 0, simData);
       if(hasPointLayers && amandaBindGroups[currentRead]){
         cpass.setPipeline(amandaPipeline);
         cpass.setBindGroup(0, amandaBindGroups[currentRead]);
@@ -5223,7 +5229,7 @@ function frame(t){
       fadePass.setPipeline(fadePipeline); fadePass.setBindGroup(0, fadeBindGroups[currentRead]); fadePass.draw(3,1,0,0); fadePass.end();
       const trailPass = encoder.beginRenderPass({colorAttachments:[{view:trailViews[writeTrailIndex], loadOp:'load', storeOp:'store'}]});
       trailPass.setPipeline(isLight ? pointPipelineWhite : pointPipeline);
-      trailPass.setBindGroup(0, renderBindGroup); trailPass.draw(6, particleCount, 0, 0); trailPass.end();
+      trailPass.setBindGroup(0, renderBindGroup); trailPass.draw(6, pool.highWater, 0, 0); trailPass.end();
       currentRead = writeTrailIndex;
     }
     const view = context.getCurrentTexture().createView();
