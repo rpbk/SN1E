@@ -118,6 +118,81 @@ function hslToHex(h,s,l){
 const palette = genPalette(MAX_LAYERS);
 const GAS_NAMES = Array.from({length:MAX_LAYERS},(_,i)=>String(i+1));
 
+const DEFAULT_GAS_DNA = [6,8,14,9,7,11,1,4,3,10,15,2,5,12,13,0];
+const DEFAULT_GAS_PRESET = ['ortho','v_nrw','blob8','radar','diag','pelne','fwd1','v_wide','wasy','loong','fwd_sides','fwd_wide','blob8','ortho','diag','v_nrw'];
+
+function createDefaultGas(index){
+  return {
+    color: palette[index%palette.length],
+    field: { dna: DEFAULT_GAS_DNA[index%DEFAULT_GAS_DNA.length], bits: 8 },
+    sampler: {
+      preset: DEFAULT_GAS_PRESET[index%DEFAULT_GAS_PRESET.length],
+      wDna: 100,
+      wTrail: 40 + (index%3)*10,
+      sensorScale: 1,
+      zeroSense: 'raw',
+      trailMode: 'raw',
+      selfBias: 1.0,
+      otherBias: -0.3,
+      emptyBias: 0.0,
+    },
+    dec: { behavior: index===1 ? 1 : 0 },
+    motion: { speed: 110, lifespan: 0 },
+    body: { bodyRange: 30, threshold: 0, traceMind: 0, traceBody: 0, stepFraction: 1.0 },
+    lc: { mode:'chaos' },
+    emitter: { x: 0.5, y: 0.5, vx: 0.001, vy: 0 },
+    life: { preset: 'immortal', deathMode: 'none', respawnMode: 'none', velocityMode: 'emitter', spawnRate: 0.0 },
+  };
+}
+
+function cloneGas(gas){
+  return JSON.parse(JSON.stringify(gas));
+}
+
+function ensureGasStorage(){
+  while(simState.gases.length < MAX_LAYERS) simState.gases.push(createDefaultGas(simState.gases.length));
+  if(simState.gases.length > MAX_LAYERS) simState.gases.length = MAX_LAYERS;
+}
+
+function setLayerCountFromGasMenu(nextCount, nextSelected=selectedLayer){
+  simState.layerCount = clamp(Math.round(nextCount)||1, 1, MAX_LAYERS);
+  simState.perLayer = Math.min(simState.perLayer, getMaxPerLayerByApi(simState.layerCount));
+  selectedLayer = clamp(Math.round(nextSelected)||0, 0, simState.layerCount-1);
+  ensureGasStorage();
+  invalidateCommonGpuCache();
+  rebuild();
+  renderUI();
+}
+
+function addGasFromMenu(sourceIndex=null){
+  if(simState.layerCount >= MAX_LAYERS) return;
+  const newIndex = simState.layerCount;
+  const sourceGas = Number.isInteger(sourceIndex) && sourceIndex >= 0 && sourceIndex < simState.layerCount ? simState.gases[sourceIndex] : null;
+  const newGas = sourceGas ? cloneGas(sourceGas) : createDefaultGas(newIndex);
+  if(!sourceGas){
+    const angle = (newIndex / Math.max(1, newIndex + 1)) * Math.PI * 2;
+    const radius = 0.22;
+    newGas.emitter.x = 0.5 + Math.cos(angle) * radius;
+    newGas.emitter.y = 0.5 + Math.sin(angle) * radius;
+  } else {
+    newGas.emitter.x = clamp(newGas.emitter.x + 0.03, 0.02, 0.98);
+    newGas.emitter.y = clamp(newGas.emitter.y + 0.03, 0.02, 0.98);
+  }
+  simState.gases[newIndex] = newGas;
+  setLayerCountFromGasMenu(newIndex + 1, newIndex);
+}
+
+function duplicateSelectedGas(){
+  addGasFromMenu(selectedLayer);
+}
+
+function removeSelectedGas(){
+  if(simState.layerCount <= 1) return;
+  const removeAt = clamp(selectedLayer, 0, simState.layerCount - 1);
+  simState.gases.splice(removeAt, 1);
+  simState.gases.push(createDefaultGas(simState.gases.length));
+  setLayerCountFromGasMenu(simState.layerCount - 1, Math.max(0, removeAt - (removeAt >= simState.layerCount - 1 ? 1 : 0)));
+}
 
 
 // ── Session log ──────────────────────────────────────────────────────────────
@@ -275,22 +350,9 @@ const simState = {
   wormholeR: 0.04,       // promień wormhole
   layerCount: 1,
   perLayer: 200000,
-  gases: Array.from({length:MAX_LAYERS}, (_,i)=>({
-    color: palette[i%palette.length],
-    field: { dna: [6,8,14,9,7,11,1,4,3,10,15,2,5,12,13,0][i%16], bits: 8 },
-    sampler: { preset: ['ortho','v_nrw','blob8','radar','diag','pelne','fwd1','v_wide','wasy','loong','fwd_sides','fwd_wide','blob8','ortho','diag','v_nrw'][i%16], wDna: 100, wTrail: 40 + (i%3)*10, sensorScale: 1, zeroSense: 'raw',
-               // trailMode: 'raw' = absolutny (jak dotąd) | 'territory' = szukaj swojego koloru (dominance) | 'blend' = szukaj mieszanin (1-dominance)
-               // UWAGA: działa poprawnie przy 3 gazach z czystymi kolorami RGB; przy >3 gasach lub pastelach dominance może kłamać
-               trailMode: 'raw',
-               selfBias: 1.0, otherBias: -0.3, emptyBias: 0.0 },
-    dec: { behavior: i===1 ? 1 : 0 },
-    motion: { speed: 110, lifespan: 0 },
-    body:   { bodyRange: 30, threshold: 0, traceMind: 0, traceBody: 0, stepFraction: 1.0 },
-    lc: { mode:'chaos' },
-    emitter: { x: 0.5, y: 0.5, vx: 0.001, vy: 0 },
-    life: { preset: 'immortal', deathMode: 'none', respawnMode: 'none', velocityMode: 'emitter', spawnRate: 0.0 },
-  })),
+  gases: Array.from({length:MAX_LAYERS}, (_,i)=>createDefaultGas(i)),
 };
+ensureGasStorage();
 
 let device, context, format;
 let simBuffer, layerBuffer, particleBuffer, sensorBuffer, presetBuffer, brownSensorBuffer;
@@ -2373,86 +2435,42 @@ function inputTick(){
 }
 
 // ══════════════════════════════════════════════════════════════════════
-// UI STYLE TOKENS — jedno miejsce dla rzeczy wizualnych.
-// Jeśli coś dotyczy rozmiaru, odstępu, typografii, baru albo surface — tu.
-// LAYOUT niżej jest tylko kompatybilną mapą do istniejącego kodu.
+// LAYOUT — single source of truth for all UI sizing & spacing.
+// Replace these values from your Figma tokens when ready.
 // ══════════════════════════════════════════════════════════════════════
-const UI_STYLE = {
-  window: {
-    width: 378,
-    titleBarH: 26,
-    collapseHitW: 26,
-    borderRadius: 0,
-    padding: 12,
-  },
-  rows: {
-    height: 22,
-    gap: 4,
-    labelW: 128,
-    valueW: 62,
-    controlW: 148,
-  },
-  type: {
-    sm: '10px',
-    md: '11px',
-    lg: '13px',
-    bold: '600 ',
-  },
-  dock: {
-    height: 40,
-    buttonH: 26,
-  },
-  bar: {
-    height: 40,
-    buttonH: 26,
-    pillPadX: 8,
-    itemGap: 4,
-    separatorLead: 6,
-    separatorTrail: 10,
-    separatorInsetY: 6,
-    dotAdvance: 18,
-  },
-  surface: {
-    panelBg: UI_COLORS.paper,
-    rowHover: UI_COLORS.hover,
-    text: UI_COLORS.text,
-    dim: UI_COLORS.dim,
-    accent: UI_COLORS.black,
-    accentHover: '#2a2a2a',
-    accentDim: 'rgba(17,17,17,0.16)',
-    border: UI_COLORS.line,
-    buttonText: UI_COLORS.white,
-  },
-};
-
-// Compat alias for existing UI code.
 const LAYOUT = {
-  winW: UI_STYLE.window.width,
-  titleH: UI_STYLE.window.titleBarH,
-  collapseW: UI_STYLE.window.collapseHitW,
-  borderR: UI_STYLE.window.borderRadius,
-  padding: UI_STYLE.window.padding,
-  rowH: UI_STYLE.rows.height,
-  rowGap: UI_STYLE.rows.gap,
-  labelW: UI_STYLE.rows.labelW,
-  valW: UI_STYLE.rows.valueW,
-  ctrlW: UI_STYLE.rows.controlW,
-  fontSm: UI_STYLE.type.sm,
-  fontMd: UI_STYLE.type.md,
-  fontLg: UI_STYLE.type.lg,
-  fontBold: UI_STYLE.type.bold,
-  dockH: UI_STYLE.dock.height,
-  dockBtnH: UI_STYLE.dock.buttonH,
+  // Window chrome
+  winW:       378,   // default panel width
+  titleH:      26,   // title bar height
+  collapseW:   26,   // collapse button width
+  borderR:      0,   // window corner radius (0 = sharp)
+  padding:     12,   // inner panel padding
+  // Rows
+  rowH:        22,   // row height
+  rowGap:       4,   // gap between rows
+  labelW:     128,   // label column width
+  valW:        62,   // value display column
+  ctrlW:      148,   // control (slider/list) column
+  // Typography
+  fontSm:  '10px',
+  fontMd:  '11px',
+  fontLg:  '13px',
+  fontBold: '600 ',
+  dockH:    40,   // wysokość paska dock
+  dockBtnH: 26,   // wysokość przycisku w docku
+
+  // ── Kolory — zmień tu, działa wszędzie ─────────────────────────────
+  // Żeby zmienić schemat kolorów: wystarczy ta sekcja.
   theme: {
-    bg: UI_STYLE.surface.panelBg,
-    rowHov: UI_STYLE.surface.rowHover,
-    text: UI_STYLE.surface.text,
-    dim: UI_STYLE.surface.dim,
-    acc: UI_STYLE.surface.accent,
-    accHov: UI_STYLE.surface.accentHover,
-    accDim: UI_STYLE.surface.accentDim,
-    border: UI_STYLE.surface.border,
-    btnText: UI_STYLE.surface.buttonText,
+    bg:      UI_COLORS.paper,
+    rowHov:  UI_COLORS.hover,
+    text:    UI_COLORS.text,
+    dim:     UI_COLORS.dim,
+    acc:     UI_COLORS.black,
+    accHov:  '#2a2a2a',
+    accDim:  'rgba(17,17,17,0.16)',
+    border:  UI_COLORS.line,
+    btnText: UI_COLORS.white,
   },
 };
 
@@ -2469,8 +2487,8 @@ class LabUI {
     this.gap = LAYOUT.rowGap;
     this.rowH = LAYOUT.rowH;
     this.totalW = this.p*2 + this.wLabel + this.wVal + this.wCtrl + this.gap*2; // ≈ 378px
-    // Theme tokens for panel rendering.
-    this.theme = {
+    // Temat z LAYOUT — jedno źródło prawdy dla kolorów
+    this.T = {
       panelBg: LAYOUT.theme.bg,
       rowHov:  LAYOUT.theme.rowHov,
       text:    LAYOUT.theme.text,
@@ -2481,7 +2499,6 @@ class LabUI {
       border:  LAYOUT.theme.border,
       btnText: LAYOUT.theme.btnText,
     };
-    this.T = this.theme; // compat alias for existing panel code
     this.activeId = null;
     this.expanded = {};
     this.dropdown = null;
@@ -2914,7 +2931,7 @@ class FloatWin {
 
   get W(){ return this.totalW; }
   get titleH(){ return this.headerVisible ? LAYOUT.titleH : 0; }
-  get T(){ return this._ui.theme; }   // compat getter
+  get T(){ return this._ui.T; }   // expose theme for external callers
 
   // Total rendered height (title + content or just title)
   get visibleH(){
@@ -2938,7 +2955,7 @@ class FloatWin {
   drawTitleBar(ctx){
     if(!this.headerVisible) return; // okno bez nagłówka — pomijamy całość
     const {x, y, totalW: w, title, color, collapsed, titleH} = this;
-    const theme = this._ui.theme;
+    const T = this._ui.T;
     const h = titleH;
 
     // Shadow (drawn before fill so it shows outside)
@@ -2946,7 +2963,7 @@ class FloatWin {
     ctx.shadowColor = 'rgba(0,0,0,0.45)';
     ctx.shadowBlur  = 10;
     ctx.shadowOffsetY = 3;
-    ctx.fillStyle = theme.panelBg;
+    ctx.fillStyle = T.panelBg;
     ctx.fillRect(x, y, w, h);
     ctx.restore();
 
@@ -2955,7 +2972,7 @@ class FloatWin {
     ctx.fillRect(x, y, 3, h);
 
     // Title text
-    ctx.fillStyle = theme.text;
+    ctx.fillStyle = T.text;
     ctx.font = LAYOUT.fontBold + LAYOUT.fontLg + ' "Inter",system-ui,sans-serif';
     ctx.textAlign = 'left';
     ctx.fillText(title, x + LAYOUT.padding, y + h * 0.68);
@@ -2973,7 +2990,7 @@ class FloatWin {
     ctx.textAlign = 'left';
 
     // Bottom border
-    ctx.strokeStyle = theme.border;
+    ctx.strokeStyle = T.border;
     ctx.lineWidth = 1;
     ctx.beginPath(); ctx.moveTo(x, y + h - 0.5); ctx.lineTo(x + w, y + h - 0.5); ctx.stroke();
 
@@ -2986,7 +3003,7 @@ class FloatWin {
 
     // ── Measure pass (dry) dla autoWidth ────────────────────────────
     // Zbiera szerokość content bez rysowania. Content function widzi
-    // ui._dryRun === true i używa createBarPillRenderer(ui) które w dry mode
+    // ui._dryRun === true i używa _barPillHelper(ui) które w dry mode
     // inkrementuje tylko kursor. Na końcu ustawia ui.contentW.
     if(this.autoWidth && this.content && !this.collapsed){
       this._ui._dryRun  = true;
@@ -3732,7 +3749,6 @@ function drawSimPanel(ui){
   ui.y += 26;
 
   if(ui.section('sim','Symulacja',UI_COLORS.simulator)){
-    ui.row('sim.layers',   REG.params['sim.layers']);
     ui.row('sim.perLayer', REG.params['sim.perLayer']);
     ui.row('sim.substeps', REG.params['sim.substeps']);
   }
@@ -3782,6 +3798,17 @@ function drawGasPanel(ui){
   const gasesForTab = Array.from({length: simState.layerCount}, (_,i) => ({color: simState.gases[i].color}));
   const newSel = ui.gasTabs(gasesForTab, selectedLayer);
   if(newSel !== selectedLayer){ selectedLayer = newSel; updateSensorViz(); }
+
+  const actionW = Math.floor((ui.W - ui.p*2 - 12) / 3);
+  const actionY = ui.y;
+  if(ui.btn('+ Dodaj gaz', ui.p, actionY, actionW, 22)) addGasFromMenu();
+  if(ui.btn('⧉ Duplikuj', ui.p + actionW + 6, actionY, actionW, 22)) duplicateSelectedGas();
+  if(ui.btn('− Usuń', ui.p + (actionW + 6) * 2, actionY, actionW, 22) && simState.layerCount > 1) removeSelectedGas();
+  ui.y += 28;
+
+  if(ui.section('g.manage','Warstwy gazów', gasColor)){
+    ui.row('sim.layers', REG.params['sim.layers']);
+  }
 
   // Previews
   ui.previewsRow([{label:'Dna',cvEl:dnaMini},{label:'Sensor',cvEl:sensorMini},{label:'Wspólna',cvEl:commonMini}]);
@@ -4182,92 +4209,95 @@ function drawAmandaPanel(ui){
 //   lx = Input.x - ui._winX
 //   ly = Input.y - (ui._winY + ui._titleH)
 // ══════════════════════════════════════════════════════════════════════
-const UI_BAR = UI_STYLE.bar;
-const BAR_H = UI_BAR.height;          // compat alias
-const BAR_BTN_H = UI_BAR.buttonH;     // compat alias
-const BAR_PAD = UI_BAR.pillPadX;      // compat alias
+const BAR_H = 40;           // wysokość baru (lokalne koordynaty)
+const BAR_BTN_H = 26;       // wysokość przycisku/pigułki
+const BAR_PAD = 8;          // poziomy padding wewnątrz pigułki
 
-// Shared pill renderer for dock/top/bottom bar content functions.
-// Supports dry mode used by FloatWin autoWidth measurement.
-function createBarPillRenderer(ui){
+// Shared pill renderer dla content-funkcji baru.
+// Wspiera tryb "dry" (ui._dryRun=true) używany przez FloatWin autoWidth:
+// w dry mode pill/sep/text/dot nie rysują, tylko inkrementują kursor,
+// żeby getTotalWidth() zwróciła dokładną szerokość zawartości.
+function _barPillHelper(ui){
   const ctx = ui.ctx;
-  const theme = ui.theme;
-  const barY = Math.floor((UI_BAR.height - UI_BAR.buttonH) / 2);
-  const isDryRun = !!ui._dryRun;
-  const localX = isDryRun ? 0 : (Input.x - ui._winX);
-  const localY = isDryRun ? 0 : (Input.y - (ui._winY + ui._titleH));
-  const cursor = { x: UI_BAR.pillPadX };
+  const T   = ui.T;
+  const BY  = Math.floor((BAR_H - BAR_BTN_H) / 2);
+  const dry = !!ui._dryRun;
+  const lx  = dry ? 0 : (Input.x - ui._winX);
+  const ly  = dry ? 0 : (Input.y - (ui._winY + ui._titleH));
+  const state = { cx: BAR_PAD };
 
   function pill(label, w, active, hov, accent){
-    const x = cursor.x;
-    if(!isDryRun){
-      const bg = active ? (accent || theme.acc) : (hov ? UI_COLORS.blockHover : UI_COLORS.noBg);
+    const cx = state.cx;
+    if(!dry){
+      const bg = active ? (accent || T.acc) : (hov ? UI_COLORS.blockHover : UI_COLORS.noBg);
       ctx.fillStyle = bg;
-      ctx.fillRect(x, barY, w, UI_BAR.buttonH);
-      ctx.strokeStyle = active ? (accent || theme.acc) : theme.border;
+      ctx.fillRect(cx, BY, w, BAR_BTN_H);
+      ctx.strokeStyle = active ? (accent || T.acc) : T.border;
       ctx.lineWidth = 1;
-      ctx.strokeRect(x, barY, w, UI_BAR.buttonH);
-      ctx.fillStyle = active ? readableTextOn(accent || theme.acc) : (hov ? theme.text : theme.dim);
+      ctx.strokeRect(cx, BY, w, BAR_BTN_H);
+      ctx.fillStyle = active ? readableTextOn(accent || T.acc) : (hov ? T.text : T.dim);
       ctx.font = (active ? LAYOUT.fontBold : '') + LAYOUT.fontMd + ' "Inter",system-ui,sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(label, x + w/2, barY + UI_BAR.buttonH * 0.7);
+      ctx.fillText(label, cx + w/2, BY + BAR_BTN_H * 0.7);
       ctx.textAlign = 'left';
     }
-    cursor.x += w + UI_BAR.itemGap;
-    if(isDryRun) return false;
-    return Input.clicked && localX >= x && localX <= x+w && localY >= barY && localY <= barY+UI_BAR.buttonH;
+    state.cx += w + 4;
+    if(dry) return false;
+    return Input.clicked && lx >= cx && lx <= cx+w && ly >= BY && ly <= BY+BAR_BTN_H;
   }
   function sep(){
-    cursor.x += UI_BAR.separatorLead;
-    if(!isDryRun){
-      ctx.strokeStyle = theme.border;
+    state.cx += 6;
+    if(!dry){
+      ctx.strokeStyle = T.border;
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.moveTo(cursor.x, UI_BAR.separatorInsetY);
-      ctx.lineTo(cursor.x, UI_BAR.height - UI_BAR.separatorInsetY);
+      ctx.moveTo(state.cx, 6);
+      ctx.lineTo(state.cx, BAR_H - 6);
       ctx.stroke();
     }
-    cursor.x += UI_BAR.separatorTrail;
+    state.cx += 10;
   }
   function measure(label){
     ctx.font = LAYOUT.fontMd + ' "Inter",system-ui,sans-serif';
-    return ctx.measureText(label).width + UI_BAR.pillPadX * 2 + 2;
+    return ctx.measureText(label).width + BAR_PAD*2 + 2;
   }
   function hovAt(w){
-    if(isDryRun) return false;
-    const x = cursor.x;
-    return localX >= x && localX <= x+w && localY >= barY && localY <= barY+UI_BAR.buttonH;
+    if(dry) return false;
+    const cx = state.cx;
+    return lx >= cx && lx <= cx+w && ly >= BY && ly <= BY+BAR_BTN_H;
   }
+  // Wolny tekst (np. timer, MB) — cursor rośnie w obu trybach
   function text(str, opts){
     const o = opts || {};
-    const x = cursor.x;
+    const cx = state.cx;
     ctx.font = (o.bold ? LAYOUT.fontBold : '') + (o.small ? LAYOUT.fontSm : LAYOUT.fontMd) + ' "Inter",system-ui,sans-serif';
-    if(!isDryRun){
-      ctx.fillStyle = o.dim ? theme.dim : theme.text;
+    if(!dry){
+      ctx.fillStyle = o.dim ? T.dim : T.text;
       ctx.textAlign = 'left';
-      ctx.fillText(str, x, barY + UI_BAR.buttonH * 0.7);
+      ctx.fillText(str, cx, BY + BAR_BTN_H * 0.7);
     }
-    cursor.x += ctx.measureText(str).width + (o.gap != null ? o.gap : 6);
+    state.cx += ctx.measureText(str).width + (o.gap != null ? o.gap : 6);
   }
+  // Okrągła kropka wskaźnika (używana przez rec state)
   function dot(color){
-    const x = cursor.x;
-    if(!isDryRun && color && color !== 'transparent'){
+    const cx = state.cx;
+    if(!dry && color && color !== 'transparent'){
       ctx.fillStyle = color;
       ctx.beginPath();
-      ctx.arc(x + 8, barY + UI_BAR.buttonH/2, 5, 0, Math.PI*2);
+      ctx.arc(cx + 8, BY + BAR_BTN_H/2, 5, 0, Math.PI*2);
       ctx.fill();
     }
-    cursor.x += UI_BAR.dotAdvance;
+    state.cx += 18;
   }
-  function getX(){ return cursor.x; }
-  function setX(v){ cursor.x = v; }
-  function getTotalWidth(){ return cursor.x + UI_BAR.pillPadX; }
-  return { pill, sep, measure, hovAt, text, dot, getX, setX, barY, getTotalWidth };
+  function getX(){ return state.cx; }
+  function setX(v){ state.cx = v; }
+  function getTotalWidth(){ return state.cx + BAR_PAD; }
+  return { pill, sep, measure, hovAt, text, dot, getX, setX, BY, getTotalWidth };
 }
 
 // ── Top bar content: pigułki okien ON/OFF ────────────────────────────
 function drawTopBarContent(ui){
-  const h = createBarPillRenderer(ui);
+  const h = _barPillHelper(ui);
   const wins = [
     {id:'sim',       label:'Symulator'},
     {id:'gas',       label:'Gazy'},
@@ -4291,7 +4321,7 @@ function drawTopBarContent(ui){
 // ── Bottom bar content: transport | nagrywanie | zdjęcie | stan ──────
 function drawBottomBarContent(ui){
   const ctx = ui.ctx;
-  const h   = createBarPillRenderer(ui);
+  const h   = _barPillHelper(ui);
 
   // Transport
   const paused = simState.paused;
