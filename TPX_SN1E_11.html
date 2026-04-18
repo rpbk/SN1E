@@ -2119,8 +2119,27 @@ function sectionRow(name,label,ctxType,gi=-1){ return {type:'section',name,label
 function sectionOpen(ctxType,name,gi=-1){ const k=collapseKey(ctxType,name,gi); return uiCollapsed[k]!==false; }
 function toggleSection(row){ const k=collapseKey(row.ctxType,row.name,row.gi??-1); uiCollapsed[k]=!sectionOpen(row.ctxType,row.name,row.gi??-1); }
 function applyHudVisibility(){
-  // H chowa/pokazuje wszystkie okna za jednym razem
-  for(const win of winManager._wins) win.visible = !simState.hideHud;
+  // H chowa/pokazuje wszystkie okna — z pamięcią stanu sprzed ukrycia.
+  // Dzięki temu jeśli Debug był zamknięty przed H, po odchowaniu dalej jest zamknięty.
+  if(simState.hideHud){
+    if(!winManager._hiddenSnapshot){
+      winManager._hiddenSnapshot = {};
+      for(const win of winManager._wins){
+        winManager._hiddenSnapshot[win.id] = win.visible;
+      }
+    }
+    for(const win of winManager._wins) win.visible = false;
+  } else {
+    const snap = winManager._hiddenSnapshot;
+    if(snap){
+      for(const win of winManager._wins){
+        win.visible = snap[win.id] !== undefined ? snap[win.id] : true;
+      }
+      winManager._hiddenSnapshot = null;
+    } else {
+      for(const win of winManager._wins) win.visible = true;
+    }
+  }
 }
 
 function buildList(){
@@ -2830,7 +2849,7 @@ class LabUI {
 // Content is defined as a callback:  fn(ui: LabUI) => void
 // ══════════════════════════════════════════════════════════════════════
 class FloatWin {
-  constructor({ id, x, y, title, color=UI_COLORS.black, w, maxH=null, collapsed=false, content }){
+  constructor({ id, x, y, title, color=UI_COLORS.black, w, maxH=null, collapsed=false, content, headerVisible=true }){
     this.id        = id;
     this.x         = x;
     this.y         = y;
@@ -2838,6 +2857,7 @@ class FloatWin {
     this.color     = color;
     this.collapsed = collapsed;
     this.visible   = true;   // false = całkowicie ukryty (dock toggle)
+    this.headerVisible = headerVisible; // false = brak paska tytułu → nieprzesuwalne
     this.totalW    = w ?? LAYOUT.winW;  // legacy compat alias
     this.maxH      = maxH;
     this.content   = content;           // fn(ui) called each frame when open
@@ -2846,7 +2866,7 @@ class FloatWin {
   }
 
   get W(){ return this.totalW; }
-  get titleH(){ return LAYOUT.titleH; }
+  get titleH(){ return this.headerVisible ? LAYOUT.titleH : 0; }
   get T(){ return this._ui.T; }   // expose theme for external callers
 
   // Total rendered height (title + content or just title)
@@ -2863,11 +2883,13 @@ class FloatWin {
   }
 
   titleBarHit(cx, cy){
+    if(!this.headerVisible) return false;
     return cx >= this.x && cx <= this.x + this.totalW
         && cy >= this.y && cy <= this.y + this.titleH;
   }
 
   drawTitleBar(ctx){
+    if(!this.headerVisible) return; // okno bez nagłówka — pomijamy całość
     const {x, y, totalW: w, title, color, collapsed, titleH} = this;
     const T = this._ui.T;
     const h = titleH;
@@ -2949,9 +2971,9 @@ const winManager = {
     return null;
   },
 
-  // True if any window or the dock covers this point
+  // True if any window covers this point. topBar i bottomBar są teraz
+  // FloatWin'ami bez headera, więc hitTest je łapie naturalnie.
   hitAny(cx, cy, canvasH){
-    if(canvasH && cy <= LAYOUT.dockH) return true; // dock (góra)
     return !!this.hitTest(cx, cy);
   },
 
@@ -3661,14 +3683,6 @@ function drawSimPanel(ui){
   }
   if(ui.section('modes','Tryby',UI_COLORS.amanda)){
     ui.row('sim.commonMap',   REG.params['sim.commonMap']);
-    ui.row('sim.amanda',      REG.params['sim.amanda']);
-    if(simState.amandaMode){
-      ui.row('sim.amandaInterval', REG.params['sim.amandaInterval']);
-      ui.row('sim.amandaBits',     REG.params['sim.amandaBits']);
-      ui.row('sim.amandaDna',      REG.params['sim.amandaDna']);
-      ui.row('sim.amandaSensor',   REG.params['sim.amandaSensor']);
-      ui.row('sim.amandaLife',     REG.params['sim.amandaLife']);
-    }
     ui.row('sim.brownMode',   REG.params['sim.brownMode']);
     ui.row('sim.observerLink',REG.params['sim.observerLink']);
     ui.row('sim.reversed',    REG.params['sim.reversed']);
@@ -3992,18 +4006,45 @@ function ensureWins(){
   const W = uiCanvas.width, H = uiCanvas.height;
   const PW = LAYOUT.winW;  // panel width = 378
 
+  // ── Systemowe paski (header off → nieprzesuwalne) ─────────────────
+  // topBar nad bottomBar, oba wyśrodkowane poziomo, blisko górnej krawędzi.
+  const TOP_BAR_W = 560;
+  const BOT_BAR_W = 580;
+  const TOP_BAR_Y = 12;
+  const BOT_BAR_Y = TOP_BAR_Y + BAR_H + 8;
+
   winManager.add(new FloatWin({
-    id: 'sim', x: 0, y: LAYOUT.dockH,
+    id: '__topbar__',
+    x: Math.max(0, Math.floor((W - TOP_BAR_W) / 2)),
+    y: TOP_BAR_Y,
+    title: '', color: UI_COLORS.ink,
+    w: TOP_BAR_W,
+    headerVisible: false,
+    content: drawTopBarContent,
+  }));
+  winManager.add(new FloatWin({
+    id: '__bottombar__',
+    x: Math.max(0, Math.floor((W - BOT_BAR_W) / 2)),
+    y: BOT_BAR_Y,
+    title: '', color: UI_COLORS.ink,
+    w: BOT_BAR_W,
+    headerVisible: false,
+    content: drawBottomBarContent,
+  }));
+
+  // ── Panele zawartości ─────────────────────────────────────────────
+  winManager.add(new FloatWin({
+    id: 'sim', x: 0, y: BOT_BAR_Y + BAR_H + 20,
     title: 'Symulator', color: UI_COLORS.simulator,
     content: drawSimPanel,
   }));
   winManager.add(new FloatWin({
-    id: 'gas', x: W - PW, y: LAYOUT.dockH,
+    id: 'gas', x: W - PW, y: BOT_BAR_Y + BAR_H + 20,
     title: 'Gaz 1', color: simState.gases[0].color || UI_COLORS.gas,
     content: drawGasPanel,
   }));
 
-  // Kamera — lewy dół nad dockiem, zwinięta
+  // Kamera — lewy dół, zwinięta
   winManager.add(new FloatWin({
     id: 'camera',
     x: 0, y: H - 200,
@@ -4014,12 +4055,12 @@ function ensureWins(){
   // Cząstki — środek góra, zwinięte
   winManager.add(new FloatWin({
     id: 'particles',
-    x: Math.floor((W - PW) / 2), y: LAYOUT.dockH,
+    x: Math.floor((W - PW) / 2), y: BOT_BAR_Y + BAR_H + 20,
     title: 'Cząstki', color: UI_COLORS.particle, collapsed: true,
     content: drawParticlesPanel,
   }));
 
-  // Debug — prawy dół nad transportem, szerszy żeby wartości się mieściły
+  // Debug — prawy dół, szerszy żeby wartości się mieściły
   const dbgW = 260;
   winManager.add(new FloatWin({
     id: 'debug',
@@ -4028,150 +4069,199 @@ function ensureWins(){
     content: drawDebugPanel,
   }));
 
-  // Sesja — nad Kamerą (lewy dół), zwinięta domyślnie
+  // Sesja — lewy dół nad Kamerą, zwinięta
   winManager.add(new FloatWin({
     id: 'session',
     x: 0, y: H - 460,
     title: 'Sesja', color: UI_COLORS.session, collapsed: true,
     content: drawSessionPanel,
   }));
+
+  // Amanda Turing — wydzielone z Trybów, prawy obszar, zwinięte
+  winManager.add(new FloatWin({
+    id: 'amanda',
+    x: W - PW - 20, y: H - 380,
+    title: 'Amanda Turing', color: UI_COLORS.amanda, collapsed: true,
+    content: drawAmandaPanel,
+  }));
 }
 
 
 // ══════════════════════════════════════════════════════════════════════
-// DOCK — stały pasek na dole ekranu
-// Sekcje (od lewej): okna | transport | nagrywanie | eksport | stan
+// AMANDA TURING panel content
+// Wydzielone z Symulator → Tryby. Włącznik + parametry auto-tuningu.
 // ══════════════════════════════════════════════════════════════════════
-function drawDock(ctx, W, H){
-  const T   = LAYOUT.theme;
-  const DH  = LAYOUT.dockH;
-  const BH  = LAYOUT.dockBtnH;
-  const y0  = 0;
-  const BY  = y0 + Math.floor((DH - BH) / 2);  // Y przycisku w pasku
+function drawAmandaPanel(ui){
+  ui.row('sim.amanda', REG.params['sim.amanda']);
+  if(simState.amandaMode){
+    if(ui.section('amanda.cycle','Cykle automatyczne',UI_COLORS.amanda)){
+      ui.row('sim.amandaInterval', REG.params['sim.amandaInterval']);
+      ui.row('sim.amandaBits',     REG.params['sim.amandaBits']);
+      ui.row('sim.amandaDna',      REG.params['sim.amandaDna']);
+      ui.row('sim.amandaSensor',   REG.params['sim.amandaSensor']);
+      ui.row('sim.amandaLife',     REG.params['sim.amandaLife']);
+    }
+  }
+  Input.wheelDelta = 0;
+}
 
-  // Tło
-  ctx.fillStyle = 'rgba(244,244,242,0.98)';
-  ctx.fillRect(0, y0, W, DH);
-  ctx.strokeStyle = T.border;
-  ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.moveTo(0, y0 + DH - 0.5); ctx.lineTo(W, y0 + DH - 0.5); ctx.stroke();
+// ══════════════════════════════════════════════════════════════════════
+// BARY — Top (okna) i Bottom (akcje) jako content-funkcje FloatWinów
+// headerVisible: false → paski są bez nagłówka, nieprzesuwalne.
+// Rysują się w lokalnych współrzędnych (beginFrame już przetłumaczył ctx
+// do origin = (_winX, _winY + _titleH)). Hit test używa
+//   lx = Input.x - ui._winX
+//   ly = Input.y - (ui._winY + ui._titleH)
+// ══════════════════════════════════════════════════════════════════════
+const BAR_H = 40;           // wysokość baru (lokalne koordynaty)
+const BAR_BTN_H = 26;       // wysokość przycisku/pigułki
+const BAR_PAD = 8;          // poziomy padding wewnątrz pigułki
 
-  let cx = 10; // kursor x
-  const PAD = 8; // padding poziomy przycisku
+// Shared pill renderer dla content-funkcji baru.
+// Zwraca { pill(label, w, active, hov, accent), sep(), measure(label),
+//          hovAt(w), getX(), setX(v) }.
+function _barPillHelper(ui){
+  const ctx = ui.ctx;
+  const T   = ui.T;
+  const BY  = Math.floor((BAR_H - BAR_BTN_H) / 2);
+  const lx  = Input.x - ui._winX;
+  const ly  = Input.y - (ui._winY + ui._titleH);
+  const state = { cx: BAR_PAD };
 
-  // ── pomocnik: narysuj pigułkę ──────────────────────────────────────
   function pill(label, w, active, hov, accent){
+    const cx = state.cx;
     const bg = active ? (accent || T.acc) : (hov ? UI_COLORS.blockHover : UI_COLORS.noBg);
     ctx.fillStyle = bg;
-    ctx.fillRect(cx, BY, w, BH);
+    ctx.fillRect(cx, BY, w, BAR_BTN_H);
     ctx.strokeStyle = active ? (accent || T.acc) : T.border;
     ctx.lineWidth = 1;
-    ctx.strokeRect(cx, BY, w, BH);
-    // Jasny tekst na ciemnych akcentach, ciemny na jasnych (np. złoty)
+    ctx.strokeRect(cx, BY, w, BAR_BTN_H);
     ctx.fillStyle = active ? readableTextOn(accent || T.acc) : (hov ? T.text : T.dim);
     ctx.font = (active ? LAYOUT.fontBold : '') + LAYOUT.fontMd + ' "Inter",system-ui,sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(label, cx + w/2, BY + BH * 0.7);
+    ctx.fillText(label, cx + w/2, BY + BAR_BTN_H * 0.7);
     ctx.textAlign = 'left';
-    const clicked = Input.clicked && Input.x >= cx && Input.x <= cx+w && Input.y >= BY && Input.y <= BY+BH;
-    cx += w + 4;
+    const clicked = Input.clicked && lx >= cx && lx <= cx+w && ly >= BY && ly <= BY+BAR_BTN_H;
+    state.cx += w + 4;
     return clicked;
   }
+  function sep(){
+    state.cx += 6;
+    ctx.strokeStyle = T.border;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(state.cx, 6);
+    ctx.lineTo(state.cx, BAR_H - 6);
+    ctx.stroke();
+    state.cx += 10;
+  }
+  function measure(label){
+    ctx.font = LAYOUT.fontMd + ' "Inter",system-ui,sans-serif';
+    return ctx.measureText(label).width + BAR_PAD*2 + 2;
+  }
+  function hovAt(w){
+    const cx = state.cx;
+    return lx >= cx && lx <= cx+w && ly >= BY && ly <= BY+BAR_BTN_H;
+  }
+  function getX(){ return state.cx; }
+  function setX(v){ state.cx = v; }
+  return { pill, sep, measure, hovAt, getX, setX, BY };
+}
 
-  function sep(){ cx += 6; ctx.strokeStyle=T.border; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(cx,y0+6); ctx.lineTo(cx,y0+DH-6); ctx.stroke(); cx += 10; }
-
-  // ── 1. Pigułki okien ───────────────────────────────────────────────
+// ── Top bar content: pigułki okien ON/OFF ────────────────────────────
+function drawTopBarContent(ui){
+  const h = _barPillHelper(ui);
   const wins = [
-    {id:'sim',       label:'Sym'},
-    {id:'gas',       label:'Gaz'},
-    {id:'particles', label:'Cząst'},
-    {id:'camera',    label:'Kam'},
+    {id:'sim',       label:'Symulator'},
+    {id:'gas',       label:'Gazy'},
+    {id:'particles', label:'Cząstka'},
+    {id:'amanda',    label:'Amanda Turing'},
     {id:'session',   label:'Sesja'},
+    {id:'camera',    label:'Kamera'},
     {id:'debug',     label:'Debug'},
   ];
   for(const {id, label} of wins){
     const win = winManager.get(id);
     if(!win) continue;
     const active = win.visible && !win.collapsed;
-    const w = ctx.measureText(label).width + PAD*2 + 2;
-    const hov = Input.x >= cx && Input.x <= cx+w && Input.y >= BY && Input.y <= BY+BH;
-    if(pill(label, w, active, hov, win.color)) win.visible = !win.visible;
+    const w = h.measure(label);
+    if(h.pill(label, w, active, h.hovAt(w), win.color)) win.visible = !win.visible;
   }
+  ui.y = BAR_H; // claim height for FloatWin visibleH computation
+}
 
-  sep();
+// ── Bottom bar content: transport | nagrywanie | zdjęcie | stan ──────
+function drawBottomBarContent(ui){
+  const ctx = ui.ctx;
+  const T   = ui.T;
+  const h   = _barPillHelper(ui);
 
-  // ── 2. Transport ───────────────────────────────────────────────────
+  // Transport
   const paused = simState.paused;
-  const ppW = 72;
-  const ppHov = Input.x >= cx && Input.x <= cx+ppW && Input.y >= BY && Input.y <= BY+BH;
-  if(pill(paused ? '▶ Graj' : '⏸ Pauza', ppW, false, ppHov)) simState.paused = !simState.paused;
+  const ppW = 78;
+  if(h.pill(paused ? '▶ Graj' : '⏸ Pauza', ppW, false, h.hovAt(ppW))) simState.paused = !simState.paused;
 
-  const stW = 56;
-  const stHov = Input.x >= cx && Input.x <= cx+stW && Input.y >= BY && Input.y <= BY+BH;
+  const stW = 64;
   ctx.globalAlpha = paused ? 1.0 : 0.35;
-  if(pill('Krok .', stW, false, stHov) && paused) simState._stepOnce = true;
+  if(h.pill('▷ Krok', stW, false, h.hovAt(stW)) && paused) simState._stepOnce = true;
   ctx.globalAlpha = 1.0;
 
-  sep();
+  h.sep();
 
-  // ── 3. Nagrywanie ──────────────────────────────────────────────────
-  recState._blink = (_frameCount % 60) < 30; // miga co pół sekundy
+  // Nagrywanie
+  recState._blink = (_frameCount % 60) < 30;
   const rm = recState.mode;
-
   if(rm === 'idle'){
-    const rW = 56;
-    const rHov = Input.x >= cx && Input.x <= cx+rW && Input.y >= BY && Input.y <= BY+BH;
-    if(pill('⏺ REC', rW, false, rHov, '#c04040')) recStart();
+    const rW = 84;
+    if(h.pill('⏺ Nagrywaj', rW, false, h.hovAt(rW), '#c04040')) recStart();
   } else {
-    // Migający wskaźnik ●
+    // wskaźnik (kropka)
+    const dotX = h.getX();
     if(rm === 'recording' && recState._blink){
       ctx.fillStyle = '#e03030';
-      ctx.beginPath(); ctx.arc(cx+8, BY+BH/2, 5, 0, Math.PI*2); ctx.fill();
+      ctx.beginPath(); ctx.arc(dotX + 8, h.BY + BAR_BTN_H/2, 5, 0, Math.PI*2); ctx.fill();
     } else if(rm === 'paused'){
       ctx.fillStyle = '#c08020';
-      ctx.beginPath(); ctx.arc(cx+8, BY+BH/2, 5, 0, Math.PI*2); ctx.fill();
+      ctx.beginPath(); ctx.arc(dotX + 8, h.BY + BAR_BTN_H/2, 5, 0, Math.PI*2); ctx.fill();
     }
-    cx += 18;
+    h.setX(dotX + 18);
 
-    // Timer MM:SS
-    ctx.fillStyle = rm==='paused' ? T.dim : T.text;
+    // timer
+    ctx.fillStyle = rm === 'paused' ? T.dim : T.text;
     ctx.font = LAYOUT.fontBold + LAYOUT.fontMd + ' "Inter",system-ui,sans-serif';
     const timerStr = recElapsedStr();
-    ctx.fillText(timerStr, cx, BY + BH*0.7);
-    cx += ctx.measureText(timerStr).width + 6;
+    ctx.fillText(timerStr, h.getX(), h.BY + BAR_BTN_H*0.7);
+    h.setX(h.getX() + ctx.measureText(timerStr).width + 6);
 
-    // MB counter
+    // MB
     ctx.fillStyle = T.dim;
     ctx.font = LAYOUT.fontSm + ' "Inter",system-ui,sans-serif';
     const mbStr = recMB() + ' MB';
-    ctx.fillText(mbStr, cx, BY + BH*0.7);
-    cx += ctx.measureText(mbStr).width + 8;
+    ctx.fillText(mbStr, h.getX(), h.BY + BAR_BTN_H*0.7);
+    h.setX(h.getX() + ctx.measureText(mbStr).width + 8);
 
     const pLabel = rm === 'recording' ? '⏸' : '▶';
     const pW = 32;
-    const pHov = Input.x >= cx && Input.x <= cx+pW && Input.y >= BY && Input.y <= BY+BH;
-    if(pill(pLabel, pW, rm === 'paused', pHov, '#c08020')) recPause();
-
+    if(h.pill(pLabel, pW, rm === 'paused', h.hovAt(pW), '#c08020')) recPause();
     const sW = 32;
-    const sHov = Input.x >= cx && Input.x <= cx+sW && Input.y >= BY && Input.y <= BY+BH;
-    if(pill('⏹', sW, false, sHov, '#c04040')) recStop();
+    if(h.pill('⏹', sW, false, h.hovAt(sW), '#c04040')) recStop();
   }
 
-  sep();
+  h.sep();
 
-  // ── 4. Eksport PNG ─────────────────────────────────────────────────
-  const pngW = 52;
-  const pngHov = Input.x >= cx && Input.x <= cx+pngW && Input.y >= BY && Input.y <= BY+BH;
-  if(pill('PNG', pngW, false, pngHov)) exportPng();
+  // Zdjęcie (PNG)
+  const pngW = 68;
+  if(h.pill('📷 Zdjęcie', pngW, false, h.hovAt(pngW))) exportPng();
 
-  sep();
+  h.sep();
 
-  // ── 5. Stan save / load ────────────────────────────────────────────
-  const svW = 60, ldW = 68;
-  const svHov = Input.x >= cx && Input.x <= cx+svW && Input.y >= BY && Input.y <= BY+BH;
-  if(pill('💾 Zapisz', svW, false, svHov)) exportState();
-  const ldHov = Input.x >= cx && Input.x <= cx+ldW && Input.y >= BY && Input.y <= BY+BH;
-  if(pill('📂 Wczytaj', ldW, false, ldHov)) importStateFromFile();
+  // Stan save / load
+  const svW = 68;
+  if(h.pill('💾 Zapisz', svW, false, h.hovAt(svW))) exportState();
+  const ldW = 76;
+  if(h.pill('📂 Wczytaj', ldW, false, h.hovAt(ldW))) importStateFromFile();
+
+  ui.y = BAR_H;
 }
 
 function drawCanvasUI(){
@@ -4187,7 +4277,7 @@ function drawCanvasUI(){
     const gasWin = winManager.get('gas');
     if(gasWin) gasWin.color = simState.gases[selectedLayer].color || UI_COLORS.gas;
     winManager.render(uiCtx);
-    drawDock(uiCtx, uiCanvas.width, uiCanvas.height);
+    // Bary (topBar, bottomBar) są teraz FloatWin'ami i renderuje je winManager.
   } finally { _drawingUI = false; }
 }
 
