@@ -900,6 +900,8 @@ function resetPoolState(maxParticles){
   pool.alive = new Uint8Array(pool.max);
   pool.gasIndices = Array.from({length:MAX_LAYERS}, ()=>[]);
   pool.gasChunks = Array.from({length:MAX_LAYERS}, ()=>[]);
+  // Hard/soft reset porzuca wszelkie pending tuningi — leci od zera.
+  if(typeof gasPendingTargets !== 'undefined') _clearAllPendingTargets();
 }
 
 function rebuildGasChunks(gi){
@@ -1111,35 +1113,162 @@ function _requestParticlesCore(gi, target){
   updateGasCountInfoParams();
 }
 
-// Próg różnicy, powyżej którego wchodzi busy-fade. Dobrany tak, żeby drobne ticki slidera
-// nie migały fade'm, a duży skok przy przeciąganiu - tak.
-const _HEAVY_PARTICLE_DIFF = 250_000;
+// ── Rate-limited particle tuning ─────────────────────────────────────────────
+// Gdy diff między current a target jest duży (>50k), wpuszczamy operację do
+// kolejki pending i tick w każdej klatce konsumuje max RATE cząstek. Dzięki
+// temu zmiana 3M→200k nie zawiesza frame'a, tylko rozkłada się na ~28 klatek.
+const _PARTICLE_SYNC_THRESHOLD = 50_000;     // mniej niż to → sync, instant response
+const _PARTICLE_RATE_PER_FRAME = 100_000;    // budżet na klatkę (spawn + kill razem)
 
-function requestParticles(gi, target){
-  // Gdy jesteśmy już w środku hard/soft rebuild — busy-fade jest aktywny na zewnątrz, leć sync.
-  if(rebuildRunning) return _requestParticlesCore(gi, target);
-  const current = pool.gasIndices[gi]?.length || 0;
+// Pending state — per gaz osobny target i opcjonalny callback po zakończeniu.
+// Int32Array + -1 zamiast Array + null, bo tańsze pamięciowo.
+const gasPendingTargets = new Int32Array(MAX_LAYERS);
+const gasPendingCallbacks = new Array(MAX_LAYERS).fill(null);
+let _hasPendingTargets = false;
+gasPendingTargets.fill(-1);
+
+function _clearAllPendingTargets(){
+  gasPendingTargets.fill(-1);
+  for(let i=0; i<MAX_LAYERS; i++) gasPendingCallbacks[i] = null;
+  _hasPendingTargets = false;
+}
+
+// Async request: małe zmiany sync, duże do kolejki. onDone odpala się po
+// osiągnięciu targetu (przydatne dla removeGasSoft itp.).
+function requestParticlesAsync(gi, target, onDone=null){
+  if(rebuildRunning){
+    _requestParticlesCore(gi, target);
+    if(onDone) onDone();
+    return;
+  }
   const clamped = Math.round(Number(target) || 0);
   const effective = clamped <= 0 ? 0 : clamp(clamped, 1, getGasParticleBudget(gi));
+  const current = pool.gasIndices[gi]?.length || 0;
   const diff = Math.abs(effective - current);
-  if(diff >= _HEAVY_PARTICLE_DIFF){
-    runBusy(()=>_requestParticlesCore(gi, target), { label: 'tuning…' });
-  } else {
+  if(diff < _PARTICLE_SYNC_THRESHOLD){
     _requestParticlesCore(gi, target);
+    if(onDone) onDone();
+    return;
+  }
+  // Duża zmiana → do kolejki. Nadpisuje poprzedni target (ostatni wins).
+  gasPendingTargets[gi] = effective;
+  gasPendingCallbacks[gi] = onDone;
+  _hasPendingTargets = true;
+  setBusyUi(true);
+  debugStats.status = 'tuning…';
+}
+
+function requestParticles(gi, target){
+  requestParticlesAsync(gi, target, null);
+}
+
+// Batch: wiele gazów naraz, wspólna kolejka.
+function requestParticlesForAllLayers(targetPerLayer){
+  const t = Math.max(1, Math.round(Number(targetPerLayer) || 1));
+  if(rebuildRunning){
+    for(let gi=0; gi<simState.layerCount; gi++) _requestParticlesCore(gi, t);
+    return;
+  }
+  let anyAsync = false;
+  for(let gi=0; gi<simState.layerCount; gi++){
+    const arr = pool.gasIndices[gi];
+    if(!arr) continue;
+    const current = arr.length;
+    const diff = Math.abs(t - current);
+    if(diff < _PARTICLE_SYNC_THRESHOLD){
+      _requestParticlesCore(gi, t);
+    } else {
+      gasPendingTargets[gi] = clamp(t, 1, getGasParticleBudget(gi));
+      gasPendingCallbacks[gi] = null;
+      anyAsync = true;
+    }
+  }
+  if(anyAsync){
+    _hasPendingTargets = true;
+    setBusyUi(true);
+    debugStats.status = 'tuning all…';
   }
 }
 
-// Batchowa zmiana dla wielu gazów naraz — jeden wspólny fade zamiast kilku mrugnięć.
-function requestParticlesForAllLayers(targetPerLayer){
-  const t = Math.max(1, Math.round(Number(targetPerLayer) || 1));
-  let totalDiff = 0;
-  for(let i=0; i<simState.layerCount; i++){
-    const current = pool.gasIndices[i]?.length || 0;
-    totalDiff += Math.abs(t - current);
+// Tick: wywoływany raz na klatkę z frame(). Konsumuje max RATE cząstek.
+function _tickPendingParticles(){
+  if(!_hasPendingTargets) return;
+  if(rebuildRunning) return;  // rebuild/softReset załatwia wszystko sync
+
+  let budget = _PARTICLE_RATE_PER_FRAME;
+  let stillPending = false;
+  const completed = [];
+
+  for(let gi=0; gi<MAX_LAYERS; gi++){
+    const target = gasPendingTargets[gi];
+    if(target < 0) continue;
+    if(budget <= 0){ stillPending = true; break; }
+
+    const arr = pool.gasIndices[gi];
+    if(!arr){ gasPendingTargets[gi] = -1; continue; }
+
+    const diff = target - arr.length;
+    if(diff > 0){
+      // Spawn
+      const todo = Math.min(diff, budget);
+      let did = 0;
+      for(let k=0; k<todo; k++){
+        const idx = allocParticleIndex();
+        if(idx < 0){
+          // Pool wyczerpany — clamp target do obecnej długości, skończ tuning.
+          gasPendingTargets[gi] = arr.length;
+          break;
+        }
+        arr.push(idx);
+        spawnParticleAtIndex(gi, idx);
+        did++;
+      }
+      budget -= did;
+    } else if(diff < 0){
+      // Kill — batch writeBuffer jako jeden zakres (lub kilka po sort).
+      const todo = Math.min(-diff, budget);
+      const killed = arr.splice(arr.length - todo, todo);
+      _batchKillIndices(killed);
+      budget -= todo;
+    }
+
+    simState.gases[gi].particleCount = arr.length;
+    rebuildGasChunks(gi);
+
+    if(arr.length === gasPendingTargets[gi]){
+      completed.push(gi);
+      gasPendingTargets[gi] = -1;
+    } else {
+      stillPending = true;
+    }
   }
-  const work = ()=>{ for(let i=0; i<simState.layerCount; i++) _requestParticlesCore(i, t); };
-  if(rebuildRunning || totalDiff < _HEAVY_PARTICLE_DIFF) work();
-  else runBusy(work, { label: 'tuning all…' });
+
+  // Sprawdź gazy których nie dotknęliśmy (skończył się budget budżet lub iter break)
+  if(!stillPending){
+    for(let gi=0; gi<MAX_LAYERS; gi++){
+      if(gasPendingTargets[gi] >= 0){ stillPending = true; break; }
+    }
+  }
+
+  trimHighWater();
+  refreshParticleBudgetUI();
+  updateGasCountInfoParams();
+
+  // Callbacki po zakończeniu (np. dla removeGasSoft)
+  for(const gi of completed){
+    const cb = gasPendingCallbacks[gi];
+    gasPendingCallbacks[gi] = null;
+    if(cb){ try{ cb(); }catch(e){ console.error('[pending callback]', e); } }
+  }
+
+  if(!stillPending){
+    _hasPendingTargets = false;
+    layersDirty = true;
+    writeLayerData(false);
+    writeSimData();
+    setBusyUi(false);
+    debugStats.status = 'running';
+  }
 }
 
 function resetAllParticlesFromState(){
@@ -1176,7 +1305,15 @@ function addGasSoft(sourceIndex=null){
 function removeGasSoft(removeAt=selectedLayer){
   if(simState.layerCount <= 1) return;
   removeAt = clamp(removeAt|0, 0, simState.layerCount - 1);
-  requestParticles(removeAt, 0);
+  // Pending tuning dla tego gazu porzucamy — i tak za chwilę splice shift'uje indeksy.
+  if(gasPendingTargets[removeAt] >= 0){
+    gasPendingTargets[removeAt] = -1;
+    gasPendingCallbacks[removeAt] = null;
+  }
+  // Sync kill — musimy znieść cząstki PRZED splice, bo indeksy gazów po removeAt
+  // za chwilę się przesuną. _requestParticlesCore(0) + _batchKillIndices jest szybkie
+  // (jeden writeBuffer per ciągły zakres), ale przy mega-gazie 3M+ może być hicup.
+  _requestParticlesCore(removeAt, 0);
   pool.gasIndices.splice(removeAt, 1);
   pool.gasIndices.push([]);
   pool.gasChunks.splice(removeAt, 1);
@@ -1184,6 +1321,13 @@ function removeGasSoft(removeAt=selectedLayer){
   simState.gases.splice(removeAt, 1);
   simState.gases.push(createDefaultGas(simState.gases.length));
   simState.layerCount--;
+  // Shift pending targets/callbacków by odpowiadały nowym indeksom po splice.
+  for(let gi=removeAt; gi<MAX_LAYERS-1; gi++){
+    gasPendingTargets[gi] = gasPendingTargets[gi+1];
+    gasPendingCallbacks[gi] = gasPendingCallbacks[gi+1];
+  }
+  gasPendingTargets[MAX_LAYERS-1] = -1;
+  gasPendingCallbacks[MAX_LAYERS-1] = null;
   for(let gi=removeAt; gi<simState.layerCount; gi++){
     simState.gases[gi].particleCount = pool.gasIndices[gi].length;
     for(const idx of pool.gasIndices[gi]) rewriteParticleLayer(idx, gi);
@@ -5396,6 +5540,9 @@ function frame(t){
   debugStats.seed = SESSION_SEED.toString(16).toUpperCase();
   debugStats.log = sessionLog.events.length;
   if(simState.amandaMode) amandaApplyPending();
+  // Rate-limited particle tuning: konsumuje max _PARTICLE_RATE_PER_FRAME cząstek
+  // z kolejki (dodawanie/usuwanie). Nie blokuje klatki.
+  _tickPendingParticles();
   if(layersDirty) writeLayerData(false);
   const emittersMoved = false;
   updateBrownSensors();
