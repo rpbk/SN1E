@@ -990,6 +990,14 @@ function writeParticleRecord(idx, record){
 
 function spawnParticleAtIndex(gi, idx){
   const rec = buildSpawnParticleRecord(gi);
+  const arr = pool.gasIndices[gi] || [];
+  if((simState.gases[gi]?.lc?.mode === 'point') && arr.length === 0){
+    const g = simState.gases[gi];
+    rec[0] = g.emitter.x;
+    rec[1] = g.emitter.y;
+    rec[2] = g.emitter.vx || 0.0015;
+    rec[3] = g.emitter.vy || 0.0;
+  }
   writeParticleRecord(idx, rec);
   pool.alive[idx] = 1;
 }
@@ -1017,6 +1025,20 @@ function updateGasCountInfoParams(){
     const id = `g${gi}.particleInfo`;
     if(REG.params[id]) REG.params[id].label = `Aktywne · ${pool.gasIndices[gi].length} / cel ${getGasParticleCount(gi)}`;
   }
+}
+
+function getEmitterParticleIndex(gi){
+  const arr = pool.gasIndices[gi];
+  if(arr && arr.length) return arr[0];
+  return gasParticleStarts[gi] || 0;
+}
+
+function syncEmitterParticleToState(gi){
+  const idx = getEmitterParticleIndex(gi);
+  if(!device || !particleBuffer || idx < 0) return;
+  const g = simState.gases[gi];
+  device.queue.writeBuffer(particleBuffer, idx * PARTICLE_FLOATS * 4, new Float32Array([g.emitter.x, g.emitter.y]));
+  rewriteParticleLayer(idx, gi);
 }
 
 function requestParticles(gi, target){
@@ -1218,7 +1240,7 @@ function writeLayerData(randomize=false){
     layerData[base+20]=g.sampler.selfBias ?? 1.0;
     layerData[base+21]=g.sampler.otherBias ?? -0.3;
     layerData[base+22]=g.sampler.emptyBias ?? 0.0;
-    layerData[base+23]=gasParticleStarts[i] || 0;
+    layerData[base+23]=(i < simState.layerCount) ? getEmitterParticleIndex(i) : 0;
     const deathModeIdx = life.deathMode==='none' ? 0 : 1;
     const respawnModeIdx = life.respawnMode==='emitter' ? 1 : life.respawnMode==='same_pos' ? 2 : 0;
     layerData[base+24] = trailModeIdx;    // rel mode reserved
@@ -2445,9 +2467,17 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     fmt:v=>v===0?'OFF':v.toFixed(2),
     get:()=>g().body.threshold||0, set:v=>{g().body.threshold=v; layersDirty=true; writeLayerData(false);}});
 
-  regParam({id:`g${gi}.l.mode`,label:'Tryb spawnu',type:'list',opts:SPAWN_OPTIONS.map(o=>o.lbl),get:()=>SPAWN_OPTIONS.findIndex(o=>o.v===g().lc.mode),set:v=>{g().lc.mode=SPAWN_OPTIONS[v].v; layersDirty=true; rebuild(); updateSensorViz(); renderUI();}});
-  regParam({id:`g${gi}.p.x`,label:'Pozycja X',type:'number',min:0,max:1000,step:10,fmt:v=>(v/1000).toFixed(3),get:()=>Math.round(g().emitter.x*1000),set:v=>{g().emitter.x=v/1000; layersDirty=true; writeLayerData(false); updateSensorViz(); renderOverlay();}});
-  regParam({id:`g${gi}.p.y`,label:'Pozycja Y',type:'number',min:0,max:1000,step:10,fmt:v=>(v/1000).toFixed(3),get:()=>Math.round(g().emitter.y*1000),set:v=>{g().emitter.y=v/1000; layersDirty=true; writeLayerData(false); updateSensorViz(); renderOverlay();}});
+  regParam({id:`g${gi}.l.mode`,label:'Tryb spawnu',type:'list',opts:SPAWN_OPTIONS.map(o=>o.lbl),get:()=>SPAWN_OPTIONS.findIndex(o=>o.v===g().lc.mode),set:v=>{
+    g().lc.mode=SPAWN_OPTIONS[v].v;
+    layersDirty=true;
+    writeLayerData(false);
+    syncEmitterParticleToState(gi);
+    updateSensorViz();
+    renderOverlay();
+    renderUI();
+  }});
+  regParam({id:`g${gi}.p.x`,label:'Pozycja X',type:'number',min:0,max:1000,step:10,fmt:v=>(v/1000).toFixed(3),get:()=>Math.round(g().emitter.x*1000),set:v=>{g().emitter.x=v/1000; layersDirty=true; writeLayerData(false); syncEmitterParticleToState(gi); updateSensorViz(); renderOverlay();}});
+  regParam({id:`g${gi}.p.y`,label:'Pozycja Y',type:'number',min:0,max:1000,step:10,fmt:v=>(v/1000).toFixed(3),get:()=>Math.round(g().emitter.y*1000),set:v=>{g().emitter.y=v/1000; layersDirty=true; writeLayerData(false); syncEmitterParticleToState(gi); updateSensorViz(); renderOverlay();}});
 }
 
 const uiStack=[{type:'root'}];
@@ -2684,9 +2714,10 @@ function moveEmitter(e){
   const base=gi*LAYER_FLOATS;
   layerData[base+0]=_cw.x; layerData[base+1]=_cw.y;
   if(device&&layerBuffer){ device.queue.writeBuffer(layerBuffer, base*4, layerData.subarray(base, base+LAYER_FLOATS)); }
-  // particleBuffer: pozycja samej cząstki-emitera na GPU (particle[gi], tylko pos.x/pos.y = 8 bajtów)
-  if(device&&particleBuffer){
-    device.queue.writeBuffer(particleBuffer, gi*PARTICLE_FLOATS*4, new Float32Array([_cw.x, _cw.y]));
+  // particleBuffer: pozycja realnej cząstki-emitera na GPU
+  const emitterIdx = getEmitterParticleIndex(gi);
+  if(device&&particleBuffer && emitterIdx >= 0){
+    device.queue.writeBuffer(particleBuffer, emitterIdx*PARTICLE_FLOATS*4, new Float32Array([_cw.x, _cw.y]));
   }
   layersDirty=false;
   renderOverlay(); updateSensorViz();
