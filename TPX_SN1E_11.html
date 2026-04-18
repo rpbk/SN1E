@@ -1041,7 +1041,7 @@ function syncEmitterParticleToState(gi){
   rewriteParticleLayer(idx, gi);
 }
 
-function requestParticles(gi, target){
+function _requestParticlesCore(gi, target){
   target = Math.round(Number(target) || 0);
   const allowZero = target <= 0;
   target = allowZero ? 0 : clamp(target, 1, getGasParticleBudget(gi));
@@ -1061,6 +1061,37 @@ function requestParticles(gi, target){
   trimHighWater();
   refreshParticleBudgetUI();
   updateGasCountInfoParams();
+}
+
+// Próg różnicy, powyżej którego wchodzi busy-fade. Dobrany tak, żeby drobne ticki slidera
+// nie migały fade'm, a duży skok przy przeciąganiu - tak.
+const _HEAVY_PARTICLE_DIFF = 250_000;
+
+function requestParticles(gi, target){
+  // Gdy jesteśmy już w środku hard/soft rebuild — busy-fade jest aktywny na zewnątrz, leć sync.
+  if(rebuildRunning) return _requestParticlesCore(gi, target);
+  const current = pool.gasIndices[gi]?.length || 0;
+  const clamped = Math.round(Number(target) || 0);
+  const effective = clamped <= 0 ? 0 : clamp(clamped, 1, getGasParticleBudget(gi));
+  const diff = Math.abs(effective - current);
+  if(diff >= _HEAVY_PARTICLE_DIFF){
+    runBusy(()=>_requestParticlesCore(gi, target), { label: 'tuning…' });
+  } else {
+    _requestParticlesCore(gi, target);
+  }
+}
+
+// Batchowa zmiana dla wielu gazów naraz — jeden wspólny fade zamiast kilku mrugnięć.
+function requestParticlesForAllLayers(targetPerLayer){
+  const t = Math.max(1, Math.round(Number(targetPerLayer) || 1));
+  let totalDiff = 0;
+  for(let i=0; i<simState.layerCount; i++){
+    const current = pool.gasIndices[i]?.length || 0;
+    totalDiff += Math.abs(t - current);
+  }
+  const work = ()=>{ for(let i=0; i<simState.layerCount; i++) _requestParticlesCore(i, t); };
+  if(rebuildRunning || totalDiff < _HEAVY_PARTICLE_DIFF) work();
+  else runBusy(work, { label: 'tuning all…' });
 }
 
 function resetAllParticlesFromState(){
@@ -2317,15 +2348,15 @@ function regParam(def){
 }
 function pRow(id,extra){ const p=REG.params[id]; if(!p) return null; const base={label:p.label,_pid:id,...(extra||{})}; if(p.type==='list') return {...base,type:'list',opts:p.opts,get:p.get,set:p.set}; if(p.type==='number') return {...base,type:'number',min:typeof p.min==='function'?p.min():p.min,max:typeof p.max==='function'?p.max():p.max,step:p.step||1,fmt:p.fmt,get:p.get,set:p.set}; if(p.type==='color') return {...base,type:'color',get:p.get,set:p.set}; return null; }
 
-// Debounced rebuild — prevents stuttering when dragging perLayer/layers slider
+// Debounced soft reset — prevents stuttering when dragging perLayer/layers slider
 let _rebuildTimer = null;
 function rebuildDebounced(delay=180){
   clearTimeout(_rebuildTimer);
-  _rebuildTimer = setTimeout(()=>{ rebuild(); }, delay);
+  _rebuildTimer = setTimeout(()=>{ softReset(); }, delay);
 }
 
 regParam({id:'sim.layers',label:'Gazy',type:'number',min:1,max:MAX_LAYERS,step:1,get:()=>simState.layerCount,set:v=>{ const next=clamp(Math.round(v),1,MAX_LAYERS); while(simState.layerCount < next) addGasSoft(); while(simState.layerCount > next) removeGasSoft(simState.layerCount-1); renderUI(); }});
-regParam({id:'sim.perLayer',label:'Cząstki / gaz',type:'number',min:1,max:()=>getMaxPerLayerByApi(simState.layerCount),step:10000,get:()=>Math.round(getTotalParticles()/Math.max(1,simState.layerCount)),set:v=>{const next=clamp(Math.round(v),1,getMaxPerLayerByApi(simState.layerCount)); for(let i=0;i<simState.layerCount;i++) requestParticles(i, next); sanitizeGasParticleCounts(); writeLayerData(false); writeSimData(); renderUI();}});
+regParam({id:'sim.perLayer',label:'Cząstki / gaz',type:'number',min:1,max:()=>getMaxPerLayerByApi(simState.layerCount),step:10000,get:()=>Math.round(getTotalParticles()/Math.max(1,simState.layerCount)),set:v=>{const next=clamp(Math.round(v),1,getMaxPerLayerByApi(simState.layerCount)); requestParticlesForAllLayers(next); sanitizeGasParticleCounts(); writeLayerData(false); writeSimData(); renderUI();}});
 regParam({id:'sim.decay',label:'Zanikanie śladu',type:'number',min:0,max:255,step:1,fmt:v=>saneDecay(v)+' · '+(saneDecay(v)/255).toFixed(3),get:()=>simState.blurDecay,set:v=>{simState.blurDecay=saneDecay(v);}});
 regParam({id:'sim.commonMap',label:'Wspólna mapa',type:'list',opts:['OFF','ON'],get:()=>simState.commonMap?1:0,set:v=>{simState.commonMap=!!v; invalidateCommonGpuCache(); updateSensorViz(); renderUI();}});
 regParam({id:'sim.amanda',label:'Tryb Amandy',type:'list',opts:['Nie','Tak'],get:()=>simState.amandaMode?1:0,set:v=>{simState.amandaMode=!!v; renderUI();}});
@@ -2635,7 +2666,7 @@ function activateCurrent(){
   if(row.type==='nav'){ uiStack.push(row.ctx); uiCursor=0; renderUI(); return; }
   if(row.type==='action'){
     if(row.act==='back'){ if(uiStack.length>1){ uiStack.pop(); uiCursor=0; renderUI(); } return; }
-    if(row.act==='rebuild'){ rebuild(); renderUI(); return; }
+    if(row.act==='rebuild'){ softReset(); renderUI(); return; }
     if(row.act==='randomize'){ randomizeEmitters(); renderUI(); return; }
     if(row.act==='toggleHud'){ simState.hideHud=!simState.hideHud; applyHudVisibility(); renderUI(); return; }
     if(row.act==='gasPrev'){ const gi=(uiStack[uiStack.length-1]?.gi ?? 0); uiStack[uiStack.length-1]={type:'gas',gi:(gi-1+simState.layerCount)%simState.layerCount}; uiCursor=0; renderUI(); return; }
@@ -2683,7 +2714,8 @@ window.addEventListener('keydown', e=>{
   if(k==='Backspace'){ e.preventDefault(); observed.clear(); return; }
   if(uiStack.length===1){
     if(k>='1' && k<='6'){ const gi=Number(k)-1; if(gi<simState.layerCount){ uiStack.push({type:'gas',gi}); uiCursor=0; renderUI(); return; } }
-    if(k==='r'){ rebuild(); renderUI(); return; }
+    if(k==='r'){ softReset(); renderUI(); return; }
+    if(k==='R'){ rebuild(); renderUI(); return; }
   }
 });
 
@@ -2729,7 +2761,7 @@ function moveEmitter(e){
 // ══════════════════════════════════════════════════════════════════════════════
 
 const Input = { x:-100, y:-100, isDown:false, wasDown:false, clicked:false, wheelDelta:0 };
-let _uiPending = { rebuild: false, randomize: false };  // deferred actions
+let _uiPending = { rebuild: false, hardRebuild: false, randomize: false };  // deferred actions
 let _drawingUI = false;  // re-entrancy guard
 window.addEventListener('pointermove', e => { Input.x = e.clientX; Input.y = e.clientY; winManager.onPointerMove(e.clientX, e.clientY); });
 window.addEventListener('pointerdown', e => { Input.x = e.clientX; Input.y = e.clientY; Input.isDown = true; winManager.onPointerDown(e.clientX, e.clientY); });
@@ -3927,7 +3959,7 @@ function sessionImportLight(){
           selectedLayer   = first.view.selectedLayer   ?? selectedLayer;
           selectedObserved= first.view.selectedObserved?? selectedObserved;
         }
-        _uiPending.rebuild = true;
+        _uiPending.hardRebuild = true;
       }
       const seedHex = (cassette.seed ?? 0).toString(16).toUpperCase();
       setStatus(`.light · wczytano ${cassette.frames} klatek · seed ${seedHex}`);
@@ -5137,24 +5169,87 @@ async function init(){
   inputTick();
   renderOverlay();
   // flush deferred UI actions (called outside drawCanvasUI to avoid re-entrancy)
-  if(_uiPending.rebuild){ _uiPending.rebuild=false; rebuild(); }
+  if(_uiPending.hardRebuild){ _uiPending.hardRebuild=false; _uiPending.rebuild=false; rebuild(); }
+  else if(_uiPending.rebuild){ _uiPending.rebuild=false; softReset(); }
   if(_uiPending.randomize){ _uiPending.randomize=false; randomizeEmitters(); }
   requestAnimationFrame(frame);
 }
 
+// runBusy: uniwersalny wrapper busy-fade dla dłuższych operacji soft.
+// Odracza pracę do następnej klatki, żeby UI zdążyło narysować fade przed jankiem.
+function runBusy(fn, { label='rebuild…' } = {}){
+  setBusyUi(true);
+  if(label) debugStats.status = label;
+  return new Promise(resolve=>{
+    requestAnimationFrame(()=>{
+      try{ fn(); } finally { setBusyUi(false); resolve(); }
+    });
+  });
+}
+
+// Ensure particleBuffer exists and has size for pool.max.
+// Returns true if buffer was (re)created.
+function ensureParticleBuffer(){
+  const targetSize = pool.max * PARTICLE_FLOATS * 4;
+  if(particleBuffer && particleBuffer.size === targetSize) return false;
+  if(particleBuffer){ try{ particleBuffer.destroy(); }catch{} }
+  particleBuffer = device.createBuffer({size: targetSize, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC});
+  return true;
+}
+
+// softReset: respawn wszystkich cząstek zgodnie z simState BEZ destroy+realloc particleBufferu
+// i BEZ dotykania trail targets / bind groupów. Dla przycisku "Przebuduj" i dla normalnej pracy.
+function softReset(){
+  if(!device){ return; }  // guard: init jeszcze nie skończony
+  if(rebuildRunning){ rebuildQueued = true; return; }
+  rebuildRunning = true;
+  runBusy(()=>{
+    try{
+      sanitizeParticleConfig();
+      // pool.max trzymamy w granicach API — nigdy nie zmniejsza ani nie zwiększa bufora, bo to constant.
+      if(!pool.max) pool.max = getMaxParticlesByApi();
+      perLayerCount = Math.round(getTotalParticles() / Math.max(1, simState.layerCount));
+      const bufferRecreated = ensureParticleBuffer();
+      resetPoolState(pool.max);
+      writeLayerData(false);
+      resetAllParticlesFromState();
+      writeSimData();
+      // Bind groupy trzymają referencje do particleBufferu — rebind tylko jeśli buffer poszedł do skasowania.
+      if(bufferRecreated){
+        renderBindGroup = device.createBindGroup({layout: pointPipeline.getBindGroupLayout(0), entries:[
+          {binding:0, resource:{buffer:particleBuffer}}, {binding:1, resource:{buffer:simBuffer}}, {binding:2, resource:{buffer:layerBuffer}}
+        ]});
+        rebuildTrailBindGroups();
+      }
+      refreshParticleBudgetUI();
+      updateGasCountInfoParams();
+      renderOverlay();
+      updateSensorViz();
+      setStatus(`Running. soft reset · pool ${pool.max.toLocaleString()} · live ${particleCount.toLocaleString()} · WG ${WORKGROUP}`);
+    } finally {
+      rebuildRunning = false;
+      if(rebuildQueued){
+        rebuildQueued = false;
+        softReset();
+      }
+    }
+  }, { label: 'soft reset…' });
+}
+
+// rebuild: pełna rekonstrukcja — używane po imporcie stanu, przy zmianie trail res,
+// albo ręcznie przez Shift+R. Niszczy particleBuffer (pool.max mogło się zmienić przez ensureGasStorage).
 function rebuild(){
   if(rebuildRunning){ rebuildQueued = true; return; }
   rebuildRunning = true;
-  setBusyUi(true);
-  requestAnimationFrame(()=>{
+  runBusy(()=>{
     try{
       resize();
       sanitizeParticleConfig();
       pool.max = getMaxParticlesByApi();
       perLayerCount = Math.round(getTotalParticles() / Math.max(1, simState.layerCount));
-      setStatus(`Running. Trail RGB sense live · pool ${pool.max.toLocaleString()} · live ${particleCount.toLocaleString()} · WG ${WORKGROUP}`);
-      if(particleBuffer){ try{ particleBuffer.destroy(); }catch{} }
-      particleBuffer = device.createBuffer({size: pool.max * PARTICLE_FLOATS * 4, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC});
+      // Force recreation — hard rebuild jawnie przeładowuje bufor.
+      if(particleBuffer){ try{ particleBuffer.destroy(); }catch{} particleBuffer = null; }
+      ensureParticleBuffer();
       createCommonMapTarget();
       writePresetBuffers();
       resetPoolState(pool.max);
@@ -5170,15 +5265,15 @@ function rebuild(){
       updateGasCountInfoParams();
       renderOverlay();
       updateSensorViz();
+      setStatus(`Running. Trail RGB sense live · pool ${pool.max.toLocaleString()} · live ${particleCount.toLocaleString()} · WG ${WORKGROUP}`);
     } finally {
       rebuildRunning = false;
-      setBusyUi(false);
       if(rebuildQueued){
         rebuildQueued = false;
         rebuild();
       }
     }
-  });
+  }, { label: 'hard rebuild…' });
 }
 
 function randomizeEmitters(){
@@ -5317,7 +5412,8 @@ function frame(t){
   inputTick();
   renderOverlay();
   // flush deferred UI actions (called outside drawCanvasUI to avoid re-entrancy)
-  if(_uiPending.rebuild){ _uiPending.rebuild=false; rebuild(); }
+  if(_uiPending.hardRebuild){ _uiPending.hardRebuild=false; _uiPending.rebuild=false; rebuild(); }
+  else if(_uiPending.rebuild){ _uiPending.rebuild=false; softReset(); }
   if(_uiPending.randomize){ _uiPending.randomize=false; randomizeEmitters(); }
   requestAnimationFrame(frame);
 }
