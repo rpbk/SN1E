@@ -2926,7 +2926,6 @@ let _winsReady = false;
 async function fixWebmDuration(blob, durationMs){
   const buf  = await blob.arrayBuffer();
   const data = new Uint8Array(buf);
-  const sec  = durationMs / 1000;
 
   // VINT size: zwraca {value, len}. Pierwszy bit '1' z lewej to wskaźnik długości; zeruje się.
   function readVint(off){
@@ -3029,29 +3028,43 @@ async function fixWebmDuration(blob, durationMs){
     return blob;
   }
 
-  // Znajdź Duration (0x4489) wśród dzieci Info
+  // Znajdź Duration (0x4489) i TimecodeScale (0x2AD7B1) wśród dzieci Info.
+  // WAŻNE: Duration w WebM jest wyrażone w jednostkach TimecodeScale, nie w sekundach.
+  // TimecodeScale określa długość jednostki w nanosekundach. Default = 1 000 000 ns (1 ms).
+  // Chrome zawsze używa 1 000 000, więc Duration value = ilość milisekund.
+  // Wzór: durationValue = durationMs * 1_000_000 / timecodeScaleNs
   const infoEnd = infoDataStart + infoSizeVal;
   let durValuePos = -1, durValueLen = 0;
+  let timecodeScaleNs = 1_000_000; // default WebM
   pos = infoDataStart;
   while(pos < infoEnd && pos < data.length - 1){
     const e = readId(pos);  if(!e) break;
     pos += e.len;
     const s = readVint(pos); if(!s) break;
     pos += s.len;
-    if(e.id === 0x4489){ durValuePos = pos; durValueLen = s.value; break; }
+    if(e.id === 0x4489){ durValuePos = pos; durValueLen = s.value; }
+    if(e.id === 0x2AD7B1){
+      // TimecodeScale jest uint big-endian, 1-8 bajtów
+      let ts = 0;
+      for(let k = 0; k < s.value; k++) ts = ts * 256 + data[pos + k];
+      if(ts > 0) timecodeScaleNs = ts;
+    }
     pos += s.value;
   }
+
+  // Oblicz wartość Duration w jednostkach TimecodeScale
+  const durationValue = durationMs * 1_000_000 / timecodeScaleNs;
 
   if(durValuePos >= 0){
     // ── Ścieżka A: update-in-place ──
     const view = new DataView(buf);
-    if(durValueLen === 8)      view.setFloat64(durValuePos, sec, false);
-    else if(durValueLen === 4) view.setFloat32(durValuePos, sec, false);
+    if(durValueLen === 8)      view.setFloat64(durValuePos, durationValue, false);
+    else if(durValueLen === 4) view.setFloat32(durValuePos, durationValue, false);
     else {
       console.warn('[rec] Duration has unexpected size:', durValueLen);
       return blob;
     }
-    console.log(`[rec] Duration updated in-place: ${sec.toFixed(3)}s (${durValueLen}B)`);
+    console.log(`[rec] Duration updated in-place: ${durationValue.toFixed(3)} units (${durValueLen}B), TimecodeScale=${timecodeScaleNs}ns → ${(durationMs/1000).toFixed(3)}s`);
     return new Blob([buf], { type: blob.type });
   }
 
@@ -3060,7 +3073,7 @@ async function fixWebmDuration(blob, durationMs){
   // Nowy element: 0x4489 (ID 2B) + 0x88 (size VINT = 8) + 8B big-endian float64
   const dur = new Uint8Array(11);
   dur[0] = 0x44; dur[1] = 0x89; dur[2] = 0x88;
-  new DataView(dur.buffer).setFloat64(3, sec, false);
+  new DataView(dur.buffer).setFloat64(3, durationValue, false);
 
   // Info size powiększa się o 11 — zakoduj ponownie (w tej samej długości VINT)
   const newInfoSizeBytes = encVint(infoSizeVal + 11, infoSizeLen);
@@ -3139,7 +3152,7 @@ async function fixWebmDuration(blob, durationMs){
     console.log('[rec] SeekHead patched (+11 dla pozycji >= ' + insertPosFromSeg + ')');
   }
 
-  console.log(`[rec] Duration inserted: ${sec.toFixed(3)}s`);
+  console.log(`[rec] Duration inserted: ${durationValue.toFixed(3)} units, TimecodeScale=${timecodeScaleNs}ns → ${(durationMs/1000).toFixed(3)}s`);
   return new Blob([out], { type: blob.type });
 }
 
