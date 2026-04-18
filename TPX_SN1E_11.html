@@ -38,18 +38,7 @@ canvas#uiCanvas{
   position:absolute;top:0;left:0;
   pointer-events:auto;
   z-index:15;
-  transition:opacity 120ms ease;
 }
-#uiBusyFade{
-  position:absolute;inset:0;
-  background:rgba(244,244,242,0.33);
-  opacity:0;
-  pointer-events:none;
-  transition:opacity 120ms ease;
-  z-index:14;
-}
-#cv-wrap.busy #uiBusyFade{opacity:1}
-#cv-wrap.busy canvas#uiCanvas{opacity:0.66}
 /* .hud i #overlayTop zastąpione przez FloatWin Debug */
 #sensorBigWrap{
   position:absolute;right:14px;bottom:14px;
@@ -73,7 +62,6 @@ canvas#uiCanvas{
 <div id="cv-wrap">
   <canvas id="gpuCanvas"></canvas>
   <canvas id="overlayCanvas"></canvas>
-  <div id="uiBusyFade"></div>
   <canvas id="uiCanvas"></canvas>
   <div id="sensorBigWrap"><canvas id="sensorBig" width="210" height="210"></canvas></div>
 </div>
@@ -90,13 +78,6 @@ const overlayCtx = overlayCanvas.getContext('2d');
 const uiCanvas = document.getElementById('uiCanvas');
 const uiCtx = uiCanvas.getContext('2d', { alpha: true });
 const cvWrap = document.getElementById('cv-wrap');
-const uiBusyFade = document.getElementById('uiBusyFade');
-let rebuildQueued = false;
-let rebuildRunning = false;
-function setBusyUi(active){
-  cvWrap.classList.toggle('busy', !!active);
-  if(active) debugStats.status = 'rebuild…';
-}
 const sensorMini = document.getElementById('sensorMini');
 const dnaMini = document.getElementById('dnaMini');
 const sensorBig = document.getElementById('sensorBig');
@@ -175,14 +156,32 @@ function ensureGasStorage(){
 }
 
 function setLayerCountFromGasMenu(nextCount, nextSelected=selectedLayer){
-  nextCount = clamp(Math.round(nextCount)||1, 1, MAX_LAYERS);
-  while(simState.layerCount < nextCount) addGasSoft();
-  while(simState.layerCount > nextCount) removeGasSoft(simState.layerCount-1);
+  simState.layerCount = clamp(Math.round(nextCount)||1, 1, MAX_LAYERS);
   selectedLayer = clamp(Math.round(nextSelected)||0, 0, simState.layerCount-1);
+  ensureGasStorage();
+  sanitizeGasParticleCounts();
+  invalidateCommonGpuCache();
+  rebuild();
   renderUI();
 }
 
-function addGasFromMenu(sourceIndex=null){ addGasSoft(sourceIndex); }
+function addGasFromMenu(sourceIndex=null){
+  if(simState.layerCount >= MAX_LAYERS) return;
+  const newIndex = simState.layerCount;
+  const sourceGas = Number.isInteger(sourceIndex) && sourceIndex >= 0 && sourceIndex < simState.layerCount ? simState.gases[sourceIndex] : null;
+  const newGas = sourceGas ? cloneGas(sourceGas) : createDefaultGas(newIndex);
+  if(!sourceGas){
+    const angle = (newIndex / Math.max(1, newIndex + 1)) * Math.PI * 2;
+    const radius = 0.22;
+    newGas.emitter.x = 0.5 + Math.cos(angle) * radius;
+    newGas.emitter.y = 0.5 + Math.sin(angle) * radius;
+  } else {
+    newGas.emitter.x = clamp(newGas.emitter.x + 0.03, 0.02, 0.98);
+    newGas.emitter.y = clamp(newGas.emitter.y + 0.03, 0.02, 0.98);
+  }
+  simState.gases[newIndex] = newGas;
+  setLayerCountFromGasMenu(newIndex + 1, newIndex);
+}
 
 function duplicateSelectedGas(){
   addGasFromMenu(selectedLayer);
@@ -191,7 +190,9 @@ function duplicateSelectedGas(){
 function removeSelectedGas(){
   if(simState.layerCount <= 1) return;
   const removeAt = clamp(selectedLayer, 0, simState.layerCount - 1);
-  removeGasSoft(removeAt);
+  simState.gases.splice(removeAt, 1);
+  simState.gases.push(createDefaultGas(simState.gases.length));
+  setLayerCountFromGasMenu(simState.layerCount - 1, Math.max(0, removeAt - (removeAt >= simState.layerCount - 1 ? 1 : 0)));
 }
 
 
@@ -385,7 +386,7 @@ let showBigSensor=false;
 let activeUiTouchPointers = new Set();
 let lastUiTouchTs = -1;
 
-const simData = new Float32Array(28);
+const simData = new Float32Array(24);
 const LAYER_FLOATS = 28;
 const layerData = new Float32Array(MAX_LAYERS * LAYER_FLOATS);
 const presetsData = new Uint32Array(MAX_PRESETS * 4);
@@ -398,38 +399,83 @@ function hexToRgb01(hex){const h=hex.replace('#','');return [parseInt(h.slice(0,
 function clamp(v,a,b){return Math.min(b,Math.max(a,v));}
 
 const UI_COLORS = {
-  ink: '#111111',
-  paper: 'rgba(244,244,242,0.96)',
-  paperSolid: '#f4f4f2',
-  line: '#cdcdc8',
-  lineStrong: '#96928b',
-  text: '#1d1d1b',
-  dim: '#66625c',
-  dimSoft: '#8f8b84',
-  hover: 'rgba(0,0,0,0.035)',
-  block: '#ecece8',
-  blockHover: '#e4e4df',
-  black: '#111111',
-  white: '#f7f7f4',
-  positive: '#2f8f5b',
-  negative: '#d85c57',
-  neutral: '#8f8b84',
-  simulator: '#111111',
-  gas: '#e0b72f',
-  particle: '#4dbd74',
-  amanda: '#e05a5a',
-  session: '#e59bd2',
-  music: '#d993df',
-  camera: '#6fa3ff',
-  debug: '#a46bff',
-  yesBg: '#111111',
-  yesText: '#f7f7f4',
-  noBg: '#f4f4f2',
-  noText: '#1d1d1b',
-  barBg: '#ecece8',
-  previewLabelBg: 'rgba(255,255,255,0.72)',
-  previewFrame: '#cfcfc9',
+  ink: '#111111',                       // Główny tekst - mocny, ciemny grafit
+  paper: 'rgba(255, 255, 255, 0.98)',   // Czyste, białe tło paneli
+  paperSolid: '#ffffff',                // Pełne białe tło dla dropdownów
+  line: 'rgba(0, 0, 0, 0.08)',          // Delikatne, subtelne ramki wewnątrz
+  lineStrong: 'rgba(0, 0, 0, 0.2)',     // Mocniejsze obramowania akcentowe
+  text: '#111111',                      // Domyślny tekst
+  dim: 'rgba(0, 0, 0, 0.5)',            // Zgaszony tekst pomocniczy (np. etykiety po lewej)
+  dimSoft: 'rgba(0, 0, 0, 0.25)',       // Bardzo zgaszony tekst
+  hover: 'rgba(0, 0, 0, 0.04)',         // Subtelny hover na rzędach
+  block: 'rgba(0, 0, 0, 0.03)',         // Tła dla przełączników
+  blockHover: 'rgba(0, 0, 0, 0.08)',    // Tła dla przełączników na hoverze
+  black: '#000000',
+  white: '#ffffff',
+  positive: '#111111',                  // W jasnym UI stan "włączony" to często po prostu mocny czarny
+  negative: '#ef4444',                  
+  neutral: 'rgba(0, 0, 0, 0.6)',
+  
+  // Kolory głównych paneli (na podstawie Twojego żółtego Symulatora)
+  simulator: '#facc15',                 // Żółty akcent z Twojego projektu
+  gas: '#f87171',                       // Domyślny czerwony/różowy (nadpisywany dynamicznie)
+  particle: '#f8fafc',                  // Jasnoszary/biały dla panelu Cząstki (nadpisywany)
+  amanda: '#1e293b',                    // Ciemny granat dla Amandy
+  session: '#f59e0b',                   // Zmieniono na pomarańcz z designu (bursztynowy)
+  camera: '#60a5fa',
+  debug: '#94a3b8',
+  
+  // Stany przełączników ON / OFF
+  yesBg: '#111111',                     // Włączony = czarne tło
+  yesText: '#ffffff',                   // Włączony = biały tekst
+  noBg: 'rgba(0, 0, 0, 0.05)',          // Wyłączony = jasnoszare tło
+  noText: 'rgba(0, 0, 0, 0.4)',         // Wyłączony = zgaszony tekst
+  
+  // Slider (Dopasowany do Twojego projektu - czarne wypełnienie na szarym tle)
+  barBg: 'rgba(0, 0, 0, 0.06)',         // Jasnoszary tor slidera
+  sliderFill: '#111111',                // Czarne wypełnienie
+  sliderFillHov: '#333333',             // Ciemnoszare na hover
+  sliderFillAct: '#000000',             // Kruczoczarne podczas ciągnięcia
+  
+  previewLabelBg: 'rgba(255, 255, 255, 0.9)',
+  previewFrame: 'rgba(0, 0, 0, 0.1)',
 };
+
+const ICONS = {
+  play: new Path2D('M5 3L19 12L5 21V3Z'), 
+  pause: new Path2D('M6 4H10V20H6V4ZM14 4H18V20H14V4Z'),
+  step: new Path2D('M5 4H7V20H5V4ZM9 4L20 12L9 20V4Z'),
+  rec: new Path2D('M12 22C17.5228 22 22 17.5228 22 12C22 6.47715 17.5228 2 12 2C6.47715 2 2 6.47715 2 12C2 17.5228 6.47715 22 12 22Z'),
+  stop: new Path2D('M6 6H18V18H6V6Z'),
+  camera: new Path2D('M23 19C23 19.5304 22.7893 20.0391 22.4142 20.4142C22.0391 20.7893 21.5304 21 21 21H3C2.46957 21 1.96086 20.7893 1.58579 20.4142C1.21071 20.0391 1 19.5304 1 19V8C1 7.46957 1.21071 6.96086 1.58579 6.58579C1.96086 6.21071 2.46957 6 3 6H7L9 3H15L17 6H21C21.5304 6 22.0391 6.21071 22.4142 6.58579C22.7893 6.96086 23 7.46957 23 8V19Z'),
+  zapisz: new Path2D('M19 21H5C4.46957 21 3.96086 20.7893 3.58579 20.4142C3.21071 20.0391 3 19.5304 3 19V5C3 4.46957 3.21071 3.96086 3.58579 3.58579C3.96086 3.21071 4.46957 3 5 3H16L21 8V19C21 19.5304 20.7893 20.0391 20.4142 20.4142C19.9609 20.7893 19.5304 21 19 21Z M17 21V13H7V21 M7 3V8H15V3'),
+  wczytaj: new Path2D('M22 19C22 19.5304 21.7893 20.0391 21.4142 20.4142C21.0391 20.7893 20.5304 21 20 21H4C3.46957 21 2.96086 20.7893 2.58579 20.4142C2.21071 20.0391 2 19.5304 2 19V5C2 4.46957 2.21071 3.96086 2.58579 3.58579C2.96086 3.21071 3.46957 3 4 3H9L11 5H20C20.5304 5 21.0391 5.21071 21.4142 5.58579C21.7893 5.96086 22 6.46957 22 7V19Z'),
+  chevronDown: new Path2D('M6 9L12 15L18 9'),
+  chevronRight: new Path2D('M9 18L15 12L9 6'),
+  sliders: new Path2D('M4 21V14M4 10V3M12 21V12M12 8V3M20 21V16M20 12V3M1 14H7M9 8H15M17 16H23'),
+  cloud: new Path2D('M17.5 19C19.9853 19 22 16.9853 22 14.5C22 12.1442 20.1915 10.2103 17.886 10.0256C17.3934 6.62002 14.4754 4 11 4C7.13401 4 4 7.13401 4 11C4 11.2332 4.01138 11.4638 4.03362 11.6908C1.78018 12.247 0 14.2831 0 16.75C0 19.6495 2.35051 22 5.25 22H17.5V19Z'),
+  amanda: new Path2D('M12 2L2 7L12 12L22 7L12 2ZM2 17L12 22L22 17M2 12L12 17L22 12'),
+  bug: new Path2D('M12 4C9.79086 4 8 5.79086 8 8V11H16V8C16 5.79086 14.2091 4 12 4ZM8 11V16C8 18.2091 9.79086 20 12 20C14.2091 20 16 18.2091 16 16V11H8ZM4 11H8M16 11H20M5 16H8M16 16H19M7 6L5 4M17 6L19 4M12 20V22'),
+  layers: new Path2D('M12 2L2 7L12 12L22 7L12 2Z M2 12L12 17L22 12 M2 17L12 22L22 17'),
+  symulator: new Path2D('M12 16C14.2091 16 16 14.2091 16 12C16 9.79086 14.2091 8 12 8C9.79086 8 8 9.79086 8 12C8 14.2091 9.79086 16 12 16Z M12 2V4 M12 20V22 M4 12H2 M22 12H20 M19.07 4.93L17.66 6.34 M6.34 17.66L4.93 19.07 M19.07 19.07L17.66 17.66 M6.34 6.34L4.93 4.93'),
+};
+
+function drawIcon(ctx, path, x, y, size=16, color='#000') {
+  ctx.save();
+  ctx.translate(x, y);
+  const scale = size / 24; // Jeśli Twoje SVG mają np. viewBox="0 0 16 16", zmień 24 na 16!
+  ctx.scale(scale, scale);
+  
+  // Wymuszamy piękny, cienki obrys
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.2 / scale; // Zawsze fizyczne 1.2px grubości na ekranie
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.stroke(path);
+  
+  // ctx.fillStyle = color; ctx.fill(path); // ODKOMENTUJ TO jeśli Twoje ikony używają fill zamiast stroke
+  ctx.restore();
+}
 
 function semanticValueColor(v){
   const n = Number(v);
@@ -883,464 +929,6 @@ function sanitizeParticleConfig(){
   sanitizeGasParticleCounts();
   simState.blurDecay = saneDecay(simState.blurDecay);
 }
-
-const pool = {
-  max: 0,
-  highWater: 0,
-  free: [],
-  alive: new Uint8Array(1),
-  gasIndices: Array.from({length:MAX_LAYERS}, ()=>[]),
-  gasChunks: Array.from({length:MAX_LAYERS}, ()=>[]),
-};
-
-function resetPoolState(maxParticles){
-  pool.max = Math.max(1, maxParticles|0);
-  pool.highWater = 0;
-  pool.free = [];
-  pool.alive = new Uint8Array(pool.max);
-  pool.gasIndices = Array.from({length:MAX_LAYERS}, ()=>[]);
-  pool.gasChunks = Array.from({length:MAX_LAYERS}, ()=>[]);
-  // Hard/soft reset porzuca wszelkie pending tuningi — leci od zera.
-  if(typeof gasPendingTargets !== 'undefined') _clearAllPendingTargets();
-}
-
-function rebuildGasChunks(gi){
-  const arr = pool.gasIndices[gi];
-  arr.sort((a,b)=>a-b);
-  const chunks = [];
-  let start = -1, prev = -1;
-  for(const idx of arr){
-    if(start < 0){ start = prev = idx; continue; }
-    if(idx === prev + 1){ prev = idx; continue; }
-    chunks.push({start, count: prev - start + 1});
-    start = prev = idx;
-  }
-  if(start >= 0) chunks.push({start, count: prev - start + 1});
-  pool.gasChunks[gi] = chunks;
-}
-
-function allocParticleIndex(){
-  if(pool.free.length) return pool.free.pop();
-  if(pool.highWater < pool.max) return pool.highWater++;
-  return -1;
-}
-
-function releaseParticleIndex(idx){
-  if(idx < 0 || idx >= pool.max) return;
-  pool.alive[idx] = 0;
-  pool.free.push(idx);
-}
-
-function trimHighWater(){
-  while(pool.highWater > 0){
-    const idx = pool.highWater - 1;
-    if(pool.alive[idx]) break;
-    const freeIdx = pool.free.indexOf(idx);
-    if(freeIdx >= 0) pool.free.splice(freeIdx, 1);
-    pool.highWater--;
-  }
-  particleCount = pool.highWater;
-}
-
-function buildDeadParticleRecord(){
-  const out = new Float32Array(PARTICLE_FLOATS);
-  out[0] = -1.0;
-  out[1] = -1.0;
-  out[4] = 0.0;
-  out[6] = 0.0;
-  out[8] = 0.0;
-  return out;
-}
-const DEAD_PARTICLE_RECORD = buildDeadParticleRecord();
-
-function buildSpawnParticleRecord(gi){
-  const g = simState.gases[gi];
-  const out = new Float32Array(PARTICLE_FLOATS);
-  const a = Math.random() * Math.PI * 2;
-  if(g.lc.mode==='chaos'){
-    if((simState.particleTopology||0) >= 1){
-      const cr = simState.circleRadius ?? 0.45;
-      const r2 = Math.sqrt(Math.random()) * cr * 0.98;
-      out[0] = 0.5 + Math.cos(a) * r2;
-      out[1] = 0.5 + Math.sin(a) * r2;
-    } else {
-      out[0] = Math.random() * 0.9999;
-      out[1] = Math.random() * 0.9999;
-    }
-  } else {
-    const r = Math.random() * 0.04;
-    out[0] = clamp(g.emitter.x + Math.cos(a)*r, 0, 0.9999);
-    out[1] = clamp(g.emitter.y + Math.sin(a)*r, 0, 0.9999);
-  }
-  out[2] = Math.cos(a) * 0.0015;
-  out[3] = Math.sin(a) * 0.0015;
-  out[4] = 1.0;
-  out[5] = Math.random() * 1000;
-  out[6] = gi;
-  out[7] = 0;
-  out[8] = 0.5 + Math.random() * 0.5;
-  out[9] = 0;
-  out[10]= (Math.random()*2)-1;
-  out[11]= 0;
-  return out;
-}
-
-function writeParticleRecord(idx, record){
-  if(!device || !particleBuffer || idx < 0) return;
-  device.queue.writeBuffer(particleBuffer, idx * PARTICLE_FLOATS * 4, record);
-}
-
-function spawnParticleAtIndex(gi, idx){
-  const rec = buildSpawnParticleRecord(gi);
-  const arr = pool.gasIndices[gi] || [];
-  if((simState.gases[gi]?.lc?.mode === 'point') && arr.length === 0){
-    const g = simState.gases[gi];
-    rec[0] = g.emitter.x;
-    rec[1] = g.emitter.y;
-    rec[2] = g.emitter.vx || 0.0015;
-    rec[3] = g.emitter.vy || 0.0;
-  }
-  writeParticleRecord(idx, rec);
-  pool.alive[idx] = 1;
-}
-
-function killParticleAtIndex(idx){
-  writeParticleRecord(idx, DEAD_PARTICLE_RECORD);
-  releaseParticleIndex(idx);
-}
-
-function rewriteParticleLayer(idx, gi){
-  if(!device || !particleBuffer || idx < 0) return;
-  const tmp = new Float32Array(1);
-  tmp[0] = gi;
-  device.queue.writeBuffer(particleBuffer, idx * PARTICLE_FLOATS * 4 + 6 * 4, tmp);
-}
-
-function refreshParticleBudgetUI(){
-  particlesEl.textContent = `${particleCount.toLocaleString()} / ${pool.max.toLocaleString()}`;
-  debugStats.particles = particlesEl.textContent;
-}
-
-function updateGasCountInfoParams(){
-  if(typeof REG === 'undefined' || !REG?.params) return;
-  for(let gi=0; gi<MAX_LAYERS; gi++){
-    const id = `g${gi}.particleInfo`;
-    if(REG.params[id]) REG.params[id].label = `Aktywne · ${pool.gasIndices[gi].length} / cel ${getGasParticleCount(gi)}`;
-  }
-}
-
-function getEmitterParticleIndex(gi){
-  const arr = pool.gasIndices[gi];
-  if(arr && arr.length) return arr[0];
-  return gasParticleStarts[gi] || 0;
-}
-
-function syncEmitterParticleToState(gi){
-  const idx = getEmitterParticleIndex(gi);
-  if(!device || !particleBuffer || idx < 0) return;
-  const g = simState.gases[gi];
-  device.queue.writeBuffer(particleBuffer, idx * PARTICLE_FLOATS * 4, new Float32Array([g.emitter.x, g.emitter.y]));
-  rewriteParticleLayer(idx, gi);
-}
-
-// ── Batch dead-fill ──────────────────────────────────────────────────────────
-// Pisanie DEAD record na zakresie indeksów JEDNYM writeBufferem (na chunk),
-// zamiast milion osobnych queue.writeBuffer calls. Kluczowe dla soft reset
-// (zombie wipe) oraz dla redukcji particleCount o dziesiątki/setki k.
-const _DEAD_FILL_CHUNK_COUNT = 100_000; // 100k × 48B = 4.8MB scratch
-let _deadFillScratch = null;
-function _getDeadFillScratch(){
-  if(!_deadFillScratch){
-    _deadFillScratch = new Float32Array(_DEAD_FILL_CHUNK_COUNT * PARTICLE_FLOATS);
-    // Wzorzec DEAD: x=-1, y=-1, reszta 0. Wypełniamy raz, potem reuse.
-    for(let i=0; i<_DEAD_FILL_CHUNK_COUNT; i++){
-      _deadFillScratch[i*PARTICLE_FLOATS + 0] = -1;
-      _deadFillScratch[i*PARTICLE_FLOATS + 1] = -1;
-    }
-  }
-  return _deadFillScratch;
-}
-function _deadFillBufferRange(fromIdx, toIdx){
-  if(!device || !particleBuffer) return;
-  if(toIdx <= fromIdx) return;
-  const scratch = _getDeadFillScratch();
-  let cursor = fromIdx;
-  while(cursor < toIdx){
-    const thisCount = Math.min(_DEAD_FILL_CHUNK_COUNT, toIdx - cursor);
-    const view = thisCount === _DEAD_FILL_CHUNK_COUNT ? scratch : scratch.subarray(0, thisCount * PARTICLE_FLOATS);
-    device.queue.writeBuffer(particleBuffer, cursor * PARTICLE_FLOATS * 4, view);
-    cursor += thisCount;
-  }
-}
-// Zbiera indeksy do zabicia, grupuje w ciągłe zakresy i wysyła batchami.
-function _batchKillIndices(indicesToKill){
-  if(indicesToKill.length === 0) return;
-  const sorted = indicesToKill.slice().sort((a,b)=>a-b);
-  let i = 0;
-  while(i < sorted.length){
-    let j = i + 1;
-    while(j < sorted.length && sorted[j] === sorted[j-1] + 1) j++;
-    _deadFillBufferRange(sorted[i], sorted[j-1] + 1);
-    i = j;
-  }
-  for(const idx of indicesToKill){
-    if(idx < 0 || idx >= pool.max) continue;
-    pool.alive[idx] = 0;
-    pool.free.push(idx);
-  }
-}
-
-function _requestParticlesCore(gi, target){
-  target = Math.round(Number(target) || 0);
-  const allowZero = target <= 0;
-  target = allowZero ? 0 : clamp(target, 1, getGasParticleBudget(gi));
-  const arr = pool.gasIndices[gi];
-  while(arr.length < target){
-    const idx = allocParticleIndex();
-    if(idx < 0) break;
-    arr.push(idx);
-    spawnParticleAtIndex(gi, idx);
-  }
-  if(arr.length > target){
-    // Batch kill: zebrać indeksy do zabicia i zapisać DEAD jedną paczką na zakres.
-    const toKill = arr.splice(target);
-    _batchKillIndices(toKill);
-  }
-  simState.gases[gi].particleCount = arr.length;
-  rebuildGasChunks(gi);
-  trimHighWater();
-  refreshParticleBudgetUI();
-  updateGasCountInfoParams();
-}
-
-// ── Rate-limited particle tuning ─────────────────────────────────────────────
-// Gdy diff między current a target jest duży (>50k), wpuszczamy operację do
-// kolejki pending i tick w każdej klatce konsumuje max RATE cząstek. Dzięki
-// temu zmiana 3M→200k nie zawiesza frame'a, tylko rozkłada się na ~28 klatek.
-const _PARTICLE_SYNC_THRESHOLD = 50_000;     // mniej niż to → sync, instant response
-const _PARTICLE_RATE_PER_FRAME = 100_000;    // budżet na klatkę (spawn + kill razem)
-
-// Pending state — per gaz osobny target i opcjonalny callback po zakończeniu.
-// Int32Array + -1 zamiast Array + null, bo tańsze pamięciowo.
-const gasPendingTargets = new Int32Array(MAX_LAYERS);
-const gasPendingCallbacks = new Array(MAX_LAYERS).fill(null);
-let _hasPendingTargets = false;
-gasPendingTargets.fill(-1);
-
-function _clearAllPendingTargets(){
-  gasPendingTargets.fill(-1);
-  for(let i=0; i<MAX_LAYERS; i++) gasPendingCallbacks[i] = null;
-  _hasPendingTargets = false;
-}
-
-// Async request: małe zmiany sync, duże do kolejki. onDone odpala się po
-// osiągnięciu targetu (przydatne dla removeGasSoft itp.).
-function requestParticlesAsync(gi, target, onDone=null){
-  if(rebuildRunning){
-    _requestParticlesCore(gi, target);
-    if(onDone) onDone();
-    return;
-  }
-  const clamped = Math.round(Number(target) || 0);
-  const effective = clamped <= 0 ? 0 : clamp(clamped, 1, getGasParticleBudget(gi));
-  const current = pool.gasIndices[gi]?.length || 0;
-  const diff = Math.abs(effective - current);
-  if(diff < _PARTICLE_SYNC_THRESHOLD){
-    _requestParticlesCore(gi, target);
-    if(onDone) onDone();
-    return;
-  }
-  // Duża zmiana → do kolejki. Nadpisuje poprzedni target (ostatni wins).
-  gasPendingTargets[gi] = effective;
-  gasPendingCallbacks[gi] = onDone;
-  _hasPendingTargets = true;
-  setBusyUi(true);
-  debugStats.status = 'tuning…';
-}
-
-function requestParticles(gi, target){
-  requestParticlesAsync(gi, target, null);
-}
-
-// Batch: wiele gazów naraz, wspólna kolejka.
-function requestParticlesForAllLayers(targetPerLayer){
-  const t = Math.max(1, Math.round(Number(targetPerLayer) || 1));
-  if(rebuildRunning){
-    for(let gi=0; gi<simState.layerCount; gi++) _requestParticlesCore(gi, t);
-    return;
-  }
-  let anyAsync = false;
-  for(let gi=0; gi<simState.layerCount; gi++){
-    const arr = pool.gasIndices[gi];
-    if(!arr) continue;
-    const current = arr.length;
-    const diff = Math.abs(t - current);
-    if(diff < _PARTICLE_SYNC_THRESHOLD){
-      _requestParticlesCore(gi, t);
-    } else {
-      gasPendingTargets[gi] = clamp(t, 1, getGasParticleBudget(gi));
-      gasPendingCallbacks[gi] = null;
-      anyAsync = true;
-    }
-  }
-  if(anyAsync){
-    _hasPendingTargets = true;
-    setBusyUi(true);
-    debugStats.status = 'tuning all…';
-  }
-}
-
-// Tick: wywoływany raz na klatkę z frame(). Konsumuje max RATE cząstek.
-function _tickPendingParticles(){
-  if(!_hasPendingTargets) return;
-  if(rebuildRunning) return;  // rebuild/softReset załatwia wszystko sync
-
-  let budget = _PARTICLE_RATE_PER_FRAME;
-  let stillPending = false;
-  const completed = [];
-
-  for(let gi=0; gi<MAX_LAYERS; gi++){
-    const target = gasPendingTargets[gi];
-    if(target < 0) continue;
-    if(budget <= 0){ stillPending = true; break; }
-
-    const arr = pool.gasIndices[gi];
-    if(!arr){ gasPendingTargets[gi] = -1; continue; }
-
-    const diff = target - arr.length;
-    if(diff > 0){
-      // Spawn
-      const todo = Math.min(diff, budget);
-      let did = 0;
-      for(let k=0; k<todo; k++){
-        const idx = allocParticleIndex();
-        if(idx < 0){
-          // Pool wyczerpany — clamp target do obecnej długości, skończ tuning.
-          gasPendingTargets[gi] = arr.length;
-          break;
-        }
-        arr.push(idx);
-        spawnParticleAtIndex(gi, idx);
-        did++;
-      }
-      budget -= did;
-    } else if(diff < 0){
-      // Kill — batch writeBuffer jako jeden zakres (lub kilka po sort).
-      const todo = Math.min(-diff, budget);
-      const killed = arr.splice(arr.length - todo, todo);
-      _batchKillIndices(killed);
-      budget -= todo;
-    }
-
-    simState.gases[gi].particleCount = arr.length;
-    rebuildGasChunks(gi);
-
-    if(arr.length === gasPendingTargets[gi]){
-      completed.push(gi);
-      gasPendingTargets[gi] = -1;
-    } else {
-      stillPending = true;
-    }
-  }
-
-  // Sprawdź gazy których nie dotknęliśmy (skończył się budget budżet lub iter break)
-  if(!stillPending){
-    for(let gi=0; gi<MAX_LAYERS; gi++){
-      if(gasPendingTargets[gi] >= 0){ stillPending = true; break; }
-    }
-  }
-
-  trimHighWater();
-  refreshParticleBudgetUI();
-  updateGasCountInfoParams();
-
-  // Callbacki po zakończeniu (np. dla removeGasSoft)
-  for(const gi of completed){
-    const cb = gasPendingCallbacks[gi];
-    gasPendingCallbacks[gi] = null;
-    if(cb){ try{ cb(); }catch(e){ console.error('[pending callback]', e); } }
-  }
-
-  if(!stillPending){
-    _hasPendingTargets = false;
-    layersDirty = true;
-    writeLayerData(false);
-    writeSimData();
-    setBusyUi(false);
-    debugStats.status = 'running';
-  }
-}
-
-function resetAllParticlesFromState(){
-  if(!device || !particleBuffer) return;
-  resetPoolState(pool.max || getMaxParticlesByApi());
-  for(let gi=0; gi<simState.layerCount; gi++) requestParticles(gi, getGasParticleCount(gi));
-}
-
-function addGasSoft(sourceIndex=null){
-  if(simState.layerCount >= MAX_LAYERS) return;
-  const newIndex = simState.layerCount;
-  const sourceGas = Number.isInteger(sourceIndex) && sourceIndex >= 0 && sourceIndex < simState.layerCount ? simState.gases[sourceIndex] : null;
-  const newGas = sourceGas ? cloneGas(sourceGas) : createDefaultGas(newIndex);
-  if(!sourceGas){
-    const angle = (newIndex / Math.max(1, newIndex + 1)) * Math.PI * 2;
-    const radius = 0.22;
-    newGas.emitter.x = 0.5 + Math.cos(angle) * radius;
-    newGas.emitter.y = 0.5 + Math.sin(angle) * radius;
-  } else {
-    newGas.emitter.x = clamp(newGas.emitter.x + 0.03, 0.02, 0.98);
-    newGas.emitter.y = clamp(newGas.emitter.y + 0.03, 0.02, 0.98);
-  }
-  simState.gases[newIndex] = newGas;
-  simState.layerCount++;
-  selectedLayer = newIndex;
-  sanitizeGasParticleCounts();
-  requestParticles(newIndex, getGasParticleCount(newIndex));
-  invalidateCommonGpuCache();
-  writeLayerData(false);
-  writeSimData();
-  renderUI();
-}
-
-function removeGasSoft(removeAt=selectedLayer){
-  if(simState.layerCount <= 1) return;
-  removeAt = clamp(removeAt|0, 0, simState.layerCount - 1);
-  // Pending tuning dla tego gazu porzucamy — i tak za chwilę splice shift'uje indeksy.
-  if(gasPendingTargets[removeAt] >= 0){
-    gasPendingTargets[removeAt] = -1;
-    gasPendingCallbacks[removeAt] = null;
-  }
-  // Sync kill — musimy znieść cząstki PRZED splice, bo indeksy gazów po removeAt
-  // za chwilę się przesuną. _requestParticlesCore(0) + _batchKillIndices jest szybkie
-  // (jeden writeBuffer per ciągły zakres), ale przy mega-gazie 3M+ może być hicup.
-  _requestParticlesCore(removeAt, 0);
-  pool.gasIndices.splice(removeAt, 1);
-  pool.gasIndices.push([]);
-  pool.gasChunks.splice(removeAt, 1);
-  pool.gasChunks.push([]);
-  simState.gases.splice(removeAt, 1);
-  simState.gases.push(createDefaultGas(simState.gases.length));
-  simState.layerCount--;
-  // Shift pending targets/callbacków by odpowiadały nowym indeksom po splice.
-  for(let gi=removeAt; gi<MAX_LAYERS-1; gi++){
-    gasPendingTargets[gi] = gasPendingTargets[gi+1];
-    gasPendingCallbacks[gi] = gasPendingCallbacks[gi+1];
-  }
-  gasPendingTargets[MAX_LAYERS-1] = -1;
-  gasPendingCallbacks[MAX_LAYERS-1] = null;
-  for(let gi=removeAt; gi<simState.layerCount; gi++){
-    simState.gases[gi].particleCount = pool.gasIndices[gi].length;
-    for(const idx of pool.gasIndices[gi]) rewriteParticleLayer(idx, gi);
-    rebuildGasChunks(gi);
-  }
-  selectedLayer = Math.min(selectedLayer, simState.layerCount - 1);
-  sanitizeGasParticleCounts();
-  trimHighWater();
-  invalidateCommonGpuCache();
-  writeLayerData(false);
-  writeSimData();
-  renderUI();
-}
 function resize(){
   const dpr=Math.min(devicePixelRatio||1,2);
   const rect=cvWrap.getBoundingClientRect();
@@ -1463,7 +1051,7 @@ function writeLayerData(randomize=false){
     layerData[base+20]=g.sampler.selfBias ?? 1.0;
     layerData[base+21]=g.sampler.otherBias ?? -0.3;
     layerData[base+22]=g.sampler.emptyBias ?? 0.0;
-    layerData[base+23]=(i < simState.layerCount) ? getEmitterParticleIndex(i) : 0;
+    layerData[base+23]=gasParticleStarts[i] || 0;
     const deathModeIdx = life.deathMode==='none' ? 0 : 1;
     const respawnModeIdx = life.respawnMode==='emitter' ? 1 : life.respawnMode==='same_pos' ? 2 : 0;
     layerData[base+24] = trailModeIdx;    // rel mode reserved
@@ -1506,11 +1094,6 @@ function writeSimData(dt=1/60){
   simData[20] = simState.sensorTopology|0;     // 0=toroid 1=circle 2=circle+wormhole
   simData[21] = clamp(simState.circleRadius ?? 0.45, 0.1, 0.499);
   simData[22] = Math.max(0.0, simState.voltageScale ?? 1.0);
-  simData[23] = 0.0;
-  simData[24] = particleCount;
-  simData[25] = pool.max || particleCount;
-  simData[26] = pool.highWater || particleCount;
-  simData[27] = 0.0;
   // update canvas bg
   const a = simState.bgAlpha ?? 1.0;
   cvWrap.style.background = a < 0.01 ? 'transparent'
@@ -1545,11 +1128,7 @@ struct SimParams {
   sensorTopo   : f32,     // slot 20
   circleRadius : f32,     // slot 21
   voltageScale : f32,     // slot 22
-  dispatchStart: f32,     // slot 23
-  dispatchCount: f32,     // slot 24
-  poolMax      : f32,     // slot 25
-  poolHighWater: f32,     // slot 26
-  pad27        : f32,     // slot 27
+  pad23        : f32,     // slot 23
 };`;
 
 function makeComputeShader(WORKGROUP_SIZE){ return /* wgsl */`
@@ -1840,8 +1419,8 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32)->vec4f{
 
 @compute @workgroup_size(${WORKGROUP_SIZE})
 fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
-  let i = u32(sim.dispatchStart) + gid.x;
-  if (gid.x >= u32(sim.dispatchCount) || f32(i) >= sim.poolHighWater) { return; }
+  let i = gid.x;
+  if (f32(i) >= sim.particleCount) { return; }
   var p = particles[i];
   let layerIndex = u32(p.layer) % max(1u, u32(sim.layerCount));
   let lp = layers[layerIndex];
@@ -2270,14 +1849,14 @@ fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) 
   let lp = layers[layerIndex];
   var quad = array<vec2f,6>(vec2f(-1,-1),vec2f(1,-1),vec2f(-1,1),vec2f(-1,1),vec2f(1,-1),vec2f(1,1));
   let q = quad[v];
-  let dense = sim.poolHighWater > 300000.0;
-  let huge = sim.poolHighWater > 900000.0;
+  let dense = sim.particleCount > 300000.0;
+  let huge = sim.particleCount > 900000.0;
   let baseSize = select(3.5, 2.4, dense);
   let finalBase = select(baseSize, 1.5, huge);
   let size = finalBase + select(0.0, 1.2, layerIndex == u32(sim.selectedLayer));
   let px = vec2f(size / sim.canvasSize.x, size / sim.canvasSize.y);
   var out:VSOut;
-  let dead = p.pos.x < -0.5 || p.life <= 0.0;
+  let dead = p.pos.x < -0.5;
   let ndc = select(vec2f(p.pos.x * 2.0 - 1.0, 1.0 - p.pos.y * 2.0), vec2f(-4.0, -4.0), dead);
   out.pos = vec4f(ndc + q * vec2f(px.x, -px.y), 0, 1);
   out.color = lp.color;
@@ -2540,15 +2119,15 @@ function regParam(def){
 }
 function pRow(id,extra){ const p=REG.params[id]; if(!p) return null; const base={label:p.label,_pid:id,...(extra||{})}; if(p.type==='list') return {...base,type:'list',opts:p.opts,get:p.get,set:p.set}; if(p.type==='number') return {...base,type:'number',min:typeof p.min==='function'?p.min():p.min,max:typeof p.max==='function'?p.max():p.max,step:p.step||1,fmt:p.fmt,get:p.get,set:p.set}; if(p.type==='color') return {...base,type:'color',get:p.get,set:p.set}; return null; }
 
-// Debounced soft reset — prevents stuttering when dragging perLayer/layers slider
+// Debounced rebuild — prevents stuttering when dragging perLayer/layers slider
 let _rebuildTimer = null;
 function rebuildDebounced(delay=180){
   clearTimeout(_rebuildTimer);
-  _rebuildTimer = setTimeout(()=>{ softReset(); }, delay);
+  _rebuildTimer = setTimeout(()=>{ rebuild(); }, delay);
 }
 
-regParam({id:'sim.layers',label:'Gazy',type:'number',min:1,max:MAX_LAYERS,step:1,get:()=>simState.layerCount,set:v=>{ const next=clamp(Math.round(v),1,MAX_LAYERS); while(simState.layerCount < next) addGasSoft(); while(simState.layerCount > next) removeGasSoft(simState.layerCount-1); renderUI(); }});
-regParam({id:'sim.perLayer',label:'Cząstki / gaz',type:'number',min:1,max:()=>getMaxPerLayerByApi(simState.layerCount),step:10000,get:()=>Math.round(getTotalParticles()/Math.max(1,simState.layerCount)),set:v=>{const next=clamp(Math.round(v),1,getMaxPerLayerByApi(simState.layerCount)); requestParticlesForAllLayers(next); sanitizeGasParticleCounts(); writeLayerData(false); writeSimData(); renderUI();}});
+regParam({id:'sim.layers',label:'Gazy',type:'number',min:1,max:MAX_LAYERS,step:1,get:()=>simState.layerCount,set:v=>{simState.layerCount=clamp(Math.round(v),1,MAX_LAYERS); if(selectedLayer>=simState.layerCount) selectedLayer=simState.layerCount-1; sanitizeGasParticleCounts(); invalidateCommonGpuCache(); rebuildDebounced(120); renderUI();}});
+regParam({id:'sim.perLayer',label:'Cząstki / gaz',type:'number',min:1,max:()=>getMaxPerLayerByApi(simState.layerCount),step:10000,get:()=>Math.round(getTotalParticles()/Math.max(1,simState.layerCount)),set:v=>{const next=clamp(Math.round(v),1,getMaxPerLayerByApi(simState.layerCount)); for(let i=0;i<simState.layerCount;i++) simState.gases[i].particleCount=next; sanitizeGasParticleCounts(); rebuildDebounced(180); renderUI();}});
 regParam({id:'sim.decay',label:'Zanikanie śladu',type:'number',min:0,max:255,step:1,fmt:v=>saneDecay(v)+' · '+(saneDecay(v)/255).toFixed(3),get:()=>simState.blurDecay,set:v=>{simState.blurDecay=saneDecay(v);}});
 regParam({id:'sim.commonMap',label:'Wspólna mapa',type:'list',opts:['OFF','ON'],get:()=>simState.commonMap?1:0,set:v=>{simState.commonMap=!!v; invalidateCommonGpuCache(); updateSensorViz(); renderUI();}});
 regParam({id:'sim.amanda',label:'Tryb Amandy',type:'list',opts:['Nie','Tak'],get:()=>simState.amandaMode?1:0,set:v=>{simState.amandaMode=!!v; renderUI();}});
@@ -2626,8 +2205,7 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     get:()=>g().color,
     set:v=>{g().color=v; layersDirty=true; writeLayerData(false); renderUI();}});
   regParam({id:`g${gi}.f.dna`,label:'Reguła DNA',type:'list',opts:DNA_OPTIONS.map(o=>o.lbl),get:()=>g().field.dna,set:v=>{g().field.dna=v; layersDirty=true; writeLayerData(false); invalidateCommonGpuCache(); updateSensorViz();}});
-  regParam({id:`g${gi}.particleCount`,label:'Cząstki',type:'number',min:1,max:()=>getGasParticleBudget(gi),step:1000,get:()=>g().particleCount||1,set:v=>{requestParticles(gi, v); sanitizeGasParticleCounts(); writeLayerData(false); writeSimData(); renderUI();}});
-  regParam({id:`g${gi}.particleInfo`,label:'Aktywne',type:'info',get:()=>`${pool.gasIndices[gi].length} / cel ${getGasParticleCount(gi)}`});
+  regParam({id:`g${gi}.particleCount`,label:'Cząstki',type:'number',min:1,max:()=>getGasParticleBudget(gi),step:1000,get:()=>g().particleCount||1,set:v=>{g().particleCount=clamp(Math.round(v)||1,1,getGasParticleBudget(gi)); sanitizeGasParticleCounts(); rebuildDebounced(120); renderUI();}});
   regParam({id:`g${gi}.f.bits`,label:'Głębia bitowa',type:'number',min:1,max:28,step:1,get:()=>g().field.bits,set:v=>{g().field.bits=v; layersDirty=true; writeLayerData(false); invalidateCommonGpuCache(); updateSensorViz();}});
   regParam({id:`g${gi}.s.preset`,label:'Preset sensora',type:'list',opts:SENSOR_PRESETS.map(p=>p.lbl),get:()=>SENSOR_PRESETS.findIndex(p=>p.id===g().sampler.preset),set:v=>{g().sampler.preset=SENSOR_PRESETS[v].id; layersDirty=true; writeLayerData(false); updateSensorViz(); renderUI();}});
   regParam({id:`g${gi}.s.wDna`,label:'Waga DNA',type:'number',min:0,max:200,step:5,get:()=>g().sampler.wDna,set:v=>{g().sampler.wDna=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
@@ -2690,17 +2268,9 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     fmt:v=>v===0?'OFF':v.toFixed(2),
     get:()=>g().body.threshold||0, set:v=>{g().body.threshold=v; layersDirty=true; writeLayerData(false);}});
 
-  regParam({id:`g${gi}.l.mode`,label:'Tryb spawnu',type:'list',opts:SPAWN_OPTIONS.map(o=>o.lbl),get:()=>SPAWN_OPTIONS.findIndex(o=>o.v===g().lc.mode),set:v=>{
-    g().lc.mode=SPAWN_OPTIONS[v].v;
-    layersDirty=true;
-    writeLayerData(false);
-    syncEmitterParticleToState(gi);
-    updateSensorViz();
-    renderOverlay();
-    renderUI();
-  }});
-  regParam({id:`g${gi}.p.x`,label:'Pozycja X',type:'number',min:0,max:1000,step:10,fmt:v=>(v/1000).toFixed(3),get:()=>Math.round(g().emitter.x*1000),set:v=>{g().emitter.x=v/1000; layersDirty=true; writeLayerData(false); syncEmitterParticleToState(gi); updateSensorViz(); renderOverlay();}});
-  regParam({id:`g${gi}.p.y`,label:'Pozycja Y',type:'number',min:0,max:1000,step:10,fmt:v=>(v/1000).toFixed(3),get:()=>Math.round(g().emitter.y*1000),set:v=>{g().emitter.y=v/1000; layersDirty=true; writeLayerData(false); syncEmitterParticleToState(gi); updateSensorViz(); renderOverlay();}});
+  regParam({id:`g${gi}.l.mode`,label:'Tryb spawnu',type:'list',opts:SPAWN_OPTIONS.map(o=>o.lbl),get:()=>SPAWN_OPTIONS.findIndex(o=>o.v===g().lc.mode),set:v=>{g().lc.mode=SPAWN_OPTIONS[v].v; layersDirty=true; rebuild(); updateSensorViz(); renderUI();}});
+  regParam({id:`g${gi}.p.x`,label:'Pozycja X',type:'number',min:0,max:1000,step:10,fmt:v=>(v/1000).toFixed(3),get:()=>Math.round(g().emitter.x*1000),set:v=>{g().emitter.x=v/1000; layersDirty=true; writeLayerData(false); updateSensorViz(); renderOverlay();}});
+  regParam({id:`g${gi}.p.y`,label:'Pozycja Y',type:'number',min:0,max:1000,step:10,fmt:v=>(v/1000).toFixed(3),get:()=>Math.round(g().emitter.y*1000),set:v=>{g().emitter.y=v/1000; layersDirty=true; writeLayerData(false); updateSensorViz(); renderOverlay();}});
 }
 
 const uiStack=[{type:'root'}];
@@ -2858,7 +2428,7 @@ function activateCurrent(){
   if(row.type==='nav'){ uiStack.push(row.ctx); uiCursor=0; renderUI(); return; }
   if(row.type==='action'){
     if(row.act==='back'){ if(uiStack.length>1){ uiStack.pop(); uiCursor=0; renderUI(); } return; }
-    if(row.act==='rebuild'){ softReset(); renderUI(); return; }
+    if(row.act==='rebuild'){ rebuild(); renderUI(); return; }
     if(row.act==='randomize'){ randomizeEmitters(); renderUI(); return; }
     if(row.act==='toggleHud'){ simState.hideHud=!simState.hideHud; applyHudVisibility(); renderUI(); return; }
     if(row.act==='gasPrev'){ const gi=(uiStack[uiStack.length-1]?.gi ?? 0); uiStack[uiStack.length-1]={type:'gas',gi:(gi-1+simState.layerCount)%simState.layerCount}; uiCursor=0; renderUI(); return; }
@@ -2906,8 +2476,7 @@ window.addEventListener('keydown', e=>{
   if(k==='Backspace'){ e.preventDefault(); observed.clear(); return; }
   if(uiStack.length===1){
     if(k>='1' && k<='6'){ const gi=Number(k)-1; if(gi<simState.layerCount){ uiStack.push({type:'gas',gi}); uiCursor=0; renderUI(); return; } }
-    if(k==='r'){ softReset(); renderUI(); return; }
-    if(k==='R'){ rebuild(); renderUI(); return; }
+    if(k==='r'){ rebuild(); renderUI(); return; }
   }
 });
 
@@ -2938,10 +2507,9 @@ function moveEmitter(e){
   const base=gi*LAYER_FLOATS;
   layerData[base+0]=_cw.x; layerData[base+1]=_cw.y;
   if(device&&layerBuffer){ device.queue.writeBuffer(layerBuffer, base*4, layerData.subarray(base, base+LAYER_FLOATS)); }
-  // particleBuffer: pozycja realnej cząstki-emitera na GPU
-  const emitterIdx = getEmitterParticleIndex(gi);
-  if(device&&particleBuffer && emitterIdx >= 0){
-    device.queue.writeBuffer(particleBuffer, emitterIdx*PARTICLE_FLOATS*4, new Float32Array([_cw.x, _cw.y]));
+  // particleBuffer: pozycja samej cząstki-emitera na GPU (particle[gi], tylko pos.x/pos.y = 8 bajtów)
+  if(device&&particleBuffer){
+    device.queue.writeBuffer(particleBuffer, gi*PARTICLE_FLOATS*4, new Float32Array([_cw.x, _cw.y]));
   }
   layersDirty=false;
   renderOverlay(); updateSensorViz();
@@ -2953,7 +2521,7 @@ function moveEmitter(e){
 // ══════════════════════════════════════════════════════════════════════════════
 
 const Input = { x:-100, y:-100, isDown:false, wasDown:false, clicked:false, wheelDelta:0 };
-let _uiPending = { rebuild: false, hardRebuild: false, randomize: false };  // deferred actions
+let _uiPending = { rebuild: false, randomize: false };  // deferred actions
 let _drawingUI = false;  // re-entrancy guard
 window.addEventListener('pointermove', e => { Input.x = e.clientX; Input.y = e.clientY; winManager.onPointerMove(e.clientX, e.clientY); });
 window.addEventListener('pointerdown', e => { Input.x = e.clientX; Input.y = e.clientY; Input.isDown = true; winManager.onPointerDown(e.clientX, e.clientY); });
@@ -2972,35 +2540,34 @@ function inputTick(){
 // ══════════════════════════════════════════════════════════════════════
 const LAYOUT = {
   // Window chrome
-  winW:       378,   // default panel width
-  titleH:      26,   // title bar height
-  collapseW:   26,   // collapse button width
-  borderR:      0,   // window corner radius (0 = sharp)
-  padding:     12,   // inner panel padding
+  winW:       380,   
+  titleH:      32,   
+  collapseW:   32,   
+  borderR:     4,   // Zaokrąglenie okien
+  btnR:         2,   // Zaokrąglenie przycisków/sliderów
+  padding:     8,   // Większy oddech
   // Rows
-  rowH:        22,   // row height
-  rowGap:       4,   // gap between rows
-  labelW:     128,   // label column width
-  valW:        62,   // value display column
-  ctrlW:      148,   // control (slider/list) column
+  rowH:        26,   // Wyższe wiersze
+  rowGap:       2,   
+  labelW:     128,   
+  valW:        64,   
+  ctrlW:      148,   
   // Typography
-  fontSm:  '10px',
-  fontMd:  '11px',
-  fontLg:  '13px',
-  fontBold: '600 ',
-  dockH:    40,   // wysokość paska dock
-  dockBtnH: 26,   // wysokość przycisku w docku
+  fontSm:  '12px',
+  fontMd:  '12px',
+  fontLg:  '14px',
+  fontBold: '500 ',
+  dockH:    32,   
+  dockBtnH: 32,   
 
-  // ── Kolory — zmień tu, działa wszędzie ─────────────────────────────
-  // Żeby zmienić schemat kolorów: wystarczy ta sekcja.
   theme: {
     bg:      UI_COLORS.paper,
     rowHov:  UI_COLORS.hover,
     text:    UI_COLORS.text,
     dim:     UI_COLORS.dim,
-    acc:     UI_COLORS.black,
-    accHov:  '#2a2a2a',
-    accDim:  'rgba(17,17,17,0.16)',
+    acc:     UI_COLORS.ink,
+    accHov:  'rgba(0, 0, 0, 0.8)',
+    accDim:  'rgba(0, 0, 0, 0.1)',
     border:  UI_COLORS.line,
     btnText: UI_COLORS.white,
   },
@@ -3009,17 +2576,15 @@ const LAYOUT = {
 class LabUI {
   constructor(ctx, xOff=0){
     this.ctx = ctx;
-    // Legacy compat: xOff maps to _winX
     this._winX   = xOff;
     this._winY   = 0;
-    this._titleH = 0;    // space claimed above content by FloatWin title bar
-    this._maxH   = null; // null = full canvas height
+    this._titleH = 0;    
+    this._maxH   = null; 
     this.wLabel = LAYOUT.labelW; this.wVal = LAYOUT.valW; this.wCtrl = LAYOUT.ctrlW;
     this.p = LAYOUT.padding;
     this.gap = LAYOUT.rowGap;
     this.rowH = LAYOUT.rowH;
-    this.totalW = this.p*2 + this.wLabel + this.wVal + this.wCtrl + this.gap*2; // ≈ 378px
-    // Temat z LAYOUT — jedno źródło prawdy dla kolorów
+    this.totalW = this.p*2 + this.wLabel + this.wVal + this.wCtrl + this.gap*2; 
     this.T = {
       panelBg: LAYOUT.theme.bg,
       rowHov:  LAYOUT.theme.rowHov,
@@ -3039,12 +2604,12 @@ class LabUI {
     this.targetScrollY = 0;
     this.maxScroll = 0;
     this.y = 0;
-    this.contentH = 400; // grows to real value after first frame
-    this.sectionOpen = {}; // id -> bool (default true)
-    this._panelH = 0;     // content height from last frame, for dynamic sizing
+    this.contentH = 400; 
+    this.sectionOpen = {}; 
+    this._panelH = 0;     
+    this._isTopmost = false; // Guard przed przeklikiwaniem
   }
 
-  // Call this before beginFrame when hosted inside a FloatWin
   setWindow(winX, winY, titleH, maxH, w){
     this._winX   = winX;
     this._winY   = winY;
@@ -3052,16 +2617,19 @@ class LabUI {
     this._maxH   = maxH ?? null;
     if(w != null) this.totalW = w;
   }
-  // Legacy xOff accessor
   get xOff(){ return this._winX; }
   set xOff(v){ this._winX = v; }
   get H(){ return this._maxH ?? this.ctx.canvas.height; }
   get W(){ return this.totalW; }
 
   beginFrame(){
-    // Note: Input.clicked/wasDown managed by inputTick() called once per RAF
     const lx = Input.x - this._winX;
-    if(lx >= 0 && lx < this.W){
+    const ly = Input.y - (this._winY + this._titleH);
+    const paddingBottom = this._titleH > 0 ? 8 : 0;
+    const panelH = Math.min(this._panelH + paddingBottom, this.H);
+    
+    // Zabezpieczenie scrollowania - tylko gdy okno jest na wierzchu
+    if(this._isTopmost && lx >= 0 && lx < this.W && ly >= 0 && ly < panelH){
       this.targetScrollY -= Input.wheelDelta * 0.75;
       this.targetScrollY = Math.min(0, Math.max(this.targetScrollY, -this.maxScroll));
     }
@@ -3070,38 +2638,22 @@ class LabUI {
     this.frameToken++;
 
     const ctx = this.ctx;
-    // content area starts at (_winX, _winY + _titleH)
     const contentY = this._winY + this._titleH;
-    const panelH = Math.min(this._panelH + 8, this.H);
     ctx.clearRect(this._winX, contentY, this.W, panelH + 2);
 
-    ctx.save(); // outer: translate to content origin
+    ctx.save(); 
     ctx.translate(this._winX, contentY);
 
     ctx.fillStyle = this.T.panelBg;
     ctx.fillRect(0, 0, this.W, panelH);
-    ctx.strokeStyle = this.T.border;
-    ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(this.W - 0.5, 0); ctx.lineTo(this.W - 0.5, panelH); ctx.stroke();
-    // bottom edge
-    ctx.beginPath(); ctx.moveTo(0, panelH - 0.5); ctx.lineTo(this.W, panelH - 0.5); ctx.stroke();
-
-    ctx.save(); // inner: clip
-    ctx.beginPath(); ctx.rect(0, 0, this.W, panelH); ctx.clip();
   }
 
   endFrame(){
-    // record content height for next frame's background sizing
     this._panelH = Math.max(0, this.y - this.scrollY);
     this.maxScroll = Math.max(0, this._panelH - this.H + 40);
-    this.ctx.restore(); // inner: clip
-    // translate still active — dropdown draws in local coords
-    if(this.dropdown){
-      this._drawDD();
-      const openedThisFrame = this.dropdown && this.dropdown.openedAt === this.frameToken;
-      if(Input.clicked && !openedThisFrame && !this._inDD()) this.dropdown = null;
-    }
-    this.ctx.restore(); // outer: translate
+    this.ctx.restore();
+    const openedThisFrame = this.dropdown && this.dropdown.openedAt === this.frameToken;
+    if(this.dropdown && Input.clicked && !openedThisFrame && !this._inDD()) this.dropdown = null;
     if(!Input.isDown) this.activeId = null;
   }
 
@@ -3117,11 +2669,12 @@ class LabUI {
   }
 
   isHov(x, y, w, h){
+    if(!this._isTopmost) return false; // MUST BE TOPMOST
     if(this.dropdown && this._inDD()) return false;
     const lx = Input.x - this._winX;
     const ly = Input.y - (this._winY + this._titleH);
     const panelH = Math.min(this._panelH + 8, this.H);
-    if(ly > panelH) return false; // below panel content
+    if(ly > panelH) return false; 
     return lx>=x && lx<=x+w && ly>=y && ly<=y+h;
   }
 
@@ -3135,37 +2688,36 @@ class LabUI {
     this.y += 28;
   }
 
-  // Tweakpane-style section: colored left bar, collapsible
-  // returns true if open (caller wraps content in if block)
   section(id, label, color){
     const col = color || this.T.acc;
     const ctx = this.ctx;
-    const isOpen = this.sectionOpen[id] !== false; // default open
-    const h = 20;
+    const isOpen = this.sectionOpen[id] !== false; 
+    const h = 24; 
     const hov = this.isHov(0, this.y, this.W, h);
     if(hov && Input.clicked && !this.dropdown){
       this.sectionOpen[id] = !isOpen;
     }
-    ctx.fillStyle = hov ? UI_COLORS.blockHover : UI_COLORS.paperSolid;
-    ctx.fillRect(0, this.y, this.W, h);
-    // colored left accent bar
+    
+    ctx.fillStyle = hov ? UI_COLORS.blockHover : 'transparent';
+    ctx.beginPath(); ctx.roundRect(0, this.y, this.W, h, LAYOUT.btnR); ctx.fill();
+    
     ctx.fillStyle = col;
-    ctx.fillRect(0, this.y, 3, h);
-    // label
-    ctx.fillStyle = col;
-    ctx.font = '600 10px "Inter",system-ui,sans-serif';
-    ctx.fillText(label, this.p, this.y + 13);
-    // chevron
-    ctx.fillStyle = col;
+    ctx.beginPath(); ctx.roundRect(0, this.y, 3, h, [LAYOUT.btnR, 0, 0, LAYOUT.btnR]); ctx.fill();
+    
+    ctx.fillStyle = this.T.text;
+    ctx.font = '500 11px "Inter",system-ui,sans-serif';
+    ctx.fillText(label, this.p, this.y + 16);
+    
+    ctx.fillStyle = this.T.dim;
     ctx.font = '10px "Inter",system-ui,sans-serif';
     ctx.textAlign = 'right';
-    ctx.fillText(isOpen ? '▾' : '▸', this.W - 6, this.y + 13);
+    ctx.fillText(isOpen ? '▾' : '▸', this.W - 8, this.y + 16);
     ctx.textAlign = 'left';
-    this.y += h + 3;
+    
+    this.y += h + 4;
     return isOpen;
   }
 
-  // Colored gas tab switcher — returns newly selected index (or current)
   gasTabs(gases, selected){
     const n = gases.length;
     const ctx = this.ctx;
@@ -3178,11 +2730,16 @@ class LabUI {
       const active = i === selected;
       const hov = this.isHov(tx, this.y, tw - 2, th);
       if(hov && Input.clicked && !this.dropdown) newSel = i;
-      ctx.fillStyle = active ? col : (hov ? withAlpha(col, 0.18) : UI_COLORS.noBg);
-      ctx.fillRect(tx, this.y, tw - 2, th);
+      
+      ctx.fillStyle = active ? col : (hov ? withAlpha(col, 0.3) : UI_COLORS.noBg);
+      ctx.beginPath();
+      ctx.roundRect(tx, this.y, tw - 2, th, [LAYOUT.btnR, LAYOUT.btnR, 0, 0]);
+      ctx.fill();
+      
       ctx.strokeStyle = active ? col : UI_COLORS.line;
       ctx.lineWidth = 1;
-      ctx.strokeRect(tx + 0.5, this.y + 0.5, tw - 3, th - 1);
+      ctx.stroke();
+
       ctx.fillStyle = active ? readableTextOn(col) : col;
       ctx.font = (active ? 'bold ' : '') + '11px "Inter",system-ui,sans-serif';
       ctx.textAlign = 'center';
@@ -3193,10 +2750,58 @@ class LabUI {
     return newSel;
   }
 
+  buttonGroup(btns){
+    const n = btns.length;
+    const { p, gap } = this;
+    const w = Math.floor((this.W - p*2 - gap*(n-1)) / n);
+    const h = 26; 
+    let clickedIdx = -1;
+    let bx = p;
+    const ctx = this.ctx;
+
+    for(let i=0; i<n; i++){
+      const btn = typeof btns[i] === 'string' ? {label: btns[i]} : btns[i];
+      const hov = this.isHov(bx, this.y, w, h);
+      
+      // Tło: przezroczyste domyślnie, szare na hover
+      ctx.fillStyle = hov ? UI_COLORS.blockHover : 'transparent';
+      ctx.beginPath(); ctx.roundRect(bx, this.y, w, h, LAYOUT.btnR); ctx.fill();
+      
+      // Ramka: domyślna linia, mocniejsza linia na hover (Zawsze szara, bez kolorowania!)
+      ctx.strokeStyle = hov ? UI_COLORS.lineStrong : UI_COLORS.line;
+      ctx.lineWidth = 1; ctx.stroke();
+
+      // Tekst: Domyślnie ciemny (UI_COLORS.text), chyba że to np. "Usuń" (wtedy czerwony)
+      const contentColor = btn.color || UI_COLORS.text;
+      let textX = bx + w/2;
+      
+      if(btn.icon){
+         const iconX = bx + Math.max(8, w/2 - 24);
+         drawIcon(ctx, btn.icon, iconX, this.y + 5, 16, contentColor);
+         textX = iconX + 16 + 6;
+         ctx.textAlign = 'left';
+      } else {
+         ctx.textAlign = 'center';
+      }
+
+      ctx.fillStyle = contentColor;
+      ctx.font = '500 11px "Inter",system-ui,sans-serif';
+      ctx.fillText(btn.label, textX, this.y + 17);
+      ctx.textAlign = 'left';
+
+      if(hov && Input.clicked && !this.dropdown) clickedIdx = i;
+      bx += w + gap;
+    }
+    this.y += h + gap + 4;
+    return clickedIdx;
+  }
+
   btn(label, x, y, w, h){
     const hov = this.isHov(x, y, w, h);
     this.ctx.fillStyle = hov ? this.T.accHov : this.T.acc;
-    this.ctx.fillRect(x, y, w, h);
+    this.ctx.beginPath();
+    this.ctx.roundRect(x, y, w, h, LAYOUT.btnR);
+    this.ctx.fill();
     this.ctx.fillStyle = this.T.btnText;
     this.ctx.font = '600 11px "Inter",system-ui,sans-serif';
     this.ctx.textAlign = 'center';
@@ -3215,8 +2820,8 @@ class LabUI {
     ctx.drawImage(cvEl, this.p + 86, this.y, iw, ih);
     this.y += ih + 5;
   }
+  
   previewsRow(items){
-    // items = [{label, cvEl}, ...]  — rendered side by side
     const n = items.length, gap = 6;
     const iw = Math.floor((this.W - this.p*2 - gap*(n-1)) / n);
     const ih = iw;
@@ -3224,9 +2829,18 @@ class LabUI {
     for(let i=0; i<n; i++){
       const x = this.p + i*(iw+gap);
       const {label, cvEl} = items[i];
-      ctx.fillStyle=UI_COLORS.paperSolid; ctx.fillRect(x, this.y, iw, ih); ctx.strokeStyle=UI_COLORS.previewFrame; ctx.strokeRect(x+0.5, this.y+0.5, iw-1, ih-1);
-      if(cvEl) ctx.drawImage(cvEl, x, this.y, iw, ih);
-      ctx.fillStyle=UI_COLORS.previewLabelBg; ctx.fillRect(x, this.y+ih-14, iw, 14);
+      ctx.fillStyle = UI_COLORS.paperSolid; 
+      ctx.beginPath(); ctx.roundRect(x, this.y, iw, ih, LAYOUT.btnR); ctx.fill();
+      ctx.strokeStyle = UI_COLORS.previewFrame; 
+      ctx.stroke();
+      if(cvEl) {
+        ctx.save();
+        ctx.beginPath(); ctx.roundRect(x, this.y, iw, ih, LAYOUT.btnR); ctx.clip();
+        ctx.drawImage(cvEl, x, this.y, iw, ih);
+        ctx.restore();
+      }
+      ctx.fillStyle=UI_COLORS.previewLabelBg; 
+      ctx.beginPath(); ctx.roundRect(x, this.y+ih-14, iw, 14, [0, 0, LAYOUT.btnR, LAYOUT.btnR]); ctx.fill();
       ctx.fillStyle=this.T.dim; ctx.font='10px "Inter",system-ui,sans-serif';
       ctx.textAlign='center'; ctx.fillText(label, x+iw/2, this.y+ih-4); ctx.textAlign='left';
     }
@@ -3239,17 +2853,18 @@ class LabUI {
     const x2 = p + wLabel + gap;
     const x3 = x2 + wVal + gap;
     const hov = this.isHov(p, this.y, this.W - p, rowH) && !this.dropdown;
-    if(hov){ this.ctx.fillStyle = this.T.rowHov; this.ctx.fillRect(p, this.y, this.W - p, rowH); }
+    if(hov){ 
+      this.ctx.fillStyle = this.T.rowHov; 
+      this.ctx.beginPath(); this.ctx.roundRect(p, this.y, this.W - p*2, rowH, LAYOUT.btnR); this.ctx.fill(); 
+    }
     this.ctx.fillStyle = this.T.dim;
     this.ctx.font = '11px "Inter",system-ui,sans-serif';
-    this.ctx.fillText(param.label.substring(0, 21), p, this.y + 14);
+    this.ctx.fillText(param.label.substring(0, 21), p + 4, this.y + 17);
     if(param.type === 'number') this._slider(id, param, x2, x3);
     else if(param.type === 'list' && (param.opts||[]).length === 2) this._switch(id, param, x2, x3);
     else if(param.type === 'list') this._list(id, param, x2, x3);
     else if(param.type === 'color') this._color(id, param, x2, x3);
-    else if(param.type === 'info'){ this.ctx.fillStyle = this.T.text; this.ctx.font = '600 11px "Inter",system-ui,sans-serif'; this.ctx.fillText(String(param.get ? param.get() : ''), x2, this.y + 14); }
     this.y += rowH + gap;
-    // inline color expand
     if(param.type === 'color' && this.expanded[id]){
       const hex = param.get();
       const rgb = hex.replace('#','').match(/../g).map(h=>parseInt(h,16));
@@ -3270,9 +2885,11 @@ class LabUI {
     const max = typeof param.max==='function' ? param.max() : (param.max??1);
     const display = param.fmt ? param.fmt(val) : (Number.isInteger(val) ? String(val) : val.toFixed(2));
     const ctx = this.ctx;
+    
     ctx.fillStyle = this.T.text;
     ctx.font = '11px "Inter",system-ui,sans-serif';
-    ctx.fillText(display.substring(0,10), x2, this.y + 14);
+    ctx.fillText(display.substring(0,10), x2, this.y + 16);
+    
     const hov = this.isHov(x3, this.y, this.wCtrl, this.rowH);
     if(hov && Input.clicked && !this.dropdown) this.activeId = id;
     if(this.activeId === id && Input.isDown){
@@ -3282,49 +2899,46 @@ class LabUI {
       if(param.step) nv = Math.round(nv / param.step) * param.step;
       param.set(nv); val = param.get();
     }
+    
     const t = Math.max(0, Math.min(1, (val - min) / ((max - min) || 1)));
     const act = this.activeId === id;
-    ctx.fillStyle = UI_COLORS.barBg; ctx.fillRect(x3, this.y, this.wCtrl, this.rowH);
-    ctx.fillStyle = act ? this.T.acc : (hov ? withAlpha(this.T.acc, 0.24) : this.T.accDim);
-    ctx.fillRect(x3, this.y, this.wCtrl * t, this.rowH);
-    ctx.strokeStyle = this.T.border; ctx.strokeRect(x3, this.y, this.wCtrl, this.rowH);
+    
+    const barH = 14; 
+    const barY = this.y + Math.floor((this.rowH - barH)/2);
+
+    ctx.fillStyle = UI_COLORS.barBg; 
+    ctx.beginPath(); ctx.roundRect(x3, barY, this.wCtrl, barH, LAYOUT.btnR); ctx.fill();
+    
+    ctx.fillStyle = act ? UI_COLORS.sliderFillAct : (hov ? UI_COLORS.sliderFillHov : UI_COLORS.sliderFill);
+    ctx.beginPath(); ctx.roundRect(x3, barY, Math.max(LAYOUT.btnR*2, this.wCtrl * t), barH, LAYOUT.btnR); ctx.fill();
   }
 
   _switch(id, param, x2, x3){
     const vi  = param.get();
     const ctx = this.ctx;
     const o   = param.opts || [];
-    const hw  = Math.floor(this.wCtrl / 2); // half width
-
-    // value index display
-    ctx.fillStyle = this.T.text;
-    ctx.font = '11px "Inter",system-ui,sans-serif';
-    ctx.fillText(`[${vi}]`, x2, this.y + 14);
+    const hw  = Math.floor(this.wCtrl / 2);
 
     for(let i = 0; i < 2; i++){
       const bx  = x3 + i * hw;
       const active = vi === i;
       const hov  = this.isHov(bx, this.y, hw - 1, this.rowH);
 
-      const isYes = i === 1;
-      const activeBg = isYes ? UI_COLORS.yesBg : UI_COLORS.noBg;
-      const inactiveBg = hov ? UI_COLORS.blockHover : UI_COLORS.noBg;
-      // background
-      ctx.fillStyle = active ? activeBg : inactiveBg;
-      ctx.fillRect(bx, this.y, hw - 1, this.rowH);
+      const rad = i === 0 ? [LAYOUT.btnR, 0, 0, LAYOUT.btnR] : [0, LAYOUT.btnR, LAYOUT.btnR, 0];
+      
+      ctx.fillStyle = active ? UI_COLORS.blockHover : (hov ? UI_COLORS.block : 'transparent');
+      ctx.beginPath(); ctx.roundRect(bx, this.y, hw - 1, this.rowH, rad); ctx.fill();
 
-      // border
-      ctx.strokeStyle = active ? (isYes ? UI_COLORS.black : UI_COLORS.lineStrong) : this.T.border;
+      ctx.strokeStyle = active ? UI_COLORS.lineStrong : UI_COLORS.line;
       ctx.lineWidth = 1;
-      ctx.strokeRect(bx, this.y, hw - 1, this.rowH);
+      ctx.beginPath(); ctx.roundRect(bx, this.y, hw - 1, this.rowH, rad); ctx.stroke();
 
-      // label
-      ctx.fillStyle = active ? (isYes ? UI_COLORS.yesText : UI_COLORS.noText) : UI_COLORS.noText;
-      ctx.font = (active ? '600 ' : '') + '10px "Inter",system-ui,sans-serif';
+      ctx.fillStyle = active ? UI_COLORS.text : UI_COLORS.dim;
+      ctx.font = (active ? LAYOUT.fontBold : '') + '11px "Inter",system-ui,sans-serif';
       ctx.textAlign = 'center';
-      const lbl = (o[i] || '').substring(0, 8);
-      const marker = active ? (isYes ? '☑ ' : '☐ ') : '';
-      ctx.fillText(marker + lbl, bx + (hw - 1) / 2, this.y + 14);
+      
+      const lbl = (o[i] || '').substring(0, 12);
+      ctx.fillText(lbl, bx + (hw - 1) / 2, this.y + 16);
       ctx.textAlign = 'left';
 
       if(hov && Input.clicked && !this.dropdown) param.set(i);
@@ -3335,14 +2949,14 @@ class LabUI {
     const vi = param.get(); const vs = (param.opts||[])[vi] || '?';
     const ctx = this.ctx;
     ctx.fillStyle = this.T.text; ctx.font = '11px "Inter",system-ui,sans-serif';
-    ctx.fillText(`[${vi}]`, x2, this.y + 14);
+    ctx.fillText(`[${vi}]`, x2, this.y + 17);
     const hov = this.isHov(x3, this.y, this.wCtrl, this.rowH);
     ctx.fillStyle = hov ? UI_COLORS.blockHover : UI_COLORS.noBg;
-    ctx.fillRect(x3, this.y, this.wCtrl, this.rowH);
-    ctx.strokeStyle = this.T.border; ctx.strokeRect(x3, this.y, this.wCtrl, this.rowH);
+    ctx.beginPath(); ctx.roundRect(x3, this.y, this.wCtrl, this.rowH, LAYOUT.btnR); ctx.fill();
+    ctx.strokeStyle = this.T.border; ctx.stroke();
     ctx.fillStyle = this.T.text;
-    ctx.fillText(vs.substring(0, 22), x3 + 4, this.y + 14);
-    ctx.fillText('▼', x3 + this.wCtrl - 12, this.y + 14);
+    ctx.fillText(vs.substring(0, 22), x3 + 6, this.y + 17);
+    ctx.fillText('▼', x3 + this.wCtrl - 14, this.y + 17);
     if(hov && Input.clicked && !this.dropdown){
       const ddH = Math.max(this.rowH, (param.opts?.length || 1) * this.rowH);
       const belowY = this.y + this.rowH + 2;
@@ -3350,13 +2964,9 @@ class LabUI {
       const preferBelow = belowY + ddH <= this.H - 4 || aboveY < 4;
       const dy = preferBelow ? belowY : aboveY;
       this.dropdown = {
-        id,
-        param,
-        opts: param.opts,
+        id, param, opts: param.opts,
         x: Math.min(x3, this.W - (this.wCtrl + 24) - 4),
-        y: dy,
-        w: this.wCtrl + 24,
-        openedAt: this.frameToken
+        y: dy, w: this.wCtrl + 24, openedAt: this.frameToken
       };
     }
   }
@@ -3365,60 +2975,80 @@ class LabUI {
     const hex = param.get();
     const ctx = this.ctx;
     ctx.fillStyle = this.T.dim; ctx.font = '11px "Inter",system-ui,sans-serif';
-    ctx.fillText(hex, x2, this.y + 14);
+    ctx.fillText(hex, x2, this.y + 17);
     const hov = this.isHov(x3, this.y, this.wCtrl, this.rowH);
     if(hov && Input.clicked && !this.dropdown) this.expanded[id] = !this.expanded[id];
-    ctx.fillStyle = hex; ctx.fillRect(x3, this.y, this.wCtrl, this.rowH);
-    ctx.strokeStyle = this.T.border; ctx.strokeRect(x3, this.y, this.wCtrl, this.rowH);
+    ctx.fillStyle = hex; 
+    ctx.beginPath(); ctx.roundRect(x3, this.y, this.wCtrl, this.rowH, LAYOUT.btnR); ctx.fill();
+    ctx.strokeStyle = this.T.border; ctx.stroke();
     if(this.expanded[id]){
       ctx.fillStyle = this.T.text; ctx.font = '11px "Inter",system-ui,sans-serif';
-      ctx.fillText('▲', x3 + this.wCtrl - 12, this.y + 14);
+      ctx.fillText('▲', x3 + this.wCtrl - 14, this.y + 17);
     }
   }
 
   _drawDD(){
+    if(!this.dropdown) return;
     const d = this.dropdown;
     const h = d.opts.length * this.rowH;
+    
+    // Zlikwidowane clampowanie do wysokości okna - dropdown teraz legalnie wychodzi poza nie!
     const clX = Math.min(Math.max(4, d.x), this.W - d.w - 4);
-    const clY = Math.min(Math.max(4, d.y), this.H - h - 4);
-    d.clampedX = clX;
-    d.clampedY = clY;
+    const clY = d.y; 
+    
+    d.clampedX = clX; d.clampedY = clY;
     const ctx = this.ctx;
+    
+    // Musimy przenieść układ na pozycję okna, bo maska została zdjęta
+    ctx.save();
+    ctx.translate(this._winX, this._winY + this._titleH);
+
     const lx = Input.x - this._winX;
     const ly = Input.y - (this._winY + this._titleH);
-    ctx.fillStyle = UI_COLORS.paperSolid; ctx.fillRect(clX, clY, d.w, h);
-    ctx.strokeStyle = this.T.acc; ctx.strokeRect(clX, clY, d.w, h);
+    
+    // Cień samego dropdownu, żeby odstawał nad resztą UI
+    ctx.shadowColor = 'rgba(0,0,0,0.12)';
+    ctx.shadowBlur = 16;
+    ctx.shadowOffsetY = 4;
+    
+    ctx.fillStyle = UI_COLORS.paperSolid; 
+    ctx.beginPath(); ctx.roundRect(clX, clY, d.w, h, LAYOUT.btnR); ctx.fill();
+    
+    ctx.shadowColor = 'transparent';
+    ctx.strokeStyle = UI_COLORS.lineStrong; ctx.stroke();
+    
     for(let i = 0; i < d.opts.length; i++){
       const iy = clY + i * this.rowH;
-      const hov = lx>=clX && lx<=clX+d.w && ly>=iy && ly<=iy+this.rowH;
-      if(hov){ ctx.fillStyle=UI_COLORS.blockHover; ctx.fillRect(clX,iy,d.w,this.rowH); if(Input.clicked){ d.param.set(i); this.dropdown=null; break; } }
+      const hov = this._isTopmost && lx>=clX && lx<=clX+d.w && ly>=iy && ly<=iy+this.rowH;
+      if(hov){ 
+        ctx.fillStyle=UI_COLORS.blockHover; 
+        ctx.beginPath(); ctx.roundRect(clX, iy, d.w, this.rowH, i===0?[LAYOUT.btnR,LAYOUT.btnR,0,0] : i===d.opts.length-1?[0,0,LAYOUT.btnR,LAYOUT.btnR] : 0); ctx.fill();
+        if(Input.clicked){ d.param.set(i); this.dropdown=null; break; } 
+      }
       ctx.fillStyle = d.param.get()===i ? this.T.acc : this.T.text;
       ctx.font = '11px "Inter",system-ui,sans-serif';
-      ctx.fillText(d.opts[i].substring(0,26), clX + 5, iy + 14);
+      ctx.fillText(d.opts[i].substring(0,26), clX + 8, iy + 16);
     }
+    ctx.restore();
   }
 
-  // Wiersz tylko do odczytu — etykieta + wartość
   display(label, value, color){
     const { p, rowH, gap } = this;
-    // Split proporcjonalny do szerokości okna — etykieta 42%, wartość reszta
     const x2 = p + Math.floor((this.W - p*2) * 0.42);
     const maxValPx = this.W - x2 - p;
     const ctx = this.ctx;
     ctx.fillStyle = this.T.dim;
     ctx.font = '11px "Inter",system-ui,sans-serif';
-    ctx.fillText(String(label).substring(0,22), p, this.y+14);
+    ctx.fillText(String(label).substring(0,22), p + 4, this.y+17);
     ctx.fillStyle = color || this.T.text;
     ctx.font = '600 11px "Inter",system-ui,sans-serif';
-    // Przytnij wartość żeby zmieściła się w dostępnej szerokości
     ctx.save();
-    ctx.rect(x2, this.y, maxValPx, rowH); ctx.clip();
-    ctx.fillText(String(value), x2, this.y+14);
+    ctx.beginPath(); ctx.rect(x2, this.y, maxValPx, rowH); ctx.clip();
+    ctx.fillText(String(value), x2, this.y+17);
     ctx.restore();
     this.y += rowH + gap;
   }
 
-  // Pasek postępu (energia, wiek itd.)
   bar(label, value, min=0, max=1, color){
     const { p, wLabel, wVal, wCtrl, rowH, gap } = this;
     const x2 = p + wLabel + gap;
@@ -3426,14 +3056,17 @@ class LabUI {
     const ctx = this.ctx;
     ctx.fillStyle = this.T.dim;
     ctx.font = '11px "Inter",system-ui,sans-serif';
-    ctx.fillText(String(label).substring(0,22), p, this.y+14);
+    ctx.fillText(String(label).substring(0,22), p + 4, this.y+17);
     ctx.fillStyle = this.T.text;
     ctx.font = '11px "Inter",system-ui,sans-serif';
-    ctx.fillText(typeof value==='number' ? value.toFixed(3) : value, x2, this.y+14);
+    ctx.fillText(typeof value==='number' ? value.toFixed(3) : value, x2, this.y+17);
     const t = Math.max(0, Math.min(1, (value-min)/Math.max(0.0001, max-min)));
-    ctx.fillStyle=UI_COLORS.barBg; ctx.fillRect(x3, this.y+2, wCtrl, rowH-4);
-    ctx.fillStyle=color||this.T.accDim; ctx.fillRect(x3, this.y+2, wCtrl*t, rowH-4);
-    ctx.strokeStyle=this.T.border; ctx.strokeRect(x3, this.y+2, wCtrl, rowH-4);
+    ctx.fillStyle=UI_COLORS.barBg; 
+    ctx.beginPath(); ctx.roundRect(x3, this.y+2, wCtrl, rowH-4, LAYOUT.btnR); ctx.fill();
+    ctx.fillStyle=color||this.T.accDim; 
+    ctx.beginPath(); ctx.roundRect(x3, this.y+2, wCtrl*t, rowH-4, LAYOUT.btnR); ctx.fill();
+    ctx.strokeStyle=this.T.border; 
+    ctx.beginPath(); ctx.roundRect(x3, this.y+2, wCtrl, rowH-4, LAYOUT.btnR); ctx.stroke();
     this.y += rowH + gap;
   }
 }
@@ -3444,126 +3077,140 @@ class LabUI {
 // Content is defined as a callback:  fn(ui: LabUI) => void
 // ══════════════════════════════════════════════════════════════════════
 class FloatWin {
-  constructor({ id, x, y, title, color=UI_COLORS.black, w, maxH=null, collapsed=false, content, headerVisible=true, autoWidth=false, autoCenterX=false }){
+  constructor({ id, x, y, title, icon, color=UI_COLORS.black, w, maxH=null, collapsed=false, content, headerVisible=true, autoWidth=false, autoCenterX=false, visible=true }){
     this.id        = id;
     this.x         = x;
     this.y         = y;
     this.title     = title;
+    this.icon      = icon;       
     this.color     = color;
     this.collapsed = collapsed;
-    this.visible   = true;   // false = całkowicie ukryty (dock toggle)
-    this.headerVisible = headerVisible; // false = brak paska tytułu → nieprzesuwalne
-    this.autoWidth = autoWidth;  // gdy true: totalW liczy się z content per frame
-    this.autoCenterX = autoCenterX; // gdy true + autoWidth: x = centered on canvas
-    this.totalW    = w ?? LAYOUT.winW;  // legacy compat alias
+    this.visible   = visible;    // Obsługa domyślnej widoczności  
+    this.headerVisible = headerVisible; 
+    this.autoWidth = autoWidth;  
+    this.autoCenterX = autoCenterX; 
+    this.totalW    = w ?? LAYOUT.winW;  
     this.maxH      = maxH;
-    this.content   = content;           // fn(ui) called each frame when open
-    this._ui       = new LabUI(uiCtx);  // shared canvas ctx, isolated state
+    this.content   = content;           
+    this._ui       = new LabUI(uiCtx);  
     this._ui.totalW = this.totalW;
+    this._isTopmost = false;
   }
 
   get W(){ return this.totalW; }
   get titleH(){ return this.headerVisible ? LAYOUT.titleH : 0; }
-  get T(){ return this._ui.T; }   // expose theme for external callers
+  get T(){ return this._ui.T; }   
 
-  // Total rendered height (title + content or just title)
   get visibleH(){
     if(this.collapsed) return this.titleH;
-    return this.titleH + Math.min(this._ui._panelH + 8,
-      this.maxH ?? (uiCanvas.height - this.y - this.titleH - 10));
+    const paddingBottom = this.headerVisible ? 8 : 0;
+    return this.titleH + Math.min(this._ui._panelH + paddingBottom, this.maxH ?? (uiCanvas.height - this.y - this.titleH - 10));
   }
 
   containsPoint(cx, cy){
     if(!this.visible) return false;
-    return cx >= this.x && cx <= this.x + this.totalW
-        && cy >= this.y && cy <= this.y + this.visibleH;
+    return cx >= this.x && cx <= this.x + this.totalW && cy >= this.y && cy <= this.y + this.visibleH;
   }
 
   titleBarHit(cx, cy){
     if(!this.headerVisible) return false;
-    return cx >= this.x && cx <= this.x + this.totalW
-        && cy >= this.y && cy <= this.y + this.titleH;
+    return cx >= this.x && cx <= this.x + this.totalW && cy >= this.y && cy <= this.y + this.titleH;
   }
 
   drawTitleBar(ctx){
-    if(!this.headerVisible) return; // okno bez nagłówka — pomijamy całość
+    if(!this.headerVisible) return; 
     const {x, y, totalW: w, title, color, collapsed, titleH} = this;
-    const T = this._ui.T;
     const h = titleH;
 
-    // Shadow (drawn before fill so it shows outside)
-    ctx.save();
-    ctx.shadowColor = 'rgba(0,0,0,0.45)';
-    ctx.shadowBlur  = 10;
-    ctx.shadowOffsetY = 3;
-    ctx.fillStyle = T.panelBg;
-    ctx.fillRect(x, y, w, h);
-    ctx.restore();
-
-    // Colored left accent bar
+    // Pełne tło nagłówka - zaokrąglamy tylko górę (lub wszystko, jeśli okno jest zwinięte)
     ctx.fillStyle = color;
-    ctx.fillRect(x, y, 3, h);
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, collapsed ? LAYOUT.borderR : [LAYOUT.borderR, LAYOUT.borderR, 0, 0]);
+    ctx.fill();
 
-    // Title text
-    ctx.fillStyle = T.text;
+    const contentColor = readableTextOn(color);
+    let textX = x + LAYOUT.padding;
+    if (this.icon) {
+      drawIcon(ctx, this.icon, textX, y + h/2 - 8, 16, contentColor);
+      textX += 22; 
+    }
+
+    ctx.fillStyle = contentColor;
     ctx.font = LAYOUT.fontBold + LAYOUT.fontLg + ' "Inter",system-ui,sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText(title, x + LAYOUT.padding, y + h * 0.68);
+    ctx.fillText(title, textX, y + h * 0.65);
 
-    // Collapse chevron button
     const btnX = x + w - LAYOUT.collapseW;
-    const isColHov = Input.x >= btnX && Input.x <= btnX + LAYOUT.collapseW
-                  && Input.y >= y    && Input.y <= y + h;
-    ctx.fillStyle = isColHov ? 'rgba(255,255,255,0.08)' : 'rgba(255,255,255,0.0)';
-    ctx.fillRect(btnX, y, LAYOUT.collapseW, h);
-    ctx.fillStyle = color;
-    ctx.font = '12px "Inter",system-ui,sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(collapsed ? '▸' : '▾', btnX + LAYOUT.collapseW / 2, y + h * 0.7);
-    ctx.textAlign = 'left';
+    const isColHov = this._isTopmost && Input.x >= btnX && Input.x <= btnX + LAYOUT.collapseW && Input.y >= y && Input.y <= y + h;
+    
+    if(isColHov){
+      ctx.fillStyle = 'rgba(255,255,255,0.2)';
+      ctx.beginPath();
+      ctx.roundRect(btnX, y, LAYOUT.collapseW, h, collapsed ? [0, LAYOUT.borderR, LAYOUT.borderR, 0] : [0, LAYOUT.borderR, 0, 0]);
+      ctx.fill();
+    }
 
-    // Bottom border
-    ctx.strokeStyle = T.border;
-    ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(x, y + h - 0.5); ctx.lineTo(x + w, y + h - 0.5); ctx.stroke();
+    drawIcon(ctx, collapsed ? ICONS.chevronRight : ICONS.chevronDown, btnX + LAYOUT.collapseW/2 - 8, y + h/2 - 8, 16, contentColor);
 
-    // Click on chevron — toggle collapse
+    if(!collapsed){
+      ctx.strokeStyle = 'rgba(0,0,0,0.08)';
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(x, y + h); ctx.lineTo(x + w, y + h); ctx.stroke();
+    }
+
     if(isColHov && Input.clicked) this.collapsed = !this.collapsed;
   }
 
   render(ctx){
     if(!this.visible) return;
 
-    // ── Measure pass (dry) dla autoWidth ────────────────────────────
-    // Zbiera szerokość content bez rysowania. Content function widzi
-    // ui._dryRun === true i używa _barPillHelper(ui) które w dry mode
-    // inkrementuje tylko kursor. Na końcu ustawia ui.contentW.
+    // 0. Sprawdzamy czy to okno jest na samym wierzchu
+    const isTopmost = winManager.hitTest(Input.x, Input.y) === this;
+    this._isTopmost = isTopmost;
+    if(this._ui) this._ui._isTopmost = isTopmost;
+
     if(this.autoWidth && this.content && !this.collapsed){
-      this._ui._dryRun  = true;
-      this._ui.contentW = 0;
-      // Save ctx state bo content może ustawiać font/fillStyle
-      ctx.save();
-      this.content(this._ui);
-      ctx.restore();
+      this._ui._dryRun  = true; this._ui.contentW = 0;
+      ctx.save(); this.content(this._ui); ctx.restore();
       this._ui._dryRun = false;
       const cw = this._ui.contentW;
-      if(cw > 0 && cw !== this.totalW){
-        this.totalW     = cw;
-        this._ui.totalW = cw;
-      }
+      if(cw > 0 && cw !== this.totalW){ this.totalW = cw; this._ui.totalW = cw; }
       if(this.autoCenterX){
         const newX = Math.floor((uiCanvas.width - this.totalW) / 2);
         if(newX !== this.x) this.x = newX;
       }
     }
 
+    // 1. Rysujemy Cień i bazowy podkład (cień na całe okno)
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.08)';
+    ctx.shadowBlur  = 24; ctx.shadowOffsetY = 8;
+    ctx.fillStyle = UI_COLORS.paperSolid; 
+    ctx.beginPath(); ctx.roundRect(this.x, this.y, this.totalW, this.visibleH, LAYOUT.borderR); ctx.fill();
+    ctx.restore();
+
+    // 2. Maska CLIPPINGOWA i Rysowanie zawartości 
+    if(!this.collapsed){
+      ctx.save();
+      ctx.beginPath(); ctx.roundRect(this.x, this.y, this.totalW, this.visibleH, LAYOUT.borderR); ctx.clip();
+
+      const effectiveMaxH = this.maxH ?? (uiCanvas.height - this.y - this.titleH - 10);
+      this._ui.setWindow(this.x, this.y, this.titleH, effectiveMaxH, this.totalW);
+      this._ui.T.acc = this.color; 
+      this._ui.beginFrame();
+      this.content(this._ui);
+      this._ui.endFrame();
+
+      ctx.restore(); // Zdejmujemy clip!
+      
+      // TERAZ rysujemy dropdown, który zawiśnie swobodnie nad wszystkim:
+      if(this._ui.dropdown && this._isTopmost) {
+         this._ui._drawDD();
+      }
+    }
+
+    // 3. Pasek Tytułu rysowany na WIERZCHU (Content wchodzi pod niego)
     this.drawTitleBar(ctx);
-    if(this.collapsed) return;
-    const effectiveMaxH = this.maxH ?? (uiCanvas.height - this.y - this.titleH - 10);
-    this._ui.setWindow(this.x, this.y, this.titleH, effectiveMaxH, this.totalW);
-    this._ui.beginFrame();
-    this.content(this._ui);
-    this._ui.endFrame();
   }
 }
 
@@ -4151,7 +3798,7 @@ function sessionImportLight(){
           selectedLayer   = first.view.selectedLayer   ?? selectedLayer;
           selectedObserved= first.view.selectedObserved?? selectedObserved;
         }
-        _uiPending.hardRebuild = true;
+        _uiPending.rebuild = true;
       }
       const seedHex = (cassette.seed ?? 0).toString(16).toUpperCase();
       setStatus(`.light · wczytano ${cassette.frames} klatek · seed ${seedHex}`);
@@ -4274,12 +3921,14 @@ function drawTransportBar(ctx, canvasW, canvasH){
 
 // ── SIM panel content ────────────────────────────────────────────────
 function drawSimPanel(ui){
-  const p = ui.p;
-  // Action buttons
-  const bw = Math.floor((ui.W - p*3) / 2);
-  if(ui.btn('Przebuduj', p, ui.y, bw, 20)) _uiPending.rebuild=true;
-  if(ui.btn('Losuj', p*2+bw, ui.y, bw, 20)) _uiPending.randomize=true;
-  ui.y += 26;
+  // Nowe przyciski w stylu płaskim
+  const action = ui.buttonGroup([
+    {label: 'Przebuduj'},
+    {label: 'Losuj'}
+  ]);
+  
+  if(action === 0) rebuild();
+  if(action === 1) randomizeEmitters();
 
   if(ui.section('sim','Symulacja',UI_COLORS.simulator)){
     ui.row('sim.substeps', REG.params['sim.substeps']);
@@ -4306,7 +3955,6 @@ function drawSimPanel(ui){
     ui.row('sim.observerLink',REG.params['sim.observerLink']);
     ui.row('sim.reversed',    REG.params['sim.reversed']);
   }
-  Input.wheelDelta = 0; // consumed by this panel
 }
 
 // ── GAS panel content ─────────────────────────────────────────────────
@@ -4331,13 +3979,37 @@ function drawGasPanel(ui){
   const newSel = ui.gasTabs(gasesForTab, selectedLayer);
   if(newSel !== selectedLayer){ selectedLayer = newSel; updateSensorViz(); }
 
-  const actionW = Math.floor((ui.W - ui.p*2 - 12) / 3);
-  const actionY = ui.y;
-  if(ui.btn('+ Dodaj gaz', ui.p, actionY, actionW, 22)) addGasFromMenu();
-  if(ui.btn('⧉ Duplikuj', ui.p + actionW + 6, actionY, actionW, 22)) duplicateSelectedGas();
-  if(ui.btn('− Usuń', ui.p + (actionW + 6) * 2, actionY, actionW, 22) && simState.layerCount > 1) removeSelectedGas();
-  ui.y += 28;
+  // 1. Nowe płaskie przyciski
+  const action = ui.buttonGroup([
+    {label: '+ Dodaj gaz', color: UI_COLORS.text}, 
+    {label: 'Duplikuj', icon: ICONS.layers},       
+    {label: '- Usuń', color: UI_COLORS.negative}   
+  ]);
+  
+  // 2. Logika akcji dla Gazów
+  if (action === 0) {
+    if(simState.layerCount < MAX_LAYERS){
+      simState.layerCount++;
+      selectedLayer = simState.layerCount - 1;
+    }
+  } else if (action === 1) {
+    if(simState.layerCount < MAX_LAYERS){
+      // Szybkie klonowanie obiektu do nowej warstwy
+      simState.gases[simState.layerCount] = JSON.parse(JSON.stringify(simState.gases[selectedLayer]));
+      simState.layerCount++;
+      selectedLayer = simState.layerCount - 1;
+    }
+  } else if (action === 2) {
+    if(simState.layerCount > 1){
+      for(let i = selectedLayer; i < simState.layerCount - 1; i++){
+        simState.gases[i] = simState.gases[i+1];
+      }
+      simState.layerCount--;
+      selectedLayer = Math.max(0, selectedLayer - 1);
+    }
+  }
 
+  // 3. Reszta panelu
   if(ui.section('g.manage','Lista gazów', gasColor)){
     ui.row('sim.layers', REG.params['sim.layers']);
   }
@@ -4348,7 +4020,6 @@ function drawGasPanel(ui){
   if(ui.section('g.id','Tożsamość', gasColor)){
     ui.row(`g${gi}.color`,         REG.params[`g${gi}.color`]);
     ui.row(`g${gi}.particleCount`, REG.params[`g${gi}.particleCount`]);
-    ui.row(`g${gi}.particleInfo`,  REG.params[`g${gi}.particleInfo`]);
     ui.row(`g${gi}.f.dna`,         REG.params[`g${gi}.f.dna`]);
     ui.row(`g${gi}.f.bits`,        REG.params[`g${gi}.f.bits`]);
     ui.row(`g${gi}.s.preset`,      REG.params[`g${gi}.s.preset`]);
@@ -4382,6 +4053,10 @@ function drawGasPanel(ui){
 
 // ── Camera panel content ──────────────────────────────────────────────
 function drawCameraPanel(ui){
+  // Nowy stylowy przycisk na dole
+  const action = ui.buttonGroup([
+    {label: 'Resetuj widok'}
+  ]);
   ui.row('cam.zoom', {
     label:'Zoom', type:'number', min:10, max:2000, step:5,
     fmt: v => (v/100).toFixed(2)+'×',
@@ -4402,9 +4077,10 @@ function drawCameraPanel(ui){
     get: () => Math.round(rotation*180/Math.PI),
     set: v  => { rotation=v*Math.PI/180; applyTransform(); },
   });
-  const p=ui.p, bw=ui.W-p*2;
-  if(ui.btn('Resetuj widok', p, ui.y, bw, 20)) fitToView();
-  ui.y += 26;
+  
+  
+  
+  if(action === 0) fitToView();
 }
 
 // ── Transport panel content ───────────────────────────────────────────
@@ -4469,14 +4145,42 @@ function drawParticlesPanel(ui){
   ui.y += th + 6;
 
   // Wyrównaj selectedObserved do zakresu
-  if(selectedObserved >= obs.length) selectedObserved = obs.length - 1;
+  if(selectedObserved >= obs.length) selectedObserved = Math.max(0, obs.length - 1);
   const op = obs[selectedObserved];
   if(!op) return;
 
   const L = op.latest;
+  const opColor = op.color || ui.T.acc;
+  const partWin = winManager.get('particles');
+  if(partWin) partWin.color = opColor;
+
+  // 1. Grupa z Akcjami Cząstki (zastępuje starą sekcję cp.actions)
+  const action = ui.buttonGroup([
+    {label: 'Postaw emiter'}, 
+    {label: 'Przestań śledzić', color: UI_COLORS.negative} // Tylko usuwanie na czerwono
+  ]);
+  
+  // 2. Logika Akcji
+  if(action === 0 && L) { 
+    const gi = op.gasLayer % simState.layerCount;
+    const g = simState.gases[gi];
+    const nx = L.x, ny = L.y;
+    g.emitter.x = nx; g.emitter.y = ny;
+    const base = gi*LAYER_FLOATS;
+    layerData[base+0]=nx; layerData[base+1]=ny;
+    if(device&&layerBuffer) device.queue.writeBuffer(layerBuffer, base*4, layerData.subarray(base, base+LAYER_FLOATS));
+    if(device&&particleBuffer) device.queue.writeBuffer(particleBuffer, gi*PARTICLE_FLOATS*4, new Float32Array([nx, ny]));
+  }
+  if(action === 1) {
+    observed.remove(op.idx);
+    selectedObserved = Math.max(0, selectedObserved-1);
+    return; 
+  }
+
   const gasName = 'Gaz '+(op.gasLayer+1);
 
-  ui.section('cp.info','Tożsamość', op.color);
+  // 3. Reszta paneli i statystyk
+  ui.section('cp.info','Tożsamość', opColor);
   ui.display('Indeks',   '#'+op.idx);
   ui.display('Warstwa',  gasName);
   ui.display('Pozycja',  L ? `${L.x.toFixed(3)}, ${L.y.toFixed(3)}` : '—');
@@ -4492,28 +4196,6 @@ function drawParticlesPanel(ui){
     } else {
       ui.display('(oczekiwanie na GPU)', '');
     }
-  }
-
-  if(ui.section('cp.actions','Akcje', UI_COLORS.amanda)){
-    const bw = ui.W - ui.p*2;
-    // Akcja: teleportuj emiter gazu tej cząstki do jej aktualnej pozycji
-    if(ui.btn('Postaw emiter gazu na mnie', ui.p, ui.y, bw, 20) && L){
-      const gi = op.gasLayer % simState.layerCount;
-      const g = simState.gases[gi];
-      const nx = L.x, ny = L.y;
-      g.emitter.x = nx; g.emitter.y = ny;
-      const base = gi*LAYER_FLOATS;
-      layerData[base+0]=nx; layerData[base+1]=ny;
-      if(device&&layerBuffer) device.queue.writeBuffer(layerBuffer, base*4, layerData.subarray(base, base+LAYER_FLOATS));
-      if(device&&particleBuffer) device.queue.writeBuffer(particleBuffer, gi*PARTICLE_FLOATS*4, new Float32Array([nx, ny]));
-    }
-    ui.y += 26;
-    // Akcja: usuń z obserwowanych
-    if(ui.btn('Przestań śledzić C'+(selectedObserved+1), ui.p, ui.y, bw, 20)){
-      observed.remove(op.idx);
-      selectedObserved = Math.max(0, selectedObserved-1);
-    }
-    ui.y += 26;
   }
 
   if(ui.section('cp.trail','Kreska', '#aaaaaa')){
@@ -4578,56 +4260,67 @@ function drawSessionPanel(ui){
   const p = ui.p;
   const mode = sessionRec.mode;
   const hasStates = sessionRec.states.length > 0;
+  const isRec = mode === 'recording';
+  const ctx = ui.ctx;
 
-  // Top button: REC lub STOP (dokłada — nie czyści)
-  const bw = ui.W - p*2;
-  if(mode === 'idle'){
-    const label = hasStates
-      ? `⏺  Nagrywaj dalej  (masz ${sessionRec.states.length} stanów)`
-      : '⏺  Nagrywaj';
-    if(ui.btn(label, p, ui.y, bw, 24)) sessionRecStart();
-  } else {
-    if(ui.btn('⏹  Stop', p, ui.y, bw, 24)) sessionRecStop();
-  }
-  ui.y += 30;
+  // Obliczanie szerokości 4 przycisków w jednym wierszu
+  const btnGap = 6;
+  const bw = Math.floor((ui.W - p*2 - btnGap*3) / 4); 
+  const bh = 32;
+  const by = ui.y;
+  let bx = p;
 
-  // Status section
-  const statusColor = mode === 'recording' ? UI_COLORS.session : (hasStates ? UI_COLORS.camera : UI_COLORS.neutral);
-  if(ui.section('ses.stats','Stan', statusColor)){
-    ui.display('Tryb',    mode === 'recording' ? '● NAGRYWA' : '○ bezczynny');
+  // Przycisk 1: Zapisuj / Stop
+  const hov1 = ui.isHov(bx, by, bw, bh);
+  ctx.fillStyle = isRec ? 'rgba(239, 68, 68, 0.1)' : (hov1 ? UI_COLORS.blockHover : UI_COLORS.paperSolid);
+  ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, LAYOUT.btnR); ctx.fill();
+  ctx.strokeStyle = isRec ? '#ef4444' : UI_COLORS.lineStrong; ctx.lineWidth = 1; ctx.stroke();
+  drawIcon(ctx, isRec ? ICONS.stop : ICONS.rec, bx + 12, by + 8, 16, isRec ? '#ef4444' : UI_COLORS.text);
+  ctx.fillStyle = isRec ? '#ef4444' : UI_COLORS.text;
+  ctx.font = '500 11px "Inter",system-ui,sans-serif';
+  ctx.fillText(isRec ? 'Stop' : 'Zapisuj', bx + 32, by + 20);
+  if(hov1 && Input.clicked) { if(isRec) sessionRecStop(); else sessionRecStart(); }
+  bx += bw + btnGap;
+
+  // Przycisk 2: Do pliku (Zapisz)
+  const hov2 = ui.isHov(bx, by, bw, bh);
+  ctx.globalAlpha = hasStates ? 1.0 : 0.4;
+  ctx.fillStyle = hov2 && hasStates ? UI_COLORS.blockHover : UI_COLORS.paperSolid;
+  ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, LAYOUT.btnR); ctx.fill();
+  ctx.strokeStyle = UI_COLORS.lineStrong; ctx.stroke();
+  drawIcon(ctx, ICONS.zapisz, bx + 8, by + 8, 16, UI_COLORS.text);
+  ctx.fillStyle = UI_COLORS.text; ctx.fillText('Do pliku', bx + 28, by + 20);
+  if(hov2 && Input.clicked && hasStates) sessionExportLight();
+  ctx.globalAlpha = 1.0;
+  bx += bw + btnGap;
+
+  // Przycisk 3: Z pliku (Wczytaj)
+  const hov3 = ui.isHov(bx, by, bw, bh);
+  ctx.fillStyle = hov3 ? UI_COLORS.blockHover : UI_COLORS.paperSolid;
+  ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, LAYOUT.btnR); ctx.fill();
+  ctx.strokeStyle = UI_COLORS.lineStrong; ctx.stroke();
+  drawIcon(ctx, ICONS.wczytaj, bx + 12, by + 8, 16, UI_COLORS.text);
+  ctx.fillStyle = UI_COLORS.text; ctx.fillText('Z pliku', bx + 32, by + 20);
+  if(hov3 && Input.clicked) sessionImportLight();
+  bx += bw + btnGap;
+
+  // Przycisk 4: Wyczyść
+  const hov4 = ui.isHov(bx, by, bw, bh);
+  ctx.globalAlpha = (hasStates && !isRec) ? 1.0 : 0.4;
+  ctx.fillStyle = hov4 && hasStates && !isRec ? 'rgba(239, 68, 68, 0.05)' : UI_COLORS.paperSolid;
+  ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, LAYOUT.btnR); ctx.fill();
+  ctx.strokeStyle = '#ef4444'; ctx.stroke();
+  ctx.fillStyle = '#ef4444'; ctx.fillText('🗑 Wyczyść', bx + 12, by + 20);
+  if(hov4 && Input.clicked && hasStates && !isRec) { if(confirm('Wyczyścić z pamięci RAM?')) sessionRecClear(); }
+  ctx.globalAlpha = 1.0;
+
+  ui.y += bh + 16;
+
+  // Sekcja Statusu
+  if(ui.section('ses.stats','Stan', UI_COLORS.text)){
+    ui.display('Tryb',    isRec ? 'Nagrywa...' : 'Stop');
     ui.display('Stanów',  sessionRec.states.length);
     ui.display('Pamięć',  sessionRecMB() + ' MB');
-    if(hasStates){
-      const first = sessionRec.states[0];
-      const last  = sessionRec.states[sessionRec.states.length-1];
-      const durSec = (last.t - first.t) / 1000;
-      ui.display('Czas',      durSec.toFixed(1) + ' s');
-      ui.display('Śr / stan', (sessionRec.bytes / sessionRec.states.length / 1024).toFixed(2) + ' KB');
-    }
-  }
-
-  // Dyskietka section
-  if(ui.section('ses.light','Dyskietka .light',UI_COLORS.session)){
-    ui.y += 2;
-    const half = Math.floor((ui.W - p*3) / 2);
-    const prevAlpha = ui.ctx.globalAlpha;
-    ui.ctx.globalAlpha = hasStates ? 1.0 : 0.4;
-    if(ui.btn('💾 Zapisz', p, ui.y, half, 22) && hasStates) sessionExportLight();
-    ui.ctx.globalAlpha = prevAlpha;
-    if(ui.btn('📂 Wczytaj', p*2 + half, ui.y, half, 22)) sessionImportLight();
-    ui.y += 28;
-  }
-
-  // Zarządzanie — wyczyść pamięć
-  if(ui.section('ses.clear','Zarządzanie',UI_COLORS.neutral)){
-    const canClear = hasStates && mode === 'idle';
-    const prevAlpha = ui.ctx.globalAlpha;
-    ui.ctx.globalAlpha = canClear ? 1.0 : 0.4;
-    if(ui.btn('✕  Wyczyść pamięć sesji', p, ui.y, ui.W - p*2, 22) && canClear){
-      if(confirm(`Wyczyścić ${sessionRec.states.length} stanów z pamięci?`)) sessionRecClear();
-    }
-    ui.ctx.globalAlpha = prevAlpha;
-    ui.y += 28;
   }
 }
 
@@ -4636,83 +4329,68 @@ function ensureWins(){
   if(_winsReady) return;
   _winsReady = true;
   const W = uiCanvas.width, H = uiCanvas.height;
-  const PW = LAYOUT.winW;  // panel width = 378
+  const PW = LAYOUT.winW;  
+  const MARGIN = 24; 
 
-  // ── Systemowe paski (header off → nieprzesuwalne) ─────────────────
-  // Paski dostają autoWidth + autoCenterX — szerokość liczy się z contentu,
-  // pozycja X re-centruje się automatycznie. Oddolna budowa: pigułki
-  // mówią jakiej szerokości potrzebują, kontener się pod to układa.
-  const TOP_BAR_Y = 12;
-  const BOT_BAR_Y = TOP_BAR_Y + BAR_H + 8;
+  const TOP_BAR_Y = 16;
+  const BOT_BAR_Y = TOP_BAR_Y + 40 + 8; 
 
+  // Paski nawigacyjne
   winManager.add(new FloatWin({
-    id: '__topbar__',
-    x: 0, y: TOP_BAR_Y,   // x zostanie nadpisane przez autoCenterX
-    title: '', color: UI_COLORS.ink,
-    headerVisible: false,
-    autoWidth: true, autoCenterX: true,
-    content: drawTopBarContent,
+    id: '__topbar__', x: 0, y: TOP_BAR_Y, title: '', color: UI_COLORS.paperSolid, headerVisible: false, autoWidth: true, autoCenterX: true, content: drawTopBarContent,
   }));
   winManager.add(new FloatWin({
-    id: '__bottombar__',
-    x: 0, y: BOT_BAR_Y,
-    title: '', color: UI_COLORS.ink,
-    headerVisible: false,
-    autoWidth: true, autoCenterX: true,
-    content: drawBottomBarContent,
+    id: '__bottombar__', x: 0, y: BOT_BAR_Y, title: '', color: UI_COLORS.paperSolid, headerVisible: false, autoWidth: true, autoCenterX: true, content: drawBottomBarContent,
   }));
 
-  // ── Panele zawartości ─────────────────────────────────────────────
+  // GŁÓWNY PUNKT ODNIESIENIA DLA OKIEN (Pod menu navi)
+  const WINDOW_Y = BOT_BAR_Y + 40; 
+  const midX = Math.floor((W - PW) / 2);
+
+  // WIDOCZNE NA START (Lewa i Prawa strona)
   winManager.add(new FloatWin({
-    id: 'sim', x: 0, y: BOT_BAR_Y + BAR_H + 20,
-    title: 'Symulator', color: UI_COLORS.simulator,
-    content: drawSimPanel,
+    id: 'sim', x: MARGIN, y: WINDOW_Y,
+    title: 'Symulator', icon: ICONS.symulator, color: UI_COLORS.simulator,
+    content: drawSimPanel, visible: true, collapsed: false
   }));
   winManager.add(new FloatWin({
-    id: 'gas', x: W - PW, y: BOT_BAR_Y + BAR_H + 20,
-    title: 'Gaz 1', color: simState.gases[0].color || UI_COLORS.gas,
-    content: drawGasPanel,
+    id: 'gas', x: W - PW - MARGIN, y: WINDOW_Y,
+    title: 'Gaz 1', icon: ICONS.gazy, color: simState.gases[0].color || UI_COLORS.gas,
+    content: drawGasPanel, visible: true, collapsed: false
   }));
 
-  // Kamera — lewy dół, zwinięta
+  // SCHOWANE NA START (Z pozycjami gotowymi na rozwinięcie)
+  
+  // Lewa kolumna (pod Symulatorem)
   winManager.add(new FloatWin({
-    id: 'camera',
-    x: 0, y: H - 200,
-    title: 'Kamera', color: UI_COLORS.camera, collapsed: true,
-    content: drawCameraPanel,
+    id: 'camera', x: MARGIN, y: WINDOW_Y + 420,
+    title: 'Kamera', icon: ICONS.camera, color: UI_COLORS.camera,
+    content: drawCameraPanel, visible: false, collapsed: false
   }));
 
-  // Cząstki — środek góra, zwinięte
+  // Środkowa kolumna
   winManager.add(new FloatWin({
-    id: 'particles',
-    x: Math.floor((W - PW) / 2), y: BOT_BAR_Y + BAR_H + 20,
-    title: 'Cząstki', color: UI_COLORS.particle, collapsed: true,
-    content: drawParticlesPanel,
+    id: 'particles', x: midX, y: WINDOW_Y, 
+    title: 'Cząstki', icon: ICONS.czasteczka, color: UI_COLORS.particle,
+    content: drawParticlesPanel, visible: false, collapsed: false
   }));
-
-  // Debug — prawy dół, szerszy żeby wartości się mieściły
+  winManager.add(new FloatWin({
+    id: 'amanda', x: midX, y: WINDOW_Y + 380,
+    title: 'Amanda Turing', icon: ICONS.amanda, color: UI_COLORS.amanda,
+    content: drawAmandaPanel, visible: false, collapsed: false
+  }));
   const dbgW = 260;
   winManager.add(new FloatWin({
-    id: 'debug',
-    x: W - dbgW - 10, y: H - 340,
-    title: 'Debóg', color: UI_COLORS.debug, w: dbgW,
-    content: drawDebugPanel,
+    id: 'debug', x: midX, y: WINDOW_Y + 540,
+    title: 'Debóg', icon: ICONS.debog, color: UI_COLORS.debug, w: dbgW,
+    content: drawDebugPanel, visible: false, collapsed: false
   }));
 
-  // Sesja — lewy dół nad Kamerą, zwinięta
+  // Prawa kolumna (pod Gazami)
   winManager.add(new FloatWin({
-    id: 'session',
-    x: 0, y: H - 460,
-    title: 'Sesja', color: UI_COLORS.session, collapsed: true,
-    content: drawSessionPanel,
-  }));
-
-  // Amanda Turing — wydzielone z Trybów, prawy obszar, zwinięte
-  winManager.add(new FloatWin({
-    id: 'amanda',
-    x: W - PW - 20, y: H - 380,
-    title: 'Amanda Turing', color: UI_COLORS.amanda, collapsed: true,
-    content: drawAmandaPanel,
+    id: 'session', x: W - PW - MARGIN, y: WINDOW_Y + 680,
+    title: 'Sesja', icon: ICONS.sesja, color: UI_COLORS.session, 
+    content: drawSessionPanel, visible: false, collapsed: false
   }));
 }
 
@@ -4732,7 +4410,6 @@ function drawAmandaPanel(ui){
       ui.row('sim.amandaLife',     REG.params['sim.amandaLife']);
     }
   }
-  Input.wheelDelta = 0;
 }
 
 // ══════════════════════════════════════════════════════════════════════
@@ -4754,157 +4431,159 @@ const BAR_PAD = 8;          // poziomy padding wewnątrz pigułki
 function _barPillHelper(ui){
   const ctx = ui.ctx;
   const T   = ui.T;
-  const BY  = Math.floor((BAR_H - BAR_BTN_H) / 2);
+  const BY  = 6; 
+  const BAR_BTN_H = 28;
   const dry = !!ui._dryRun;
   const lx  = dry ? 0 : (Input.x - ui._winX);
   const ly  = dry ? 0 : (Input.y - (ui._winY + ui._titleH));
-  const state = { cx: BAR_PAD };
+  const state = { cx: 6 }; // Ładny padding na lewo
 
-  function pill(label, w, active, hov, accent){
+  function pill(iconPath, label, w, active, hov, accentColor){
     const cx = state.cx;
     if(!dry){
-      const bg = active ? (accent || T.acc) : (hov ? UI_COLORS.blockHover : UI_COLORS.noBg);
-      ctx.fillStyle = bg;
-      ctx.fillRect(cx, BY, w, BAR_BTN_H);
-      ctx.strokeStyle = active ? (accent || T.acc) : T.border;
-      ctx.lineWidth = 1;
-      ctx.strokeRect(cx, BY, w, BAR_BTN_H);
-      ctx.fillStyle = active ? readableTextOn(accent || T.acc) : (hov ? T.text : T.dim);
-      ctx.font = (active ? LAYOUT.fontBold : '') + LAYOUT.fontMd + ' "Inter",system-ui,sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(label, cx + w/2, BY + BAR_BTN_H * 0.7);
+      if(active) {
+        ctx.fillStyle = accentColor || UI_COLORS.lineStrong;
+        ctx.beginPath(); ctx.roundRect(cx, BY, w, BAR_BTN_H, LAYOUT.btnR); ctx.fill();
+      } else if(hov) {
+        ctx.fillStyle = UI_COLORS.blockHover;
+        ctx.beginPath(); ctx.roundRect(cx, BY, w, BAR_BTN_H, LAYOUT.btnR); ctx.fill();
+      }
+
+      const contentColor = active ? readableTextOn(accentColor || UI_COLORS.lineStrong) : T.text;
+      let textX = cx + w/2;
+      
+      if(iconPath) {
+         drawIcon(ctx, iconPath, cx + 8, BY + Math.floor(BAR_BTN_H/2) - 8, 16, contentColor);
+         textX = cx + 8 + 16 + 6; 
+         ctx.textAlign = 'left';
+      } else {
+         ctx.textAlign = 'center';
+      }
+      
+      ctx.fillStyle = contentColor;
+      ctx.font = (active ? LAYOUT.fontBold : '500 ') + LAYOUT.fontMd + ' "Inter",system-ui,sans-serif';
+      ctx.fillText(label, textX, BY + BAR_BTN_H * 0.68);
       ctx.textAlign = 'left';
     }
-    state.cx += w + 4;
+    state.cx += w + 4; // przerwa między pillami
     if(dry) return false;
     return Input.clicked && lx >= cx && lx <= cx+w && ly >= BY && ly <= BY+BAR_BTN_H;
   }
+  
   function sep(){
-    state.cx += 6;
+    state.cx += 4;
     if(!dry){
-      ctx.strokeStyle = T.border;
+      ctx.strokeStyle = UI_COLORS.line;
       ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(state.cx, 6);
-      ctx.lineTo(state.cx, BAR_H - 6);
-      ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(state.cx, BY + 4); ctx.lineTo(state.cx, BY + BAR_BTN_H - 4); ctx.stroke();
     }
-    state.cx += 10;
+    state.cx += 8;
   }
-  function measure(label){
-    ctx.font = LAYOUT.fontMd + ' "Inter",system-ui,sans-serif';
-    return ctx.measureText(label).width + BAR_PAD*2 + 2;
-  }
-  function hovAt(w){
-    if(dry) return false;
-    const cx = state.cx;
-    return lx >= cx && lx <= cx+w && ly >= BY && ly <= BY+BAR_BTN_H;
-  }
-  // Wolny tekst (np. timer, MB) — cursor rośnie w obu trybach
-  function text(str, opts){
-    const o = opts || {};
-    const cx = state.cx;
-    ctx.font = (o.bold ? LAYOUT.fontBold : '') + (o.small ? LAYOUT.fontSm : LAYOUT.fontMd) + ' "Inter",system-ui,sans-serif';
-    if(!dry){
-      ctx.fillStyle = o.dim ? T.dim : T.text;
-      ctx.textAlign = 'left';
-      ctx.fillText(str, cx, BY + BAR_BTN_H * 0.7);
-    }
-    state.cx += ctx.measureText(str).width + (o.gap != null ? o.gap : 6);
-  }
-  // Okrągła kropka wskaźnika (używana przez rec state)
+  
   function dot(color){
     const cx = state.cx;
     if(!dry && color && color !== 'transparent'){
       ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.arc(cx + 8, BY + BAR_BTN_H/2, 5, 0, Math.PI*2);
-      ctx.fill();
+      ctx.beginPath(); ctx.arc(cx + 8, BY + BAR_BTN_H/2, 4.5, 0, Math.PI*2); ctx.fill();
     }
-    state.cx += 18;
+    state.cx += 16;
   }
-  function getX(){ return state.cx; }
-  function setX(v){ state.cx = v; }
-  function getTotalWidth(){ return state.cx + BAR_PAD; }
-  return { pill, sep, measure, hovAt, text, dot, getX, setX, BY, getTotalWidth };
+
+  // NOWOŚĆ: Tekst o stałej szerokości, żeby pille nie drgały przy zmianie cyfr
+  function fixedText(str, forcedW, opts){
+    const o = opts || {};
+    const cx = state.cx;
+    if(!dry){
+      ctx.font = (o.bold ? LAYOUT.fontBold : '') + (o.small ? LAYOUT.fontSm : LAYOUT.fontMd) + ' "Inter",system-ui,sans-serif';
+      ctx.fillStyle = o.dim ? T.dim : T.text;
+      ctx.fillText(str, cx, BY + BAR_BTN_H * 0.68);
+    }
+    state.cx += forcedW; 
+  }
+
+  function hovAt(w){ if(dry) return false; const cx = state.cx; return lx >= cx && lx <= cx+w && ly >= BY && ly <= BY+BAR_BTN_H; }
+  function getTotalWidth(){ return state.cx + 8; } // Zmienione z 2 na 8, by zapewnić krawędź
+  return { pill, sep, hovAt, dot, fixedText, getTotalWidth };
 }
 
 // ── Top bar content: pigułki okien ON/OFF ────────────────────────────
 function drawTopBarContent(ui){
   const h = _barPillHelper(ui);
   const wins = [
-    {id:'sim',       label:'Symulator'},
-    {id:'gas',       label:'Gazy'},
-    {id:'particles', label:'Cząstka'},
-    {id:'amanda',    label:'Amanda Turing'},
-    {id:'session',   label:'Sesja'},
-    {id:'camera',    label:'Kamera'},
-    {id:'debug',     label:'Debug'},
+    {id:'sim',       label:'Symulator',     icon: ICONS.sliders},
+    {id:'gas',       label:'Gazy',          icon: ICONS.cloud},
+    {id:'particles', label:'Cząstka',       icon: ICONS.layers},
+    {id:'amanda',    label:'Amanda Turing', icon: ICONS.amanda},
+    {id:'session',   label:'Sesja',         icon: ICONS.folder},
+    {id:'camera',    label:'Kamera',        icon: ICONS.camera},
+    {id:'debug',     label:'Debug',         icon: ICONS.bug},
   ];
-  for(const {id, label} of wins){
-    const win = winManager.get(id);
+  for(const w of wins){
+    const win = winManager.get(w.id);
     if(!win) continue;
     const active = win.visible;
-    const w = h.measure(label);
-    if(h.pill(label, w, active, h.hovAt(w), win.color)) win.visible = !win.visible;
+    // 10px pad + 16px icon + 6px gap + szerokość fontu + 12px pad right = ~44 padding total
+    const btnW = 52 + ui.ctx.measureText(w.label).width;
+    if(h.pill(w.icon, w.label, btnW, active, h.hovAt(btnW), win.color)) win.visible = !win.visible;
   }
   ui.contentW = h.getTotalWidth();
-  ui.y = BAR_H;
+  ui.y = 40; // Total height of the box
 }
 
-// ── Bottom bar content: transport | nagrywanie | zdjęcie | stan ──────
 function drawBottomBarContent(ui){
-  const ctx = ui.ctx;
-  const h   = _barPillHelper(ui);
-
-  // Transport
+  const h = _barPillHelper(ui);
   const paused = simState.paused;
-  const ppW = 78;
-  if(h.pill(paused ? '▶ Graj' : '⏸ Pauza', ppW, false, h.hovAt(ppW))) simState.paused = !simState.paused;
+  
+  // 1. Sekcja Play/Krok
+  const ppW = 76;
+  if(h.pill(paused ? ICONS.play : ICONS.pause, paused ? 'Graj' : 'Pauza', ppW, false, h.hovAt(ppW))) simState.paused = !simState.paused;
 
-  const stW = 64;
-  const prevAlpha = ctx.globalAlpha;
-  ctx.globalAlpha = paused ? 1.0 : 0.35;
-  if(h.pill('▷ Krok', stW, false, h.hovAt(stW)) && paused) simState._stepOnce = true;
-  ctx.globalAlpha = prevAlpha;
+  const stW = 70;
+  const prevAlpha = ui.ctx.globalAlpha;
+  ui.ctx.globalAlpha = paused ? 1.0 : 0.35;
+  if(h.pill(ICONS.step, 'Krok', stW, false, h.hovAt(stW)) && paused) simState._stepOnce = true;
+  ui.ctx.globalAlpha = prevAlpha;
 
   h.sep();
 
-  // Nagrywanie
+  // 2. Sekcja Snapshot
+  const pngW = 86;
+  if(h.pill(ICONS.camera, 'Zdjęcie', pngW, false, h.hovAt(pngW))) exportPng();
+
+  h.sep();
+
+  // 3. Sekcja Zapisz/Wczytaj
+  const svW = 82;
+  if(h.pill(ICONS.save, 'Zapisz', svW, false, h.hovAt(svW))) exportState();
+  const ldW = 88;
+  if(h.pill(ICONS.folder, 'Wczytaj', ldW, false, h.hovAt(ldW))) importStateFromFile();
+
+  h.sep();
+
+  // 4. Sekcja Nagrywania na samym końcu (z prawej)
   recState._blink = (_frameCount % 60) < 30;
   const rm = recState.mode;
+  
   if(rm === 'idle'){
-    const rW = 84;
-    if(h.pill('⏺ Nagrywaj', rW, false, h.hovAt(rW), '#c04040')) recStart();
+    const rW = 98;
+    if(h.pill(ICONS.rec, 'Nagrywaj', rW, false, h.hovAt(rW), UI_COLORS.negative)) recStart();
   } else {
-    // Kropka wskaźnika — kolor zależy od trybu/migania
-    const dotColor = rm === 'paused' ? '#c08020' : (recState._blink ? '#e03030' : 'transparent');
+    const dotColor = rm === 'paused' ? '#fbbf24' : (recState._blink ? UI_COLORS.negative : 'transparent');
     h.dot(dotColor);
-    h.text(recElapsedStr(), { bold: true, dim: rm === 'paused' });
-    h.text(recMB() + ' MB', { small: true, dim: true });
-    const pLabel = rm === 'recording' ? '⏸' : '▶';
-    const pW = 32;
-    if(h.pill(pLabel, pW, rm === 'paused', h.hovAt(pW), '#c08020')) recPause();
-    const sW = 32;
-    if(h.pill('⏹', sW, false, h.hovAt(sW), '#c04040')) recStop();
+    
+    // Sztywne wymiary dla tekstu (ok. 36px dla czasu i 48px dla danych)
+    h.fixedText(recElapsedStr(), 40, { bold: true, dim: rm === 'paused' });
+    h.fixedText(recMB() + ' MB', 50, { small: true, dim: true });
+    
+    const pW = 38;
+    if(h.pill(rm === 'recording' ? ICONS.pause : ICONS.play, '', pW, rm === 'paused', h.hovAt(pW), '#fbbf24')) recPause();
+    
+    const sW = 38;
+    if(h.pill(ICONS.stop, '', sW, false, h.hovAt(sW), UI_COLORS.negative)) recStop();
   }
 
-  h.sep();
-
-  // Zdjęcie (PNG)
-  const pngW = 68;
-  if(h.pill('📷 Zdjęcie', pngW, false, h.hovAt(pngW))) exportPng();
-
-  h.sep();
-
-  // Stan save / load
-  const svW = 68;
-  if(h.pill('💾 Zapisz', svW, false, h.hovAt(svW))) exportState();
-  const ldW = 76;
-  if(h.pill('📂 Wczytaj', ldW, false, h.hovAt(ldW))) importStateFromFile();
-
   ui.contentW = h.getTotalWidth();
-  ui.y = BAR_H;
+  ui.y = 40; 
 }
 
 function drawCanvasUI(){
@@ -4916,12 +4595,16 @@ function drawCanvasUI(){
       return;
     }
     ensureWins();
-    // Update gas window accent color each frame
     const gasWin = winManager.get('gas');
     if(gasWin) gasWin.color = simState.gases[selectedLayer].color || UI_COLORS.gas;
+    // ZMIANA TYTUŁU SESJI:
+    const sessionWin = winManager.get('session');
+    if(sessionWin) sessionWin.title = `Sesja    ${sessionRec.states.length}`;
     winManager.render(uiCtx);
-    // Bary (topBar, bottomBar) są teraz FloatWin'ami i renderuje je winManager.
-  } finally { _drawingUI = false; }
+  } finally { 
+    _drawingUI = false; 
+    Input.wheelDelta = 0; // NAPRAWA SCROLLA: Zerujemy deltę po użyciu w LabUI!
+  }
 }
 
 
@@ -5361,117 +5044,32 @@ async function init(){
   inputTick();
   renderOverlay();
   // flush deferred UI actions (called outside drawCanvasUI to avoid re-entrancy)
-  if(_uiPending.hardRebuild){ _uiPending.hardRebuild=false; _uiPending.rebuild=false; rebuild(); }
-  else if(_uiPending.rebuild){ _uiPending.rebuild=false; softReset(); }
+  if(_uiPending.rebuild){ _uiPending.rebuild=false; rebuild(); }
   if(_uiPending.randomize){ _uiPending.randomize=false; randomizeEmitters(); }
   requestAnimationFrame(frame);
 }
 
-// runBusy: uniwersalny wrapper busy-fade dla dłuższych operacji soft.
-// Odracza pracę do następnej klatki, żeby UI zdążyło narysować fade przed jankiem.
-function runBusy(fn, { label='rebuild…' } = {}){
-  setBusyUi(true);
-  if(label) debugStats.status = label;
-  return new Promise(resolve=>{
-    requestAnimationFrame(()=>{
-      try{ fn(); } finally { setBusyUi(false); resolve(); }
-    });
-  });
-}
-
-// Ensure particleBuffer exists and has size for pool.max.
-// Returns true if buffer was (re)created.
-function ensureParticleBuffer(){
-  const targetSize = pool.max * PARTICLE_FLOATS * 4;
-  if(particleBuffer && particleBuffer.size === targetSize) return false;
-  if(particleBuffer){ try{ particleBuffer.destroy(); }catch{} }
-  particleBuffer = device.createBuffer({size: targetSize, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC});
-  return true;
-}
-
-// softReset: respawn wszystkich cząstek zgodnie z simState BEZ destroy+realloc particleBufferu
-// i BEZ dotykania trail targets / bind groupów. Dla przycisku "Przebuduj" i dla normalnej pracy.
-function softReset(){
-  if(!device){ return; }  // guard: init jeszcze nie skończony
-  if(rebuildRunning){ rebuildQueued = true; return; }
-  rebuildRunning = true;
-  runBusy(()=>{
-    try{
-      sanitizeParticleConfig();
-      // pool.max trzymamy w granicach API — nigdy nie zmniejsza ani nie zwiększa bufora, bo to constant.
-      if(!pool.max) pool.max = getMaxParticlesByApi();
-      perLayerCount = Math.round(getTotalParticles() / Math.max(1, simState.layerCount));
-      const oldHighWater = pool.highWater;  // zapamiętaj przed resetem
-      const bufferRecreated = ensureParticleBuffer();
-      resetPoolState(pool.max);
-      writeLayerData(false);
-      resetAllParticlesFromState();
-      writeSimData();
-      // Zombie wipe: gdy reużywamy buffer, stare cząstki mogą siedzieć w indeksach
-      // powyżej nowego highWater. Jeśli później inne operacje (removeGas, dodanie
-      // gazów, itp.) podniosą highWater, te zombie staną się widoczne. Zeruj na DEAD.
-      if(!bufferRecreated && oldHighWater > pool.highWater){
-        _deadFillBufferRange(pool.highWater, oldHighWater);
-      }
-      // ZAWSZE rebuilduj bind groupy — tanie (zero alokacji device memory gdy
-      // buffer/textures te same), a gwarantuje świeży stan compute/render path.
-      renderBindGroup = device.createBindGroup({layout: pointPipeline.getBindGroupLayout(0), entries:[
-        {binding:0, resource:{buffer:particleBuffer}}, {binding:1, resource:{buffer:simBuffer}}, {binding:2, resource:{buffer:layerBuffer}}
-      ]});
-      rebuildTrailBindGroups();
-      refreshParticleBudgetUI();
-      updateGasCountInfoParams();
-      renderOverlay();
-      updateSensorViz();
-      setStatus(`Running. soft reset · pool ${pool.max.toLocaleString()} · live ${particleCount.toLocaleString()} · WG ${WORKGROUP}`);
-    } finally {
-      rebuildRunning = false;
-      if(rebuildQueued){
-        rebuildQueued = false;
-        softReset();
-      }
-    }
-  }, { label: 'soft reset…' });
-}
-
-// rebuild: pełna rekonstrukcja — używane po imporcie stanu, przy zmianie trail res,
-// albo ręcznie przez Shift+R. Niszczy particleBuffer (pool.max mogło się zmienić przez ensureGasStorage).
 function rebuild(){
-  if(rebuildRunning){ rebuildQueued = true; return; }
-  rebuildRunning = true;
-  runBusy(()=>{
-    try{
-      resize();
-      sanitizeParticleConfig();
-      pool.max = getMaxParticlesByApi();
-      perLayerCount = Math.round(getTotalParticles() / Math.max(1, simState.layerCount));
-      // Force recreation — hard rebuild jawnie przeładowuje bufor.
-      if(particleBuffer){ try{ particleBuffer.destroy(); }catch{} particleBuffer = null; }
-      ensureParticleBuffer();
-      createCommonMapTarget();
-      writePresetBuffers();
-      resetPoolState(pool.max);
-      writeLayerData(false);
-      resetAllParticlesFromState();
-      writeSimData();
-      renderBindGroup = device.createBindGroup({layout: pointPipeline.getBindGroupLayout(0), entries:[
-        {binding:0, resource:{buffer:particleBuffer}}, {binding:1, resource:{buffer:simBuffer}}, {binding:2, resource:{buffer:layerBuffer}}
-      ]});
-      createTrailTargets();
-      rebuildTrailBindGroups();
-      refreshParticleBudgetUI();
-      updateGasCountInfoParams();
-      renderOverlay();
-      updateSensorViz();
-      setStatus(`Running. Trail RGB sense live · pool ${pool.max.toLocaleString()} · live ${particleCount.toLocaleString()} · WG ${WORKGROUP}`);
-    } finally {
-      rebuildRunning = false;
-      if(rebuildQueued){
-        rebuildQueued = false;
-        rebuild();
-      }
-    }
-  }, { label: 'hard rebuild…' });
+  resize();
+  sanitizeParticleConfig();
+  particleCount = Math.min(sanitizeGasParticleCounts(), getMaxParticlesByApi());
+  perLayerCount = Math.round(particleCount / Math.max(1, simState.layerCount));
+  particlesEl.textContent = particleCount.toLocaleString();
+  setStatus(`Running. Trail RGB sense live · ${particleCount.toLocaleString()} particles · max API ${maxParticlesByApi.toLocaleString()} · WG ${WORKGROUP}`);
+  if(particleBuffer){ try{ particleBuffer.destroy(); }catch{} }
+  particleBuffer = device.createBuffer({size: particleCount * PARTICLE_FLOATS * 4, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC});
+  createCommonMapTarget();
+  writePresetBuffers();
+  writeLayerData(false);
+  writeSimData();
+  device.queue.writeBuffer(particleBuffer, 0, buildParticles(particleCount, simState.layerCount));
+  renderBindGroup = device.createBindGroup({layout: pointPipeline.getBindGroupLayout(0), entries:[
+    {binding:0, resource:{buffer:particleBuffer}}, {binding:1, resource:{buffer:simBuffer}}, {binding:2, resource:{buffer:layerBuffer}}
+  ]});
+  createTrailTargets();
+  rebuildTrailBindGroups();
+  renderOverlay();
+  updateSensorViz();
 }
 
 function randomizeEmitters(){
@@ -5513,12 +5111,7 @@ function randomizeEmitters(){
     g.emitter.vy = (Math.random()*2-1) * 0.004;
   }
   writeLayerData(true);
-  if(device && particleBuffer){
-    for(let gi=0; gi<simState.layerCount; gi++){
-      for(const idx of pool.gasIndices[gi]) spawnParticleAtIndex(gi, idx);
-      rebuildGasChunks(gi);
-    }
-  }
+  if(device && particleBuffer){ device.queue.writeBuffer(particleBuffer, 0, buildParticles(particleCount, simState.layerCount)); }
   renderOverlay(); updateSensorViz(); renderUI();
 }
 
@@ -5540,9 +5133,6 @@ function frame(t){
   debugStats.seed = SESSION_SEED.toString(16).toUpperCase();
   debugStats.log = sessionLog.events.length;
   if(simState.amandaMode) amandaApplyPending();
-  // Rate-limited particle tuning: konsumuje max _PARTICLE_RATE_PER_FRAME cząstek
-  // z kolejki (dodawanie/usuwanie). Nie blokuje klatki.
-  _tickPendingParticles();
   if(layersDirty) writeLayerData(false);
   const emittersMoved = false;
   updateBrownSensors();
@@ -5562,23 +5152,7 @@ function frame(t){
       writeSimData(subDt);
       const writeTrailIndex = 1 - currentRead;
       const cpass = encoder.beginComputePass();
-      cpass.setPipeline(computePipeline);
-      cpass.setBindGroup(0, computeBindGroups[currentRead]);
-      for(let gi=0; gi<simState.layerCount; gi++){
-        const chunks = pool.gasChunks[gi];
-        for(let ci=0; ci<chunks.length; ci++){
-          const chunk = chunks[ci];
-          simData[23] = chunk.start;
-          simData[24] = chunk.count;
-          simData[25] = pool.max;
-          simData[26] = pool.highWater;
-          device.queue.writeBuffer(simBuffer, 0, simData);
-          cpass.dispatchWorkgroups(Math.ceil(chunk.count / WORKGROUP));
-        }
-      }
-      simData[23] = 0.0;
-      simData[24] = particleCount;
-      device.queue.writeBuffer(simBuffer, 0, simData);
+      cpass.setPipeline(computePipeline); cpass.setBindGroup(0, computeBindGroups[currentRead]); cpass.dispatchWorkgroups(Math.ceil(particleCount / WORKGROUP));
       if(hasPointLayers && amandaBindGroups[currentRead]){
         cpass.setPipeline(amandaPipeline);
         cpass.setBindGroup(0, amandaBindGroups[currentRead]);
@@ -5587,13 +5161,9 @@ function frame(t){
       cpass.end();
       const fadePass = encoder.beginRenderPass({colorAttachments:[{view:trailViews[writeTrailIndex], clearValue:clearCol, loadOp:'clear', storeOp:'store'}]});
       fadePass.setPipeline(fadePipeline); fadePass.setBindGroup(0, fadeBindGroups[currentRead]); fadePass.draw(3,1,0,0); fadePass.end();
-      if(pool.highWater > 0){
-        const trailPass = encoder.beginRenderPass({colorAttachments:[{view:trailViews[writeTrailIndex], loadOp:'load', storeOp:'store'}]});
-        trailPass.setPipeline(isLight ? pointPipelineWhite : pointPipeline);
-        trailPass.setBindGroup(0, renderBindGroup);
-        trailPass.draw(6, pool.highWater, 0, 0);
-        trailPass.end();
-      }
+      const trailPass = encoder.beginRenderPass({colorAttachments:[{view:trailViews[writeTrailIndex], loadOp:'load', storeOp:'store'}]});
+      trailPass.setPipeline(isLight ? pointPipelineWhite : pointPipeline);
+      trailPass.setBindGroup(0, renderBindGroup); trailPass.draw(6, particleCount, 0, 0); trailPass.end();
       currentRead = writeTrailIndex;
     }
     const view = context.getCurrentTexture().createView();
@@ -5613,8 +5183,7 @@ function frame(t){
   inputTick();
   renderOverlay();
   // flush deferred UI actions (called outside drawCanvasUI to avoid re-entrancy)
-  if(_uiPending.hardRebuild){ _uiPending.hardRebuild=false; _uiPending.rebuild=false; rebuild(); }
-  else if(_uiPending.rebuild){ _uiPending.rebuild=false; softReset(); }
+  if(_uiPending.rebuild){ _uiPending.rebuild=false; rebuild(); }
   if(_uiPending.randomize){ _uiPending.randomize=false; randomizeEmitters(); }
   requestAnimationFrame(frame);
 }
