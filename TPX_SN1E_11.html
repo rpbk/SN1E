@@ -3,7 +3,19 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Latent Space WebGPU V2 · IMGUI</title>
+<title>Symulator Światła · NOT REAL ENGINE · 1.0</title>
+<!--
+CHANGELOG
+─────────────────────────────────────────────────────────────────────
+v1.0  (0.9 → 1.0)
+  [video]  codec order: mp4/avc1 (H264) → webm/vp8 → webm/vp9 → webm
+           mp4 path: brak fixWebmDuration (niepotrzebne), extension .mp4
+           wynik: kompatybilność z Clipchamp, Windows, YouTube
+  [save]   Zapisz w Top Bar → saveStateAsLight() (single-frame .light)
+  [save]   Wczytaj w Top Bar → sessionImportLight() (ten sam system co SESJA)
+  [save]   usunięto: exportState(), importStateFromFile() (stary .json system)
+─────────────────────────────────────────────────────────────────────
+-->
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap');
 /* CSS baseline — canvas i HUD używają tych zmiennych */
@@ -3830,10 +3842,11 @@ function recStart(){
   if(recState.mode !== 'idle') return;
   if(!('MediaRecorder' in window)){ alert('Brak MediaRecorder — użyj Chrome/Edge.'); return; }
 
-  let mime = 'video/webm;codecs=vp9';
+  let mime = 'video/mp4;codecs=avc1';
   if(!MediaRecorder.isTypeSupported(mime)) mime = 'video/webm;codecs=vp8';
+  if(!MediaRecorder.isTypeSupported(mime)) mime = 'video/webm;codecs=vp9';
   if(!MediaRecorder.isTypeSupported(mime)) mime = 'video/webm';
-  if(!MediaRecorder.isTypeSupported(mime)){ alert('Przeglądarka nie wspiera WebM.'); return; }
+  if(!MediaRecorder.isTypeSupported(mime)){ alert('Przeglądarka nie wspiera nagrywania wideo.'); return; }
 
   const W = canvas.width, H = canvas.height;
   const bitrate = Math.round((W * H) / (1920 * 1080) * 160_000_000);
@@ -3858,10 +3871,12 @@ function recStart(){
     const wallMs     = recWallClockMs();
     const seed       = SESSION_SEED.toString(16).toUpperCase();
     const name       = `latentspace_${seed}_${ts}`;
+    const isMP4      = mime.startsWith('video/mp4');
+    const ext        = isMP4 ? 'mp4' : 'webm';
     const rawBlob = new Blob(recState.chunks, {type:mime});
-    const blob    = await fixWebmDuration(rawBlob, durationMs);
+    const blob    = isMP4 ? rawBlob : await fixWebmDuration(rawBlob, durationMs);
     const url     = URL.createObjectURL(blob);
-    Object.assign(document.createElement('a'), {href:url, download:`${name}.webm`}).click();
+    Object.assign(document.createElement('a'), {href:url, download:`${name}.${ext}`}).click();
     setTimeout(()=>URL.revokeObjectURL(url), 60_000);
     const meta = {
       name, seed, codec: mime,
@@ -4060,43 +4075,36 @@ function sessionImportLight(){
   inp.click();
 }
 
-// ── Eksport / import stanu ────────────────────────────────────────────
-function exportState(){
+// ── Zapisz / Wczytaj stan — first-class .light ───────────────────────
+// saveStateAsLight: pakuje obecny simState jako single-frame .light cassette.
+// Format identyczny jak sessionExportLight — jeden snapshot = "zatrzymany czas".
+// Wczytanie: sessionImportLight() — ten sam system co panel SESJA.
+function saveStateAsLight(){
   const snap = {
-    version:    1,
-    exportedAt: new Date().toISOString(),
+    step: _simStep,
+    t:    0,
+    sim:  JSON.parse(JSON.stringify(simState)),
+    view: { scale, panX, panY, rotation, selectedLayer, selectedObserved },
+  };
+  const cassette = {
+    magic:      'tempolux.light/1',
     seed:       SESSION_SEED,
-    simState:   JSON.parse(JSON.stringify(simState)),
+    createdAt:  new Date().toISOString(),
+    every:      1,
+    frames:     1,
+    durationMs: 0,
     sessionLog: JSON.parse(JSON.stringify(sessionLog)),
+    states:     [snap],
   };
-  const blob = new Blob([JSON.stringify(snap, null, 2)], {type:'application/json'});
+  const json = JSON.stringify(cassette);
+  const blob = new Blob([json], { type: 'application/json' });
   const url  = URL.createObjectURL(blob);
-  const a    = Object.assign(document.createElement('a'), {href:url, download:`latentspace_${Date.now()}.json`});
-  a.click(); URL.revokeObjectURL(url);
-}
-function importStateFromFile(){
-  const inp = document.createElement('input');
-  inp.type='file'; inp.accept='.json';
-  inp.onchange = e => {
-    const file = e.target.files[0]; if(!file) return;
-    const reader = new FileReader();
-    reader.onload = ev => {
-      try {
-        const snap = JSON.parse(ev.target.result);
-        if(!snap.simState) throw new Error('Brak simState');
-        // Przywróć simState — nadpisz pola selektywnie (zachowaj defaults dla nowych pól)
-        Object.assign(simState, snap.simState);
-        // Gazy — upewnij się że mamy MAX_LAYERS wpisów
-        while(simState.gases.length < MAX_LAYERS)
-          simState.gases.push(JSON.parse(JSON.stringify(simState.gases[0])));
-        rebuild();
-        renderOverlay(); updateSensorViz();
-        setStatus('Stan wczytany · ' + (snap.exportedAt || '?'));
-      } catch(err) { alert('Błąd importu: ' + err.message); }
-    };
-    reader.readAsText(file);
-  };
-  inp.click();
+  const seed = SESSION_SEED.toString(16).toUpperCase();
+  Object.assign(document.createElement('a'), {
+    href: url, download: `latentspace_${seed}_${Date.now()}.light`
+  }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  setStatus('.light · stan zapisany');
 }
 function exportPng(){
   const tmp = Object.assign(document.createElement('canvas'), {width:canvas.width, height:canvas.height});
@@ -4861,9 +4869,9 @@ function drawBottomBarContent(ui){
 
   // 3. Sekcja Zapisz/Wczytaj
   const svW = 82;
-  if(h.pill(ICONS.zapisz, 'Zapisz', svW, false, h.hovAt(svW))) exportState();
+  if(h.pill(ICONS.zapisz, 'Zapisz', svW, false, h.hovAt(svW))) saveStateAsLight();
   const ldW = 88;
-  if(h.pill(ICONS.wczytaj, 'Wczytaj', ldW, false, h.hovAt(ldW))) importStateFromFile();
+  if(h.pill(ICONS.wczytaj, 'Wczytaj', ldW, false, h.hovAt(ldW))) sessionImportLight();
 
   h.sep();
 
