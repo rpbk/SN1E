@@ -11,7 +11,11 @@ v1.0  (0.9 → 1.0)
   [video]  codec order: mp4/avc1 (H264) → webm/vp8 → webm/vp9 → webm
            mp4 path: brak fixWebmDuration (niepotrzebne), extension .mp4
            wynik: kompatybilność z Clipchamp, Windows, YouTube
-  [save]   Zapisz w Top Bar → saveStateAsLight() (single-frame .light)
+  [video]  simState.recSaveMeta (domyślnie false) — toggle "Meta z filmem"
+           w panelu DEBUG (Nie/Tak); plik .json tylko gdy Tak
+  [save]   Zapisz w Top Bar → saveStateAsLight():
+           push snapshotu do sessionRec.states + sessionExportLight()
+           jeden system, jeden format, jeden plik
   [save]   Wczytaj w Top Bar → sessionImportLight() (ten sam system co SESJA)
   [save]   usunięto: exportState(), importStateFromFile() (stary .json system)
 ─────────────────────────────────────────────────────────────────────
@@ -365,6 +369,7 @@ const simState = {
   wormholeR: 0.04,       // promień wormhole
   layerCount: 1,
   perLayer: 200000,
+  recSaveMeta: false,   // czy zapisywać plik .json z metadanymi obok eksportu wideo
   gases: Array.from({length:MAX_LAYERS}, (_,i)=>createDefaultGas(i)),
 };
 ensureGasStorage();
@@ -3878,24 +3883,26 @@ function recStart(){
     const url     = URL.createObjectURL(blob);
     Object.assign(document.createElement('a'), {href:url, download:`${name}.${ext}`}).click();
     setTimeout(()=>URL.revokeObjectURL(url), 60_000);
-    const meta = {
-      name, seed, codec: mime,
-      recordedAt:  new Date(ts).toISOString(),
-      durationMs,
-      wallClockMs: wallMs,
-      captureFps:  recState._fps,
-      capturedFrames: recState._frameCount,
-      duplicatedFrames: recState._dupFrames,
-      resolution:  `${W}×${H}`,
-      particles:   particleCount,
-      layerCount:  simState.layerCount,
-      simState:    JSON.parse(JSON.stringify(simState)),
-      sessionLog:  JSON.parse(JSON.stringify(sessionLog)),
-    };
-    const mjson = new Blob([JSON.stringify(meta, null, 2)], {type:'application/json'});
-    const murl  = URL.createObjectURL(mjson);
-    Object.assign(document.createElement('a'), {href:murl, download:`${name}.json`}).click();
-    setTimeout(()=>URL.revokeObjectURL(murl), 60_000);
+    if(simState.recSaveMeta){
+      const meta = {
+        name, seed, codec: mime,
+        recordedAt:  new Date(ts).toISOString(),
+        durationMs,
+        wallClockMs: wallMs,
+        captureFps:  recState._fps,
+        capturedFrames: recState._frameCount,
+        duplicatedFrames: recState._dupFrames,
+        resolution:  `${W}×${H}`,
+        particles:   particleCount,
+        layerCount:  simState.layerCount,
+        simState:    JSON.parse(JSON.stringify(simState)),
+        sessionLog:  JSON.parse(JSON.stringify(sessionLog)),
+      };
+      const mjson = new Blob([JSON.stringify(meta, null, 2)], {type:'application/json'});
+      const murl  = URL.createObjectURL(mjson);
+      Object.assign(document.createElement('a'), {href:murl, download:`${name}.json`}).click();
+      setTimeout(()=>URL.revokeObjectURL(murl), 60_000);
+    }
     recState._stream.getTracks().forEach(t => t.stop());
     recState.mode='idle'; recState.recorder=null; recState.chunks=[];
     recState._canvas=null; recState._ctx=null; recState._stream=null; recState._track=null;
@@ -4076,35 +4083,22 @@ function sessionImportLight(){
 }
 
 // ── Zapisz / Wczytaj stan — first-class .light ───────────────────────
-// saveStateAsLight: pakuje obecny simState jako single-frame .light cassette.
-// Format identyczny jak sessionExportLight — jeden snapshot = "zatrzymany czas".
-// Wczytanie: sessionImportLight() — ten sam system co panel SESJA.
+// saveStateAsLight: dodaje obecny simState do taśmy sesji jako snapshot,
+// potem eksportuje taśmę metodą sessionExportLight (ten sam format i ścieżka).
+// Wynik: jeden system, jeden format, jeden plik.
 function saveStateAsLight(){
+  const lastT = sessionRec.states.length > 0
+    ? sessionRec.states[sessionRec.states.length - 1].t
+    : 0;
   const snap = {
     step: _simStep,
-    t:    0,
+    t:    lastT,   // t identyczne z ostatnim — to jednoklatkowy save, nie timeline
     sim:  JSON.parse(JSON.stringify(simState)),
     view: { scale, panX, panY, rotation, selectedLayer, selectedObserved },
   };
-  const cassette = {
-    magic:      'tempolux.light/1',
-    seed:       SESSION_SEED,
-    createdAt:  new Date().toISOString(),
-    every:      1,
-    frames:     1,
-    durationMs: 0,
-    sessionLog: JSON.parse(JSON.stringify(sessionLog)),
-    states:     [snap],
-  };
-  const json = JSON.stringify(cassette);
-  const blob = new Blob([json], { type: 'application/json' });
-  const url  = URL.createObjectURL(blob);
-  const seed = SESSION_SEED.toString(16).toUpperCase();
-  Object.assign(document.createElement('a'), {
-    href: url, download: `latentspace_${seed}_${Date.now()}.light`
-  }).click();
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
-  setStatus('.light · stan zapisany');
+  sessionRec.states.push(snap);
+  sessionRec.bytes += JSON.stringify(snap).length;
+  sessionExportLight();
 }
 function exportPng(){
   const tmp = Object.assign(document.createElement('canvas'), {width:canvas.width, height:canvas.height});
@@ -4482,6 +4476,13 @@ function drawDebugPanel(ui){
     const s = String(debugStats.status);
     ui.display('Status', s.length > 32 ? s.substring(0,30)+'…' : s);
   }
+  ui.row('dbg.recMeta', {
+    label: 'Meta z filmem',
+    type: 'list',
+    opts: ['Nie', 'Tak'],
+    get: () => simState.recSaveMeta ? 1 : 0,
+    set: (v) => { simState.recSaveMeta = v === 1; },
+  });
   // Skróty klawiszowe
   if(ui.section('dbg.keys', 'Skróty', UI_COLORS.debug)){
     ui.display('MMB drag',  'pan widoku');
