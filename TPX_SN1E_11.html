@@ -2652,61 +2652,122 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
 }`;
 
 function drawSensorVizInto(canvasEl, gi, size=64){
-  const c=canvasEl; const ctx=c.getContext('2d'); const g=simState.gases[gi]; const preset=SENSOR_PRESETS.find(p=>p.id===g.sampler.preset)||SENSOR_PRESETS[0];
-  const W=c.width, H=c.height, CX=W/2, CY=H/2, R=Math.min(W,H)*0.42; const wD=g.sampler.wDna/100, wT=g.sampler.wTrail/100; const tot=wD+wT||1; const sensorScale=Math.max(0.05, g.sampler.sensorScale||1);
-  ctx.fillStyle='#05050a'; ctx.fillRect(0,0,W,H);
-  ctx.strokeStyle='#111118'; ctx.lineWidth=Math.max(0.5,size/128);
-  const step=Math.max(8, Math.round(size/8));
-  for(let x=0;x<=W;x+=step){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke();}
-  for(let y=0;y<=H;y+=step){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke();}
-  const frame=R*2;
-  ctx.strokeStyle='rgba(255,255,255,0.08)'; ctx.lineWidth=Math.max(0.75,size/180); ctx.strokeRect(CX-R,CY-R,frame,frame);
-  // heading indicator (forward = right)
-  const hasRel = preset.samples.some(s=>s[2]>0.5);
-  if(hasRel){
-    ctx.save(); ctx.strokeStyle='rgba(255,220,60,0.18)'; ctx.lineWidth=Math.max(1,size/80); ctx.setLineDash([Math.max(2,size/50),Math.max(3,size/35)]);
-    ctx.beginPath(); ctx.moveTo(CX,CY); ctx.lineTo(CX+R,CY); ctx.stroke();
-    ctx.setLineDash([]); ctx.fillStyle='rgba(255,220,60,0.35)'; const ar=Math.max(3,size/26);
-    ctx.beginPath(); ctx.moveTo(CX+R,CY); ctx.lineTo(CX+R-ar,CY-ar*0.5); ctx.lineTo(CX+R-ar,CY+ar*0.5); ctx.closePath(); ctx.fill();
-    if(size>=100){ ctx.fillStyle='rgba(255,220,60,0.45)'; ctx.font=`${Math.max(7,size/16)}px 'Inter',system-ui,sans-serif`; ctx.fillText('fwd',CX+R-Math.max(20,size/5)+2,CY-Math.max(4,size/20)); }
-    ctx.restore();
+  const c = canvasEl;
+  const ctx = c.getContext('2d');
+  const g = simState.gases[gi];
+  const preset = SENSOR_PRESETS.find(p=>p.id===g.sampler.preset) || SENSOR_PRESETS[0];
+  const W = c.width, H = c.height;
+  const CX = W/2, CY = H/2;
+  const outerR = Math.min(W,H) * 0.42;
+  const sensorScale = Math.max(0.05, g.sampler.sensorScale || 1);
+  const bodyRange = Math.max(0, g.body?.bodyRange || 0);
+  const wD = Math.max(0, g.sampler.wDna || 0) / 100;
+  const wT = Math.max(0, g.sampler.wTrail || 0) / 100;
+  const totalWeight = Math.max(0.0001, wD + wT);
+  const maxSensorDist = Math.max(...preset.samples.map(s => s[0] * sensorScale), 1);
+  const domainMax = Math.max(maxSensorDist, bodyRange, 1);
+  const sc = outerR * 0.92 / domainMax;
+  const bodyR = bodyRange * sc;
+  const hasRel = preset.samples.some(s=>s[2] > 0.5);
+  const hasAbs = preset.samples.some(s=>!(s[2] > 0.5));
+
+  ctx.clearRect(0,0,W,H);
+  ctx.save();
+
+  const gridColor = 'rgba(255,255,255,0.08)';
+  const relColor  = 'rgba(255,210,60,0.85)';
+  const absColor  = 'rgba(120,190,255,0.82)';
+  const bodyColor = 'rgba(255,110,190,0.90)';
+  const bodyFill  = 'rgba(255,110,190,0.08)';
+  const dnaColor  = `rgba(${Math.round(255*(wD/totalWeight))},70,${Math.round(255*(wT/totalWeight))},0.95)`;
+  const trailColor= `rgba(${Math.round(110*(wD/totalWeight))},150,255,0.95)`;
+
+  const step = Math.max(10, Math.round(size/8));
+  ctx.strokeStyle = gridColor;
+  ctx.lineWidth = Math.max(0.5, size/180);
+  for(let x=Math.round(CX % step); x<=W; x+=step){ ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,H); ctx.stroke(); }
+  for(let y=Math.round(CY % step); y<=H; y+=step){ ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(W,y); ctx.stroke(); }
+
+  ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+  ctx.lineWidth = Math.max(0.75, size/180);
+  ctx.beginPath(); ctx.arc(CX, CY, outerR, 0, Math.PI*2); ctx.stroke();
+
+  if(bodyR > 1.5){
+    ctx.fillStyle = bodyFill;
+    ctx.beginPath(); ctx.arc(CX, CY, bodyR, 0, Math.PI*2); ctx.fill();
+    ctx.strokeStyle = bodyColor;
+    ctx.lineWidth = Math.max(1.0, size/110);
+    ctx.setLineDash([Math.max(2,size/38), Math.max(3,size/28)]);
+    ctx.beginPath(); ctx.arc(CX, CY, bodyR, 0, Math.PI*2); ctx.stroke();
+    ctx.setLineDash([]);
   }
-  const maxD=Math.max(...preset.samples.map(s=>s[0]*sensorScale),1);
-  // fix: use 0.92 margin so sensors at maxD don't hit boundary and wrap wrong
-  const sc=R*0.92/maxD;
-  const rC=Math.round(wD/tot*255), bC=Math.round(wT/tot*255);
+
+  if(hasRel){
+    ctx.strokeStyle = 'rgba(255,210,60,0.28)';
+    ctx.lineWidth = Math.max(1, size/80);
+    ctx.setLineDash([Math.max(2,size/50), Math.max(3,size/35)]);
+    ctx.beginPath(); ctx.moveTo(CX, CY); ctx.lineTo(CX + outerR, CY); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = 'rgba(255,210,60,0.36)';
+    const ar = Math.max(3, size/26);
+    ctx.beginPath(); ctx.moveTo(CX+outerR,CY); ctx.lineTo(CX+outerR-ar, CY-ar*0.5); ctx.lineTo(CX+outerR-ar, CY+ar*0.5); ctx.closePath(); ctx.fill();
+  }
+
   for(let si=0; si<preset.samples.length; si++){
-    const s=preset.samples[si];
-    const dist=s[0]*sensorScale, ang=s[1], rel=s[2]>0.5;
-    const rawX=Math.cos(ang)*dist*sc, rawY=Math.sin(ang)*dist*sc;
-    const sx=CX+rawX, sy=CY+rawY;
-    // line from center
-    const lineColor = rel ? `rgba(255,210,60,0.55)` : `rgba(${Math.round(rC*.8)},40,${Math.round(bC*.8)},0.85)`;
-    ctx.strokeStyle=lineColor; ctx.lineWidth=Math.max(0.75,size/120);
-    ctx.beginPath(); ctx.moveTo(CX,CY); ctx.lineTo(sx,sy); ctx.stroke();
-    // dot glow
-    ctx.fillStyle= rel ? `rgba(255,210,60,0.18)` : `rgba(${rC},60,${bC},0.22)`;
-    ctx.beginPath(); ctx.arc(sx,sy,Math.max(3,size/22),0,Math.PI*2); ctx.fill();
-    // dot core
-    ctx.fillStyle= rel ? `rgba(255,220,80,0.9)` : `rgb(${rC},70,${bC})`;
-    ctx.beginPath(); ctx.arc(sx,sy,Math.max(1.7,size/40),0,Math.PI*2); ctx.fill();
-    // sensor number label in big view
-    if(size>=100){
-      ctx.save(); ctx.fillStyle= rel ? 'rgba(255,220,80,0.75)' : 'rgba(180,180,255,0.65)';
-      ctx.font=`${Math.max(6,size/20)}px 'Inter',system-ui,sans-serif`;
-      const nx=rawX===0?3:rawX>0?3:-3-Math.max(6,size/20)*0.6;
-      ctx.fillText(String(si+1), sx+nx, sy-Math.max(3,size/28)); ctx.restore();
+    const s = preset.samples[si];
+    const dist = s[0] * sensorScale;
+    const ang  = s[1];
+    const rel  = s[2] > 0.5;
+    const rawX = Math.cos(ang) * dist * sc;
+    const rawY = Math.sin(ang) * dist * sc;
+    const sx = CX + rawX, sy = CY + rawY;
+    const lineColor = rel ? relColor : absColor;
+
+    ctx.strokeStyle = lineColor;
+    ctx.lineWidth = Math.max(0.9, size/120);
+    ctx.beginPath(); ctx.moveTo(CX, CY); ctx.lineTo(sx, sy); ctx.stroke();
+
+    ctx.fillStyle = rel ? 'rgba(255,210,60,0.16)' : 'rgba(120,190,255,0.16)';
+    ctx.beginPath(); ctx.arc(sx, sy, Math.max(3, size/22), 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = lineColor;
+    ctx.beginPath(); ctx.arc(sx, sy, Math.max(1.7, size/40), 0, Math.PI*2); ctx.fill();
+
+    if(size >= 100){
+      ctx.save();
+      ctx.fillStyle = lineColor;
+      ctx.font = `${Math.max(6,size/20)}px 'Inter',system-ui,sans-serif`;
+      const nx = rawX === 0 ? 3 : rawX > 0 ? 3 : -3 - Math.max(6,size/20)*0.6;
+      ctx.fillText(String(si+1), sx+nx, sy-Math.max(3,size/28));
+      ctx.restore();
     }
   }
-  ctx.fillStyle='rgba(255,255,255,.92)'; ctx.beginPath(); ctx.arc(CX,CY,Math.max(2,size/26),0,Math.PI*2); ctx.fill();
-  ctx.fillStyle='rgba(255,255,255,.18)'; ctx.beginPath(); ctx.arc(CX,CY,Math.max(4,size/14),0,Math.PI*2); ctx.fill();
-  // legend
-  if(size>=100){
-    ctx.save(); ctx.font=`${Math.max(6,size/20)}px 'Inter',system-ui,sans-serif`;
-    ctx.fillStyle='rgba(255,220,60,0.6)'; ctx.fillText('● rel',CX-R+2,CY+R-Math.max(12,size/9));
-    ctx.fillStyle='rgba(160,160,255,0.6)'; ctx.fillText('● abs',CX-R+2,CY+R-Math.max(2,size/18));
+
+  // center / mind-body core
+  ctx.fillStyle = 'rgba(255,255,255,0.92)';
+  ctx.beginPath(); ctx.arc(CX, CY, Math.max(2,size/26), 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.18)';
+  ctx.beginPath(); ctx.arc(CX, CY, Math.max(4,size/14), 0, Math.PI*2); ctx.fill();
+
+  if(size >= 100){
+    ctx.save();
+    const fs = Math.max(6, size/20);
+    ctx.font = `${fs}px 'Inter',system-ui,sans-serif`;
+    const legendX = CX - outerR + 2;
+    let legendY = CY + outerR - Math.max(18,size/7.5);
+    const row = (txt, color) => { ctx.fillStyle = color; ctx.fillText(txt, legendX, legendY); legendY += fs + 3; };
+    if(hasRel) row('● względne', relColor);
+    if(hasAbs) row('● absolutne', absColor);
+    row(`○ ciało ${bodyRange.toFixed(1)}`, bodyColor);
+    row(`— DNA ${Math.round(g.sampler.wDna)}`, dnaColor);
+    row(`— ślad ${Math.round(g.sampler.wTrail)}`, trailColor);
+    if(hasRel){
+      ctx.fillStyle = 'rgba(255,210,60,0.55)';
+      ctx.fillText('fwd', CX + outerR - Math.max(20,size/5) + 2, CY - Math.max(4,size/20));
+    }
     ctx.restore();
   }
+
+  ctx.restore();
 }
 // ── Shared voltage→color mapping ─────────────────────────────────────────
 // v in [-1, +1]:  -1=blue(cold/wall)  0=dark(neutral)  +1=orange(hot/open)
@@ -3530,7 +3591,7 @@ class LabUI {
     const n = btns.length;
     const { p, gap } = this;
     const w = Math.floor((this.W - p*2 - gap*(n-1)) / n);
-    const h = 26; 
+    const h = 26;
     let clickedIdx = -1;
     let bx = p;
     const ctx = this.ctx;
@@ -3538,33 +3599,35 @@ class LabUI {
     for(let i=0; i<n; i++){
       const btn = typeof btns[i] === 'string' ? {label: btns[i]} : btns[i];
       const hov = this.isHov(bx, this.y, w, h);
-      
-      // Tło: przezroczyste domyślnie, szare na hover
       ctx.fillStyle = hov ? UI_COLORS.blockHover : 'transparent';
       ctx.beginPath(); ctx.roundRect(bx, this.y, w, h, LAYOUT.btnR); ctx.fill();
-      
-      // Ramka: domyślna linia, mocniejsza linia na hover (Zawsze szara, bez kolorowania!)
       ctx.strokeStyle = hov ? UI_COLORS.lineStrong : UI_COLORS.line;
       ctx.lineWidth = 1; ctx.stroke();
 
-      // Tekst: Domyślnie ciemny (UI_COLORS.text), chyba że to np. "Usuń" (wtedy czerwony)
       const contentColor = btn.color || UI_COLORS.text;
-      let textX = bx + w/2;
-      
-      if(btn.icon){
-         const iconX = bx + Math.max(8, w/2 - 24);
-         drawIcon(ctx, btn.icon, iconX, this.y + 5, 16, contentColor);
-         textX = iconX + 16 + 6;
-         ctx.textAlign = 'left';
-      } else {
-         ctx.textAlign = 'center';
-      }
-
+      const label = tx(btn.label || '');
       ctx.fillStyle = contentColor;
       ctx.font = '500 11px "Inter",system-ui,sans-serif';
-      ctx.fillText(tx(btn.label), textX, this.y + 17);
-      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
 
+      if(btn.icon && label){
+        const textW = ctx.measureText(label).width;
+        const iconSize = 16;
+        const gapInner = 6;
+        const groupW = iconSize + gapInner + textW;
+        const startX = bx + (w - groupW) / 2;
+        drawIcon(ctx, btn.icon, startX, this.y + (h - iconSize)/2, iconSize, contentColor);
+        ctx.textAlign = 'left';
+        ctx.fillText(label, startX + iconSize + gapInner, this.y + h/2 + 0.5);
+      } else if(btn.icon){
+        drawIcon(ctx, btn.icon, bx + (w - 16)/2, this.y + (h - 16)/2, 16, contentColor);
+      } else {
+        ctx.textAlign = 'center';
+        ctx.fillText(label, bx + w/2, this.y + h/2 + 0.5);
+      }
+
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
       if(hov && Input.clicked && !this.dropdown) clickedIdx = i;
       bx += w + gap;
     }
@@ -3606,13 +3669,14 @@ class LabUI {
     const n = items.length, gap = 6;
     const iw = Math.floor((this.W - this.p*2 - gap*(n-1)) / n);
     const ih = iw;
+    const labelH = 14;
     const ctx = this.ctx;
     for(let i=0; i<n; i++){
       const x = this.p + i*(iw+gap);
       const {label, cvEl} = items[i];
-      ctx.fillStyle = UI_COLORS.paperSolid; 
+      ctx.fillStyle = UI_COLORS.paperSolid;
       ctx.beginPath(); ctx.roundRect(x, this.y, iw, ih, LAYOUT.btnR); ctx.fill();
-      ctx.strokeStyle = UI_COLORS.previewFrame; 
+      ctx.strokeStyle = UI_COLORS.previewFrame;
       ctx.stroke();
       if(cvEl) {
         ctx.save();
@@ -3620,12 +3684,13 @@ class LabUI {
         ctx.drawImage(cvEl, x, this.y, iw, ih);
         ctx.restore();
       }
-      ctx.fillStyle=UI_COLORS.previewLabelBg; 
-      ctx.beginPath(); ctx.roundRect(x, this.y+ih-14, iw, 14, [0, 0, LAYOUT.btnR, LAYOUT.btnR]); ctx.fill();
-      ctx.fillStyle=this.T.dim; ctx.font='10px "Inter",system-ui,sans-serif';
-      ctx.textAlign='center'; ctx.fillText(tx(label), x+iw/2, this.y+ih-4); ctx.textAlign='left';
+      ctx.fillStyle = this.T.dim;
+      ctx.font = '10px "Inter",system-ui,sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(tx(label), x + iw/2, this.y + ih + 11);
+      ctx.textAlign = 'left';
     }
-    this.y += ih + 6;
+    this.y += ih + labelH + 4;
   }
 
   row(id, param){
@@ -4817,10 +4882,8 @@ function drawGasPanel(ui){
     ui.row('sim.layers', REG.params['sim.layers']);
   }
 
-  // Previews
-  ui.previewsRow([{label:'Dna',cvEl:dnaMini},{label:'Sensor',cvEl:sensorMini},{label:'Wspólna',cvEl:commonMini}]);
-
   if(ui.section('g.id','Tożsamość', gasColor)){
+    ui.previewsRow([{label:'Dna',cvEl:dnaMini},{label:'Sensor',cvEl:sensorMini},{label:'Wspólna',cvEl:commonMini}]);
     ui.row(`g${gi}.color`,         REG.params[`g${gi}.color`]);
     ui.row(`g${gi}.particleCount`, REG.params[`g${gi}.particleCount`]);
     ui.row(`g${gi}.f.dna`,         REG.params[`g${gi}.f.dna`]);
