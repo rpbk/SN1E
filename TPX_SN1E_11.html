@@ -1679,6 +1679,19 @@ fn sampleFieldNorm(pos:vec2f, layerIndex:u32) -> f32 {
   return sampleFieldDNA(pos, layerIndex) / bits;
 }
 fn sampleFieldAny(pos:vec2f, layerIndex:u32) -> f32 {
+  // Bitmap override: czytamy z prebudowanej commonMapTex (buildCommonMap zapisuje bitmapę tam)
+  if(sim.bitmapEnabled > 0.5){
+    let tpos = applyTopologyPos(pos);
+    let dim = textureDimensions(commonMapTex);
+    let cx = min(u32(tpos.x * f32(dim.x)), dim.x - 1u);
+    let cy = min(u32(tpos.y * f32(dim.y)), dim.y - 1u);
+    let v = textureLoad(commonMapTex, vec2i(i32(cx), i32(cy)), 0).r;
+    let lp = layers[layerIndex];
+    let rawBits = max(1u, u32(lp.fieldInfo.z));
+    let zoomBias = i32(round(log2(max(0.01, sim.observerZoom))));
+    let bits = f32(clamp(i32(rawBits) + zoomBias, 1, 28));
+    return v * bits;
+  }
   if(sim.commonMap > 0.5){
     var sum = 0.0;
     let lc = max(1u, u32(sim.layerCount));
@@ -5712,6 +5725,8 @@ function frame(t){
     const isLight = bgLuma() > 0.5;
     const [br,bg_,bb] = simState.bgColor;
     const clearCol = {r:br,g:bg_,b:bb,a:1};
+    // Zbuduj commonmap zanim cząstki zaczną z niej korzystać
+    ensureCommonMapCache(encoder);
     for(let si=0; si<substeps; si++){
       _simStep++;
       writeSimData(subDt);
