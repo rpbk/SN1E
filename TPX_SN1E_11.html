@@ -4385,17 +4385,15 @@ function drawSimPanel(ui){
     ui.row('sim.bitmapMidpoint', REG.params['sim.bitmapMidpoint']);
     // Przyciski: Wgraj + Czyść
     const bw2 = Math.floor((ui.W - ui.p*2 - 4) / 2);
-    const by2 = ui.y;
-    if(ui.btn('↑ Wgraj plik', ui.p, by2, bw2, 22)){ loadBitmapFromFile(); }
-    if(ui.btn('✕ Czyść',      ui.p + bw2 + 4, by2, bw2, 22)){ clearBitmap(); }
+    if(ui.btn('↑ Wgraj plik', ui.p, 0, bw2, 22)){ loadBitmapFromFile(); }
+    if(ui.btn('✕ Czyść',      ui.p + bw2 + 4, 0, bw2, 22)){ clearBitmap(); }
     ui.y += 22 + ui.gap;
     // Wbudowane ikony jako presety
     const iconW = Math.floor((ui.W - ui.p*2 - ui.gap*(BITMAP_ICON_PRESETS.length-1)) / BITMAP_ICON_PRESETS.length);
-    const iconY = ui.y;
     for(let k=0; k<BITMAP_ICON_PRESETS.length; k++){
       const ip = BITMAP_ICON_PRESETS[k];
       const ix = ui.p + k*(iconW + ui.gap);
-      if(ui.btn(ip.lbl, ix, iconY, iconW, 22)){ loadBitmapFromIcon(ip.id); }
+      if(ui.btn(ip.lbl, ix, 0, iconW, 22)){ loadBitmapFromIcon(ip.id); }
     }
     ui.y += 22 + ui.gap;
   }
