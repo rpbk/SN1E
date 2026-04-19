@@ -7,21 +7,72 @@
 <!--
 CHANGELOG
 ─────────────────────────────────────────────────────────────────────
-v1.0  (0.9 → 1.0)
-  [video]  codec order: mp4/avc1 (H264) → webm/vp8 → webm/vp9 → webm
-           mp4 path: brak fixWebmDuration, extension .mp4
-           wynik: kompatybilność z Clipchamp, Windows, YouTube
-  [video]  simState.recSaveMeta (false) — toggle "Meta z filmem" w DEBUG
-  [save]   Zapisz w Top Bar → saveStateAsLight() → push do taśmy + sessionExportLight()
-  [save]   Wczytaj w Top Bar → sessionImportLight()
-  [save]   usunięto: exportState(), importStateFromFile() (stary .json system)
-  [life]   nowy model life: mode('eternal'|'mortal') jako root decyzji
-           onDeath('vanish'|'emitter'|'here') zastąpił respawnMode
-           birth('random'|'keep'|'emitter') zastąpił velocityMode
-           panel warunkowy: onDeath/birth/lifespan tylko gdy mode='mortal'
-           applyLifePreset auto-ustawia lifespan (eternal→0, mortal bez wartości→600)
-           backwards compat: gasLife() obsługuje stare .light z deathMode/respawnMode
-           shader bez zmian — tylko JS mapping
+v1.0  (0.9 → 1.0)  —  sesja 2025-04-19
+─────────────────────────────────────────────────────────────────────
+[video]   codec order: mp4/avc1 → webm/vp8 → webm/vp9 → webm
+          mp4 path: brak fixWebmDuration, extension .mp4
+          kompatybilność: Clipchamp, Windows, YouTube
+[video]   simState.recSaveMeta (false) — toggle "Meta z filmem" w DEBUG
+
+[save]    Zapisz → saveStateAsLight(): push do taśmy + sessionExportLight()
+[save]    Wczytaj → sessionImportLight()
+[save]    usunięto: exportState(), importStateFromFile()
+
+[life]    nowy model: mode('eternal'|'mortal') jako root decyzji
+          onDeath('vanish'|'emitter'|'here'|'scatter') zastąpił respawnMode
+          birth('random'|'keep'|'emitter') zastąpił velocityMode
+          panel warunkowy: onDeath/birth/lifespan tylko gdy mode='mortal'
+          preset "Kwant" (scatter + mortal) dodany
+          applyLifePreset auto-ustawia lifespan
+          backwards compat: gasLife() obsługuje stare .light
+          shader: scatter = respawnMode 3 (random rx,ry)
+
+[bitmap]  commonMapMode: 'off'|'dna'|'bitmap' zastąpił commonMap+bitmapEnabled
+          _switch przepisany na N opcji; type:'switch' dla 3-button seg control
+          buildCommonMap shader: gdy bitmapEnabled → sample bitmapTex nie DNA
+          sampleFieldAny compute shader: gdy bitmapEnabled → textureLoad(commonMapTex)
+          ensureCommonMapCache() wywołany w frame loop (był martwy)
+          binding 7 (commonMapTex) dodany do computeBindGroups
+          bitmapPreviewData (CPU copy) → drawCommonVizInto → podgląd w GAZY
+          wbudowane ikony jako presety bitmap (ICONS → canvas → r8unorm texture)
+          UI: [Nie][DNA][Mapa] w sekcji Tryby, sub-opcje widoczne tylko gdy Mapa
+
+─────────────────────────────────────────────────────────────────────
+NASTĘPNA SESJA — lista tasków
+─────────────────────────────────────────────────────────────────────
+TODO [dark theme + i18n]
+  · Architektura: UI_TOKENS = { colors: { light:{}, dark:{} }, text: { pl:{}, en:{} } }
+  · Przełącznik w top barze (już jest "Dark" button, TODO: applyTheme linia 5083)
+  · Drugie sety kolorów do wycyzelowania z Amandą
+  · i18n: głównie param registry (label) + sekcje
+  · System z łatwym rozszerzaniem o kolejne języki/motywy
+
+TODO [zakresy parametrów]
+  · Pass po każdym parametrze — rozszerzyć min/max dla efektów ekstremalnych
+  · Priorytety: rozdzielczość, rozmiar świata, zasięg sensora, głębia bitowa
+
+TODO [uzupełnienie presetów sensorycznych i decyzyjnych]
+  · Osobny pass, kilka nowych presetów do dopisania
+
+TODO [bitmapy nice-to-have]
+  · "Zapisz mapę wspólną jako bitmapę" — GPU readback r32float → canvas
+  · Wymaga staging buffer + mapAsync, podobnie jak Amanda readback
+
+TODO [ikony — weryfikacja]
+  · Pass z Amandą kiedy będzie gotowa lista co gdzie brakuje
+
+TODO [light format cleanup przed publikacją]
+  · Usunąć backwards compat (gasLife() stare nazwy pól)
+  · Ujednolicić format .light/1 do finalnej specyfikacji
+  · Versioning w magic stringu: 'tempolux.light/2'
+
+TODO [QA przejazd]
+  · Przejechać po każdym parametrze czy wygląda na działający
+  · Sprawdzić life/death presety z nowym modelem
+  · Test bitmap z różnymi zdjęciami
+
+TODO [strona i publikacja]
+  · Osobna sesja — poza tym plikiem
 ─────────────────────────────────────────────────────────────────────
 -->
 <style>
@@ -2804,7 +2855,7 @@ function buildList(){
     pushSection('root','global','global',[
       pRow('sim.layers'), pRow('sim.perLayer'), pRow('sim.decay'), pRow('sim.bgColor'), pRow('sim.bgAlpha'), pRow('sim.hideHud'), pRow('sim.reversed'),
       pRow('sim.particleTopology'), pRow('sim.sensorTopology'), pRow('sim.emitterTopology'), pRow('sim.circleRadius'), pRow('sim.wormholeR'),
-      pRow('sim.commonMap'), pRow('sim.amanda'), pRow('sim.brownMode'), pRow('sim.brownFirst'), pRow('sim.observerLink'), pRow('sim.worldScale'), pRow('sim.simRes'), pRow('sim.substeps')
+      pRow('sim.commonMapMode'), pRow('sim.amanda'), pRow('sim.brownMode'), pRow('sim.brownFirst'), pRow('sim.observerLink'), pRow('sim.worldScale'), pRow('sim.simRes'), pRow('sim.substeps')
     ]);
     pushSection('root','common','commonmind · wspólny pałac',[
       {type:'preview',kind:'common'},
