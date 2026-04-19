@@ -333,6 +333,9 @@ const BEH_OPTIONS = [
   {v:1,lbl:'Krawędziarz - krawędź 0'},
   {v:2,lbl:'Kwantowy - tunel 20%'},
   {v:3,lbl:'Dr M Levin - grad. napięć'},
+  {v:4,lbl:'Odwrócony - max napięcie'},
+  {v:5,lbl:'Rudy & Pumeks - eksploracja'},
+  {v:6,lbl:'Claude - ciekawość granic'},
 ];
 const TRAIL_OPTIONS = [
   {v:'raw',       lbl:'Surowy · absolutny'},
@@ -720,6 +723,16 @@ const UI_TEXT = {
     'Wył':'Off','Kolonia':'Colony','Indywidualny':'Individual',
     'Toroid':'Toroid','Okrąg':'Circle','Okrąg + tunel':'Circle + tunnel',
     'Auto · ekran':'Auto · screen',
+    '1K · 1024px':'1K · 1024px', '2K · 2048px':'2K · 2048px',
+    '4K · 4096px':'4K · 4096px', '8K · 8192px':'8K · 8192px',
+    // behaviors
+    'Doliniarz - min napięcie':'Valley seeker — min voltage',
+    'Krawędziarz - krawędź 0':'Edge walker — boundary 0',
+    'Kwantowy - tunel 20%':'Quantum — 20% tunnel',
+    'Dr M Levin - grad. napięć':'Dr M Levin — voltage gradient',
+    'Odwrócony - max napięcie':'Inverted — max voltage',
+    'Rudy & Pumeks - eksploracja':'Rudy & Pumeks — exploration',
+    'Claude - ciekawość granic':'Claude — boundary curiosity',
     'Chaos · wszędzie':'Chaos · everywhere','Punkt · emiter':'Point · emitter',
     // kamera
     'Zoom':'Zoom','Obrót':'Rotation','Pozycja X':'Position X','Pozycja Y':'Position Y',
@@ -1246,7 +1259,7 @@ function evaluateEmitterSamplerJS(gi, pos, heading, seed, timeSec){
   if((g.sampler.zeroSense||'raw') === 'inertia' && (Math.abs(wDna) + Math.abs(wTrail)) <= 0.0001){
     return {bestDir: hd, hasAny: true, fallbackAngle: Math.PI/8};
   }
-  const own = beh===3 ? sampleFieldAnyJS(pos, gi) * wDna : 0;
+  const own = (beh===3 || beh===5) ? sampleFieldAnyJS(pos, gi) * wDna : 0;
   let bestMetric = -1e9, bestDir = {x:0,y:0}, hasAny = false, fallbackAngle = 0;
   
   for(const ss of preset.samples){
@@ -1265,6 +1278,9 @@ function evaluateEmitterSamplerJS(gi, pos, heading, seed, timeSec){
     if(beh===0){ if(sc > 0){ valid = false; } metric = -sc; }
     else if(beh===1){ if(sc > 0){ valid = false; } metric = sc + 1000; }
     else if(beh===2){ let eff=sc; const h=Math.sin((spos.x*97.13 + seed + timeSec)*127.1 + (spos.y*97.13 + timeSec)*311.7)*43758.5453; const tunnel=(h-Math.floor(h))<0.2; if(sc>0){ if(tunnel) eff=-0.01; else valid=false; } metric=-eff; }
+    else if(beh===4){ metric = sc; }
+    else if(beh===5){ if(own < 0){ metric = sc; } else { if(sc > 0) valid = false; metric = -sc; } }
+    else if(beh===6){ metric = -Math.abs(sc); }
     else { metric = own - sc; }
     if(valid && metric > bestMetric){ bestMetric = metric; bestDir = dir; hasAny = true; }
   }
@@ -1683,7 +1699,7 @@ function writeLayerData(randomize=false){
 }
 
 function getSimSize(){
-  const presets = {'1K':1024, '2K':2048, '4K':4096};
+  const presets = {'1K':1024, '2K':2048, '4K':4096, '8K':8192};
   const s = presets[simState.simRes];
   if(s) return {w:s, h:s};
   return {w: canvas.width, h: canvas.height};  // auto = rozmiar ekranu
@@ -1957,7 +1973,12 @@ fn evalOneSensor(pos:vec2f, hd:vec2f, dir:vec2f, scaledDist:f32,
     let tunnel=hash21(spos*97.13+vec2f(seed,sim.time))<0.2;
     if(sc>0.0){ if(tunnel){eff=-0.01;}else{valid=false;} }
     metric=-eff;
-  } else { metric=own-sc; }
+  } else if(beh==4){ metric=sc; }                             // Odwrócony: max napięcie
+  else if(beh==5){                                            // Rudy & Pumeks
+    if(own < 0.0){ metric=sc; }                              // spokojnie → eksploruj w górę
+    else { if(sc>0.0){valid=false;} metric=-sc; }             // niebezpiecznie → uciekaj
+  } else if(beh==6){ metric=-abs(sc); }                       // Claude: szuka granicy sc≈0
+  else { metric=own-sc; }                                     // Dr M Levin (beh==3)
   return vec4f(spos, metric * sim.voltageScale, select(0.0,1.0,valid));
 }
 
@@ -1978,7 +1999,7 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32)->vec4f{
     return vec4f(hd, 0.0, 2.3926991);
   }
   let ownTrail = trailDecisionSignal(trailDecisionVec(pos), lp.color.rgb, rel, wTrail, trailMode);
-  let own = select(0.0, sampleFieldAny(pos,layerIndex)*wDna + ownTrail, beh==3);
+  let own = select(0.0, sampleFieldAny(pos,layerIndex)*wDna + ownTrail, beh==3 || beh==5);
   var bestBodyMetric = -1e9; var bestBodyPos = vec2f(0.0,0.0); var hasBody = false;
   var bestMindMetric = -1e9; var bestMindDir = vec2f(0.0,0.0); var hasMind = false;
   var fallbackAngle = 0.3926991;
@@ -2400,7 +2421,10 @@ fn evalOneSensor(pos:vec2f, hd:vec2f, dir:vec2f, scaledDist:f32,
     let tunnel=hash21(spos*97.13+vec2f(seed,sim.time))<0.2;
     if(sc>0.0){ if(tunnel){eff=-0.01;}else{valid=false;} }
     metric=-eff;
-  } else { metric=own-sc; }
+  } else if(beh==4){ metric=sc; }
+  else if(beh==5){ if(own < 0.0){ metric=sc; } else { if(sc>0.0){valid=false;} metric=-sc; } }
+  else if(beh==6){ metric=-abs(sc); }
+  else { metric=own-sc; }
   return vec4f(spos, metric * sim.voltageScale, select(0.0,1.0,valid));
 }
 fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32) -> vec4f {
@@ -2418,7 +2442,7 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32) -> vec4f 
   let hd = normalize(select(vec2f(1.0,0.0), heading, length(heading) > 0.00001));
   if(zeroSense > 0.5 && (abs(wDna)+abs(wTrail)) <= 0.0001){ return vec4f(hd, 0.0, 2.3926991); }
   let ownTrail = trailDecisionSignal(trailDecisionVec(pos), lp.color.rgb, rel, wTrail, trailMode);
-  let own      = select(0.0, sampleFieldAny(pos,layerIndex)*wDna + ownTrail, beh==3);
+  let own      = select(0.0, sampleFieldAny(pos,layerIndex)*wDna + ownTrail, beh==3 || beh==5);
   var bestBodyM = -1e9; var bestBodyPos = vec2f(0.0); var hasBody = false;
   var bestMindM = -1e9; var bestMindDir = vec2f(0.0); var hasMind = false;
   var fallback  = 0.3926991;
@@ -2836,19 +2860,19 @@ regParam({id:'sim.observerLink',label:'👁 powiąż zoom z obserwatorem',type:'
     if(v) simState.observerBaseScale=scale;
     renderUI();
   }});
-regParam({id:'sim.worldScale',label:'Rozmiar świata',type:'number',min:10,max:400,step:5,
+regParam({id:'sim.worldScale',label:'Rozmiar świata',type:'number',min:1,max:2000,step:5,
   fmt:v=>(v/100).toFixed(2)+'×  · '+(v<100?'sensory dalej':'v>100'?'sensory bliżej':'canvas=świat'),
   get:()=>Math.round((simState.worldScale||1.0)*100),
   set:v=>{simState.worldScale=clamp(v/100, 0.05, 4.0);}});
-regParam({id:'sim.voltageScale',label:'Siła napięć',type:'number',min:0,max:400,step:5,
+regParam({id:'sim.voltageScale',label:'Siła napięć',type:'number',min:0,max:2000,step:5,
   fmt:v=>(v/100).toFixed(2)+'×',
   get:()=>Math.round((simState.voltageScale??1.0)*100),
   set:v=>{simState.voltageScale=Math.max(0, v/100);}});
 regParam({id:'sim.simRes',label:'Rozdzielczość symulacji',type:'list',
-  opts:['Auto · ekran','1K · 1024px','2K · 2048px','4K · 4096px'],
-  get:()=>['auto','1K','2K','4K'].indexOf(simState.simRes||'auto'),
-  set:v=>{simState.simRes=['auto','1K','2K','4K'][v]; createTrailTargets(); createCommonMapTarget(); rebuildTrailBindGroups(); writeSimData(); renderUI();}});
-regParam({id:'sim.substeps',label:'Substepy / klatka',type:'number',min:1,max:16,step:1,
+  opts:['Auto · ekran','1K · 1024px','2K · 2048px','4K · 4096px','8K · 8192px'],
+  get:()=>['auto','1K','2K','4K','8K'].indexOf(simState.simRes||'auto'),
+  set:v=>{simState.simRes=['auto','1K','2K','4K','8K'][v]; createTrailTargets(); createCommonMapTarget(); rebuildTrailBindGroups(); writeSimData(); renderUI();}});
+regParam({id:'sim.substeps',label:'Substepy / klatka',type:'number',min:1,max:32,step:1,
   fmt:v=>`${Math.round(v)}× sim`,
   get:()=>simState.simSubsteps||1,
   set:v=>{simState.simSubsteps=clamp(Math.round(v),1,16); renderUI();}});
@@ -2895,28 +2919,28 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
   regParam({id:`g${gi}.particleCount`,label:'Cząstki',type:'number',min:1,max:()=>getGasParticleBudget(gi),step:1000,get:()=>g().particleCount||1,set:v=>{g().particleCount=clamp(Math.round(v)||1,1,getGasParticleBudget(gi)); sanitizeGasParticleCounts(); rebuildDebounced(120); renderUI();}});
   regParam({id:`g${gi}.f.bits`,label:'Głębia bitowa',type:'number',min:1,max:28,step:1,get:()=>g().field.bits,set:v=>{g().field.bits=v; layersDirty=true; writeLayerData(false); invalidateCommonGpuCache(); updateSensorViz();}});
   regParam({id:`g${gi}.s.preset`,label:'Preset sensora',type:'list',opts:SENSOR_PRESETS.map(p=>p.lbl),get:()=>SENSOR_PRESETS.findIndex(p=>p.id===g().sampler.preset),set:v=>{g().sampler.preset=SENSOR_PRESETS[v].id; layersDirty=true; writeLayerData(false); updateSensorViz(); renderUI();}});
-  regParam({id:`g${gi}.s.wDna`,label:'Waga DNA',type:'number',min:0,max:200,step:5,get:()=>g().sampler.wDna,set:v=>{g().sampler.wDna=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
-  regParam({id:`g${gi}.s.wTrail`,label:'Waga śladów',type:'number',min:0,max:200,step:5,get:()=>g().sampler.wTrail,set:v=>{g().sampler.wTrail=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
+  regParam({id:`g${gi}.s.wDna`,label:'Waga DNA',type:'number',min:0,max:500,step:5,get:()=>g().sampler.wDna,set:v=>{g().sampler.wDna=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
+  regParam({id:`g${gi}.s.wTrail`,label:'Waga śladów',type:'number',min:0,max:500,step:5,get:()=>g().sampler.wTrail,set:v=>{g().sampler.wTrail=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
   regParam({id:`g${gi}.s.trailMode`,label:'Tryb śladu',type:'list',opts:TRAIL_OPTIONS.map(o=>o.lbl),get:()=>Math.max(0,TRAIL_OPTIONS.findIndex(o=>o.v===(g().sampler.trailMode||'raw'))),set:v=>{g().sampler.trailMode=TRAIL_OPTIONS[v].v; layersDirty=true; writeLayerData(false);}});
   regParam({id:`g${gi}.s.zeroSense`,label:'Czujnik zera',type:'list',opts:['Surowy','Bezwładność'],get:()=>g().sampler.zeroSense==='inertia'?1:0,set:v=>{g().sampler.zeroSense=v?'inertia':'raw'; layersDirty=true; writeLayerData(false); renderUI();}});
   // TRYB ŚLADU — jak interpretuję cudzą obecność w trail
   // raw: absolutna wartość kanału (dotychczasowe zachowanie, nigdy nie usuwać)
   // territory: dominacja mojego kanału — szukam gdzie jestem u siebie (moje terytorium)
-  regParam({id:`g${gi}.s.scale`,label:'Zasięg sensora',type:'number',min:25,max:400,step:5,fmt:v=>(v/100).toFixed(2)+'x',get:()=>Math.round((g().sampler.sensorScale||1)*100),set:v=>{g().sampler.sensorScale=v/100; layersDirty=true; writeLayerData(false); updateSensorViz();}});
-  regParam({id:`g${gi}.s.selfBias`,label:'Ja',type:'number',min:-100,max:100,step:5,
+  regParam({id:`g${gi}.s.scale`,label:'Zasięg sensora',type:'number',min:5,max:1000,step:5,fmt:v=>(v/100).toFixed(2)+'x',get:()=>Math.round((g().sampler.sensorScale||1)*100),set:v=>{g().sampler.sensorScale=v/100; layersDirty=true; writeLayerData(false); updateSensorViz();}});
+  regParam({id:`g${gi}.s.selfBias`,label:'Ja',type:'number',min:-300,max:300,step:5,
     fmt:v=>(v/100).toFixed(2),
     get:()=>Math.round((g().sampler.selfBias??1.0)*100),
     set:v=>{g().sampler.selfBias=v/100; layersDirty=true; writeLayerData(false);}});
-  regParam({id:`g${gi}.s.otherBias`,label:'Nie ja',type:'number',min:-100,max:100,step:5,
+  regParam({id:`g${gi}.s.otherBias`,label:'Nie ja',type:'number',min:-300,max:300,step:5,
     fmt:v=>(v/100).toFixed(2),
     get:()=>Math.round((g().sampler.otherBias??-0.3)*100),
     set:v=>{g().sampler.otherBias=v/100; layersDirty=true; writeLayerData(false);}});
-  regParam({id:`g${gi}.s.emptyBias`,label:'Nic',type:'number',min:-100,max:100,step:5,
+  regParam({id:`g${gi}.s.emptyBias`,label:'Nic',type:'number',min:-300,max:300,step:5,
     fmt:v=>(v/100).toFixed(2),
     get:()=>Math.round((g().sampler.emptyBias??0.0)*100),
     set:v=>{g().sampler.emptyBias=v/100; layersDirty=true; writeLayerData(false);}});
   regParam({id:`g${gi}.d.beh`,label:'Zachowanie',type:'list',opts:BEH_OPTIONS.map(o=>o.lbl),get:()=>g().dec.behavior,set:v=>{g().dec.behavior=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
-  regParam({id:`g${gi}.m.lifespan`,label:'Długość życia',type:'number',min:0,max:6000,step:30,
+  regParam({id:`g${gi}.m.lifespan`,label:'Długość życia',type:'number',min:0,max:36000,step:30,
     fmt:v=>v===0?'∞':String(v),
     get:()=>g().motion.lifespan||0,
     set:v=>{g().motion.lifespan=Math.max(0,Math.round(v)); layersDirty=true; writeLayerData(false);}});
@@ -2949,15 +2973,15 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     fmt:v=>Number(v).toFixed(1)+'%',
     get:()=>Math.round((((g().life&&g().life.spawnRate)||0)*1000))/10,
     set:v=>{ if(!g().life) applyLifePreset(g(),'rebirth'); g().life.spawnRate=Math.max(0,Math.min(0.10, Number(v)/100)); layersDirty=true; writeLayerData(false); }});
-  regParam({id:`g${gi}.b.stepFraction`,label:'Krok ruchu',type:'number',min:5,max:300,step:5,
+  regParam({id:`g${gi}.b.stepFraction`,label:'Krok ruchu',type:'number',min:1,max:1000,step:5,
     fmt:v=>(v/100).toFixed(2)+'×',
     get:()=>Math.round((g().body.stepFraction||1.0)*100),
     set:v=>{g().body.stepFraction=v/100; layersDirty=true; writeLayerData(false);}});
   // BODY / MIND / SOUL
-  regParam({id:`g${gi}.b.bodyRange`,label:'Zasięg ciała',type:'number',min:0,max:200,step:1,
+  regParam({id:`g${gi}.b.bodyRange`,label:'Zasięg ciała',type:'number',min:0,max:2000,step:1,
     fmt:v=>v===0?'MIND ONLY':v>=999?'ALL BODY':v+'px',
     get:()=>g().body.bodyRange||30, set:v=>{g().body.bodyRange=v; layersDirty=true; writeLayerData(false);}});
-  regParam({id:`g${gi}.b.threshold`,label:'Próg grawitacji',type:'number',min:0,max:20,step:0.25,
+  regParam({id:`g${gi}.b.threshold`,label:'Próg grawitacji',type:'number',min:0,max:100,step:0.25,
     fmt:v=>v===0?'OFF':v.toFixed(2),
     get:()=>g().body.threshold||0, set:v=>{g().body.threshold=v; layersDirty=true; writeLayerData(false);}});
 
