@@ -40,7 +40,7 @@ v1.0  (0.9 → 1.0)  —  sesja 2025-04-19
 ─────────────────────────────────────────────────────────────────────
 NASTĘPNA SESJA — lista tasków
 ─────────────────────────────────────────────────────────────────────
-TODO [dark theme + i18n]
+TODO [dark theme + i18n]  ✓ DONE — dark/light + PL/EN toggle w top barze
   · Architektura: UI_TOKENS = { colors: { light:{}, dark:{} }, text: { pl:{}, en:{} } }
   · Przełącznik w top barze (już jest "Dark" button, TODO: applyTheme linia 5083)
   · Drugie sety kolorów do wycyzelowania z Amandą
@@ -632,6 +632,145 @@ const UI_COLORS = {
   previewLabelBg: 'rgba(255, 255, 255, 0.9)',
   previewFrame: 'rgba(0, 0, 0, 0.1)',
 };
+
+// ── Motywy — light i dark z pliku słownika ──────────────────────────────────
+const THEMES = {
+  light: {
+    ink:'#111111', paper:'rgba(255,255,255,0.90)', paperSolid:'#ffffff',
+    line:'rgba(0,0,0,0.08)', lineStrong:'rgba(0,0,0,0.2)',
+    text:'#111111', dim:'rgba(0,0,0,0.5)', dimSoft:'rgba(0,0,0,0.25)',
+    hover:'rgba(0,0,0,0.04)', block:'rgba(0,0,0,0.03)', blockHover:'rgba(0,0,0,0.08)',
+    black:'#000000', white:'#ffffff',
+    positive:'#111111', negative:'#ef4444', neutral:'rgba(0,0,0,0.6)',
+    yesBg:'#111111', yesText:'#ffffff', noBg:'rgba(0,0,0,0.05)', noText:'rgba(0,0,0,0.4)',
+    barBg:'rgba(0,0,0,0.06)', sliderFill:'#111111', sliderFillHov:'#333333', sliderFillAct:'#000000',
+    simulator:'#facc15', gas:'#f87171', particle:'#f8fafc', amanda:'#1e293b',
+    session:'#f59e0b', camera:'#60a5fa', debug:'#94a3b8',
+    previewLabelBg:'rgba(255,255,255,0.9)', previewFrame:'rgba(0,0,0,0.1)',
+  },
+  dark: {
+    ink:'#f0f0ef', paper:'rgba(14,14,20,0.95)', paperSolid:'#0e0e14',
+    line:'rgba(255,255,255,0.08)', lineStrong:'rgba(255,255,255,0.18)',
+    text:'#e8e8e6', dim:'rgba(255,255,255,0.45)', dimSoft:'rgba(255,255,255,0.22)',
+    hover:'rgba(255,255,255,0.05)', block:'rgba(255,255,255,0.04)', blockHover:'rgba(255,255,255,0.09)',
+    black:'#000000', white:'#ffffff',
+    positive:'#e8e8e6', negative:'#f87171', neutral:'rgba(255,255,255,0.5)',
+    yesBg:'#e8e8e6', yesText:'#0e0e14', noBg:'rgba(255,255,255,0.07)', noText:'rgba(255,255,255,0.35)',
+    barBg:'rgba(255,255,255,0.08)', sliderFill:'#e8e8e6', sliderFillHov:'#ccccca', sliderFillAct:'#ffffff',
+    simulator:'#d4a017', gas:'#f87171', particle:'#1e293b', amanda:'#60a5fa',
+    session:'#fbbf24', camera:'#93c5fd', debug:'#64748b',
+    previewLabelBg:'rgba(14,14,20,0.85)', previewFrame:'rgba(255,255,255,0.12)',
+  },
+};
+
+// ── i18n — słownik terminów ─────────────────────────────────────────────────
+// Klucz = PL string (taki jak w label regParam). t(str) → tłumaczenie lub str.
+const UI_TEXT = {
+  en: {
+    // interfejs
+    'Symulator':'Simulator','Przebuduj':'Rebuild','Losuj':'Randomize',
+    'Dodaj gaz':'Add gas','Duplikuj':'Duplicate','Usuń':'Remove',
+    'Zapisz':'Save','Wczytaj':'Load','Graj':'Play','Pauza':'Pause','Krok':'Step',
+    'Wgraj plik':'Upload file','Czyść':'Clear','Działa':'Running',
+    'Cofanie czasu':'Time reversal','Schowaj HUD':'Hide HUD','Pokaż HUD':'Show HUD',
+    // panele
+    'Symulacja':'Simulation','Świat':'World','Obraz':'Display','Tryby':'Modes',
+    'Tożsamość':'Identity','Obserwacja':'Observation','Decyzja':'Decision',
+    'Cykl życia':'Life cycle','Lista gazów':'Gas list','Gazy':'Gases',
+    'Cząstki':'Particles','Kamera':'Camera','Sesja':'Session','Debug':'Debug',
+    'Ruch i ciało':'Motion & body','Bitmap DNA':'Bitmap DNA',
+    // parametry
+    'Gazy ':'Gases ','Cząstki / gaz':'Particles / gas',
+    'Zanikanie śladu':'Trail decay','Kolor tła':'Background color',
+    'Przezroczystość tła':'Background alpha','Substepy / klatka':'Substeps / frame',
+    'Rozdzielczość symulacji':'Sim resolution','Rozmiar świata':'World scale',
+    'Siła napięć':'Voltage scale','Topologia cząstek':'Particle topology',
+    'Topologia sensorów':'Sensor topology','Topologia emiterów':'Emitter topology',
+    'Promień świata':'World radius','Promień tunelu':'Tunnel radius',
+    'Wspólna mapa':'Common map','Tryb Browna':'Brown mode',
+    'Kierunek czasu':'Time direction','Midpoint':'Midpoint','Ikona preset':'Icon preset',
+    // tożsamość
+    'Kolor':'Color','Cząstki':'Particles','Reguła DNA':'DNA rule',
+    'Głębia bitowa':'Bit depth','Preset sensora':'Sensor preset',
+    'Zasięg sensora':'Sensor range',
+    // obserwacja
+    'Waga DNA':'DNA weight','Waga śladów':'Trail weight',
+    'Tryb śladu':'Trail mode','Czujnik zera':'Zero sensor',
+    // decyzja
+    'Zachowanie':'Behavior','Ja':'Self','Nie ja':'Other','Nic':'Empty',
+    'Zasięg ciała':'Body range','Próg grawitacji':'Gravity threshold',
+    'Krok ruchu':'Motion step',
+    // życie
+    'Tryb spawnu':'Spawn mode','Preset życia':'Life preset','Tryb życia':'Life mode',
+    'Wieczna':'Eternal','Śmiertelna':'Mortal',
+    'Długość życia':'Lifespan','Po śmierci':'On death','Narodziny':'Birth',
+    'Tempo spawnu':'Spawn rate',
+    // onDeath
+    'Gaśnie · znika':'Vanish','Emiter · wraca do źródła':'Emitter',
+    'Tu · reset w miejscu':'Here','Kwant · losowe miejsce':'Quantum scatter',
+    // birth
+    'Losowa':'Random','Zachowana':'Keep','Emiter':'Emitter',
+    // DNA opcje — krótkie
+    'XOR   - fraktal':'XOR — fractal','AND   - narozniki':'AND — corners',
+    'OR    - korytarze':'OR — corridors','NAND  - inv. narożniki':'NAND — inv corners',
+    // tryby
+    'Nie':'No','Tak':'Yes','OFF':'OFF','ON':'ON',
+    'DNA':'DNA','Mapa':'Map',
+    '→ Przód':'→ Forward','← Wstecz':'← Reverse',
+    'Wył':'Off','Kolonia':'Colony','Indywidualny':'Individual',
+    'Toroid':'Toroid','Okrąg':'Circle','Okrąg + tunel':'Circle + tunnel',
+    'Auto · ekran':'Auto · screen',
+    'Chaos · wszędzie':'Chaos · everywhere','Punkt · emiter':'Point · emitter',
+    // kamera
+    'Zoom':'Zoom','Obrót':'Rotation','Pozycja X':'Position X','Pozycja Y':'Position Y',
+    // sesja
+    'Zapisuj':'Record','Stop':'Stop','Do pliku':'To file',
+    'Z pliku':'From file','Wyczyść':'Clear',
+    // debug
+    'Cząstki ':'Particles ','FPS · ms':'FPS · ms','Zoom ':'Zoom ',
+    'Seed':'Seed','Log Δ':'Log Δ','Status':'Status','Meta z filmem':'Video meta',
+    'Skróty':'Shortcuts',
+    // life presets
+    'Wieczna':'Eternal','Odrodzenie':'Rebirth','Wędrówka':'Journey',
+    'Strumień':'Stream','Fontanna':'Fountain','Duch':'Ghost',
+    'Echo':'Echo','Puls':'Pulse','Tarło':'Spawn','Jętka':'Mayfly','Kwant':'Quantum',
+  },
+};
+
+const langState = { lang: 'pl' };
+
+function tx(str){
+  if(langState.lang === 'pl') return str;
+  return (UI_TEXT[langState.lang] && UI_TEXT[langState.lang][str]) || str;
+}
+
+function applyTheme(name){
+  const theme = THEMES[name] || THEMES.light;
+  Object.assign(UI_COLORS, theme);
+  // Aktualizuj LAYOUT.theme
+  Object.assign(LAYOUT.theme, {
+    bg: UI_COLORS.paper, rowHov: UI_COLORS.hover, text: UI_COLORS.text,
+    dim: UI_COLORS.dim, acc: UI_COLORS.ink, border: UI_COLORS.line,
+    accHov: name === 'dark' ? 'rgba(255,255,255,0.8)' : 'rgba(0,0,0,0.8)',
+    accDim: name === 'dark' ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)',
+    btnText: name === 'dark' ? UI_COLORS.ink : UI_COLORS.white,
+  });
+  // Aktualizuj T w każdym istniejącym LabUI
+  if(typeof winManager !== 'undefined'){
+    for(const win of winManager._wins){
+      Object.assign(win._ui.T, {
+        panelBg: LAYOUT.theme.bg, rowHov: LAYOUT.theme.rowHov,
+        text: LAYOUT.theme.text, dim: LAYOUT.theme.dim,
+        acc: LAYOUT.theme.acc, accHov: LAYOUT.theme.accHov,
+        accDim: LAYOUT.theme.accDim, border: LAYOUT.theme.border,
+        btnText: LAYOUT.theme.btnText,
+      });
+    }
+  }
+  // Canvas background
+  document.body.style.background = name === 'dark' ? '#0a0a10' : '#111';
+  if(typeof renderUI === 'function') renderUI();
+}
 
 // ══════════════════════════════════════════════════════════════════════
 // IKONY — wszystkie w viewBox 0 0 32 32 (line art / stroke)
@@ -3248,7 +3387,7 @@ class LabUI {
     
     ctx.fillStyle = this.T.text;
     ctx.font = '500 11px "Inter",system-ui,sans-serif';
-    ctx.fillText(label, this.p, this.y + 16);
+    ctx.fillText(tx(label), this.p, this.y + 16);
     
     ctx.fillStyle = this.T.dim;
     ctx.font = '10px "Inter",system-ui,sans-serif';
@@ -3406,7 +3545,7 @@ class LabUI {
     }
     this.ctx.fillStyle = this.T.dim;
     this.ctx.font = '11px "Inter",system-ui,sans-serif';
-    this.ctx.fillText(param.label.substring(0, 21), p + 4, this.y + 17);
+    this.ctx.fillText(tx(param.label).substring(0, 21), p + 4, this.y + 17);
     if(param.type === 'number') this._slider(id, param, x2, x3);
     else if(param.type === 'switch') this._switch(id, param, x2, x3);
     else if(param.type === 'list' && (param.opts||[]).length === 2) this._switch(id, param, x2, x3);
@@ -3588,7 +3727,7 @@ class LabUI {
     const ctx = this.ctx;
     ctx.fillStyle = this.T.dim;
     ctx.font = '11px "Inter",system-ui,sans-serif';
-    ctx.fillText(String(label).substring(0,22), p + 4, this.y+17);
+    ctx.fillText(tx(String(label)).substring(0,22), p + 4, this.y+17);
     ctx.fillStyle = color || this.T.text;
     ctx.font = '600 11px "Inter",system-ui,sans-serif';
     ctx.save();
@@ -3605,7 +3744,7 @@ class LabUI {
     const ctx = this.ctx;
     ctx.fillStyle = this.T.dim;
     ctx.font = '11px "Inter",system-ui,sans-serif';
-    ctx.fillText(String(label).substring(0,22), p + 4, this.y+17);
+    ctx.fillText(tx(String(label)).substring(0,22), p + 4, this.y+17);
     ctx.fillStyle = this.T.text;
     ctx.font = '11px "Inter",system-ui,sans-serif';
     ctx.fillText(typeof value==='number' ? value.toFixed(3) : value, x2, this.y+17);
@@ -5125,13 +5264,21 @@ function drawTopBarContent(ui){
   // Separator przed theme toggle
   h.sep();
 
-  // Theme toggle — light/dark, zamienne
+  // Theme toggle — light/dark
   const themeIcon = themeState.dark ? ICONS.light : ICONS.dark;
   const themeLabel = themeState.dark ? 'Light' : 'Dark';
   const themeW = 52 + ui.ctx.measureText(themeLabel).width;
   if(h.pill(themeIcon, themeLabel, themeW, themeState.dark, h.hovAt(themeW), '#555555')){
     themeState.dark = !themeState.dark;
-    // TODO: applyTheme(themeState.dark)
+    applyTheme(themeState.dark ? 'dark' : 'light');
+  }
+
+  // Lang toggle — PL / EN
+  const langW = 44;
+  const langActive = langState.lang === 'en';
+  if(h.pill(null, langState.lang.toUpperCase(), langW, langActive, h.hovAt(langW), '#555555')){
+    langState.lang = langState.lang === 'pl' ? 'en' : 'pl';
+    renderUI();
   }
 
   ui.contentW = h.getTotalWidth();
