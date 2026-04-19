@@ -2180,7 +2180,7 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
         p.pos = vec2f(rx, ry);
       }
       if (velocityMode == 2) {
-        let ev = p.vel;
+        let ev = particles[emitterIndex].vel;
         p.vel = select(vec2f(cos(a), sin(a)) * 0.0015, normalize(ev) * 0.0015, length(ev) > 0.00001);
       } else if (velocityMode == 0) {
         p.vel = vec2f(cos(a), sin(a)) * 0.0015;
@@ -2204,7 +2204,7 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
       let r = hash11(p.seed + 19.0 + f32(i) * 0.07) * 0.035;
       p.pos = vec2f(ex + cos(a)*r, ey + sin(a)*r);
       if (velocityMode == 2) {
-        let ev = p.vel;
+        let ev = particles[emitterIndex].vel;
         p.vel = select(vec2f(cos(a), sin(a)) * 0.0015, normalize(ev) * 0.0015, length(ev) > 0.00001);
       } else {
         p.vel = vec2f(cos(a), sin(a)) * 0.0015;
@@ -2364,18 +2364,18 @@ fn sampleFieldNorm(pos:vec2f, layerIndex:u32) -> f32 {
   return sampleFieldDNA(pos, layerIndex) / bits;
 }
 fn sampleFieldAny(pos:vec2f, layerIndex:u32) -> f32 {
-  if(sim.commonMap > 0.5){
-    var sum = 0.0;
-    let lc = max(1u, u32(sim.layerCount));
-    for(var li:u32=0u; li<lc; li=li+1u){
-      sum += sampleFieldNorm(pos, li);
-    }
-    let norm = sum / f32(lc);
+  // Bitmap override / commonMap cache — dokładnie jak w głównym compute shaderze.
+  if(sim.bitmapEnabled > 0.5 || sim.commonMap > 0.5){
+    let tpos = applyTopologyPos(pos);
+    let dim = textureDimensions(commonMapTex);
+    let cx = min(u32(tpos.x * f32(dim.x)), dim.x - 1u);
+    let cy = min(u32(tpos.y * f32(dim.y)), dim.y - 1u);
+    let v = textureLoad(commonMapTex, vec2i(i32(cx), i32(cy)), 0).r;
     let lp = layers[layerIndex];
     let rawBits = max(1u, u32(lp.fieldInfo.z));
     let zoomBias = i32(round(log2(max(0.01, sim.observerZoom))));
     let bits = f32(clamp(i32(rawBits) + zoomBias, 1, 28));
-    return norm * bits;
+    return v * bits;
   }
   return sampleFieldDNA(pos, layerIndex);
 }
@@ -5777,29 +5777,17 @@ function ensureCommonMapCache(encoder){
   commonMapDirty = false;
 }
 function rebuildAmandaBindGroups(){
-  if(!amandaPipeline || !trailViews[0] || !commonMapView) return;
-  const layout = amandaPipeline.getBindGroupLayout(0);
-  const safeCommonMapView = commonMapView;
-  try{
-    amandaBindGroups = [0,1].map(i=>device.createBindGroup({layout, entries:[
-      {binding:0, resource:{buffer:simBuffer}},
-      {binding:1, resource:{buffer:layerBuffer}},
-      {binding:2, resource:{buffer:presetBuffer}},
-      {binding:3, resource:{buffer:sensorBuffer}},
-      {binding:4, resource: trailViews[i]},
-      {binding:5, resource:{buffer:particleBuffer}},
-      {binding:6, resource:{buffer:amandaOutBuffer}},
-      {binding:7, resource: safeCommonMapView},
-    ]}));
-  }catch(err){
-    console.error('[amanda bindgroup rebuild] failed', err, {
-      hasTrail0: !!trailViews[0],
-      hasTrail1: !!trailViews[1],
-      hasCommonMapView: !!commonMapView,
-      hasBitmapView: !!bitmapView,
-    });
-    throw err;
-  }
+  if(!amandaPipeline || !trailViews[0] || !bitmapView) return;
+  amandaBindGroups = [0,1].map(i=>device.createBindGroup({layout: amandaPipeline.getBindGroupLayout(0), entries:[
+    {binding:0, resource:{buffer:simBuffer}},
+    {binding:1, resource:{buffer:layerBuffer}},
+    {binding:2, resource:{buffer:presetBuffer}},
+    {binding:3, resource:{buffer:sensorBuffer}},
+    {binding:4, resource: trailViews[i]},
+    {binding:5, resource:{buffer:particleBuffer}},
+    {binding:6, resource:{buffer:amandaOutBuffer}},
+    {binding:7, resource: bitmapView},
+  ]}));
 }
 function rebuildTrailBindGroups(){
   computeBindGroups = [0,1].map(i=>device.createBindGroup({layout: computePipeline.getBindGroupLayout(0), entries:[
