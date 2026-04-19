@@ -9,15 +9,19 @@ CHANGELOG
 ─────────────────────────────────────────────────────────────────────
 v1.0  (0.9 → 1.0)
   [video]  codec order: mp4/avc1 (H264) → webm/vp8 → webm/vp9 → webm
-           mp4 path: brak fixWebmDuration (niepotrzebne), extension .mp4
+           mp4 path: brak fixWebmDuration, extension .mp4
            wynik: kompatybilność z Clipchamp, Windows, YouTube
-  [video]  simState.recSaveMeta (domyślnie false) — toggle "Meta z filmem"
-           w panelu DEBUG (Nie/Tak); plik .json tylko gdy Tak
-  [save]   Zapisz w Top Bar → saveStateAsLight():
-           push snapshotu do sessionRec.states + sessionExportLight()
-           jeden system, jeden format, jeden plik
-  [save]   Wczytaj w Top Bar → sessionImportLight() (ten sam system co SESJA)
+  [video]  simState.recSaveMeta (false) — toggle "Meta z filmem" w DEBUG
+  [save]   Zapisz w Top Bar → saveStateAsLight() → push do taśmy + sessionExportLight()
+  [save]   Wczytaj w Top Bar → sessionImportLight()
   [save]   usunięto: exportState(), importStateFromFile() (stary .json system)
+  [life]   nowy model life: mode('eternal'|'mortal') jako root decyzji
+           onDeath('vanish'|'emitter'|'here') zastąpił respawnMode
+           birth('random'|'keep'|'emitter') zastąpił velocityMode
+           panel warunkowy: onDeath/birth/lifespan tylko gdy mode='mortal'
+           applyLifePreset auto-ustawia lifespan (eternal→0, mortal bez wartości→600)
+           backwards compat: gasLife() obsługuje stare .light z deathMode/respawnMode
+           shader bez zmian — tylko JS mapping
 ─────────────────────────────────────────────────────────────────────
 -->
 <style>
@@ -158,7 +162,7 @@ function createDefaultGas(index){
     body: { bodyRange: 30, threshold: 0, traceMind: 0, traceBody: 0, stepFraction: 1.0 },
     lc: { mode:'chaos' },
     emitter: { x: 0.5, y: 0.5, vx: 0.001, vy: 0 },
-    life: { preset: 'immortal', deathMode: 'none', respawnMode: 'none', velocityMode: 'emitter', spawnRate: 0.0 },
+    life: { preset: 'immortal', mode:'eternal', onDeath:'vanish', birth:'emitter', spawnRate: 0.0 },
   };
 }
 
@@ -751,47 +755,64 @@ function withAlpha(hex, alpha){
 // deathMode: none|age   respawnMode: none|emitter|same_pos   velocityMode: random|keep|emitter
 const LIFE_PRESETS = [
   { id:'immortal',       lbl:'Wieczna',
-    deathMode:'none',  respawnMode:'none',    velocityMode:'emitter', spawnRate:0.0,
-    note:'nie umiera, zachowuje prędkość' },
+    mode:'eternal', onDeath:'vanish',  birth:'emitter', spawnRate:0.0,
+    note:'nie umiera · prędkość emitra' },
   { id:'rebirth',        lbl:'Odrodzenie',
-    deathMode:'age',   respawnMode:'same_pos',velocityMode:'random',  spawnRate:0.0,
-    note:'umiera ze starości, rodzi się w tym samym miejscu, losowa prędkość' },
+    mode:'mortal',  onDeath:'here',    birth:'random',  spawnRate:0.0,
+    note:'umiera ze starości · rodzi się w miejscu śmierci · losowa prędkość' },
   { id:'reincarnation',  lbl:'Wędrówka',
-    deathMode:'age',   respawnMode:'emitter', velocityMode:'emitter', spawnRate:0.0,
-    note:'umiera, teleportuje do emitera z jego prędkością' },
+    mode:'mortal',  onDeath:'emitter', birth:'emitter', spawnRate:0.0,
+    note:'umiera · teleportuje do emitera z jego prędkością' },
   { id:'stream',         lbl:'Strumień',
-    deathMode:'age',   respawnMode:'none',    velocityMode:'emitter', spawnRate:0.015,
-    note:'umiera i znika, stały strumień z emitera' },
+    mode:'mortal',  onDeath:'vanish',  birth:'emitter', spawnRate:0.015,
+    note:'umiera i znika · stały strumień z emitera' },
   { id:'fountain',       lbl:'Fontanna',
-    deathMode:'age',   respawnMode:'none',    velocityMode:'random',  spawnRate:0.02,
-    note:'umiera i znika, losowa prędkość spawnu, szybki strumień' },
+    mode:'mortal',  onDeath:'vanish',  birth:'random',  spawnRate:0.02,
+    note:'umiera i znika · losowa prędkość spawnu · szybki strumień' },
   { id:'ghost',          lbl:'Duch',
-    deathMode:'none',  respawnMode:'none',    velocityMode:'keep',    spawnRate:0.0,
-    note:'nie umiera, zachowuje prędkość — dryfuje w nieskończoność' },
+    mode:'eternal', onDeath:'vanish',  birth:'keep',    spawnRate:0.0,
+    note:'nie umiera · zachowuje pęd · dryfuje w nieskończoność' },
   { id:'echo',           lbl:'Echo',
-    deathMode:'age',   respawnMode:'same_pos',velocityMode:'keep',    spawnRate:0.0,
-    note:'umiera, rodzi się w miejscu śmierci, zachowuje pęd' },
+    mode:'mortal',  onDeath:'here',    birth:'keep',    spawnRate:0.0,
+    note:'umiera · rodzi się w miejscu śmierci · zachowuje pęd' },
   { id:'pulse',          lbl:'Puls',
-    deathMode:'age',   respawnMode:'emitter', velocityMode:'random',  spawnRate:0.0,
-    note:'umiera, wraca do emitera, losowa nowa prędkość' },
+    mode:'mortal',  onDeath:'emitter', birth:'random',  spawnRate:0.0,
+    note:'umiera · wraca do emitera · losowa nowa prędkość' },
   { id:'spawn',          lbl:'Tarło',
-    deathMode:'none',  respawnMode:'none',    velocityMode:'emitter', spawnRate:0.008,
-    note:'nie umiera, stały dopływ nowych z emitera' },
+    mode:'eternal', onDeath:'vanish',  birth:'emitter', spawnRate:0.008,
+    note:'nie umiera · stały dopływ nowych z emitera' },
   { id:'mayfly',         lbl:'Jętka',
-    deathMode:'age',   respawnMode:'emitter', velocityMode:'keep',    spawnRate:0.025,
-    note:'krótkie życie, szybki respawn przy emiterze, zachowuje pęd' },
+    mode:'mortal',  onDeath:'emitter', birth:'keep',    spawnRate:0.025,
+    note:'krótkie życie · szybki respawn przy emiterze · zachowuje pęd' },
 ];
 
 function applyLifePreset(g, preset){
   const def = LIFE_PRESETS.find(p=>p.id===preset) || LIFE_PRESETS[0];
-  if(!g.life) g.life = { preset:'immortal', deathMode:'none', respawnMode:'none', velocityMode:'emitter', spawnRate:0.0 };
-  g.life.preset      = def.id;
-  g.life.deathMode   = def.deathMode;
-  g.life.respawnMode = def.respawnMode;
-  g.life.velocityMode= def.velocityMode;
-  g.life.spawnRate   = def.spawnRate;
+  if(!g.life)   g.life   = {};
+  if(!g.motion) g.motion = { speed:110, lifespan:0 };
+  g.life.preset   = def.id;
+  g.life.mode     = def.mode;
+  g.life.onDeath  = def.onDeath;
+  g.life.birth    = def.birth;
+  g.life.spawnRate= def.spawnRate;
+  // Auto-lifespan: wieczna → ∞ (0); śmiertelna bez wartości → sensowny default
+  if(def.mode === 'eternal'){
+    g.motion.lifespan = 0;
+  } else if(!g.motion.lifespan || g.motion.lifespan === 0){
+    g.motion.lifespan = 600;  // ~10s przy 60fps
+  }
 }
-function fieldValueForMode(x,y,mode,bits){
+// Migration shim: obsługuje zarówno nowy format (mode/onDeath/birth)
+// jak i stary (deathMode/respawnMode/velocityMode) z plików .light przed v1.0.
+// Używane wszędzie zamiast bezpośredniego dostępu do g.life.
+function gasLife(g){
+  const l = g.life || {};
+  const mode    = l.mode    || (l.deathMode    === 'age'      ? 'mortal'  : 'eternal');
+  const onDeath = l.onDeath || (l.respawnMode  === 'emitter'  ? 'emitter' : l.respawnMode === 'same_pos' ? 'here' : 'vanish');
+  const birth   = l.birth   || (l.velocityMode === 'keep'     ? 'keep'    : l.velocityMode === 'emitter' ? 'emitter' : 'random');
+  return { mode, onDeath, birth, spawnRate: l.spawnRate || 0 };
+}
+
   const p=1<<bits, m=p-1; const a=x&m, b=y&m;
   if(mode<=15) return ((mode&1)?((~a&m)&(~b&m)):0)|((mode&2)?((~a&m)&b):0)|((mode&4)?(a&(~b&m)):0)|((mode&8)?(a&b):0);
   if(mode===16) return (a-b)&m;
@@ -1306,8 +1327,8 @@ function writeLayerData(randomize=false){
     layerData[base+2]=clamp(g.body.threshold||0, 0, 100);
     layerData[base+3]=clamp((g.body.bodyRange||30)*SENSOR_UNIT_PX, 0, 9999);
     layerData[base+4]=r; layerData[base+5]=gc; layerData[base+6]=b; layerData[base+7]=1;
-    const life = g.life || { deathMode:'age', respawnMode:'same_pos', velocityMode:'random', spawnRate:0.0 };
-    const velocityModeIdx = life.velocityMode==='keep' ? 1 : life.velocityMode==='emitter' ? 2 : 0;
+    const life = gasLife(g);
+    const velocityModeIdx = life.birth === 'keep' ? 1 : life.birth === 'emitter' ? 2 : 0;
     layerData[base+8]=velocityModeIdx; layerData[base+9]=g.field.dna;
     layerData[base+10]=g.field.bits; layerData[base+11]=SENSOR_PRESETS.findIndex(p=>p.id===g.sampler.preset);
     layerData[base+12]=g.dec.behavior; layerData[base+13]=clamp(g.body.stepFraction||1.0, 0.05, 5.0);
@@ -1320,8 +1341,8 @@ function writeLayerData(randomize=false){
     layerData[base+21]=g.sampler.otherBias ?? -0.3;
     layerData[base+22]=g.sampler.emptyBias ?? 0.0;
     layerData[base+23]=gasParticleStarts[i] || 0;
-    const deathModeIdx = life.deathMode==='none' ? 0 : 1;
-    const respawnModeIdx = life.respawnMode==='emitter' ? 1 : life.respawnMode==='same_pos' ? 2 : 0;
+    const deathModeIdx   = life.mode    === 'mortal'  ? 1 : 0;
+    const respawnModeIdx = life.onDeath === 'emitter' ? 1 : life.onDeath === 'here' ? 2 : 0;
     layerData[base+24] = trailModeIdx;    // rel mode reserved
     layerData[base+25] = respawnModeIdx;  // 0=none 1=emitter 2=same_pos
     layerData[base+26] = deathModeIdx;    // 0=none 1=age
@@ -2502,18 +2523,24 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
   regParam({id:`g${gi}.life.info`,label:'opis',type:'info',
     get:()=>{ const id=(g().life&&g().life.preset)||'immortal'; const p=LIFE_PRESETS.find(x=>x.id===id); return p?p.note:''; }});
 
-  regParam({id:`g${gi}.life.deathMode`,label:'Tryb śmierci',type:'list',
-    opts:['Brak · wieczna','Wiek · po lifespanie'],
-    get:()=>((g().life&&g().life.deathMode)||'age')==='none'?0:1,
-    set:v=>{ if(!g().life) applyLifePreset(g(),'rebirth'); g().life.deathMode=v===0?'none':'age'; layersDirty=true; writeLayerData(false); }});
-  regParam({id:`g${gi}.life.respawnMode`,label:'Po śmierci',type:'list',
-    opts:['Brak · gaśnie','Emiter · wraca do źródła','Miejsce · reset w miejscu'],
-    get:()=>{ const m=(g().life&&g().life.respawnMode)||'same_pos'; return m==='none'?0:m==='emitter'?1:2; },
-    set:v=>{ if(!g().life) applyLifePreset(g(),'rebirth'); g().life.respawnMode=['none','emitter','same_pos'][v]; layersDirty=true; writeLayerData(false); }});
-  regParam({id:`g${gi}.life.velocityMode`,label:'Prędkość narodzin',type:'list',
-    opts:['Losowa','Zachowana','Kierunek emitra'],
-    get:()=>{ const m=(g().life&&g().life.velocityMode)||'random'; return m==='random'?0:m==='keep'?1:2; },
-    set:v=>{ if(!g().life) applyLifePreset(g(),'rebirth'); g().life.velocityMode=['random','keep','emitter'][v]; layersDirty=true; writeLayerData(false); }});
+  regParam({id:`g${gi}.life.mode`,label:'Tryb życia',type:'list',
+    opts:['Wieczna','Śmiertelna'],
+    get:()=>gasLife(g()).mode==='mortal'?1:0,
+    set:v=>{
+      if(!g().life) g().life={};
+      g().life.mode = v===1 ? 'mortal' : 'eternal';
+      if(v===0){ g().motion.lifespan=0; }
+      else if(!g().motion.lifespan){ g().motion.lifespan=600; }
+      layersDirty=true; writeLayerData(false); renderUI();
+    }});
+  regParam({id:`g${gi}.life.onDeath`,label:'Po śmierci',type:'list',
+    opts:['Gaśnie · znika','Emiter · wraca do źródła','Tu · reset w miejscu'],
+    get:()=>{ const m=gasLife(g()).onDeath; return m==='emitter'?1:m==='here'?2:0; },
+    set:v=>{ if(!g().life) g().life={}; g().life.onDeath=['vanish','emitter','here'][v]; layersDirty=true; writeLayerData(false); }});
+  regParam({id:`g${gi}.life.birth`,label:'Narodziny',type:'list',
+    opts:['Losowa','Zachowana','Emiter'],
+    get:()=>{ const m=gasLife(g()).birth; return m==='keep'?1:m==='emitter'?2:0; },
+    set:v=>{ if(!g().life) g().life={}; g().life.birth=['random','keep','emitter'][v]; layersDirty=true; writeLayerData(false); }});
   regParam({id:`g${gi}.life.spawnRate`,label:'Tempo spawnu',type:'number',min:0,max:10,step:0.1,
     fmt:v=>Number(v).toFixed(1)+'%',
     get:()=>Math.round((((g().life&&g().life.spawnRate)||0)*1000))/10,
@@ -2616,7 +2643,7 @@ function buildList(){
     const p=LIFE_PRESETS.find(x=>x.id===((simState.gases[gi].life&&simState.gases[gi].life.preset)||'immortal'));
     pushSection('gas','life','życie',[
       pRow(`g${gi}.life.preset`), pRow(`g${gi}.life.info`),
-      p ? {type:'note',label:`śmierć: ${p.deathMode} · respawn: ${p.respawnMode} · v: ${p.velocityMode}${p.spawnRate>0?' · spawnRate: '+p.spawnRate:''}`} : null,
+      p ? {type:'note',label:`${p.mode} · po śmierci: ${p.onDeath} · narodziny: ${p.birth}${p.spawnRate>0?' · spawn: '+p.spawnRate:''}`} : null,
       pRow(`g${gi}.m.lifespan`), pRow(`g${gi}.l.mode`)
     ], gi);
     if(simState.gases[gi].lc.mode==='point') pushSection('gas','emitter','emiter',[
@@ -4278,13 +4305,16 @@ function drawGasPanel(ui){
     ui.row(`g${gi}.b.stepFraction`, REG.params[`g${gi}.b.stepFraction`]);
   }
   if(ui.section('g.life','Cykl życia',UI_COLORS.amanda)){
-    ui.row(`g${gi}.l.mode`,            REG.params[`g${gi}.l.mode`]);
-    ui.row(`g${gi}.life.preset`,       REG.params[`g${gi}.life.preset`]);
-    ui.row(`g${gi}.life.deathMode`,    REG.params[`g${gi}.life.deathMode`]);
-    ui.row(`g${gi}.life.respawnMode`,  REG.params[`g${gi}.life.respawnMode`]);
-    ui.row(`g${gi}.life.velocityMode`, REG.params[`g${gi}.life.velocityMode`]);
-    ui.row(`g${gi}.life.spawnRate`,    REG.params[`g${gi}.life.spawnRate`]);
-    ui.row(`g${gi}.m.lifespan`,        REG.params[`g${gi}.m.lifespan`]);
+    ui.row(`g${gi}.l.mode`,        REG.params[`g${gi}.l.mode`]);
+    ui.row(`g${gi}.life.preset`,   REG.params[`g${gi}.life.preset`]);
+    ui.row(`g${gi}.life.mode`,     REG.params[`g${gi}.life.mode`]);
+    const isMortal = gasLife(simState.gases[gi]).mode === 'mortal';
+    if(isMortal){
+      ui.row(`g${gi}.m.lifespan`,   REG.params[`g${gi}.m.lifespan`]);
+      ui.row(`g${gi}.life.onDeath`, REG.params[`g${gi}.life.onDeath`]);
+      ui.row(`g${gi}.life.birth`,   REG.params[`g${gi}.life.birth`]);
+    }
+    ui.row(`g${gi}.life.spawnRate`, REG.params[`g${gi}.life.spawnRate`]);
   }
 }
 
