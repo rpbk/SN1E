@@ -5777,17 +5777,29 @@ function ensureCommonMapCache(encoder){
   commonMapDirty = false;
 }
 function rebuildAmandaBindGroups(){
-  if(!amandaPipeline || !trailViews[0] || !bitmapView) return;
-  amandaBindGroups = [0,1].map(i=>device.createBindGroup({layout: amandaPipeline.getBindGroupLayout(0), entries:[
-    {binding:0, resource:{buffer:simBuffer}},
-    {binding:1, resource:{buffer:layerBuffer}},
-    {binding:2, resource:{buffer:presetBuffer}},
-    {binding:3, resource:{buffer:sensorBuffer}},
-    {binding:4, resource: trailViews[i]},
-    {binding:5, resource:{buffer:particleBuffer}},
-    {binding:6, resource:{buffer:amandaOutBuffer}},
-    {binding:7, resource: bitmapView},
-  ]}));
+  if(!amandaPipeline || !trailViews[0] || !commonMapView) return;
+  const layout = amandaPipeline.getBindGroupLayout(0);
+  const safeCommonMapView = commonMapView;
+  try{
+    amandaBindGroups = [0,1].map(i=>device.createBindGroup({layout, entries:[
+      {binding:0, resource:{buffer:simBuffer}},
+      {binding:1, resource:{buffer:layerBuffer}},
+      {binding:2, resource:{buffer:presetBuffer}},
+      {binding:3, resource:{buffer:sensorBuffer}},
+      {binding:4, resource: trailViews[i]},
+      {binding:5, resource:{buffer:particleBuffer}},
+      {binding:6, resource:{buffer:amandaOutBuffer}},
+      {binding:7, resource: safeCommonMapView},
+    ]}));
+  }catch(err){
+    console.error('[amanda bindgroup rebuild] failed', err, {
+      hasTrail0: !!trailViews[0],
+      hasTrail1: !!trailViews[1],
+      hasCommonMapView: !!commonMapView,
+      hasBitmapView: !!bitmapView,
+    });
+    throw err;
+  }
 }
 function rebuildTrailBindGroups(){
   computeBindGroups = [0,1].map(i=>device.createBindGroup({layout: computePipeline.getBindGroupLayout(0), entries:[
