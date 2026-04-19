@@ -5385,7 +5385,7 @@ cvWrap.addEventListener('wheel', e=>{
 window.addEventListener('resize', ()=>{
   if(!device) return;
   const ow=canvas.width, oh=canvas.height; resize();
-  if(canvas.width!==ow || canvas.height!==oh){ createTrailTargets(); rebuildTrailBindGroups(); }
+  if(canvas.width!==ow || canvas.height!==oh){ createTrailTargets(); createCommonMapTarget(); rebuildTrailBindGroups(); }
 });
 // ResizeObserver — tylko gdy device już istnieje, żeby nie bić w init()
 new ResizeObserver(()=>{
@@ -5394,8 +5394,7 @@ new ResizeObserver(()=>{
   resize();
   if(canvas.width!==ow || canvas.height!==oh){
     context.configure({device, format, alphaMode:'premultiplied'});
-    createTrailTargets();
-    rebuildTrailBindGroups();
+    createTrailTargets(); createCommonMapTarget(); rebuildTrailBindGroups();
   }
 }).observe(cvWrap);
 
@@ -5480,7 +5479,8 @@ function rebuildTrailBindGroups(){
     {binding:3, resource:{buffer:presetBuffer}},
     {binding:4, resource:{buffer:sensorBuffer}},
     {binding:5, resource: trailViews[i]},
-    {binding:6, resource:{buffer:brownSensorBuffer}}
+    {binding:6, resource:{buffer:brownSensorBuffer}},
+    {binding:7, resource: commonMapView},
   ]}));
   fadeBindGroups = [0,1].map(i=>device.createBindGroup({layout: fadePipeline.getBindGroupLayout(0), entries:[
     {binding:0, resource: trailSampler},
