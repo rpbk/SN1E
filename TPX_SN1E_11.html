@@ -579,6 +579,32 @@ let lastTime = 0, fpsSmooth = 0, _frameCount = 0;
 let scale=1, panX=0, panY=0, rotation=0, dragMode='none', dragSX=0, dragSY=0, dragEmitGi=-1;
 let cameraInited=false;
 let showBigSensor=false;
+const WINDOW_TOGGLE_ORDER = ['sim','gas','particles','amanda','session','camera','debug','controls'];
+function toggleWindowBySlot(slot){
+  const id = WINDOW_TOGGLE_ORDER[slot-1];
+  if(!id) return;
+  const win = winManager.get(id);
+  if(!win) return;
+  win.visible = !win.visible;
+  if(win.visible) winManager.bringToFront(id);
+  renderUI();
+}
+function openBigSensorWindow(){
+  const win = winManager.get('sensorbig');
+  if(!win) return;
+  win.visible = true;
+  winManager.bringToFront('sensorbig');
+  showBigSensor = true;
+  sensorBigWrap.classList.add('show');
+  updateSensorViz();
+  renderUI();
+}
+function syncBigSensorWindow(){
+  const win = winManager.get('sensorbig');
+  if(!win) return;
+  showBigSensor = !!win.visible;
+  sensorBigWrap.classList.toggle('show', showBigSensor);
+}
 let activeUiTouchPointers = new Set();
 let lastUiTouchTs = -1;
 
@@ -759,6 +785,7 @@ const UI_TEXT = {
     'wyczyść ślad':'clear trail','schowaj/pokaż':'hide/show',
     'zmień gaz':'change gas','śledź cząstkę':'track particle',
     'wyczyść śledzenie':'clear tracking',
+    'okna':'windows',
     // camera
     'Resetuj widok':'Reset view','Obrót':'Rotation',
     // debug
@@ -3305,14 +3332,14 @@ window.addEventListener('keydown', e=>{
   if(k==='q'){ rotation-=Math.PI/16; applyTransform(); return; }
   if(k==='e'){ rotation+=Math.PI/16; applyTransform(); return; }
   if(k==='f'){ fitToView(); return; }
-  if(k==='v'){ showBigSensor=!showBigSensor; sensorBigWrap.classList.toggle('show', showBigSensor); updateSensorViz(); return; }
+  if(k==='v'){ openBigSensorWindow(); return; }
   if(k==='h' || k==='H'){ simState.hideHud=!simState.hideHud; applyHudVisibility(); return; }
   if(k===' '){ e.preventDefault(); simState.paused = !simState.paused; return; }
   if(k==='.'){ e.preventDefault(); if(simState.paused){ simState._stepOnce = true; } return; }
   if(k==='c' || k==='C'){ e.preventDefault(); clearTrailNow(); return; }
   if(k==='Backspace'){ e.preventDefault(); observed.clear(); return; }
   if(uiStack.length===1){
-    if(k>='1' && k<='6'){ const gi=Number(k)-1; if(gi<simState.layerCount){ uiStack.push({type:'gas',gi}); uiCursor=0; renderUI(); return; } }
+    if(k>='1' && k<='8'){ e.preventDefault(); toggleWindowBySlot(Number(k)); return; }
     if(k==='r'){ rebuild(); renderUI(); return; }
   }
 });
@@ -3380,6 +3407,7 @@ const LAYOUT = {
   winW:       380,   
   titleH:      32,   
   collapseW:   32,   
+  closeW:      32,
   borderR:     4,   // Zaokrąglenie okien
   btnR:         2,   // Zaokrąglenie przycisków/sliderów
   padding:     8,   // Większy oddech
@@ -3673,10 +3701,11 @@ class LabUI {
     const ctx = this.ctx;
     for(let i=0; i<n; i++){
       const x = this.p + i*(iw+gap);
-      const {label, cvEl} = items[i];
+      const {label, cvEl, onClick} = items[i];
+      const hov = this.isHov(x, this.y, iw, ih + labelH);
       ctx.fillStyle = UI_COLORS.paperSolid;
       ctx.beginPath(); ctx.roundRect(x, this.y, iw, ih, LAYOUT.btnR); ctx.fill();
-      ctx.strokeStyle = UI_COLORS.previewFrame;
+      ctx.strokeStyle = hov ? UI_COLORS.lineStrong : UI_COLORS.previewFrame;
       ctx.stroke();
       if(cvEl) {
         ctx.save();
@@ -3689,6 +3718,9 @@ class LabUI {
       ctx.textAlign = 'center';
       ctx.fillText(tx(label), x + iw/2, this.y + ih + 11);
       ctx.textAlign = 'left';
+      if(hov && Input.clicked && typeof onClick === 'function' && !this.dropdown){
+        onClick();
+      }
     }
     this.y += ih + labelH + 4;
   }
@@ -4883,7 +4915,7 @@ function drawGasPanel(ui){
   }
 
   if(ui.section('g.id','Tożsamość', gasColor)){
-    ui.previewsRow([{label:'Dna',cvEl:dnaMini},{label:'Sensor',cvEl:sensorMini},{label:'Wspólna',cvEl:commonMini}]);
+    ui.previewsRow([{label:'Dna',cvEl:dnaMini},{label:'Sensor',cvEl:sensorMini,onClick:openBigSensorWindow},{label:'Wspólna',cvEl:commonMini}]);
     ui.row(`g${gi}.color`,         REG.params[`g${gi}.color`]);
     ui.row(`g${gi}.particleCount`, REG.params[`g${gi}.particleCount`]);
     ui.row(`g${gi}.f.dna`,         REG.params[`g${gi}.f.dna`]);
@@ -5130,8 +5162,25 @@ function drawControlsPanel(ui){
     ui.display('C',         tx('wyczyść ślad'));
     ui.display('H',         tx('schowaj/pokaż'));
     ui.display('[ / ]',     tx('zmień gaz'));
+    ui.display('1 – 8',      tx('okna'));
     ui.display('Dwuklik',   tx('śledź cząstkę'));
     ui.display('Backspace', tx('wyczyść śledzenie'));
+  }
+}
+
+function drawSensorBigPanel(ui){
+  const p = ui.p;
+  const size = Math.min(ui.W - p*2, (ui._maxH || 360) - p*2 - 8);
+  if(size > 32){
+    ui.ctx.fillStyle = UI_COLORS.paperSolid;
+    ui.ctx.beginPath(); ui.ctx.roundRect(p, ui.y, size, size, LAYOUT.btnR); ui.ctx.fill();
+    ui.ctx.strokeStyle = UI_COLORS.previewFrame;
+    ui.ctx.stroke();
+    ui.ctx.save();
+    ui.ctx.beginPath(); ui.ctx.roundRect(p, ui.y, size, size, LAYOUT.btnR); ui.ctx.clip();
+    ui.ctx.drawImage(sensorBig, p, ui.y, size, size);
+    ui.ctx.restore();
+    ui.y += size + 8;
   }
 }
 
@@ -5306,6 +5355,20 @@ function ensureWins(){
     color: UI_COLORS.controls,
     w: 300,
     content: drawControlsPanel,
+    visible: false,
+    collapsed: false
+  }));
+
+  winManager.add(new FloatWin({
+    id: 'sensorbig',
+    x: W - 360,
+    y: H - 360,
+    title: tx('Sensor'),
+    icon: ICONS.czasteczka,
+    color: UI_COLORS.camera,
+    w: 336,
+    maxH: 380,
+    content: drawSensorBigPanel,
     visible: false,
     collapsed: false
   }));
@@ -5571,6 +5634,7 @@ function drawCanvasUI(){
     ensureWins();
     const gasWin = winManager.get('gas');
     if(gasWin) gasWin.color = simState.gases[selectedLayer].color || UI_COLORS.gas;
+    syncBigSensorWindow();
     // ZMIANA TYTUŁU SESJI:
     const sessionWin = winManager.get('session');
     if(sessionWin) sessionWin.title = `Sesja    ${sessionRec.states.length}`;
