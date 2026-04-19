@@ -4008,11 +4008,10 @@ class FloatWin {
   }
 
   drawTitleBar(ctx){
-    if(!this.headerVisible) return; 
+    if(!this.headerVisible) return;
     const {x, y, totalW: w, title, color, collapsed, titleH} = this;
     const h = titleH;
 
-    // Pełne tło nagłówka - zaokrąglamy tylko górę (lub wszystko, jeśli okno jest zwinięte)
     ctx.fillStyle = color;
     ctx.beginPath();
     ctx.roundRect(x, y, w, h, collapsed ? LAYOUT.borderR : [LAYOUT.borderR, LAYOUT.borderR, 0, 0]);
@@ -4020,9 +4019,9 @@ class FloatWin {
 
     const contentColor = readableTextOn(color);
     let textX = x + LAYOUT.padding;
-    if (this.icon) {
+    if(this.icon){
       drawIcon(ctx, this.icon, textX, y + h/2 - 8, 16, contentColor);
-      textX += 22; 
+      textX += 22;
     }
 
     ctx.fillStyle = contentColor;
@@ -4030,25 +4029,78 @@ class FloatWin {
     ctx.textAlign = 'left';
     ctx.fillText(title, textX, y + h * 0.65);
 
-    const btnX = x + w - LAYOUT.collapseW;
-    const isColHov = this._isTopmost && Input.x >= btnX && Input.x <= btnX + LAYOUT.collapseW && Input.y >= y && Input.y <= y + h;
-    
-    if(isColHov){
-      ctx.fillStyle = 'rgba(255,255,255,0.2)';
+    const canClose = !String(this.id || '').startsWith('__');
+    const closeW = LAYOUT.closeW || 32;
+    const collapseW = LAYOUT.collapseW || 32;
+
+    const closeX = x + w - (canClose ? closeW : 0);
+    const collapseX = x + w - (canClose ? (closeW + collapseW) : collapseW);
+
+    const isCollapseHov =
+      this._isTopmost &&
+      Input.x >= collapseX && Input.x <= collapseX + collapseW &&
+      Input.y >= y && Input.y <= y + h;
+
+    const isCloseHov =
+      canClose &&
+      this._isTopmost &&
+      Input.x >= closeX && Input.x <= closeX + closeW &&
+      Input.y >= y && Input.y <= y + h;
+
+    if(isCollapseHov){
+      ctx.fillStyle = 'rgba(255,255,255,0.20)';
       ctx.beginPath();
-      ctx.roundRect(btnX, y, LAYOUT.collapseW, h, collapsed ? [0, LAYOUT.borderR, LAYOUT.borderR, 0] : [0, LAYOUT.borderR, 0, 0]);
+      ctx.rect(collapseX, y, collapseW, h);
+      ctx.fill();
+    }
+    if(isCloseHov){
+      ctx.fillStyle = 'rgba(255,255,255,0.20)';
+      ctx.beginPath();
+      ctx.rect(closeX, y, closeW, h);
       ctx.fill();
     }
 
-    drawIcon(ctx, collapsed ? ICONS.chevronRight : ICONS.chevronDown, btnX + LAYOUT.collapseW/2 - 8, y + h/2 - 8, 16, contentColor);
+    // separator between title area and action cells
+    ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(collapseX, y + 6);
+    ctx.lineTo(collapseX, y + h - 6);
+    ctx.stroke();
+    if(canClose){
+      ctx.beginPath();
+      ctx.moveTo(closeX, y + 6);
+      ctx.lineTo(closeX, y + h - 6);
+      ctx.stroke();
+    }
+
+    // Explicit icons: chevron from icon list, x from icon list.
+    drawIcon(ctx, collapsed ? ICONS.chRight : ICONS.chDown, collapseX + (collapseW - 16)/2, y + (h - 16)/2, 16, contentColor);
+    if(canClose){
+      drawIcon(ctx, ICONS.x, closeX + (closeW - 16)/2, y + (h - 16)/2, 16, contentColor);
+    }
 
     if(!collapsed){
       ctx.strokeStyle = 'rgba(0,0,0,0.08)';
       ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.moveTo(x, y + h); ctx.lineTo(x + w, y + h); ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(x, y + h);
+      ctx.lineTo(x + w, y + h);
+      ctx.stroke();
     }
 
-    if(isColHov && Input.clicked) this.collapsed = !this.collapsed;
+    if(isCollapseHov && Input.clicked){
+      this.collapsed = !this.collapsed;
+      renderUI();
+    }
+    if(isCloseHov && Input.clicked){
+      this.visible = false;
+      if(this.id === 'sensorbig'){
+        showBigSensor = false;
+        sensorBigWrap.classList.remove('show');
+      }
+      renderUI();
+    }
   }
 
   render(ctx){
