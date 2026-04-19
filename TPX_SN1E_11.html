@@ -2766,7 +2766,7 @@ function moveEmitter(e){
 // ══════════════════════════════════════════════════════════════════════════════
 
 const Input = { x:-100, y:-100, isDown:false, wasDown:false, clicked:false, wheelDelta:0 };
-let _uiPending = { rebuild: false, randomize: false, png: false };  // deferred actions
+let _uiPending = { rebuild: false, randomize: false };  // deferred actions
 let _drawingUI = false;  // re-entrancy guard
 window.addEventListener('pointermove', e => { Input.x = e.clientX; Input.y = e.clientY; winManager.onPointerMove(e.clientX, e.clientY); });
 window.addEventListener('pointerdown', e => { Input.x = e.clientX; Input.y = e.clientY; Input.isDown = true; winManager.onPointerDown(e.clientX, e.clientY); });
@@ -3830,9 +3830,8 @@ function recStart(){
   if(recState.mode !== 'idle') return;
   if(!('MediaRecorder' in window)){ alert('Brak MediaRecorder — użyj Chrome/Edge.'); return; }
 
-  // VP8 ma szerszą kompatybilność z edytorami (Clipchamp, social media) niż VP9
-  let mime = 'video/webm;codecs=vp8';
-  if(!MediaRecorder.isTypeSupported(mime)) mime = 'video/webm;codecs=vp9';
+  let mime = 'video/webm;codecs=vp9';
+  if(!MediaRecorder.isTypeSupported(mime)) mime = 'video/webm;codecs=vp8';
   if(!MediaRecorder.isTypeSupported(mime)) mime = 'video/webm';
   if(!MediaRecorder.isTypeSupported(mime)){ alert('Przeglądarka nie wspiera WebM.'); return; }
 
@@ -3860,10 +3859,7 @@ function recStart(){
     const seed       = SESSION_SEED.toString(16).toUpperCase();
     const name       = `latentspace_${seed}_${ts}`;
     const rawBlob = new Blob(recState.chunks, {type:mime});
-    // fixWebmDuration patchuje binarny EBML — pomijamy, bo może produkować
-    // strukturę akceptowaną przez VLC ale odrzucaną przez Clipchamp/social media.
-    // Większość importerów i tak radzi sobie bez Duration w kontenerze.
-    const blob = rawBlob;
+    const blob    = await fixWebmDuration(rawBlob, durationMs);
     const url     = URL.createObjectURL(blob);
     Object.assign(document.createElement('a'), {href:url, download:`${name}.webm`}).click();
     setTimeout(()=>URL.revokeObjectURL(url), 60_000);
@@ -4103,18 +4099,13 @@ function importStateFromFile(){
   inp.click();
 }
 function exportPng(){
-  // WebGPU canvas może być pusty poza pętlą renderowania —
-  // ustawiamy flagę i robimy zapis PO następnym submit GPU.
-  _uiPending.png = true;
-}
-function _doExportPng(){
   const tmp = Object.assign(document.createElement('canvas'), {width:canvas.width, height:canvas.height});
   const ctx = tmp.getContext('2d', {alpha:true});
   exportDrawComposite(ctx, tmp.width, tmp.height);
   tmp.toBlob(blob => {
     const url = URL.createObjectURL(blob);
     const a   = Object.assign(document.createElement('a'), {href:url, download:`latentspace_${Date.now()}.png`});
-    a.click(); setTimeout(()=>URL.revokeObjectURL(url), 10000);
+    a.click(); URL.revokeObjectURL(url);
   }, 'image/png');
 }
 
@@ -5508,7 +5499,6 @@ function frame(t){
     observeScheduleReadback(encoder);
     device.queue.submit([encoder.finish()]);
     recCopyFrame(t); // tylko po submicie — gotowa klatka GPU
-    if(_uiPending.png){ _uiPending.png=false; _doExportPng(); }
     sessionRecTick(); // snapshot simState/view jeśli SESSION RECORDER aktywny
     readTrailIndex = currentRead;
     if(hasPointLayers) amandaStartMapAsync();
