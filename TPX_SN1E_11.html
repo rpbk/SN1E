@@ -2553,6 +2553,10 @@ regParam({id:'sim.bitmapMidpoint',label:'Midpoint',type:'number',min:0,max:100,s
   fmt:v=>v+'%',
   get:()=>Math.round((simState.bitmapMidpoint??0.5)*100),
   set:v=>{ simState.bitmapMidpoint=v/100; invalidateCommonGpuCache(); writeSimData(); }});
+regParam({id:'sim.bitmapPreset',label:'Ikona preset',type:'list',
+  opts:['— wybierz —',...BITMAP_ICON_PRESETS.map(p=>p.lbl)],
+  get:()=>0,
+  set:v=>{ if(v>0) loadBitmapFromIcon(BITMAP_ICON_PRESETS[v-1].id); }});
 regParam({id:'sim.amanda',label:'Tryb Amandy',type:'list',opts:['Nie','Tak'],get:()=>simState.amandaMode?1:0,set:v=>{simState.amandaMode=!!v; renderUI();}});
 regParam({id:'sim.amandaInterval',label:'Klatek między zmianą',type:'number',min:0,max:600,step:1,fmt:v=>v===0?'∞ (brak)':String(v|0),get:()=>simState.amandaIntervalFrames||0,set:v=>{simState.amandaIntervalFrames=Math.round(v);}});
 regParam({id:'sim.amandaBits',   label:'Głębia bitowa',  type:'list',opts:['Nie','Tak'],get:()=>simState.amandaBits?1:0,  set:v=>{simState.amandaBits=!!v;}});
@@ -4383,19 +4387,13 @@ function drawSimPanel(ui){
   if(ui.section('bitmap','Bitmap DNA',UI_COLORS.amanda)){
     ui.row('sim.bitmapEnabled',  REG.params['sim.bitmapEnabled']);
     ui.row('sim.bitmapMidpoint', REG.params['sim.bitmapMidpoint']);
-    // Przyciski: Wgraj + Czyść
-    const bw2 = Math.floor((ui.W - ui.p*2 - 4) / 2);
-    if(ui.btn('↑ Wgraj plik', ui.p, 0, bw2, 22)){ loadBitmapFromFile(); }
-    if(ui.btn('✕ Czyść',      ui.p + bw2 + 4, 0, bw2, 22)){ clearBitmap(); }
-    ui.y += 22 + ui.gap;
-    // Wbudowane ikony jako presety
-    const iconW = Math.floor((ui.W - ui.p*2 - ui.gap*(BITMAP_ICON_PRESETS.length-1)) / BITMAP_ICON_PRESETS.length);
-    for(let k=0; k<BITMAP_ICON_PRESETS.length; k++){
-      const ip = BITMAP_ICON_PRESETS[k];
-      const ix = ui.p + k*(iconW + ui.gap);
-      if(ui.btn(ip.lbl, ix, 0, iconW, 22)){ loadBitmapFromIcon(ip.id); }
-    }
-    ui.y += 22 + ui.gap;
+    ui.row('sim.bitmapPreset',   REG.params['sim.bitmapPreset']);
+    const bmpAct = ui.buttonGroup([
+      {label:'↑ Wgraj plik'},
+      {label:'✕ Czyść'},
+    ]);
+    if(bmpAct === 0) loadBitmapFromFile();
+    if(bmpAct === 1) clearBitmap();
   }
 }
 
