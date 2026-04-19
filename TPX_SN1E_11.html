@@ -813,6 +813,7 @@ function gasLife(g){
   return { mode, onDeath, birth, spawnRate: l.spawnRate || 0 };
 }
 
+function fieldValueForMode(x,y,mode,bits){
   const p=1<<bits, m=p-1; const a=x&m, b=y&m;
   if(mode<=15) return ((mode&1)?((~a&m)&(~b&m)):0)|((mode&2)?((~a&m)&b):0)|((mode&4)?(a&(~b&m)):0)|((mode&8)?(a&b):0);
   if(mode===16) return (a-b)&m;
@@ -2640,11 +2641,17 @@ function buildList(){
       pRow(`g${gi}.d.beh`), pRow(`g${gi}.b.stepFraction`), pRow(`g${gi}.b.bodyRange`), pRow(`g${gi}.b.threshold`),
       {type:'note',label:'1.0=pełny skok · <1=ślizg · >1=overshoot'}
     ], gi);
-    const p=LIFE_PRESETS.find(x=>x.id===((simState.gases[gi].life&&simState.gases[gi].life.preset)||'immortal'));
+    const lifePreset=LIFE_PRESETS.find(x=>x.id===((simState.gases[gi].life&&simState.gases[gi].life.preset)||'immortal'));
+    const lifeIsMortal = gasLife(simState.gases[gi]).mode === 'mortal';
     pushSection('gas','life','życie',[
-      pRow(`g${gi}.life.preset`), pRow(`g${gi}.life.info`),
-      p ? {type:'note',label:`${p.mode} · po śmierci: ${p.onDeath} · narodziny: ${p.birth}${p.spawnRate>0?' · spawn: '+p.spawnRate:''}`} : null,
-      pRow(`g${gi}.m.lifespan`), pRow(`g${gi}.l.mode`)
+      pRow(`g${gi}.l.mode`),
+      pRow(`g${gi}.life.preset`),
+      lifePreset ? {type:'note',label:`${lifePreset.mode} · po śmierci: ${lifePreset.onDeath} · narodziny: ${lifePreset.birth}${lifePreset.spawnRate>0?' · spawn: '+lifePreset.spawnRate:''}`} : null,
+      pRow(`g${gi}.life.mode`),
+      lifeIsMortal ? pRow(`g${gi}.m.lifespan`) : null,
+      lifeIsMortal ? pRow(`g${gi}.life.onDeath`) : null,
+      lifeIsMortal ? pRow(`g${gi}.life.birth`) : null,
+      pRow(`g${gi}.life.spawnRate`),
     ], gi);
     if(simState.gases[gi].lc.mode==='point') pushSection('gas','emitter','emiter',[
       pRow(`g${gi}.p.x`), pRow(`g${gi}.p.y`), {type:'action',label:'DRAG punkt na płótnie',key:'~',act:'noop'}
