@@ -209,8 +209,8 @@ function createDefaultGas(index){
       emptyBias: 0.0,
     },
     dec: { behavior: index===1 ? 1 : 0 },
-    motion: { speed: 110, lifespan: 0 },
-    body: { bodyRange: 30, threshold: 0, traceMind: 0, traceBody: 0, stepFraction: 1.0 },
+    motion: { speed: 100, lifespan: 0 },
+    body: { bodyRange: 30, threshold: 0, traceMind: 0, traceBody: 0, stepFraction: 1.0, ageFade: 0 },
     lc: { mode:'chaos' },
     emitter: { x: 0.5, y: 0.5, vx: 0.001, vy: 0 },
     life: { preset: 'immortal', mode:'eternal', onDeath:'vanish', birth:'emitter', spawnRate: 0.0 },
@@ -582,7 +582,7 @@ let activeUiTouchPointers = new Set();
 let lastUiTouchTs = -1;
 
 const simData = new Float32Array(28);
-const LAYER_FLOATS = 28;
+const LAYER_FLOATS = 32;
 const layerData = new Float32Array(MAX_LAYERS * LAYER_FLOATS);
 const presetsData = new Uint32Array(MAX_PRESETS * 4);
 const sensorData = new Float32Array(MAX_PRESETS * MAX_SAMPLES * 4);
@@ -702,7 +702,8 @@ const UI_TEXT = {
     // decyzja
     'Zachowanie':'Behavior','Ja':'Self','Nie ja':'Other','Nic':'Empty',
     'Zasięg ciała':'Body range','Próg grawitacji':'Gravity threshold',
-    'Krok ruchu':'Motion step',
+    'Krok ruchu':'Motion step','Prędkość':'Speed',
+    'Zanik z wiekiem':'Age fade','Tasuj':'Shuffle',
     // życie
     'Tryb spawnu':'Spawn mode','Preset życia':'Life preset','Tryb życia':'Life mode',
     'Wieczna':'Eternal','Śmiertelna':'Mortal',
@@ -1641,8 +1642,9 @@ function buildParticles(count, layers){
         out[base+0] = clamp(g.emitter.x + Math.cos(a)*r, 0, 0.9999);
         out[base+1] = clamp(g.emitter.y + Math.sin(a)*r, 0, 0.9999);
       }
-      out[base+2] = Math.cos(a) * 0.0015;
-      out[base+3] = Math.sin(a) * 0.0015;
+      const speedMult = Math.max(0.01, (g.motion.speed ?? 100) / 100);
+      out[base+2] = Math.cos(a) * 0.0015 * speedMult;
+      out[base+3] = Math.sin(a) * 0.0015 * speedMult;
       if(k === 0){ g.emitter.vx = out[base+2]; g.emitter.vy = out[base+3]; }
       out[base+4] = 1.0;                        // life
       out[base+5] = Math.random() * 1000;        // seed
@@ -1670,14 +1672,14 @@ function writeLayerData(randomize=false){
     }
     const [r,gc,b]=hexToRgb01(g.color);
     layerData[base+0]=g.emitter.x; layerData[base+1]=g.emitter.y;
-    layerData[base+2]=clamp(g.body.threshold||0, 0, 100);
-    layerData[base+3]=clamp((g.body.bodyRange||30)*SENSOR_UNIT_PX, 0, 9999);
+    layerData[base+2]=clamp(g.body.threshold||0, 0, 9999);
+    layerData[base+3]=Math.min((g.body.bodyRange||30)*SENSOR_UNIT_PX, 99999);
     layerData[base+4]=r; layerData[base+5]=gc; layerData[base+6]=b; layerData[base+7]=1;
     const life = gasLife(g);
     const velocityModeIdx = life.birth === 'keep' ? 1 : life.birth === 'emitter' ? 2 : 0;
     layerData[base+8]=velocityModeIdx; layerData[base+9]=g.field.dna;
     layerData[base+10]=g.field.bits; layerData[base+11]=SENSOR_PRESETS.findIndex(p=>p.id===g.sampler.preset);
-    layerData[base+12]=g.dec.behavior; layerData[base+13]=clamp(g.body.stepFraction||1.0, 0.05, 5.0);
+    layerData[base+12]=g.dec.behavior; layerData[base+13]=Math.max(0.01, g.body.stepFraction||1.0);
     const lifespan = g.motion.lifespan||0;
     layerData[base+14]= lifespan===0 ? 1e9 : Math.max(1, lifespan); layerData[base+15]=clamp(life.spawnRate||0,0,1);
     layerData[base+16]=g.sampler.wDna/100; layerData[base+17]=(g.lc.mode==='point') ? 1 : 0;
@@ -1687,7 +1689,10 @@ function writeLayerData(randomize=false){
     layerData[base+21]=g.sampler.otherBias ?? -0.3;
     layerData[base+22]=g.sampler.emptyBias ?? 0.0;
     layerData[base+23]=gasParticleStarts[i] || 0;
-    const deathModeIdx   = life.mode    === 'mortal'   ? 1 : 0;
+    layerData[base+28] = Math.max(0.01, (g.motion.speed ?? 100) / 100);  // baseSpeed multiplier
+    layerData[base+29] = clamp(g.body.ageFade ?? 0, -1, 1);               // ageFade: +1=fade out, -1=fade in
+    layerData[base+30] = 0;
+    layerData[base+31] = 0;
     const respawnModeIdx = life.onDeath === 'emitter'  ? 1 : life.onDeath === 'here' ? 2 : life.onDeath === 'scatter' ? 3 : 0;
     layerData[base+24] = trailModeIdx;    // rel mode reserved
     layerData[base+25] = respawnModeIdx;  // 0=none 1=emitter 2=same_pos
@@ -1791,6 +1796,7 @@ struct LayerParams {
   respawnMode: f32,    // 0=none 1=emitter 2=same_pos
   deathMode  : f32,    // 0=none 1=age
   zeroSense  : f32,    // 0=raw 1=inertia
+  extra      : vec4f,  // x=baseSpeed y=ageFade z=_ w=_
 };
 struct Particle {
   pos       : vec2f,
@@ -2090,7 +2096,7 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
 
   let eval = evaluateSampler(p.pos, p.vel, layerIndex, p.seed + f32(i));
   let stepFraction = max(0.05, lp.motionInfo.y);
-  let baseStep     = 0.0015;
+  let baseStep     = 0.0015 * max(0.01, lp.extra.x);  // per-gas speed multiplier
 
   // Charakter moduluje decyzję — agresywny (+1) preferuje silniejszy sygnał, pasywny (-1) słabszy
   let charBias = p.character * 0.3;   // ±30% wpływ na próg decyzji
@@ -2229,6 +2235,7 @@ struct LayerParams {
   respawnMode: f32,    // 0=none 1=emitter 2=same_pos
   deathMode  : f32,    // 0=none 1=age
   zeroSense  : f32,    // 0=raw 1=inertia
+  extra      : vec4f,  // x=baseSpeed y=ageFade z=_ w=_
 };
 @group(0) @binding(0) var<uniform> sim : SimParams;
 @group(0) @binding(1) var<storage, read> layers : array<LayerParams>;
@@ -2303,6 +2310,7 @@ struct LayerParams {
   respawnMode: f32,    // 0=none 1=emitter 2=same_pos
   deathMode  : f32,    // 0=none 1=age
   zeroSense  : f32,    // 0=raw 1=inertia
+  extra      : vec4f,  // x=baseSpeed y=ageFade z=_ w=_
 };
 struct PresetMeta { offset:u32, count:u32, _a:u32, _b:u32, };
 struct SensorSample { dist:f32, angle:f32, relative:f32, _pad:f32, };
@@ -2501,6 +2509,7 @@ struct LayerParams {
   respawnMode: f32,    // 0=none 1=emitter 2=same_pos
   deathMode  : f32,    // 0=none 1=age
   zeroSense  : f32,    // 0=raw 1=inertia
+  extra      : vec4f,  // x=baseSpeed y=ageFade z=_ w=_
 };
 struct Particle {
   pos       : vec2f,
@@ -2517,7 +2526,7 @@ struct Particle {
 @group(0) @binding(0) var<storage, read> particles : array<Particle>;
 @group(0) @binding(1) var<uniform> sim : SimParams;
 @group(0) @binding(2) var<storage, read> layers : array<LayerParams>;
-struct VSOut { @builtin(position) pos:vec4f, @location(0) color:vec4f, @location(1) local:vec2f, @location(2) sel:f32, @location(3) energy:f32, @location(4) character:f32 };
+struct VSOut { @builtin(position) pos:vec4f, @location(0) color:vec4f, @location(1) local:vec2f, @location(2) sel:f32, @location(3) energy:f32, @location(4) character:f32, @location(5) ageFactor:f32 };
 @vertex
 fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) -> VSOut {
   let p = particles[inst];
@@ -2540,12 +2549,17 @@ fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) 
   out.sel = select(0.0, 1.0, layerIndex == u32(sim.selectedLayer));
   out.energy    = p.energy;
   out.character = p.character;
+  // ageFade: lifespan-relative age factor for alpha modulation
+  let lifespan    = max(1.0, lp.motionInfo.z);
+  let ageNorm     = clamp(p.age * (60.0 / lifespan), 0.0, 1.0);
+  let ageFade     = lp.extra.y;  // +1=fade out with age, -1=fade in, 0=none
+  out.ageFactor = clamp(1.0 - ageFade * ageNorm, 0.05, 1.0);
   return out;
 }
 @fragment
 fn fsParticles(in:VSOut) -> @location(0) vec4f {
   let d = length(in.local);
-  let alpha = max(0.0, 1.2 - d*0.9);
+  let alpha = max(0.0, 1.2 - d*0.9) * in.ageFactor;
   let boost = 1.0 + in.sel * 0.35;
   let energyBright = 0.15 + in.energy * 0.85;
   let charShift = in.character * 0.12;
@@ -2969,14 +2983,22 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     opts:['Losowa','Zachowana','Emiter'],
     get:()=>{ const m=gasLife(g()).birth; return m==='keep'?1:m==='emitter'?2:0; },
     set:v=>{ if(!g().life) g().life={}; g().life.birth=['random','keep','emitter'][v]; layersDirty=true; writeLayerData(false); }});
-  regParam({id:`g${gi}.life.spawnRate`,label:'Tempo spawnu',type:'number',min:0,max:10,step:0.1,
+  regParam({id:`g${gi}.life.spawnRate`,label:'Tempo spawnu',type:'number',min:0,max:100,step:0.5,
     fmt:v=>Number(v).toFixed(1)+'%',
     get:()=>Math.round((((g().life&&g().life.spawnRate)||0)*1000))/10,
-    set:v=>{ if(!g().life) applyLifePreset(g(),'rebirth'); g().life.spawnRate=Math.max(0,Math.min(0.10, Number(v)/100)); layersDirty=true; writeLayerData(false); }});
+    set:v=>{ if(!g().life) applyLifePreset(g(),'rebirth'); g().life.spawnRate=Math.max(0,Math.min(1.0, Number(v)/100)); layersDirty=true; writeLayerData(false); }});
   regParam({id:`g${gi}.b.stepFraction`,label:'Krok ruchu',type:'number',min:1,max:1000,step:5,
     fmt:v=>(v/100).toFixed(2)+'×',
     get:()=>Math.round((g().body.stepFraction||1.0)*100),
     set:v=>{g().body.stepFraction=v/100; layersDirty=true; writeLayerData(false);}});
+  regParam({id:`g${gi}.m.speed`,label:'Prędkość',type:'number',min:1,max:2000,step:5,
+    fmt:v=>v+'%',
+    get:()=>Math.round(g().motion.speed??100),
+    set:v=>{g().motion.speed=Math.max(1,v); layersDirty=true; writeLayerData(false);}});
+  regParam({id:`g${gi}.b.ageFade`,label:'Zanik z wiekiem',type:'number',min:-100,max:100,step:5,
+    fmt:v=>v===0?'OFF':(v>0?'→ ciemnieje':' → jaśnieje')+' '+Math.abs(v)+'%',
+    get:()=>Math.round((g().body.ageFade??0)*100),
+    set:v=>{g().body.ageFade=v/100; layersDirty=true; writeLayerData(false);}});
   // BODY / MIND / SOUL
   regParam({id:`g${gi}.b.bodyRange`,label:'Zasięg ciała',type:'number',min:0,max:2000,step:1,
     fmt:v=>v===0?'MIND ONLY':v>=999?'ALL BODY':v+'px',
@@ -4639,11 +4661,13 @@ function drawSimPanel(ui){
   // Nowe przyciski w stylu płaskim
   const action = ui.buttonGroup([
     {label: 'Przebuduj', icon: ICONS.odbuduj},
-    {label: 'Losuj',     icon: ICONS.losuj}
+    {label: 'Losuj',     icon: ICONS.losuj},
+    {label: 'Tasuj',     icon: ICONS.losuj},
   ]);
   
   if(action === 0) rebuild();
   if(action === 1) randomizeEmitters();
+  if(action === 2) resetParticles();
 
   if(ui.section('sim','Symulacja',UI_COLORS.simulator)){
     ui.row('sim.substeps', REG.params['sim.substeps']);
@@ -4746,6 +4770,8 @@ function drawGasPanel(ui){
     ui.row(`g${gi}.b.bodyRange`,    REG.params[`g${gi}.b.bodyRange`]);
     ui.row(`g${gi}.b.threshold`,    REG.params[`g${gi}.b.threshold`]);
     ui.row(`g${gi}.b.stepFraction`, REG.params[`g${gi}.b.stepFraction`]);
+    ui.row(`g${gi}.m.speed`,        REG.params[`g${gi}.m.speed`]);
+    ui.row(`g${gi}.b.ageFade`,      REG.params[`g${gi}.b.ageFade`]);
   }
   if(ui.section('g.life','Cykl życia',UI_COLORS.amanda)){
     ui.row(`g${gi}.l.mode`,        REG.params[`g${gi}.l.mode`]);
@@ -5888,6 +5914,15 @@ function rebuild(){
   rebuildTrailBindGroups();
   renderOverlay();
   updateSensorViz();
+}
+
+// resetParticles — szybkie przetasowanie cząstek bez przebudowy pipeline GPU.
+// Zachowuje wszystkie parametry, tylko losuje nowe pozycje startowe i energie.
+// Szybsze niż rebuild(), nie niszczy trailów — one dotrą same.
+function resetParticles(){
+  if(!device || !particleBuffer) return;
+  device.queue.writeBuffer(particleBuffer, 0, buildParticles(particleCount, simState.layerCount));
+  setStatus('Tasuj · nowe pozycje startowe');
 }
 
 function randomizeEmitters(){
