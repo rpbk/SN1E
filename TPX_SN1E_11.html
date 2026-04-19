@@ -374,6 +374,8 @@ const simState = {
   layerCount: 1,
   perLayer: 200000,
   recSaveMeta: false,   // czy zapisywać plik .json z metadanymi obok eksportu wideo
+  bitmapEnabled: false, // czy bitmap override zastępuje DNA w commonmap
+  bitmapMidpoint: 0.5,  // punkt neutralny bitmapy (0-1); 0.5 = mid-grey = 0 pola
   gases: Array.from({length:MAX_LAYERS}, (_,i)=>createDefaultGas(i)),
 };
 ensureGasStorage();
@@ -394,7 +396,112 @@ const commonVizCache = { key:'', image:null };
 function invalidateCommonCache(){ commonVizCache.key=''; commonVizCache.image=null; }
 let commonMapDirty = true;
 let commonMapTex = null, commonMapView = null, commonMapPipeline = null, commonMapBindGroup = null;
+let bitmapTex = null, bitmapView = null;   // bitmap DNA override texture (r8unorm, nullable)
 function invalidateCommonGpuCache(){ commonMapDirty = true; invalidateCommonCache(); }
+
+// ── Bitmap DNA override ────────────────────────────────────────────────────
+// Jedna globalna tekstura grayscale zastępuje formułę DNA w commonmap shaderze.
+// Format: r8unorm (single channel 0-255). Placeholder = 1×1 szara.
+const BITMAP_ICON_PRESETS = [
+  { id:'losuj',     lbl:'Chaos' },
+  { id:'rec',       lbl:'Spirala' },
+  { id:'symulator', lbl:'Koło' },
+  { id:'czasteczka',lbl:'Cząstka' },
+  { id:'zdjecie',   lbl:'Ramka' },
+  { id:'odbuduj',   lbl:'Strzałka' },
+];
+
+function createBitmapPlaceholder(){
+  if(bitmapTex){ try{ bitmapTex.destroy(); }catch{} }
+  bitmapTex = device.createTexture({
+    size:[1,1], format:'r8unorm',
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
+  });
+  device.queue.writeTexture(
+    {texture: bitmapTex},
+    new Uint8Array([128]),  // mid-grey = neutral
+    {bytesPerRow:1},
+    {width:1, height:1}
+  );
+  bitmapView = bitmapTex.createView();
+}
+
+function uploadBitmapFromCanvas(srcCanvas){
+  const W = srcCanvas.width, H = srcCanvas.height;
+  const ctx2 = srcCanvas.getContext('2d');
+  const imgData = ctx2.getImageData(0, 0, W, H);
+  const gray = new Uint8Array(W * H);
+  for(let i=0;i<W*H;i++){
+    const r=imgData.data[i*4], g=imgData.data[i*4+1], b=imgData.data[i*4+2];
+    gray[i] = Math.round(0.299*r + 0.587*g + 0.114*b);
+  }
+  if(bitmapTex){ try{ bitmapTex.destroy(); }catch{} }
+  bitmapTex = device.createTexture({
+    size:[W,H], format:'r8unorm',
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
+  });
+  device.queue.writeTexture(
+    {texture: bitmapTex},
+    gray,
+    {bytesPerRow: W},
+    {width: W, height: H}
+  );
+  bitmapView = bitmapTex.createView();
+  rebuildCommonMapBindGroup();
+  simState.bitmapEnabled = true;
+  simState.commonMap     = true;
+  invalidateCommonGpuCache();
+  writeSimData();
+  renderUI();
+  setStatus(`Bitmap DNA · ${W}×${H}`);
+}
+
+function loadBitmapFromFile(){
+  const inp = document.createElement('input');
+  inp.type='file'; inp.accept='image/*';
+  inp.onchange = e => {
+    const file = e.target.files[0]; if(!file) return;
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const size = Math.min(512, Math.max(img.width, img.height));
+      const c = Object.assign(document.createElement('canvas'), {width:size, height:size});
+      const cx = c.getContext('2d');
+      cx.drawImage(img, 0, 0, size, size);
+      uploadBitmapFromCanvas(c);
+      URL.revokeObjectURL(url);
+    };
+    img.src = url;
+  };
+  inp.click();
+}
+
+function loadBitmapFromIcon(iconKey){
+  const path = ICONS[iconKey]; if(!path) return;
+  const size = 256;
+  const c = Object.assign(document.createElement('canvas'), {width:size, height:size});
+  const cx = c.getContext('2d');
+  cx.fillStyle = 'black';
+  cx.fillRect(0, 0, size, size);
+  cx.strokeStyle = 'white';
+  cx.lineWidth = 1.0;
+  cx.lineCap = 'round'; cx.lineJoin = 'round';
+  cx.save();
+  cx.scale(size / 32, size / 32);
+  cx.stroke(path);
+  cx.restore();
+  uploadBitmapFromCanvas(c);
+}
+
+function clearBitmap(){
+  createBitmapPlaceholder();
+  rebuildCommonMapBindGroup();
+  simState.bitmapEnabled = false;
+  invalidateCommonGpuCache();
+  writeSimData();
+  renderUI();
+  setStatus('Bitmap DNA · wyczyszczono');
+}
 const amandaGPU = { readPending: false, lastOut: null, pending: null, copyScheduled: false, dnaChangedAt: new Array(6).fill(0), lastChangeStep: new Array(32).fill(0) };
 let trailSampler, trailTextures = [], trailViews = [];
 let computePipeline, pointPipeline, pointPipelineWhite, fadePipeline, displayPipeline;
@@ -409,7 +516,7 @@ let showBigSensor=false;
 let activeUiTouchPointers = new Set();
 let lastUiTouchTs = -1;
 
-const simData = new Float32Array(24);
+const simData = new Float32Array(28);
 const LAYER_FLOATS = 28;
 const layerData = new Float32Array(MAX_LAYERS * LAYER_FLOATS);
 const presetsData = new Uint32Array(MAX_PRESETS * 4);
@@ -784,6 +891,9 @@ const LIFE_PRESETS = [
   { id:'mayfly',         lbl:'Jętka',
     mode:'mortal',  onDeath:'emitter', birth:'keep',    spawnRate:0.025,
     note:'krótkie życie · szybki respawn przy emiterze · zachowuje pęd' },
+  { id:'quantum',        lbl:'Kwant',
+    mode:'mortal',  onDeath:'scatter', birth:'random',  spawnRate:0.0,
+    note:'umiera · teleportuje w losowe miejsce · nowa prędkość · efekt gazu idealnego' },
 ];
 
 function applyLifePreset(g, preset){
@@ -808,7 +918,7 @@ function applyLifePreset(g, preset){
 function gasLife(g){
   const l = g.life || {};
   const mode    = l.mode    || (l.deathMode    === 'age'      ? 'mortal'  : 'eternal');
-  const onDeath = l.onDeath || (l.respawnMode  === 'emitter'  ? 'emitter' : l.respawnMode === 'same_pos' ? 'here' : 'vanish');
+  const onDeath = l.onDeath || (l.respawnMode  === 'emitter'  ? 'emitter' : l.respawnMode === 'same_pos' ? 'here' : l.respawnMode === 'scatter' ? 'scatter' : 'vanish');
   const birth   = l.birth   || (l.velocityMode === 'keep'     ? 'keep'    : l.velocityMode === 'emitter' ? 'emitter' : 'random');
   return { mode, onDeath, birth, spawnRate: l.spawnRate || 0 };
 }
@@ -1342,8 +1452,8 @@ function writeLayerData(randomize=false){
     layerData[base+21]=g.sampler.otherBias ?? -0.3;
     layerData[base+22]=g.sampler.emptyBias ?? 0.0;
     layerData[base+23]=gasParticleStarts[i] || 0;
-    const deathModeIdx   = life.mode    === 'mortal'  ? 1 : 0;
-    const respawnModeIdx = life.onDeath === 'emitter' ? 1 : life.onDeath === 'here' ? 2 : 0;
+    const deathModeIdx   = life.mode    === 'mortal'   ? 1 : 0;
+    const respawnModeIdx = life.onDeath === 'emitter'  ? 1 : life.onDeath === 'here' ? 2 : life.onDeath === 'scatter' ? 3 : 0;
     layerData[base+24] = trailModeIdx;    // rel mode reserved
     layerData[base+25] = respawnModeIdx;  // 0=none 1=emitter 2=same_pos
     layerData[base+26] = deathModeIdx;    // 0=none 1=age
@@ -1384,6 +1494,8 @@ function writeSimData(dt=1/60){
   simData[20] = simState.sensorTopology|0;     // 0=toroid 1=circle 2=circle+wormhole
   simData[21] = clamp(simState.circleRadius ?? 0.45, 0.1, 0.499);
   simData[22] = Math.max(0.0, simState.voltageScale ?? 1.0);
+  simData[23] = (simState.bitmapEnabled && bitmapTex) ? 1.0 : 0.0;
+  simData[24] = clamp(simState.bitmapMidpoint ?? 0.5, 0.0, 1.0);
   // update canvas bg
   const a = simState.bgAlpha ?? 1.0;
   cvWrap.style.background = a < 0.01 ? 'transparent'
@@ -1418,7 +1530,11 @@ struct SimParams {
   sensorTopo   : f32,     // slot 20
   circleRadius : f32,     // slot 21
   voltageScale : f32,     // slot 22
-  pad23        : f32,     // slot 23
+  bitmapEnabled: f32,    // slot 23  — 0=DNA formula  1=bitmap override
+  bitmapMidpoint:f32,    // slot 24  — neutral grey level [0,1], default 0.5
+  pad25        : f32,     // slot 25
+  pad26        : f32,     // slot 26
+  pad27        : f32,     // slot 27
 };`;
 
 function makeComputeShader(WORKGROUP_SIZE){ return /* wgsl */`
@@ -1788,8 +1904,13 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
     } else {
       if (respawnMode == 1) {
         p.pos = vec2f(ex + cos(a)*r, ey + sin(a)*r);
-      } else {
+      } else if (respawnMode == 2) {
         p.pos = vec2f(wrap01(p.pos.x), wrap01(p.pos.y));
+      } else {
+        // respawnMode == 3: scatter — losowa pozycja w całym świecie (kwantowy przeskok)
+        let rx = hash11(p.seed + 31.0 + sim.time + f32(i) * 1.13);
+        let ry = hash11(p.seed + 53.0 + sim.time + f32(i) * 0.77);
+        p.pos = vec2f(rx, ry);
       }
       if (velocityMode == 2) {
         let ev = p.vel;
@@ -1855,6 +1976,7 @@ struct LayerParams {
 @group(0) @binding(0) var<uniform> sim : SimParams;
 @group(0) @binding(1) var<storage, read> layers : array<LayerParams>;
 @group(0) @binding(2) var commonMapOut : texture_storage_2d<r32float, write>;
+@group(0) @binding(3) var bitmapTex   : texture_2d<f32>;
 fn wrap01(v:f32) -> f32 { return fract(fract(v) + 1.0); }
 fn applyLogicTurbo(a:u32, b:u32, mask:u32, bits:u32) -> u32 {
   let bm = (1u << bits) - 1u;
@@ -1888,11 +2010,21 @@ fn buildCommonMap(@builtin(global_invocation_id) gid:vec3u){
   if(gid.x >= dims.x || gid.y >= dims.y){ return; }
   let pos = vec2f((f32(gid.x) + 0.5) / f32(max(1u, dims.x)),
                   (f32(gid.y) + 0.5) / f32(max(1u, dims.y)));
-  var sum = 0.0;
-  for(var li:u32=0u; li<max(1u, u32(sim.layerCount)); li=li+1u){
-    sum += sampleFieldNorm(pos, li);
+  var norm = 0.0;
+  if(sim.bitmapEnabled > 0.5){
+    // Bitmap override: samplingujemy grayscale i mapujemy przez midpoint
+    let bd = textureDimensions(bitmapTex);
+    let bx = min(u32(pos.x * f32(bd.x)), bd.x - 1u);
+    let by = min(u32(pos.y * f32(bd.y)), bd.y - 1u);
+    let gray = textureLoad(bitmapTex, vec2<i32>(i32(bx), i32(by)), 0).r;
+    norm = clamp((gray - sim.bitmapMidpoint) * 2.0, -1.0, 1.0);
+  } else {
+    var sum = 0.0;
+    for(var li:u32=0u; li<max(1u, u32(sim.layerCount)); li=li+1u){
+      sum += sampleFieldNorm(pos, li);
+    }
+    norm = sum / max(1.0, f32(sim.layerCount));
   }
-  let norm = sum / max(1.0, f32(sim.layerCount));
   textureStore(commonMapOut, vec2<i32>(i32(gid.x), i32(gid.y)), vec4f(norm, 0.0, 0.0, 1.0));
 }`; }
 
@@ -2414,6 +2546,13 @@ regParam({id:'sim.layers',label:'Gazy',type:'number',min:1,max:MAX_LAYERS,step:1
 regParam({id:'sim.perLayer',label:'Cząstki / gaz',type:'number',min:1,max:()=>getMaxPerLayerByApi(simState.layerCount),step:10000,get:()=>Math.round(getTotalParticles()/Math.max(1,simState.layerCount)),set:v=>{const next=clamp(Math.round(v),1,getMaxPerLayerByApi(simState.layerCount)); for(let i=0;i<simState.layerCount;i++) simState.gases[i].particleCount=next; sanitizeGasParticleCounts(); rebuildDebounced(180); renderUI();}});
 regParam({id:'sim.decay',label:'Zanikanie śladu',type:'number',min:0,max:255,step:1,fmt:v=>saneDecay(v)+' · '+(saneDecay(v)/255).toFixed(3),get:()=>simState.blurDecay,set:v=>{simState.blurDecay=saneDecay(v);}});
 regParam({id:'sim.commonMap',label:'Wspólna mapa',type:'list',opts:['OFF','ON'],get:()=>simState.commonMap?1:0,set:v=>{simState.commonMap=!!v; invalidateCommonGpuCache(); updateSensorViz(); renderUI();}});
+regParam({id:'sim.bitmapEnabled',label:'Bitmap DNA',type:'list',opts:['OFF','ON'],
+  get:()=>simState.bitmapEnabled?1:0,
+  set:v=>{ simState.bitmapEnabled=!!v; if(v){ simState.commonMap=true; } invalidateCommonGpuCache(); writeSimData(); renderUI(); }});
+regParam({id:'sim.bitmapMidpoint',label:'Midpoint',type:'number',min:0,max:100,step:1,
+  fmt:v=>v+'%',
+  get:()=>Math.round((simState.bitmapMidpoint??0.5)*100),
+  set:v=>{ simState.bitmapMidpoint=v/100; invalidateCommonGpuCache(); writeSimData(); }});
 regParam({id:'sim.amanda',label:'Tryb Amandy',type:'list',opts:['Nie','Tak'],get:()=>simState.amandaMode?1:0,set:v=>{simState.amandaMode=!!v; renderUI();}});
 regParam({id:'sim.amandaInterval',label:'Klatek między zmianą',type:'number',min:0,max:600,step:1,fmt:v=>v===0?'∞ (brak)':String(v|0),get:()=>simState.amandaIntervalFrames||0,set:v=>{simState.amandaIntervalFrames=Math.round(v);}});
 regParam({id:'sim.amandaBits',   label:'Głębia bitowa',  type:'list',opts:['Nie','Tak'],get:()=>simState.amandaBits?1:0,  set:v=>{simState.amandaBits=!!v;}});
@@ -2535,9 +2674,9 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
       layersDirty=true; writeLayerData(false); renderUI();
     }});
   regParam({id:`g${gi}.life.onDeath`,label:'Po śmierci',type:'list',
-    opts:['Gaśnie · znika','Emiter · wraca do źródła','Tu · reset w miejscu'],
-    get:()=>{ const m=gasLife(g()).onDeath; return m==='emitter'?1:m==='here'?2:0; },
-    set:v=>{ if(!g().life) g().life={}; g().life.onDeath=['vanish','emitter','here'][v]; layersDirty=true; writeLayerData(false); }});
+    opts:['Gaśnie · znika','Emiter · wraca do źródła','Tu · reset w miejscu','Kwant · losowe miejsce'],
+    get:()=>{ const m=gasLife(g()).onDeath; return m==='emitter'?1:m==='here'?2:m==='scatter'?3:0; },
+    set:v=>{ if(!g().life) g().life={}; g().life.onDeath=['vanish','emitter','here','scatter'][v]; layersDirty=true; writeLayerData(false); }});
   regParam({id:`g${gi}.life.birth`,label:'Narodziny',type:'list',
     opts:['Losowa','Zachowana','Emiter'],
     get:()=>{ const m=gasLife(g()).birth; return m==='keep'?1:m==='emitter'?2:0; },
@@ -4241,6 +4380,25 @@ function drawSimPanel(ui){
     ui.row('sim.observerLink',REG.params['sim.observerLink']);
     ui.row('sim.reversed',    REG.params['sim.reversed']);
   }
+  if(ui.section('bitmap','Bitmap DNA',UI_COLORS.amanda)){
+    ui.row('sim.bitmapEnabled',  REG.params['sim.bitmapEnabled']);
+    ui.row('sim.bitmapMidpoint', REG.params['sim.bitmapMidpoint']);
+    // Przyciski: Wgraj + Czyść
+    const bw2 = Math.floor((ui.W - ui.p*2 - 4) / 2);
+    const by2 = ui.y;
+    if(ui.btn('↑ Wgraj plik', ui.p, by2, bw2, 22)){ loadBitmapFromFile(); }
+    if(ui.btn('✕ Czyść',      ui.p + bw2 + 4, by2, bw2, 22)){ clearBitmap(); }
+    ui.y += 22 + ui.gap;
+    // Wbudowane ikony jako presety
+    const iconW = Math.floor((ui.W - ui.p*2 - ui.gap*(BITMAP_ICON_PRESETS.length-1)) / BITMAP_ICON_PRESETS.length);
+    const iconY = ui.y;
+    for(let k=0; k<BITMAP_ICON_PRESETS.length; k++){
+      const ip = BITMAP_ICON_PRESETS[k];
+      const ix = ui.p + k*(iconW + ui.gap);
+      if(ui.btn(ip.lbl, ix, iconY, iconW, 22)){ loadBitmapFromIcon(ip.id); }
+    }
+    ui.y += 22 + ui.gap;
+  }
 }
 
 // ── GAS panel content ─────────────────────────────────────────────────
@@ -5238,11 +5396,12 @@ function createCommonMapTarget(){
   commonMapDirty = true;
 }
 function rebuildCommonMapBindGroup(){
-  if(!commonMapPipeline || !commonMapView) return;
+  if(!commonMapPipeline || !commonMapView || !bitmapView) return;
   commonMapBindGroup = device.createBindGroup({layout: commonMapPipeline.getBindGroupLayout(0), entries:[
     {binding:0, resource:{buffer:simBuffer}},
     {binding:1, resource:{buffer:layerBuffer}},
-    {binding:2, resource: commonMapView}
+    {binding:2, resource: commonMapView},
+    {binding:3, resource: bitmapView},
   ]});
 }
 function ensureCommonMapCache(encoder){
@@ -5315,6 +5474,7 @@ async function init(){
   layerBuffer = device.createBuffer({size: layerData.byteLength, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
   presetBuffer = device.createBuffer({size: presetsData.byteLength, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
   sensorBuffer = device.createBuffer({size: sensorData.byteLength, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
+  createBitmapPlaceholder();
   brownSensorBuffer = device.createBuffer({size: brownSensorData.byteLength, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
 
   // ── AMANDA GPU buffers ────────────────────────────────────────────────
