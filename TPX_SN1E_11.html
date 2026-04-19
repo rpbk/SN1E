@@ -595,7 +595,7 @@ function openBigSensorWindow(){
   win.visible = true;
   winManager.bringToFront('sensorbig');
   showBigSensor = true;
-  sensorBigWrap.classList.add('show');
+  sensorBigWrap.classList.remove('show'); // legacy DOM popup disabled
   updateSensorViz();
   renderUI();
 }
@@ -603,7 +603,7 @@ function syncBigSensorWindow(){
   const win = winManager.get('sensorbig');
   if(!win) return;
   showBigSensor = !!win.visible;
-  sensorBigWrap.classList.toggle('show', showBigSensor);
+  sensorBigWrap.classList.remove('show'); // legacy DOM popup disabled; canvas is used only as a source
 }
 let activeUiTouchPointers = new Set();
 let lastUiTouchTs = -1;
@@ -3332,7 +3332,17 @@ window.addEventListener('keydown', e=>{
   if(k==='q'){ rotation-=Math.PI/16; applyTransform(); return; }
   if(k==='e'){ rotation+=Math.PI/16; applyTransform(); return; }
   if(k==='f'){ fitToView(); return; }
-  if(k==='v'){ openBigSensorWindow(); return; }
+  if(k==='v'){
+    const win = winManager.get('sensorbig');
+    if(win){
+      win.visible = !win.visible;
+      if(win.visible) winManager.bringToFront('sensorbig');
+      syncBigSensorWindow();
+      updateSensorViz();
+      renderUI();
+    }
+    return;
+  }
   if(k==='h' || k==='H'){ simState.hideHud=!simState.hideHud; applyHudVisibility(); return; }
   if(k===' '){ e.preventDefault(); simState.paused = !simState.paused; return; }
   if(k==='.'){ e.preventDefault(); if(simState.paused){ simState._stepOnce = true; } return; }
