@@ -1689,10 +1689,11 @@ function writeLayerData(randomize=false){
     layerData[base+21]=g.sampler.otherBias ?? -0.3;
     layerData[base+22]=g.sampler.emptyBias ?? 0.0;
     layerData[base+23]=gasParticleStarts[i] || 0;
-    layerData[base+28] = Math.max(0.01, (g.motion.speed ?? 100) / 100);  // baseSpeed multiplier
-    layerData[base+29] = clamp(g.body.ageFade ?? 0, -1, 1);               // ageFade: +1=fade out, -1=fade in
+    layerData[base+28] = Math.max(0.01, (g.motion.speed ?? 100) / 100);
+    layerData[base+29] = clamp(g.body.ageFade ?? 0, -1, 1);
     layerData[base+30] = 0;
     layerData[base+31] = 0;
+    const deathModeIdx   = life.mode    === 'mortal'   ? 1 : 0;
     const respawnModeIdx = life.onDeath === 'emitter'  ? 1 : life.onDeath === 'here' ? 2 : life.onDeath === 'scatter' ? 3 : 0;
     layerData[base+24] = trailModeIdx;    // rel mode reserved
     layerData[base+25] = respawnModeIdx;  // 0=none 1=emitter 2=same_pos
@@ -4494,6 +4495,24 @@ function sessionRecClear(){
 }
 
 // ── Dyskietka .light — eksport ────────────────────────────────────────
+// ── .light format helpers ────────────────────────────────────────────
+// ensureImportedGasDefaults: wypełnia pola których brakuje w starszych plikach.
+// Wywoływane na każdym gazie po imporcie — forward i backward compat.
+function ensureImportedGasDefaults(g){
+  if(!g.motion)  g.motion = { speed:100, lifespan:0 };
+  if(g.motion.speed == null) g.motion.speed = 100;
+  if(!g.body)    g.body = { bodyRange:30, threshold:0, stepFraction:1.0, ageFade:0 };
+  if(g.body.ageFade    == null) g.body.ageFade    = 0;
+  if(g.body.stepFraction == null) g.body.stepFraction = 1.0;
+  if(!g.life)    g.life = { preset:'immortal', mode:'eternal', onDeath:'vanish', birth:'emitter', spawnRate:0 };
+  if(!g.sampler) g.sampler = { preset:'ortho', wDna:100, wTrail:40, sensorScale:1, zeroSense:'raw', trailMode:'raw', selfBias:1.0, otherBias:-0.3, emptyBias:0.0 };
+  if(!g.dec)     g.dec = { behavior:0 };
+  if(!g.lc)      g.lc  = { mode:'chaos' };
+  if(!g.emitter) g.emitter = { x:0.5, y:0.5, vx:0.001, vy:0 };
+  if(!g.field)   g.field = { dna:6, bits:8 };
+  return g;
+}
+
 function sessionExportLight(){
   if(sessionRec.states.length === 0){
     setStatus('.light · brak stanów — zacznij od ⏺ REC w sekcji SESJA');
@@ -4502,7 +4521,9 @@ function sessionExportLight(){
   const first = sessionRec.states[0];
   const last  = sessionRec.states[sessionRec.states.length - 1];
   const cassette = {
-    magic:      'tempolux.light/1',
+    magic:      'tempolux.light/2',
+    version:    2,
+    appVersion: '1.0',
     seed:       SESSION_SEED,
     createdAt:  new Date().toISOString(),
     every:      sessionRec.every,
@@ -4515,10 +4536,9 @@ function sessionExportLight(){
   const blob = new Blob([json], { type: 'application/json' });
   const url  = URL.createObjectURL(blob);
   const seed = SESSION_SEED.toString(16).toUpperCase();
-  const a    = Object.assign(document.createElement('a'), {
+  Object.assign(document.createElement('a'), {
     href: url, download: `latentspace_${seed}_${Date.now()}.light`
-  });
-  a.click();
+  }).click();
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
   setStatus(`.light · zapisano ${cassette.frames} klatek · ${(json.length/1048576).toFixed(2)} MB`);
 }
@@ -4533,8 +4553,9 @@ function sessionImportLight(){
     try {
       const text = await file.text();
       const cassette = JSON.parse(text);
-      if(!cassette || cassette.magic !== 'tempolux.light/1'){
-        alert('.light · zły format — brak magic "tempolux.light/1"');
+      // Akceptuj /1 (stary) i /2 (1.0)
+      if(!cassette || !String(cassette.magic||'').startsWith('tempolux.light/')){
+        alert('.light · zły format — brak magic "tempolux.light/*"');
         return;
       }
       sessionRec.states   = cassette.states || [];
@@ -4545,20 +4566,27 @@ function sessionImportLight(){
       const first = cassette.states?.[0];
       if(first && first.sim){
         Object.assign(simState, first.sim);
+        // Uzupełnij nowe pola simState których mogło nie być w starym pliku
+        if(simState.commonMapMode == null) simState.commonMapMode = 'off';
+        if(simState.bitmapMidpoint == null) simState.bitmapMidpoint = 0.5;
+        if(simState.recSaveMeta == null) simState.recSaveMeta = false;
+        // Uzupełnij gazy do MAX_LAYERS i wypełnij defaults
         while(simState.gases.length < MAX_LAYERS)
           simState.gases.push(JSON.parse(JSON.stringify(simState.gases[0])));
+        simState.gases.forEach(ensureImportedGasDefaults);
         if(first.view){
-          scale           = first.view.scale           ?? scale;
-          panX            = first.view.panX            ?? panX;
-          panY            = first.view.panY            ?? panY;
-          rotation        = first.view.rotation        ?? rotation;
-          selectedLayer   = first.view.selectedLayer   ?? selectedLayer;
-          selectedObserved= first.view.selectedObserved?? selectedObserved;
+          scale           = first.view.scale            ?? scale;
+          panX            = first.view.panX             ?? panX;
+          panY            = first.view.panY             ?? panY;
+          rotation        = first.view.rotation         ?? rotation;
+          selectedLayer   = first.view.selectedLayer    ?? selectedLayer;
+          selectedObserved= first.view.selectedObserved ?? selectedObserved;
         }
         _uiPending.rebuild = true;
       }
       const seedHex = (cassette.seed ?? 0).toString(16).toUpperCase();
-      setStatus(`.light · wczytano ${cassette.frames} klatek · seed ${seedHex}`);
+      const ver = cassette.magic.split('/')[1] || '?';
+      setStatus(`.light v${ver} · wczytano ${cassette.frames} klatek · seed ${seedHex}`);
     } catch(err){
       console.error('[.light import]', err);
       alert('.light · błąd parsowania: ' + err.message);
@@ -4568,22 +4596,36 @@ function sessionImportLight(){
 }
 
 // ── Zapisz / Wczytaj stan — first-class .light ───────────────────────
-// saveStateAsLight: dodaje obecny simState do taśmy sesji jako snapshot,
-// potem eksportuje taśmę metodą sessionExportLight (ten sam format i ścieżka).
-// Wynik: jeden system, jeden format, jeden plik.
+// saveStateAsLight: czysty jednoklatkowy snapshot → plik .light.
+// NIE modyfikuje sessionRec.states (taśma = tylko REC w panelu Sesja).
 function saveStateAsLight(){
-  const lastT = sessionRec.states.length > 0
-    ? sessionRec.states[sessionRec.states.length - 1].t
-    : 0;
   const snap = {
     step: _simStep,
-    t:    lastT,   // t identyczne z ostatnim — to jednoklatkowy save, nie timeline
+    t:    0,
     sim:  JSON.parse(JSON.stringify(simState)),
     view: { scale, panX, panY, rotation, selectedLayer, selectedObserved },
   };
-  sessionRec.states.push(snap);
-  sessionRec.bytes += JSON.stringify(snap).length;
-  sessionExportLight();
+  const cassette = {
+    magic:      'tempolux.light/2',
+    version:    2,
+    appVersion: '1.0',
+    seed:       SESSION_SEED,
+    createdAt:  new Date().toISOString(),
+    every:      1,
+    frames:     1,
+    durationMs: 0,
+    sessionLog: JSON.parse(JSON.stringify(sessionLog)),
+    states:     [snap],
+  };
+  const json = JSON.stringify(cassette);
+  const blob = new Blob([json], { type: 'application/json' });
+  const url  = URL.createObjectURL(blob);
+  const seed = SESSION_SEED.toString(16).toUpperCase();
+  Object.assign(document.createElement('a'), {
+    href: url, download: `latentspace_${seed}_${Date.now()}.light`
+  }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  setStatus('.light v2 · stan zapisany');
 }
 function exportPng(){
   const tmp = Object.assign(document.createElement('canvas'), {width:canvas.width, height:canvas.height});
@@ -5955,6 +5997,8 @@ function randomizeEmitters(){
     g.body.bodyRange = Math.floor(Math.random() * 121);
     g.body.stepFraction = 0.25 + Math.random() * 2.0;
     g.body.threshold = Math.random() > 0.6 ? 0 : Math.round(Math.random() * 80) / 4;
+    g.motion.speed = Math.round(20 + Math.random() * 280);  // 20–300%
+    g.body.ageFade = Math.random() > 0.6 ? 0 : Math.round((Math.random()*2-1) * 80) / 100;
     const a = (i / Math.max(1, simState.layerCount)) * Math.PI * 2;
     const rad = 0.18 + Math.random() * 0.2;
     const _rrad2 = (simState.emitterTopology||0)>=1 ? Math.min(rad, (simState.circleRadius??0.45)*0.9) : rad;
