@@ -207,6 +207,7 @@ function createDefaultGas(index){
       selfBias: 1.0,
       otherBias: -0.3,
       emptyBias: 0.0,
+      normalizeDna: false,
     },
     dec: { behavior: index===1 ? 1 : 0 },
     motion: { speed: 100, lifespan: 0 },
@@ -1691,7 +1692,7 @@ function writeLayerData(randomize=false){
     layerData[base+23]=gasParticleStarts[i] || 0;
     layerData[base+28] = Math.max(0.01, (g.motion.speed ?? 100) / 100);
     layerData[base+29] = clamp(g.body.ageFade ?? 0, -1, 1);
-    layerData[base+30] = 0;
+    layerData[base+30] = (g.sampler.normalizeDna) ? 1.0 : 0.0;
     layerData[base+31] = 0;
     const deathModeIdx   = life.mode    === 'mortal'   ? 1 : 0;
     const respawnModeIdx = life.onDeath === 'emitter'  ? 1 : life.onDeath === 'here' ? 2 : life.onDeath === 'scatter' ? 3 : 0;
@@ -1797,7 +1798,7 @@ struct LayerParams {
   respawnMode: f32,    // 0=none 1=emitter 2=same_pos
   deathMode  : f32,    // 0=none 1=age
   zeroSense  : f32,    // 0=raw 1=inertia
-  extra      : vec4f,  // x=baseSpeed y=ageFade z=_ w=_
+  extra      : vec4f,  // x=baseSpeed y=ageFade z=normalizeDna w=_
 };
 struct Particle {
   pos       : vec2f,
@@ -1902,7 +1903,9 @@ fn sampleFieldDNA(pos:vec2f, layerIndex:u32) -> f32 {
     res = (wx * wy) & mask;
   }
   let pc = countOneBits(res);
-  return f32(i32(pc) - i32(bits - pc));
+  let raw = f32(i32(pc) - i32(bits - pc));
+  // normalizeDna (extra.z): dziel przez bits → wynik [-1,+1] jak w commonMap
+  return select(raw, raw / max(1.0, f32(bits)), layers[layerIndex].extra.z > 0.5);
 }
 fn sampleFieldNorm(pos:vec2f, layerIndex:u32) -> f32 {
   let lp = layers[layerIndex];
@@ -2236,7 +2239,7 @@ struct LayerParams {
   respawnMode: f32,    // 0=none 1=emitter 2=same_pos
   deathMode  : f32,    // 0=none 1=age
   zeroSense  : f32,    // 0=raw 1=inertia
-  extra      : vec4f,  // x=baseSpeed y=ageFade z=_ w=_
+  extra      : vec4f,  // x=baseSpeed y=ageFade z=normalizeDna w=_
 };
 @group(0) @binding(0) var<uniform> sim : SimParams;
 @group(0) @binding(1) var<storage, read> layers : array<LayerParams>;
@@ -2311,7 +2314,7 @@ struct LayerParams {
   respawnMode: f32,    // 0=none 1=emitter 2=same_pos
   deathMode  : f32,    // 0=none 1=age
   zeroSense  : f32,    // 0=raw 1=inertia
-  extra      : vec4f,  // x=baseSpeed y=ageFade z=_ w=_
+  extra      : vec4f,  // x=baseSpeed y=ageFade z=normalizeDna w=_
 };
 struct PresetMeta { offset:u32, count:u32, _a:u32, _b:u32, };
 struct SensorSample { dist:f32, angle:f32, relative:f32, _pad:f32, };
@@ -2352,7 +2355,9 @@ fn sampleFieldDNA(pos:vec2f, layerIndex:u32) -> f32 {
   else if(mode == 18u){ res = (wx + wy) & mask; }
   else { res = (wx * wy) & mask; }
   let pc = countOneBits(res);
-  return f32(i32(pc) - i32(bits - pc));
+  let raw = f32(i32(pc) - i32(bits - pc));
+  // normalizeDna (extra.z): dziel przez bits → wynik [-1,+1] jak w commonMap
+  return select(raw, raw / max(1.0, f32(bits)), layers[layerIndex].extra.z > 0.5);
 }
 fn sampleFieldNorm(pos:vec2f, layerIndex:u32) -> f32 {
   let bits = max(1.0, layers[layerIndex].fieldInfo.z);
@@ -2510,7 +2515,7 @@ struct LayerParams {
   respawnMode: f32,    // 0=none 1=emitter 2=same_pos
   deathMode  : f32,    // 0=none 1=age
   zeroSense  : f32,    // 0=raw 1=inertia
-  extra      : vec4f,  // x=baseSpeed y=ageFade z=_ w=_
+  extra      : vec4f,  // x=baseSpeed y=ageFade z=normalizeDna w=_
 };
 struct Particle {
   pos       : vec2f,
@@ -2890,7 +2895,7 @@ regParam({id:'sim.simRes',label:'Rozdzielczość symulacji',type:'list',
 regParam({id:'sim.substeps',label:'Substepy / klatka',type:'number',min:1,max:32,step:1,
   fmt:v=>`${Math.round(v)}× sim`,
   get:()=>simState.simSubsteps||1,
-  set:v=>{simState.simSubsteps=clamp(Math.round(v),1,16); renderUI();}});
+  set:v=>{simState.simSubsteps=clamp(Math.round(v),1,32); renderUI();}});
 regParam({id:'sim.hideHud',label:'HUD',type:'list',opts:['POKAŻ','SCHOWAJ'],
   get:()=>simState.hideHud?1:0,
   set:v=>{simState.hideHud=!!v; applyHudVisibility(); renderUI();}});
@@ -2935,6 +2940,9 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
   regParam({id:`g${gi}.f.bits`,label:'Głębia bitowa',type:'number',min:1,max:28,step:1,get:()=>g().field.bits,set:v=>{g().field.bits=v; layersDirty=true; writeLayerData(false); invalidateCommonGpuCache(); updateSensorViz();}});
   regParam({id:`g${gi}.s.preset`,label:'Preset sensora',type:'list',opts:SENSOR_PRESETS.map(p=>p.lbl),get:()=>SENSOR_PRESETS.findIndex(p=>p.id===g().sampler.preset),set:v=>{g().sampler.preset=SENSOR_PRESETS[v].id; layersDirty=true; writeLayerData(false); updateSensorViz(); renderUI();}});
   regParam({id:`g${gi}.s.wDna`,label:'Waga DNA',type:'number',min:0,max:500,step:5,get:()=>g().sampler.wDna,set:v=>{g().sampler.wDna=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
+  regParam({id:`g${gi}.s.normDna`,label:'Normalizuj DNA',type:'list',opts:['OFF · surowy','ON · [-1,+1]'],
+    get:()=>(g().sampler.normalizeDna) ? 1 : 0,
+    set:v=>{ g().sampler.normalizeDna=!!v; layersDirty=true; writeLayerData(false); }});
   regParam({id:`g${gi}.s.wTrail`,label:'Waga śladów',type:'number',min:0,max:500,step:5,get:()=>g().sampler.wTrail,set:v=>{g().sampler.wTrail=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
   regParam({id:`g${gi}.s.trailMode`,label:'Tryb śladu',type:'list',opts:TRAIL_OPTIONS.map(o=>o.lbl),get:()=>Math.max(0,TRAIL_OPTIONS.findIndex(o=>o.v===(g().sampler.trailMode||'raw'))),set:v=>{g().sampler.trailMode=TRAIL_OPTIONS[v].v; layersDirty=true; writeLayerData(false);}});
   regParam({id:`g${gi}.s.zeroSense`,label:'Czujnik zera',type:'list',opts:['Surowy','Bezwładność'],get:()=>g().sampler.zeroSense==='inertia'?1:0,set:v=>{g().sampler.zeroSense=v?'inertia':'raw'; layersDirty=true; writeLayerData(false); renderUI();}});
@@ -4800,6 +4808,7 @@ function drawGasPanel(ui){
   }
   if(ui.section('g.perc','Obserwacja',UI_COLORS.camera)){
     ui.row(`g${gi}.s.wDna`,      REG.params[`g${gi}.s.wDna`]);
+    ui.row(`g${gi}.s.normDna`,   REG.params[`g${gi}.s.normDna`]);
     ui.row(`g${gi}.s.wTrail`,    REG.params[`g${gi}.s.wTrail`]);
     ui.row(`g${gi}.s.trailMode`, REG.params[`g${gi}.s.trailMode`]);
     ui.row(`g${gi}.s.zeroSense`, REG.params[`g${gi}.s.zeroSense`]);
@@ -5768,7 +5777,7 @@ function ensureCommonMapCache(encoder){
   commonMapDirty = false;
 }
 function rebuildAmandaBindGroups(){
-  if(!amandaPipeline || !trailViews[0]) return;
+  if(!amandaPipeline || !trailViews[0] || !bitmapView) return;
   amandaBindGroups = [0,1].map(i=>device.createBindGroup({layout: amandaPipeline.getBindGroupLayout(0), entries:[
     {binding:0, resource:{buffer:simBuffer}},
     {binding:1, resource:{buffer:layerBuffer}},
@@ -5776,7 +5785,8 @@ function rebuildAmandaBindGroups(){
     {binding:3, resource:{buffer:sensorBuffer}},
     {binding:4, resource: trailViews[i]},
     {binding:5, resource:{buffer:particleBuffer}},
-    {binding:6, resource:{buffer:amandaOutBuffer}}
+    {binding:6, resource:{buffer:amandaOutBuffer}},
+    {binding:7, resource: bitmapView},
   ]}));
 }
 function rebuildTrailBindGroups(){
