@@ -725,7 +725,25 @@ const UI_TEXT = {
     'Zoom':'Zoom','Obrót':'Rotation','Pozycja X':'Position X','Pozycja Y':'Position Y',
     // sesja
     'Zapisuj':'Record','Stop':'Stop','Do pliku':'To file',
-    'Z pliku':'From file','Wyczyść':'Clear',
+    'Z pliku':'From file','Wyczyść':'Clear','Nagrywa...':'Recording...',
+    // status sesji
+    'Tryb':'Mode','Stanów':'States','Pamięć':'Memory',
+    // zdjęcie/nagrywaj
+    'Zdjęcie':'Snapshot','Nagrywaj':'Record',
+    // window titles
+    'Symulator':'Simulator','Gazy':'Gases','Cząstka':'Particle',
+    'Sesja':'Session','Kamera':'Camera','Debóg':'Debug',
+    'Cząstki':'Particles',
+    // preview labels
+    'Dna':'DNA','Sensor':'Sensor','Wspólna':'Common',
+    // shortcuts
+    'pan widoku':'pan view','zoom':'zoom','obróć':'rotate',
+    'fit do ekranu':'fit to screen','pauza':'pause','krok x1':'step x1',
+    'wyczyść ślad':'clear trail','schowaj/pokaż':'hide/show',
+    'zmień gaz':'change gas','śledź cząstkę':'track particle',
+    'wyczyść śledzenie':'clear tracking',
+    // camera
+    'Resetuj widok':'Reset view','Obrót':'Rotation',
     // debug
     'Cząstki ':'Particles ','FPS · ms':'FPS · ms','Zoom ':'Zoom ',
     'Seed':'Seed','Log Δ':'Log Δ','Status':'Status','Meta z filmem':'Video meta',
@@ -3467,7 +3485,7 @@ class LabUI {
 
       ctx.fillStyle = contentColor;
       ctx.font = '500 11px "Inter",system-ui,sans-serif';
-      ctx.fillText(btn.label, textX, this.y + 17);
+      ctx.fillText(tx(btn.label), textX, this.y + 17);
       ctx.textAlign = 'left';
 
       if(hov && Input.clicked && !this.dropdown) clickedIdx = i;
@@ -3528,7 +3546,7 @@ class LabUI {
       ctx.fillStyle=UI_COLORS.previewLabelBg; 
       ctx.beginPath(); ctx.roundRect(x, this.y+ih-14, iw, 14, [0, 0, LAYOUT.btnR, LAYOUT.btnR]); ctx.fill();
       ctx.fillStyle=this.T.dim; ctx.font='10px "Inter",system-ui,sans-serif';
-      ctx.textAlign='center'; ctx.fillText(label, x+iw/2, this.y+ih-4); ctx.textAlign='left';
+      ctx.textAlign='center'; ctx.fillText(tx(label), x+iw/2, this.y+ih-4); ctx.textAlign='left';
     }
     this.y += ih + 6;
   }
@@ -3626,7 +3644,7 @@ class LabUI {
       ctx.fillStyle = active ? UI_COLORS.text : UI_COLORS.dim;
       ctx.font = (active ? LAYOUT.fontBold : '') + '11px "Inter",system-ui,sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText((o[i] || '').substring(0, 10), bx + bw / 2, this.y + 16);
+      ctx.fillText(tx((o[i] || '')).substring(0, 10), bx + bw / 2, this.y + 16);
       ctx.textAlign = 'left';
 
       if(hov && Input.clicked && !this.dropdown) param.set(i);
@@ -3643,7 +3661,7 @@ class LabUI {
     ctx.beginPath(); ctx.roundRect(x3, this.y, this.wCtrl, this.rowH, LAYOUT.btnR); ctx.fill();
     ctx.strokeStyle = this.T.border; ctx.stroke();
     ctx.fillStyle = this.T.text;
-    ctx.fillText(vs.substring(0, 22), x3 + 6, this.y + 17);
+    ctx.fillText(tx(vs).substring(0, 22), x3 + 6, this.y + 17);
     ctx.fillText('▼', x3 + this.wCtrl - 14, this.y + 17);
     if(hov && Input.clicked && !this.dropdown){
       const ddH = Math.max(this.rowH, (param.opts?.length || 1) * this.rowH);
@@ -3715,7 +3733,7 @@ class LabUI {
       }
       ctx.fillStyle = d.param.get()===i ? this.T.acc : this.T.text;
       ctx.font = '11px "Inter",system-ui,sans-serif';
-      ctx.fillText(d.opts[i].substring(0,26), clX + 8, iy + 16);
+      ctx.fillText(tx(d.opts[i]).substring(0,26), clX + 8, iy + 16);
     }
     ctx.restore();
   }
@@ -4573,7 +4591,7 @@ function drawTransportBar(ctx, canvasW, canvasH){
   ctx.fillStyle = stHov ? T.accHov : `rgba(184,146,42,${stAlpha})`;
   ctx.fillRect(bx, BTN_Y, stW, BTN_H);
   ctx.fillStyle = stHov ? T.btnText : `rgba(13,13,14,${stAlpha})`;
-  ctx.fillText('Krok', bx + stW/2, BTN_Y + BTN_H*0.72);
+  ctx.fillText(tx('Krok'), bx + stW/2, BTN_Y + BTN_H*0.72);
   if(stHov && Input.clicked){ simState._stepOnce = true; }
   bx += stW + 12;
 
@@ -4644,7 +4662,7 @@ function drawGasPanel(ui){
 
   // Update window title to reflect current gas
   const gasWin = winManager.get('gas');
-  if(gasWin) gasWin.title = `Gaz ${GAS_NAMES[gi]}  (${gi+1}/${simState.layerCount})`;
+  if(gasWin) gasWin.title = `${tx('Gazy')} ${GAS_NAMES[gi]}  (${gi+1}/${simState.layerCount})`;
 
   // Gas nav ← → buttons (inside content area)
   const btnW=22, btnH=18;
@@ -4916,17 +4934,17 @@ function drawDebugPanel(ui){
   });
   // Skróty klawiszowe
   if(ui.section('dbg.keys', 'Skróty', UI_COLORS.debug)){
-    ui.display('MMB drag',  'pan widoku');
-    ui.display('Scroll',    'zoom');
-    ui.display('Q / E',     'obróć');
-    ui.display('F',         'fit do ekranu');
-    ui.display('Spacja',    'pauza');
-    ui.display('. (kropka)','krok x1');
-    ui.display('C',         'wyczyść ślad');
-    ui.display('H',         'schowaj/pokaż');
-    ui.display('[ / ]',     'zmień gaz');
-    ui.display('Dwuklik',   'śledź cząstkę');
-    ui.display('Backspace', 'wyczyść śledzenie');
+    ui.display('MMB drag',  tx('pan widoku'));
+    ui.display('Scroll',    tx('zoom'));
+    ui.display('Q / E',     tx('obróć'));
+    ui.display('F',         tx('fit do ekranu'));
+    ui.display('Spacja',    tx('pauza'));
+    ui.display('. (kropka)',tx('krok x1'));
+    ui.display('C',         tx('wyczyść ślad'));
+    ui.display('H',         tx('schowaj/pokaż'));
+    ui.display('[ / ]',     tx('zmień gaz'));
+    ui.display('Dwuklik',   tx('śledź cząstkę'));
+    ui.display('Backspace', tx('wyczyść śledzenie'));
   }
 }
 
@@ -4953,7 +4971,7 @@ function drawSessionPanel(ui){
   drawIcon(ctx, isRec ? ICONS.stopRec : ICONS.rec, bx + 12, by + 8, 16, isRec ? '#ef4444' : UI_COLORS.text);
   ctx.fillStyle = isRec ? '#ef4444' : UI_COLORS.text;
   ctx.font = '500 11px "Inter",system-ui,sans-serif';
-  ctx.fillText(isRec ? 'Stop' : 'Zapisuj', bx + 32, by + 20);
+  ctx.fillText(tx(isRec ? 'Stop' : 'Zapisuj'), bx + 32, by + 20);
   if(hov1 && Input.clicked) { if(isRec) sessionRecStop(); else sessionRecStart(); }
   bx += bw + btnGap;
 
@@ -4964,7 +4982,7 @@ function drawSessionPanel(ui){
   ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, LAYOUT.btnR); ctx.fill();
   ctx.strokeStyle = UI_COLORS.lineStrong; ctx.stroke();
   drawIcon(ctx, ICONS.zapisz, bx + 8, by + 8, 16, UI_COLORS.text);
-  ctx.fillStyle = UI_COLORS.text; ctx.fillText('Do pliku', bx + 28, by + 20);
+  ctx.fillStyle = UI_COLORS.text; ctx.fillText(tx('Do pliku'), bx + 28, by + 20);
   if(hov2 && Input.clicked && hasStates) sessionExportLight();
   ctx.globalAlpha = 1.0;
   bx += bw + btnGap;
@@ -4975,7 +4993,7 @@ function drawSessionPanel(ui){
   ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, LAYOUT.btnR); ctx.fill();
   ctx.strokeStyle = UI_COLORS.lineStrong; ctx.stroke();
   drawIcon(ctx, ICONS.wczytaj, bx + 12, by + 8, 16, UI_COLORS.text);
-  ctx.fillStyle = UI_COLORS.text; ctx.fillText('Z pliku', bx + 32, by + 20);
+  ctx.fillStyle = UI_COLORS.text; ctx.fillText(tx('Z pliku'), bx + 32, by + 20);
   if(hov3 && Input.clicked) sessionImportLight();
   bx += bw + btnGap;
 
@@ -4986,7 +5004,7 @@ function drawSessionPanel(ui){
   ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, LAYOUT.btnR); ctx.fill();
   ctx.strokeStyle = '#ef4444'; ctx.stroke();
   drawIcon(ctx, ICONS.usun, bx + 8, by + 8, 16, '#ef4444');
-  ctx.fillStyle = '#ef4444'; ctx.fillText('Wyczyść', bx + 28, by + 20);
+  ctx.fillStyle = '#ef4444'; ctx.fillText(tx('Wyczyść'), bx + 28, by + 20);
   if(hov4 && Input.clicked && hasStates && !isRec) { if(confirm('Wyczyścić z pamięci RAM?')) sessionRecClear(); }
   ctx.globalAlpha = 1.0;
 
@@ -4994,7 +5012,7 @@ function drawSessionPanel(ui){
 
   // Sekcja Statusu
   if(ui.section('ses.stats','Stan', UI_COLORS.text)){
-    ui.display('Tryb',    isRec ? 'Nagrywa...' : 'Stop');
+    ui.display('Tryb',    tx(isRec ? 'Nagrywa...' : 'Stop'));
     ui.display('Stanów',  sessionRec.states.length);
     ui.display('Pamięć',  sessionRecMB() + ' MB');
   }
@@ -5046,7 +5064,7 @@ function ensureWins(){
     id: 'sim',
     x: LEFT_X,
     y: WINDOW_Y,
-    title: 'Symulator',
+    title: tx('Symulator'),
     icon: ICONS.symulator,
     color: UI_COLORS.simulator,
     content: drawSimPanel,
@@ -5058,7 +5076,7 @@ function ensureWins(){
     id: 'gas',
     x: RIGHT_X,
     y: WINDOW_Y,
-    title: 'Gaz 1',
+    title: tx('Gazy'),
     icon: ICONS.gazy,
     color: simState.gases[0].color || UI_COLORS.gas,
     content: drawGasPanel,
@@ -5071,7 +5089,7 @@ function ensureWins(){
     id: 'session',
     x: LEFT_X,
     y: H - 230,
-    title: 'Sesja',
+    title: tx('Sesja'),
     icon: ICONS.sesja,
     color: UI_COLORS.session,
     content: drawSessionPanel,
@@ -5083,7 +5101,7 @@ function ensureWins(){
     id: 'debug',
     x: 390,
     y: 345,
-    title: 'Debóg',
+    title: tx('Debóg'),
     icon: ICONS.debog,
     color: UI_COLORS.debug,
     w: 260,
@@ -5096,7 +5114,7 @@ function ensureWins(){
     id: 'particles',
     x: 1015,
     y: 345,
-    title: 'Cząstki',
+    title: tx('Cząstki'),
     icon: ICONS.czasteczka,
     color: UI_COLORS.particle,
     content: drawParticlesPanel,
@@ -5120,7 +5138,7 @@ function ensureWins(){
     id: 'camera',
     x: MID_X,
     y: 675,
-    title: 'Kamera',
+    title: tx('Kamera'),
     icon: ICONS.camera,
     color: UI_COLORS.camera,
     content: drawCameraPanel,
@@ -5257,8 +5275,8 @@ function drawTopBarContent(ui){
     const win = winManager.get(w.id);
     if(!win) continue;
     const active = win.visible;
-    const btnW = 52 + ui.ctx.measureText(w.label).width;
-    if(h.pill(w.icon, w.label, btnW, active, h.hovAt(btnW), win.color)) win.visible = !win.visible;
+    const btnW = 52 + ui.ctx.measureText(tx(w.label)).width;
+    if(h.pill(w.icon, tx(w.label), btnW, active, h.hovAt(btnW), win.color)) win.visible = !win.visible;
   }
 
   // Separator przed theme toggle
@@ -5291,27 +5309,27 @@ function drawBottomBarContent(ui){
   
   // 1. Sekcja Play/Krok
   const ppW = 76;
-  if(h.pill(paused ? ICONS.play : ICONS.pause, paused ? 'Graj' : 'Pauza', ppW, false, h.hovAt(ppW))) simState.paused = !simState.paused;
+  if(h.pill(paused ? ICONS.play : ICONS.pause, tx(paused ? 'Graj' : 'Pauza'), ppW, false, h.hovAt(ppW))) simState.paused = !simState.paused;
 
   const stW = 70;
   const prevAlpha = ui.ctx.globalAlpha;
   ui.ctx.globalAlpha = paused ? 1.0 : 0.35;
-  if(h.pill(ICONS.step, 'Krok', stW, false, h.hovAt(stW)) && paused) simState._stepOnce = true;
+  if(h.pill(ICONS.step, tx('Krok'), stW, false, h.hovAt(stW)) && paused) simState._stepOnce = true;
   ui.ctx.globalAlpha = prevAlpha;
 
   h.sep();
 
   // 2. Sekcja Snapshot
   const pngW = 86;
-  if(h.pill(ICONS.camera, 'Zdjęcie', pngW, false, h.hovAt(pngW))) exportPng();
+  if(h.pill(ICONS.camera, tx('Zdjęcie'), pngW, false, h.hovAt(pngW))) exportPng();
 
   h.sep();
 
   // 3. Sekcja Zapisz/Wczytaj
   const svW = 82;
-  if(h.pill(ICONS.zapisz, 'Zapisz', svW, false, h.hovAt(svW))) saveStateAsLight();
+  if(h.pill(ICONS.zapisz, tx('Zapisz'), svW, false, h.hovAt(svW))) saveStateAsLight();
   const ldW = 88;
-  if(h.pill(ICONS.wczytaj, 'Wczytaj', ldW, false, h.hovAt(ldW))) sessionImportLight();
+  if(h.pill(ICONS.wczytaj, tx('Wczytaj'), ldW, false, h.hovAt(ldW))) sessionImportLight();
 
   h.sep();
 
@@ -5321,7 +5339,7 @@ function drawBottomBarContent(ui){
   
   if(rm === 'idle'){
     const rW = 98;
-    if(h.pill(ICONS.rec, 'Nagrywaj', rW, false, h.hovAt(rW), UI_COLORS.negative)) recStart();
+    if(h.pill(ICONS.rec, tx('Nagrywaj'), rW, false, h.hovAt(rW), UI_COLORS.negative)) recStart();
   } else {
     const dotColor = rm === 'paused' ? '#fbbf24' : (recState._blink ? UI_COLORS.negative : 'transparent');
     h.dot(dotColor);
