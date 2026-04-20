@@ -1321,6 +1321,7 @@ function evaluateEmitterSamplerJS(gi, pos, heading, seed, timeSec){
   const sensorScale = Math.max(0.05, g.sampler.sensorScale||1);
   // World-space projection — spójne z GPU evalOneSensor
   const worldW = simState.worldW || Math.max(canvas.width, canvas.height, 1);
+  const worldH = simState.worldH || worldW;
   
   if((g.sampler.zeroSense||'raw') === 'inertia' && (Math.abs(wDna) + Math.abs(wTrail)) <= 0.0001){
     return {bestDir: hd, hasAny: true, fallbackAngle: Math.PI/8};
@@ -1336,7 +1337,7 @@ function evaluateEmitterSamplerJS(gi, pos, heading, seed, timeSec){
     const dir = rel ? {x: hd.x*ca - hd.y*sa, y: hd.x*sa + hd.y*ca} : {x: ca, y: sa};
     
     // World-space projection: spójne z GPU evalOneSensor
-    const dist = (ss[0] * sensorScale) / worldW;
+    const dist = (ss[0] * sensorScale) / Math.max(worldW, worldH);
     
     const _sp = applyTopologyJS(pos.x + dir.x * dist, pos.y + dir.y * dist, dir.x, dir.y); const spos = _sp;
     const sc = sampleFieldAnyJS(spos, gi) * wDna;
@@ -1783,9 +1784,14 @@ function writeLayerData(randomize=false){
 
 function getSimSize(){
   const presets = {'1K':1024, '2K':2048, '4K':4096, '8K':8192};
-  const s = presets[simState.simRes];
-  if(s) return {w:s, h:s};
-  return {w: canvas.width, h: canvas.height};  // auto = rozmiar ekranu
+  const projW = Math.max(1, Math.round(simState.projW || canvas.width || 1));
+  const projH = Math.max(1, Math.round(simState.projH || canvas.height || 1));
+  const aspect = projW / Math.max(1, projH);
+  const base = presets[simState.simRes] || Math.max(canvas.width || 1, canvas.height || 1);
+  if(aspect >= 1){
+    return { w: base, h: Math.max(1, Math.round(base / aspect)) };
+  }
+  return { w: Math.max(1, Math.round(base * aspect)), h: base };
 }
 
 function bgLuma(){ const [r,g,b]=simState.bgColor; return 0.299*r+0.587*g+0.114*b; }
@@ -3421,42 +3427,63 @@ window.addEventListener('keydown', e=>{
   }
 });
 
+function getDpr(){ return Math.min(devicePixelRatio||1, 2); }
+function getProjectionCssSize(){
+  return {
+    w: Math.max(1, simState.projW || Math.round(canvas.width / getDpr()) || 1),
+    h: Math.max(1, simState.projH || Math.round(canvas.height / getDpr()) || 1),
+  };
+}
 function applyTransform(){ const deg=rotation*180/Math.PI; const tr=`translate(${panX}px,${panY}px) rotate(${deg}deg) scale(${scale})`; canvas.style.transform=tr; overlayCanvas.style.transform=tr; invalidateCommonGpuCache(); debugStats.zoom=`${scale.toFixed(2)}×${rotation!==0?` · ${Math.round(deg)}°`:''}`; }
 function fitToView(){
-  const dpr=Math.min(devicePixelRatio||1,2);
   const rect=cvWrap.getBoundingClientRect();
-  const cw=canvas.width/dpr, ch=canvas.height/dpr;
-  // fit-contain: scale to fill the wrapper, keeping aspect ratio
-  const scaleX=rect.width/cw, scaleY=rect.height/ch;
+  const proj=getProjectionCssSize();
+  const scaleX=rect.width/proj.w, scaleY=rect.height/proj.h;
   scale=Math.min(scaleX,scaleY);
   rotation=0;
-  panX=(rect.width-cw*scale)/2;
-  panY=(rect.height-ch*scale)/2;
+  panX=(rect.width-proj.w*scale)/2;
+  panY=(rect.height-proj.h*scale)/2;
   applyTransform();
 }
-function s2w(ex,ey){ const rect=cvWrap.getBoundingClientRect(); const dx=(ex-rect.left)-panX, dy=(ey-rect.top)-panY; const c=Math.cos(-rotation), s=Math.sin(-rotation); const dpr=Math.min(devicePixelRatio||1,2); return {x:((dx*c-dy*s)*dpr)/scale, y:((dx*s+dy*c)*dpr)/scale}; }
+function clientToProjectionCss(ex,ey){
+  const rect=cvWrap.getBoundingClientRect();
+  const dx=(ex-rect.left)-panX, dy=(ey-rect.top)-panY;
+  const c=Math.cos(-rotation), s=Math.sin(-rotation);
+  return {x:(dx*c-dy*s)/Math.max(0.0001, scale), y:(dx*s+dy*c)/Math.max(0.0001, scale)};
+}
+function projectionCssToClient(px,py){
+  const rect=cvWrap.getBoundingClientRect();
+  const c=Math.cos(rotation), s=Math.sin(rotation);
+  const rx=px*scale, ry=py*scale;
+  return {x:rect.left + panX + rx*c - ry*s, y:rect.top + panY + rx*s + ry*c};
+}
+function s2w(ex,ey){ const p=clientToProjectionCss(ex,ey); const dpr=getDpr(); return {x:p.x*dpr, y:p.y*dpr}; }
 
 // ── Kanoniczne transformy world ↔ screen ────────────────────────────────────
 // World = [0,1]² przestrzeń symulacji (pozycje cząstek, emitorów etc.)
 // Engine liczy w world space — silnik NIE zna rozmiaru okna.
-// sim.worldW / sim.worldH = "ile pikseli ma świat" — używane do sensor distances.
-//   Sensor d:1 = 12/worldW frakcji świata (niezależnie od ekranu).
+// sim.worldW / sim.worldH = "ile units świat ma" — używane do sensor distances.
 // Screen = piksele overlayCanvas (fizyczne, nie CSS).
-// worldW/worldH ustawiane przy simRes change, nie przy window resize.
-//
-// worldToScreen: world [0,1] → canvas physical pixels
 function worldToScreen(wx, wy){
   return {
     x: wx * overlayCanvas.width,
     y: wy * overlayCanvas.height,
   };
 }
-// screenToWorld: canvas physical pixels → world [0,1]
 function screenToWorld(sx, sy){
   return {
-    x: sx / overlayCanvas.width,
-    y: sy / overlayCanvas.height,
+    x: sx / Math.max(1, overlayCanvas.width),
+    y: sy / Math.max(1, overlayCanvas.height),
   };
+}
+function worldToProjectionCss(wx, wy){
+  const dpr = getDpr();
+  const sp = worldToScreen(wx, wy);
+  return { x: sp.x / dpr, y: sp.y / dpr };
+}
+function projectionCssToWorld(px, py){
+  const dpr = getDpr();
+  return screenToWorld(px * dpr, py * dpr);
 }
 // worldDist: odległość w world units z odległości sensorowej (rawDist w SENSOR_UNIT_PX)
 // Spójna z GPU evalOneSensor: scaledDist / max(worldW, worldH)
@@ -3467,26 +3494,22 @@ function worldDist(rawDistPx, sensorScale){
 }
 function emitterScreenPos(gi){
   const g = simState.gases[gi];
-  const dpr = Math.min(devicePixelRatio||1, 2);
-  // world → canvas physical pixels → CSS pixels z camera transform
-  const wp = worldToScreen(g.emitter.x, g.emitter.y);
-  const x = wp.x / dpr * scale, y = wp.y / dpr * scale;
-  const c = Math.cos(rotation), s = Math.sin(rotation);
-  return {x: panX + x*c - y*s, y: panY + x*s + y*c};
+  const pp = worldToProjectionCss(g.emitter.x, g.emitter.y);
+  const rect = cvWrap.getBoundingClientRect();
+  const cp = projectionCssToClient(pp.x, pp.y);
+  return {x: cp.x - rect.left, y: cp.y - rect.top};
 }
 function findEmitter(ex,ey){ const rect=cvWrap.getBoundingClientRect(); for(let gi=simState.layerCount-1; gi>=0; gi--){ const pt=emitterScreenPos(gi); if(Math.hypot(ex-rect.left-pt.x, ey-rect.top-pt.y) < 16) return gi; } return -1; }
 function moveEmitter(e){
   const gi=dragEmitGi>=0?dragEmitGi:selectedLayer;
-  const wp=s2w(e.clientX,e.clientY);
-  const sw=screenToWorld(wp.x,wp.y);
-  const _cw=clampToWorld(sw.x,sw.y);
+  const proj=clientToProjectionCss(e.clientX,e.clientY);
+  const ww=projectionCssToWorld(proj.x,proj.y);
+  const _cw=clampToWorld(ww.x,ww.y);
   const g=simState.gases[gi];
   g.emitter.x=_cw.x; g.emitter.y=_cw.y;
-  // layerBuffer: pozycja spawnu nowych cząstek
   const base=gi*LAYER_FLOATS;
   layerData[base+0]=_cw.x; layerData[base+1]=_cw.y;
   if(device&&layerBuffer){ device.queue.writeBuffer(layerBuffer, base*4, layerData.subarray(base, base+LAYER_FLOATS)); }
-  // particleBuffer: pozycja samej cząstki-emitera na GPU (particle[gi], tylko pos.x/pos.y = 8 bajtów)
   if(device&&particleBuffer){
     device.queue.writeBuffer(particleBuffer, gi*PARTICLE_FLOATS*4, new Float32Array([_cw.x, _cw.y]));
   }
@@ -5826,7 +5849,7 @@ function renderOverlay(){
   if((simState.particleTopology||0) >= 1 || (simState.sensorTopology||0) >= 1 || (simState.emitterTopology||0) >= 1){
     const r  = simState.circleRadius ?? 0.45;
     const c  = worldToScreen(0.5, 0.5);
-    const px = r * overlayCanvas.width;
+    const px = r * Math.min(overlayCanvas.width, overlayCanvas.height);
     overlayCtx.save();
     overlayCtx.strokeStyle = 'rgba(255,255,255,0.12)';
     overlayCtx.lineWidth = 1;
@@ -5834,7 +5857,7 @@ function renderOverlay(){
     overlayCtx.beginPath(); overlayCtx.arc(c.x, c.y, px, 0, Math.PI*2); overlayCtx.stroke();
     if((simState.particleTopology||0) === 2 || (simState.sensorTopology||0) === 2 || (simState.emitterTopology||0) === 2){
       const wr = simState.wormholeR ?? 0.04;
-      const wx = wr * overlayCanvas.width;
+      const wx = wr * Math.min(overlayCanvas.width, overlayCanvas.height);
       overlayCtx.strokeStyle = 'rgba(239, 68, 68, 0.25)';
       overlayCtx.beginPath(); overlayCtx.arc(c.x, c.y, wx, 0, Math.PI*2); overlayCtx.stroke();
     }
@@ -5873,9 +5896,8 @@ function renderOverlay(){
         // worldDist: spójne z GPU evalOneSensor
         const wd = worldDist(dist, sensorScale);
         // wrap01 topology
-        const tx = ((g.emitter.x + dx*wd) % 1 + 1) % 1;
-        const ty = ((g.emitter.y + dy*wd) % 1 + 1) % 1;
-        const tp = worldToScreen(tx, ty);
+        const tpw = applyTopologyJS(g.emitter.x + dx*wd, g.emitter.y + dy*wd, dx, dy);
+        const tp = worldToScreen(tpw.x, tpw.y);
         overlayCtx.strokeStyle = rel ? 'rgba(255,220,60,0.5)' : 'rgba(180,180,255,0.45)';
         overlayCtx.lineWidth = 1*dpr;
         overlayCtx.setLineDash([3*dpr, 3*dpr]);
@@ -5921,11 +5943,15 @@ let pinchState = null;
 function pinchDist(a,b){ return Math.hypot(a.x-b.x, a.y-b.y); }
 function pinchMid(a,b){ return {x:(a.x+b.x)*0.5, y:(a.y+b.y)*0.5}; }
 function zoomAtClient(clientX, clientY, factor){
-  const old=scale;
-  scale=Math.max(0.1,Math.min(20,scale*factor));
   const rect=cvWrap.getBoundingClientRect();
-  panX=(clientX-rect.left)-((clientX-rect.left)-panX)*(scale/old);
-  panY=(clientY-rect.top)-((clientY-rect.top)-panY)*(scale/old);
+  const localX = clientX - rect.left;
+  const localY = clientY - rect.top;
+  const projPt = clientToProjectionCss(clientX, clientY);
+  scale = Math.max(0.1, Math.min(20, scale * factor));
+  const c = Math.cos(rotation), s = Math.sin(rotation);
+  const rx = projPt.x * scale, ry = projPt.y * scale;
+  panX = localX - (rx*c - ry*s);
+  panY = localY - (rx*s + ry*c);
   applyTransform();
 }
 function clearCvDrag(){
@@ -6006,11 +6032,10 @@ window.addEventListener('pointermove', e=>{
     if(!pinchState) pinchState={startScale:scale, startDist:dist};
     const factor=dist/Math.max(1, pinchState.startDist);
     const targetScale=Math.max(0.1,Math.min(20,pinchState.startScale*factor));
-    const rect=cvWrap.getBoundingClientRect();
-    const old=scale;
-    scale=targetScale;
-    panX=(mid.x-rect.left)-((mid.x-rect.left)-panX)*(scale/old);
-    panY=(mid.y-rect.top)-((mid.y-rect.top)-panY)*(scale/old);
+    const oldScale = scale;
+    if(Math.abs(targetScale - oldScale) > 1e-6){
+      zoomAtClient(mid.x, mid.y, targetScale / Math.max(0.0001, oldScale));
+    }
     dragMode='none';
     dragEmitGi=-1;
     cvWrap.classList.remove('dragging-emitter');
@@ -6068,7 +6093,9 @@ function applyProjectionViewport(){
   }
   canvas.style.width  = overlayCanvas.style.width  = projW + 'px';
   canvas.style.height = overlayCanvas.style.height = projH + 'px';
-  canvas.style.position = overlayCanvas.style.position = 'relative';
+  canvas.style.position = overlayCanvas.style.position = 'absolute';
+  canvas.style.left = overlayCanvas.style.left = '0px';
+  canvas.style.top = overlayCanvas.style.top = '0px';
   applyTransform(); renderOverlay();
 }
 window.addEventListener('resize', onViewportResize);
