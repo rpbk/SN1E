@@ -3427,7 +3427,7 @@ function emitterScreenPos(gi){
   const g=simState.gases[gi];
   const pt = worldToScreen(g.emitter.x * world.w, g.emitter.y * world.h);
   return pt;
-}; }
+}
 function findEmitter(ex,ey){ const rect=cvWrap.getBoundingClientRect(); for(let gi=simState.layerCount-1; gi>=0; gi--){ const pt=emitterScreenPos(gi); if(Math.hypot(ex-rect.left-pt.x, ey-rect.top-pt.y) < 16) return gi; } return -1; }
 function moveEmitter(e){
   const gi=dragEmitGi>=0?dragEmitGi:selectedLayer;
