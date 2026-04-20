@@ -3,7 +3,11 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Światło NOTREAL 1 ENGINE</title>
+<title>Symulator Światła · NOT REAL ENGINE · 1.0</title>
+<!--
+THIS IS AN EMBEDDED SIMPLIFIED VERSION OF ŚN1E SOFTWARE, made specifically to run at www.tempolux.life.
+OPEN SOURCED BY RAFAŁ PIOTR JAKUB BORKOWSKI (WÓJCIK).
+-->
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap');
 /* CSS baseline — canvas i HUD używają tych zmiennych */
@@ -14,20 +18,21 @@ body{
   background:var(--bg);
   color:#fff;
   font-family:var(--ui-font);
-  height:100vh;
+  width:333px;
+  height:333px;
   overflow:hidden;
   user-select:none;
   overscroll-behavior:none;
 }
 #cv-wrap{
-  position:fixed;inset:0;
+  position:relative;
+  width:333px;
+  height:333px;
   background:#111;
   overflow:hidden;
   cursor:default;
   touch-action:none;
-  display:flex;
-  align-items:center;
-  justify-content:center;
+  display:block;
 }
 #cv-wrap.panning{cursor:grabbing}
 #cv-wrap.dragging-emitter{cursor:crosshair}
@@ -75,6 +80,15 @@ canvas#uiCanvas{
 </div>
 <input type="color" id="col-proxy" style="position:fixed;opacity:0;pointer-events:none;top:0;left:0">
 <script type="module">
+// ── EMBED MODE ────────────────────────────────────────────────────────────────
+// Wersja preview: 600×222, bez UI, bez kamery, auto-randomize co 3s
+const EMBED_MODE = true;
+const EMBED_W = 333, EMBED_H = 333;
+const EMBED_GAS_MIN = 1, EMBED_GAS_MAX = 3;
+const EMBED_MAX_PER_GAS = 20000;
+const EMBED_RANDOMIZE_MS = 3000;
+// ─────────────────────────────────────────────────────────────────────────────
+
 const canvas = document.getElementById('gpuCanvas');
 const overlayCanvas = document.getElementById('overlayCanvas');
 const overlayCtx = overlayCanvas.getContext('2d');
@@ -127,7 +141,7 @@ const DEFAULT_GAS_PRESET = ['ortho','v_nrw','blob8','radar','diag','pelne','fwd1
 function createDefaultGas(index){
   return {
     color: palette[index%palette.length],
-    particleCount: 200000,
+    particleCount: EMBED_MODE ? EMBED_MAX_PER_GAS : 200000,
     field: { dna: DEFAULT_GAS_DNA[index%DEFAULT_GAS_DNA.length], bits: 8 },
     sampler: {
       preset: DEFAULT_GAS_PRESET[index%DEFAULT_GAS_PRESET.length],
@@ -337,39 +351,39 @@ const simState = {
   commonMap: false,      // DEPRECATED — pochodna commonMapMode; zostaje dla compat z sessionLog
   commonMapMode: 'off',  // 'off' | 'dna' | 'bitmap' — first-class tryb mapy wspólnej
   voltageScale: 1.0,       // mnożnik napięć (global)
-  amandaMode: false,
+  amandaMode: true,
   amandaIntervalFrames: 0,  // min kroków między zmianami (0 = bez hamulca)
   amandaBits:   true,       // zmienia głębię bitową
-  amandaDna:    false,      // cykluje regułę DNA
-  amandaSensor: false,      // cykluje preset sensora
+  amandaDna:    true,      // cykluje regułę DNA
+  amandaSensor: true,      // cykluje preset sensora
   amandaLife:   false,      // cykluje preset życia
   brownMode: 'off',      // 'off' | 'colony' | 'individual'
   brownFirst: 'left',    // 'left' | 'right'  (pierwsza noga Browna)
   observerLink: false,   // czy zoom kamery moduluje bits (observer zoom)
   observerBaseScale: 1.0,// captured zoom baseline
   worldScale: 1.0,       // rozmiar świata symulacji względem canvasu: <1 = sensory dalej sięgają, >1 = bliżej
-  simRes: 'auto',
+  simRes: '2k',
   simSubsteps: 1,
   // ── Projekcja: stały rozmiar ekranu symulacji (CSS px), niezależny od okna ─
-  projW: 1280,
-  projH: 720,
+  projW: EMBED_MODE ? EMBED_W : 1280,
+  projH: EMBED_MODE ? EMBED_H : 720,
   // ── Explicit world dimensions — engine space, niezależne od okna ─────────
   // worldW/worldH to "ile units świat ma" — sensory i odległości są w tych unitach.
   // Zmieniane tylko przy zmianie simRes, nie przy resize okna.
   // Domyślnie: null → inicjalizowane przy pierwszym getSimSize().
   worldW: null,
   worldH: null,
-  hideHud: false,
-  bgColor: [0, 0, 0],   // [r,g,b] 0-1 — kolor tła trail (steruje fade + blend mode)
+  hideHud: EMBED_MODE ? true : false,
+  bgColor: [1, 1, 1],   // [r,g,b] 0-1 — kolor tła trail (steruje fade + blend mode)
   bgAlpha: 1.0,          // 0=przezroczyste 1=pełne — Amanda mode
   reversed: false,       // cofanie czasu
-  particleTopology: 0,   // 0=toroid, 1=circle, 2=circle+wormhole
-  sensorTopology: 0,     // 0=toroid, 1=circle, 2=circle+wormhole
-  emitterTopology: 0,    // 0=toroid, 1=circle, 2=circle+wormhole (JS only)
+  particleTopology: 1,   // 0=toroid, 1=circle, 2=circle+wormhole
+  sensorTopology: 1,     // 0=toroid, 1=circle, 2=circle+wormhole
+  emitterTopology: 1,    // 0=toroid, 1=circle, 2=circle+wormhole (JS only)
   circleRadius: 0.45,    // promień świata
   wormholeR: 0.04,       // promień wormhole
-  layerCount: 1,
-  perLayer: 200000,
+  layerCount: EMBED_MODE ? (Math.floor(Math.random()*(EMBED_GAS_MAX-EMBED_GAS_MIN+1))+EMBED_GAS_MIN) : 1,
+  perLayer: EMBED_MODE ? EMBED_MAX_PER_GAS : 200000,
   recSaveMeta: false,   // czy zapisywać plik .json z metadanymi obok eksportu wideo
   bitmapMidpoint: 0.5,  // punkt neutralny bitmapy (0-1); 0.5 = mid-grey = 0 pola
   gases: Array.from({length:MAX_LAYERS}, (_,i)=>createDefaultGas(i)),
@@ -1563,41 +1577,49 @@ function sanitizeParticleConfig(){
 }
 function resize(){
   const dpr = Math.min(devicePixelRatio||1, 2);
+  // Projekcja: stały rozmiar w CSS px — niezależny od okna przeglądarki
   const projW = simState.projW || 1280;
   const projH = simState.projH || 720;
   const w = Math.max(1, Math.floor(projW * dpr));
   const h = Math.max(1, Math.floor(projH * dpr));
-
+  console.log(`[resize] proj=${projW}×${projH} dpr=${dpr} canvas=${w}×${h}`);
   if(canvas.width !== w || canvas.height !== h){
     canvas.width = w; canvas.height = h;
     overlayCanvas.width = w; overlayCanvas.height = h;
     if(device && context && format) context.configure({device, format, alphaMode:'premultiplied'});
   }
-
-  canvas.style.width = overlayCanvas.style.width = projW + 'px';
+  // Canvas CSS = fixed projW×projH, wyśrodkowany przez flex w cvWrap
+  canvas.style.width  = overlayCanvas.style.width  = projW + 'px';
   canvas.style.height = overlayCanvas.style.height = projH + 'px';
-  
-  // TWARDE TRZYMANIE POZYCJI I ORIGINU
-  canvas.style.position = overlayCanvas.style.position = 'absolute';
-  canvas.style.left = overlayCanvas.style.left = '0px';
-  canvas.style.top = overlayCanvas.style.top = '0px';
-  canvas.style.transformOrigin = overlayCanvas.style.transformOrigin = '0 0';
-
+  // Canvas absolutnie pozycjonowany wewnątrz flex — centrowanie przez inset
+  if(EMBED_MODE){
+    canvas.style.position = overlayCanvas.style.position = 'absolute';
+    canvas.style.top = overlayCanvas.style.top = '0px';
+    canvas.style.left = overlayCanvas.style.left = '0px';
+  } else {
+    canvas.style.top = overlayCanvas.style.top = '';
+    canvas.style.left = overlayCanvas.style.left = '';
+    canvas.style.position = overlayCanvas.style.position = 'relative';
+  }
+  // uiCanvas pokrywa całe okno (UI panele, top bar)
   const rect = cvWrap.getBoundingClientRect();
-  const cssW = Math.floor(rect.width), cssH = Math.floor(rect.height);
+  const cssW = EMBED_MODE ? EMBED_W : Math.floor(rect.width);
+  const cssH = EMBED_MODE ? EMBED_H : Math.floor(rect.height);
   if(uiCanvas.width !== cssW || uiCanvas.height !== cssH){
     uiCanvas.width = cssW; uiCanvas.height = cssH;
   }
-  uiCanvas.style.width = cssW + 'px';
-  uiCanvas.style.height = cssH + 'px';
-
-  if(!cameraInited){
-    cameraInited = true;
-    fitToView();
-    return;
+  uiCanvas.style.width = cssW + 'px'; uiCanvas.style.height = cssH + 'px';
+  if(!cameraInited){ cameraInited = true; fitToView(); return; }
+  applyTransform(); renderOverlay();
+  const ctx2 = canvas.getContext('2d');
+  if(ctx2 && !device){
+    ctx2.strokeStyle='rgba(184,146,42,0.8)'; ctx2.lineWidth=2;
+    ctx2.strokeRect(4,4,canvas.width-8,canvas.height-8);
+    ctx2.beginPath(); ctx2.moveTo(0,0); ctx2.lineTo(canvas.width,canvas.height);
+    ctx2.moveTo(canvas.width,0); ctx2.lineTo(0,canvas.height); ctx2.stroke();
+    ctx2.fillStyle='rgba(184,146,42,0.9)'; ctx2.font=`${Math.max(12,canvas.height*0.05)}px monospace`;
+    ctx2.fillText(`${canvas.width}×${canvas.height} · waiting for WebGPU`, 16, canvas.height/2);
   }
-  applyTransform();
-  renderOverlay();
 }
 function setStatus(msg){statusHint.textContent = msg;}
 
@@ -3296,6 +3318,10 @@ function getProjectionCssSize(){
 }
 function applyTransform(){ const deg=rotation*180/Math.PI; const tr=`translate(${panX}px,${panY}px) rotate(${deg}deg) scale(${scale})`; canvas.style.transform=tr; overlayCanvas.style.transform=tr; invalidateCommonGpuCache(); debugStats.zoom=`${scale.toFixed(2)}×${rotation!==0?` · ${Math.round(deg)}°`:''}`; }
 function fitToView(){
+  if(EMBED_MODE){
+    scale=1; rotation=0; panX=0; panY=0;
+    applyTransform(); return;
+  }
   const rect=cvWrap.getBoundingClientRect();
   const proj=getProjectionCssSize();
   const scaleX=rect.width/proj.w, scaleY=rect.height/proj.h;
@@ -5703,6 +5729,7 @@ function drawCanvasUI(){
 
 function renderOverlay(){
   overlayCtx.clearRect(0,0,overlayCanvas.width,overlayCanvas.height);
+  if(EMBED_MODE) return; // embed: brak emitorów i sensorów
   const dpr=Math.min(devicePixelRatio||1,2);
 
   // ── Granice topologii ──────────────────────────────────────────────────────
@@ -5832,6 +5859,7 @@ cvWrap.addEventListener('dblclick', e=>{
 });
 
 cvWrap.addEventListener('pointerdown', e=>{
+  if(EMBED_MODE) return;
   if(winManager.hitAny(e.clientX, e.clientY, uiCanvas.height)) return; // block canvas + dock
   if(e.pointerType==='touch'){
     const now = performance.now();
@@ -5884,6 +5912,7 @@ window.addEventListener('pointercancel', e=>{
   if(activeCvPointers.size<2) pinchState=null;
 });
 window.addEventListener('pointermove', e=>{
+  if(EMBED_MODE) return;
   if(activeCvPointers.has(e.pointerId)) activeCvPointers.set(e.pointerId, {x:e.clientX, y:e.clientY});
   if(activeCvPointers.size===2){
     const pts=[...activeCvPointers.values()];
@@ -5919,6 +5948,7 @@ window.addEventListener('pointermove', e=>{
 },{passive:false});
 cvWrap.addEventListener('auxclick', e=>{ if(e.button===1) e.preventDefault(); });
 cvWrap.addEventListener('wheel', e=>{
+  if(EMBED_MODE){ e.preventDefault(); return; }
   if(winManager.hitAny(e.clientX, e.clientY, uiCanvas.height)) return;
   e.preventDefault(); zoomAtClient(e.clientX, e.clientY, e.deltaY<0?1.12:1/1.12);
 }, {passive:false});
@@ -5942,36 +5972,21 @@ function applyProjectionViewport(){
   const projH = simState.projH || 720;
   const w = Math.max(1, Math.floor(projW * dpr));
   const h = Math.max(1, Math.floor(projH * dpr));
-
   if(canvas.width !== w || canvas.height !== h){
     canvas.width = w; canvas.height = h;
     overlayCanvas.width = w; overlayCanvas.height = h;
     if(device && context && format) context.configure({device, format, alphaMode:'premultiplied'});
-    
-    simState.worldW = null; 
-    simState.worldH = null; 
-    
-    createTrailTargets();
-    createCommonMapTarget();
-    rebuildTrailBindGroups();
-    
+    simState.worldW = null; simState.worldH = null;  // reset world dims
+    createTrailTargets(); createCommonMapTarget(); rebuildTrailBindGroups();
     clearTimeout(_resizeRebuildTimer);
-    _resizeRebuildTimer = setTimeout(() => {
-      if(device) rebuild();
-    }, 100);
+    _resizeRebuildTimer = setTimeout(() => { if(device) rebuild(); }, 100);
   }
-
-  canvas.style.width = overlayCanvas.style.width = projW + 'px';
+  canvas.style.width  = overlayCanvas.style.width  = projW + 'px';
   canvas.style.height = overlayCanvas.style.height = projH + 'px';
-  
-  // TWARDE TRZYMANIE POZYCJI I ORIGINU
   canvas.style.position = overlayCanvas.style.position = 'absolute';
   canvas.style.left = overlayCanvas.style.left = '0px';
   canvas.style.top = overlayCanvas.style.top = '0px';
-  canvas.style.transformOrigin = overlayCanvas.style.transformOrigin = '0 0';
-
-  applyTransform();
-  renderOverlay();
+  applyTransform(); renderOverlay();
 }
 window.addEventListener('resize', onViewportResize);
 new ResizeObserver(onViewportResize).observe(cvWrap);
@@ -6373,6 +6388,31 @@ function updateDnaDots(){
 
 
 init().catch(err=>{ console.error(err); setStatus(String(err && err.message || err)); });
+
+// ── EMBED: auto-randomize co EMBED_RANDOMIZE_MS ───────────────────────────
+if(EMBED_MODE){
+  setInterval(()=>{
+    // losuj liczbę gazów
+    const newCount = Math.floor(Math.random() * (EMBED_GAS_MAX - EMBED_GAS_MIN + 1)) + EMBED_GAS_MIN;
+    simState.layerCount = newCount;
+    ensureGasStorage();
+
+    // losuj niezależnie 3 topologie świata
+    simState.particleTopology = Math.floor(Math.random() * 3); // 0,1,2
+    simState.sensorTopology   = Math.floor(Math.random() * 3); // 0,1,2
+    simState.emitterTopology  = Math.floor(Math.random() * 3); // 0,1,2
+
+    // opcjonalnie: delikatnie też losuj parametry świata zależne od topologii
+    simState.circleRadius = 0.30 + Math.random() * 0.18; // ~0.30–0.48
+    simState.wormholeR    = 0.02 + Math.random() * 0.08; // ~0.02–0.10
+
+    // losuj parametry wszystkich gazów / emiterów
+    randomizeEmitters();
+
+    // przebuduj scenę z nową liczbą gazów i nową topologią
+    rebuild();
+  }, EMBED_RANDOMIZE_MS);
+}
 </script>
 </body>
 </html>
