@@ -1873,6 +1873,219 @@ struct SimParams {
   pad27        : f32,    // slot 27
 };`;
 
+// ══════════════════════════════════════════════════════════════════════════════
+// SHARED_WGSL — wspólny kod WGSL dla compute shadera i shadera Amandy.
+//
+// Oba shadery wykonują ten sam model percepcji i decyzji. Różnią się tylko
+// bindings i entry-pointem (@compute fn). Wstrzykiwany jako ${SHARED_WGSL}.
+//   • compute shader → updateParticles — wszystkie cząstki
+//   • shader Amandy  → evalAmanda     — tylko emitory (AI pilot)
+//
+// ─── ARCHITEKTURA POLA DNA ───────────────────────────────────────────────────
+// Pole DNA to matematyczna funkcja R²→R bez textury.
+// pos [0,1]² → (wx,wy) ∈ {0..2^bits−1} → operacja logiczna → popcount → napięcie.
+// Nieskończona rozdzielczość, deterministyczne, parametryczne.
+//
+// ─── ARCHITEKTURA ŚLADU (TRAIL) ──────────────────────────────────────────────
+// Trail = tekstura RGBA8. Cząstki rysują swój kolor addytywnie każdą klatką.
+// Sensor czyta kolor → rozkłada na selfAmt/otherAmt/emptyAmt
+// → mnoży przez biasy JA/NIEJA/NIC → sygnał decyzyjny.
+//
+// ─── CYKL KROKU ──────────────────────────────────────────────────────────────
+//   PERCEPCJA: sc = sampleFieldAny()*wDna + trailDecisionSignal()*wTrail
+//   DECYZJA:   evalOneSensor() → metryka → wybór najlepszego czułka
+//   RUCH:      pos += bestDir * baseStep; pos = applyTopologyFull(pos, vel)
+// ══════════════════════════════════════════════════════════════════════════════
+const SHARED_WGSL = /* wgsl */`
+
+// ── Pseudolosowe generatory ───────────────────────────────────────────────────
+// Klasyczne GPU hash functions. [0,1) dla dowolnego wejścia.
+// hash11: 1D→1D  (tunele kwantowe, rozrzut śmierci)
+// hash21: 2D→1D  (szum pozycyjny, seedy per-cząstka)
+fn hash11(x:f32) -> f32 { return fract(sin(x * 127.1) * 43758.5453123); }
+fn hash21(p:vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453123); }
+
+// ── Logika bitowa — serce pola DNA ────────────────────────────────────────────
+// applyLogicTurbo: jedna z 16 operacji logicznych (AND, OR, XOR, NOR…)
+// na liczbach a,b. mask 0–15 = 4-bitowe kodowanie tablicy Karnaugh:
+//   bit0=NOR(~a&~b)  bit1=NIMPL(~a&b)  bit2=NIMP(a&~b)  bit3=AND(a&b)
+// XOR=0110, OR=1110, XNOR=1001, AND=1000, itp.
+fn applyLogicTurbo(a:u32, b:u32, mask:u32, bits:u32) -> u32 {
+  let bm = (1u << bits) - 1u;
+  return select(0u, ((~a & bm) & (~b & bm)), (mask & 1u) != 0u)
+       | select(0u, ((~a & bm) & b),         ((mask >> 1u) & 1u) != 0u)
+       | select(0u, (a & (~b & bm)),          ((mask >> 2u) & 1u) != 0u)
+       | select(0u, (a & b),                  ((mask >> 3u) & 1u) != 0u);
+}
+
+// wrap01: zawijanie do [0,1] poprawne dla liczb ujemnych.
+fn wrap01(v:f32) -> f32 { return fract(fract(v) + 1.0); }
+
+// ── Topologia przestrzeni ─────────────────────────────────────────────────────
+// Dwie oddzielne topologie: sensorTopo (sensory) i particleTopo (ruch).
+//   0 = Toroid       — zawijanie (krawędź lewa = prawa)
+//   1 = Koło         — odbicia od okrągłej granicy
+//   2 = Koło+Wormhole — plus teleport środek→krawędź
+fn applyTopologyPos(pos:vec2f) -> vec2f {
+  let topo = i32(sim.sensorTopo + 0.5);
+  if (topo >= 1) {
+    let cr = sim.circleRadius; let d = pos - vec2f(0.5); let dist = length(d);
+    if (dist > cr && dist > 0.0001) {
+      return vec2f(0.5) - normalize(d) * max(0.001, cr - (dist - cr));
+    }
+    if (topo == 2 && sim.wormholeR > 0.0 && dist < sim.wormholeR && dist > 0.0001) {
+      return vec2f(0.5) + normalize(d) * (cr - 0.001);
+    }
+    return pos;
+  }
+  return vec2f(wrap01(pos.x), wrap01(pos.y));
+}
+
+fn applyTopologyFull(pos:vec2f, vel:vec2f) -> vec2f {
+  let topo = i32(sim.particleTopo + 0.5);
+  if (topo >= 1) {
+    let cr = sim.circleRadius; let d = pos - vec2f(0.5); let dist = length(d);
+    if (dist > cr && dist > 0.0001) {
+      return clamp(vec2f(0.5) - normalize(d) * max(0.001, cr-(dist-cr)), vec2f(0.001), vec2f(0.999));
+    }
+    if (topo == 2 && sim.wormholeR > 0.0 && dist < sim.wormholeR) {
+      let dir = normalize(select(vec2f(1.0, 0.0), vel, length(vel) > 0.00001));
+      return clamp(vec2f(0.5) + dir * (cr - 0.001), vec2f(0.001), vec2f(0.999));
+    }
+    return pos;
+  }
+  return vec2f(wrap01(pos.x), wrap01(pos.y));
+}
+
+// ── Próbkowanie pola DNA ──────────────────────────────────────────────────────
+// sampleFieldDNA: "napięcie" w punkcie pos.
+//   1. pos → (wx,wy) ∈ {0..2^bits−1}       — dyskretyzacja
+//   2. res = applyLogicTurbo(wx,wy,rule,bits) — operacja logiczna
+//   3. napięcie = 2*popcount(res) − bits     — zakres [−bits, +bits]
+// observerZoom moduluje bits logarytmicznie (zoom 2× → +1 bit → 2× gęstsza siatka).
+// normalizeDna (extra.z=1): wynik / bits → zakres [−1, +1].
+fn sampleFieldDNA(pos:vec2f, layerIndex:u32) -> f32 {
+  let lp       = layers[layerIndex];
+  let rawBits  = max(1u, u32(lp.fieldInfo.z));
+  let zoomBias = i32(round(log2(max(0.01, sim.observerZoom))));
+  let bits     = u32(clamp(i32(rawBits) + zoomBias, 1, 28));
+  let p = 1u << bits; let mask = p - 1u;
+  let wx = min(u32(wrap01(pos.x) * f32(p)), p - 1u);
+  let wy = min(u32(wrap01(pos.y) * f32(p)), p - 1u);
+  let mode = u32(lp.fieldInfo.y);
+  var res:u32 = 0u;
+  if      (mode <= 15u) { res = applyLogicTurbo(wx, wy, mode, bits); }
+  else if (mode == 16u) { res = (wx - wy) & mask; }
+  else if (mode == 17u) { res = select(wy-wx, wx-wy, wx>=wy) & mask; }
+  else if (mode == 18u) { res = (wx + wy) & mask; }
+  else                  { res = (wx * wy) & mask; }
+  let pc  = countOneBits(res);
+  let raw = f32(i32(pc) - i32(bits - pc));
+  return select(raw, raw / max(1.0, f32(bits)), lp.extra.z > 0.5);
+}
+
+// sampleFieldNorm: sampleFieldDNA znormalizowany do [−1,+1].
+// Używany przez tryb commonMap (suma warstw musi być skalowo spójna).
+fn sampleFieldNorm(pos:vec2f, layerIndex:u32) -> f32 {
+  return sampleFieldDNA(pos, layerIndex) / max(1.0, layers[layerIndex].fieldInfo.z);
+}
+
+// sampleFieldAny: główny punkt wejścia dla sensorów. Hierarchia:
+//   bitmap > commonMap-DNA > własna warstwa DNA
+fn sampleFieldAny(pos:vec2f, layerIndex:u32) -> f32 {
+  if(sim.bitmapEnabled > 0.5){
+    let tpos = applyTopologyPos(pos);
+    let dim  = textureDimensions(commonMapTex);
+    let cx   = min(u32(tpos.x * f32(dim.x)), dim.x - 1u);
+    let cy   = min(u32(tpos.y * f32(dim.y)), dim.y - 1u);
+    let v    = textureLoad(commonMapTex, vec2i(i32(cx), i32(cy)), 0).r;
+    let rawBits  = max(1u, u32(layers[layerIndex].fieldInfo.z));
+    let zoomBias = i32(round(log2(max(0.01, sim.observerZoom))));
+    return v * f32(clamp(i32(rawBits) + zoomBias, 1, 28));
+  }
+  if(sim.commonMap > 0.5){
+    var sum = 0.0; let lc = max(1u, u32(sim.layerCount));
+    for(var li:u32=0u; li<lc; li=li+1u){ sum += sampleFieldNorm(pos, li); }
+    let rawBits  = max(1u, u32(layers[layerIndex].fieldInfo.z));
+    let zoomBias = i32(round(log2(max(0.01, sim.observerZoom))));
+    return (sum / f32(lc)) * f32(clamp(i32(rawBits) + zoomBias, 1, 28));
+  }
+  return sampleFieldDNA(pos, layerIndex);
+}
+
+// ── Próbkowanie śladu ─────────────────────────────────────────────────────────
+fn sampleTrail(pos:vec2f) -> vec3f {
+  let tpos = applyTopologyPos(pos);
+  let dim  = textureDimensions(trailTex);
+  let sx   = min(u32(tpos.x * f32(dim.x)), dim.x - 1u);
+  let sy   = min(u32(tpos.y * f32(dim.y)), dim.y - 1u);
+  return textureLoad(trailTex, vec2i(i32(sx), i32(sy)), 0).rgb;
+}
+
+// trailDecisionVec: ślad minus tło → czysta informacja (eliminuje kolor tła).
+fn trailDecisionVec(pos:vec2f) -> vec3f {
+  return sampleTrail(pos) - vec3f(sim.bgR, sim.bgG, sim.bgB) * sim.bgAlpha;
+}
+
+// trailDecisionSignal: kolor śladu → sygnał decyzyjny (liczba).
+//
+// Rozkład koloru na trzy składowe:
+//   selfAmt  = mój kolor w śladzie (JA byłem tu)
+//   otherAmt = cudzy kolor (INNI byli tu)
+//   emptyAmt = brak śladu (NIKT nie był tu)
+// Każda × bias (rel.xyz) → suma × wTrail = sygnał śladu.
+fn trailDecisionSignal(trailVec:vec3f, selfColor:vec3f, rel:vec3f, wTrail:f32, trailMode:i32) -> f32 {
+  let trailAbs   = max(abs(trailVec) - vec3f(0.002), vec3f(0.0));
+  let totalTrail = trailAbs.r + trailAbs.g + trailAbs.b;
+  let totalNorm  = clamp(totalTrail, 0.0, 1.0);
+  let selfDir    = normalize(max(selfColor, vec3f(0.0001)));
+  let selfShare  = clamp(dot(trailAbs, selfDir) / (totalTrail + 0.001), 0.0, 1.0);
+  let selfAmt    = selfShare * totalNorm;
+  let otherAmt   = (1.0 - selfShare) * totalNorm;
+  let emptyAmt   = 1.0 - totalNorm;
+  return (rel.x * selfAmt + rel.y * otherAmt + rel.z * emptyAmt) * wTrail;
+}
+
+// ── Ewaluacja jednego czułka sensora ─────────────────────────────────────────
+// evalOneSensor: metryka dla jednego czułka (im wyżej, tym lepszy kierunek).
+// Wyjście: vec4f(spos.xy, metric*voltageScale, valid)
+//
+// Sygnał: sc = DNA*wDna + trail*wTrail
+//
+// Zachowania (beh):
+//   0 Doliniarz   — min sc; sc>0=ściana(blokada)
+//   1 Krawędziarz — sc≈0 od dołu (granica DNA)
+//   2 Kwantowy    — jak Doliniarz + 20% szans tunelowania przez ścianę
+//   3 Dr M Levin  — gradient: max(own−sc) — ku obszarom różniącym się od mnie
+//   4 Odwrócony   — max sc (negacja Doliniarz)
+//   5 Rudy&Pumeks — own<0(spokój)→idź w górę; own≥0(alarm)→uciekaj
+//   6 Claude      — −|sc|; zawsze valid; zatrzymuje się na granicy sc=0
+fn evalOneSensor(pos:vec2f, hd:vec2f, dir:vec2f, scaledDist:f32,
+                 wDna:f32, wTrail:f32, rel:vec3f, selfColor:vec3f, beh:i32, own:f32,
+                 layerIndex:u32, seed:f32, trailMode:i32) -> vec4f {
+  // scaledDist(px) / max(worldW,worldH) = frakcja świata — niezależna od rozdzielczości ekranu
+  let spos_raw = pos + dir * (scaledDist / max(sim.worldW, sim.worldH));
+  let spos     = applyTopologyPos(spos_raw);
+  let trailVec = trailDecisionVec(spos);
+  let trailSig = trailDecisionSignal(trailVec, selfColor, rel, wTrail, trailMode);
+  let sc       = sampleFieldAny(spos, layerIndex) * wDna + trailSig;
+  var metric = 0.0; var valid = true;
+  if      (beh==0){ if(sc>0.0){valid=false;} metric=-sc; }
+  else if (beh==1){ if(sc>0.0){valid=false;} metric=sc+1000.0; }
+  else if (beh==2){
+    var eff=sc;
+    let tunnel = hash21(spos*97.13 + vec2f(seed, sim.time)) < 0.2;
+    if(sc>0.0){ if(tunnel){eff=-0.01;}else{valid=false;} }
+    metric=-eff;
+  }
+  else if (beh==4){ metric=sc; }
+  else if (beh==5){ if(own<0.0){metric=sc;} else{if(sc>0.0){valid=false;} metric=-sc;} }
+  else if (beh==6){ metric=-abs(sc); }
+  else            { metric=own-sc; }   // beh==3: Dr M Levin
+  return vec4f(spos, metric * sim.voltageScale, select(0.0, 1.0, valid));
+}
+`;
+
 function makeComputeShader(WORKGROUP_SIZE){ return /* wgsl */`
 ${SIM_PARAMS_WGSL}
 struct LayerParams {
@@ -1913,176 +2126,7 @@ struct SensorSample { dist:f32, angle:f32, relative:f32, _pad:f32, };
 // Colony brown: per-layer sorted sensor copies (MAX_LAYERS × MAX_SAMPLES)
 @group(0) @binding(6) var<storage, read> brownSensors : array<SensorSample>;
 @group(0) @binding(7) var commonMapTex : texture_2d<f32>;
-fn hash11(x:f32)->f32{ return fract(sin(x*127.1)*43758.5453123); }
-fn hash21(p:vec2f)->f32{ return fract(sin(dot(p, vec2f(127.1,311.7)))*43758.5453123); }
-fn applyLogicTurbo(a:u32, b:u32, mask:u32, bits:u32) -> u32 {
-  let bm = (1u << bits) - 1u;
-  return select(0u, ((~a & bm) & (~b & bm)), (mask & 1u) != 0u)
-       | select(0u, ((~a & bm) & b), ((mask >> 1u) & 1u) != 0u)
-       | select(0u, (a & (~b & bm)), ((mask >> 2u) & 1u) != 0u)
-       | select(0u, (a & b), ((mask >> 3u) & 1u) != 0u);
-}
-fn wrap01(v:f32) -> f32 {
-  return fract(fract(v) + 1.0);
-}
-// ── TOPOLOGY FUNCTIONS ────────────────────────────────────────────────
-// applyTopologyPos: dla sensor samplowania (tylko pozycja, bez wektora)
-// — przechodzi przez tę samą granicę co cząstka
-fn applyTopologyPos(pos: vec2f) -> vec2f {
-  let topo = i32(sim.sensorTopo + 0.5);
-  if (topo >= 1) {
-    let cr = sim.circleRadius;
-    let d  = pos - vec2f(0.5, 0.5);
-    let dist = length(d);
-    if (dist > cr && dist > 0.0001) {
-      let overshoot = dist - cr;
-      return vec2f(0.5, 0.5) - normalize(d) * max(0.001, cr - overshoot);
-    }
-    if (topo == 2 && sim.wormholeR > 0.0 && dist < sim.wormholeR && dist > 0.0001) {
-      return vec2f(0.5, 0.5) + normalize(d) * (cr - 0.001);
-    }
-    return pos;
-  }
-  return vec2f(wrap01(pos.x), wrap01(pos.y));
-}
-
-// applyTopologyFull: dla ruchu cząstki (zna kierunek ruchu)
-fn applyTopologyFull(pos: vec2f, vel: vec2f) -> vec2f {
-  let topo = i32(sim.particleTopo + 0.5); // 0=toroid 1=circle 2=circle+wormhole
-  if (topo >= 1) {
-    let cr = sim.circleRadius;
-    let d  = pos - vec2f(0.5, 0.5);
-    let dist = length(d);
-    if (dist > cr && dist > 0.0001) {
-      let overshoot = dist - cr;
-      return clamp(vec2f(0.5, 0.5) - normalize(d) * max(0.001, cr - overshoot), vec2f(0.001), vec2f(0.999));
-    }
-    if (topo == 2 && sim.wormholeR > 0.0 && dist < sim.wormholeR) {
-      // NAPRAWA: Zamiast kolizji z kwadratem, tunel wyrzuca cząstkę na krawędź przeciwległego Koła!
-      let dir = normalize(select(vec2f(1.0, 0.0), vel, length(vel) > 0.00001));
-      return clamp(vec2f(0.5, 0.5) + dir * (cr - 0.001), vec2f(0.001), vec2f(0.999));
-    }
-    return pos;
-  }
-  return vec2f(wrap01(pos.x), wrap01(pos.y));
-}
-
-fn sampleFieldDNA(pos:vec2f, layerIndex:u32) -> f32 {
-  let lp = layers[layerIndex];
-  // observerZoom moduluje bits — zoom in = drobniejsza struktura
-  let rawBits = max(1u, u32(lp.fieldInfo.z));
-  let zoomBias = i32(round(log2(max(0.01, sim.observerZoom))));
-  let bits = u32(clamp(i32(rawBits) + zoomBias, 1, 28));
-  let p = 1u << bits;
-  let mask = p - 1u;
-  let px = wrap01(pos.x);
-  let py = wrap01(pos.y);
-  let wx = min(u32(px * f32(p)), p - 1u);
-  let wy = min(u32(py * f32(p)), p - 1u);
-  let mode = u32(lp.fieldInfo.y);
-  var res:u32 = 0u;
-  if(mode <= 15u){
-    res = applyLogicTurbo(wx, wy, mode, bits);
-  } else if(mode == 16u){
-    res = (wx - wy) & mask;
-  } else if(mode == 17u){
-    res = select(wy - wx, wx - wy, wx >= wy) & mask;
-  } else if(mode == 18u){
-    res = (wx + wy) & mask;
-  } else {
-    res = (wx * wy) & mask;
-  }
-  let pc = countOneBits(res);
-  let raw = f32(i32(pc) - i32(bits - pc));
-  // normalizeDna (extra.z): dziel przez bits → wynik [-1,+1] jak w commonMap
-  return select(raw, raw / max(1.0, f32(bits)), layers[layerIndex].extra.z > 0.5);
-}
-fn sampleFieldNorm(pos:vec2f, layerIndex:u32) -> f32 {
-  let lp = layers[layerIndex];
-  let bits = max(1.0, lp.fieldInfo.z);
-  return sampleFieldDNA(pos, layerIndex) / bits;
-}
-fn sampleFieldAny(pos:vec2f, layerIndex:u32) -> f32 {
-  // Bitmap override: czytamy z prebudowanej commonMapTex (buildCommonMap zapisuje bitmapę tam)
-  if(sim.bitmapEnabled > 0.5){
-    let tpos = applyTopologyPos(pos);
-    let dim = textureDimensions(commonMapTex);
-    let cx = min(u32(tpos.x * f32(dim.x)), dim.x - 1u);
-    let cy = min(u32(tpos.y * f32(dim.y)), dim.y - 1u);
-    let v = textureLoad(commonMapTex, vec2i(i32(cx), i32(cy)), 0).r;
-    let lp = layers[layerIndex];
-    let rawBits = max(1u, u32(lp.fieldInfo.z));
-    let zoomBias = i32(round(log2(max(0.01, sim.observerZoom))));
-    let bits = f32(clamp(i32(rawBits) + zoomBias, 1, 28));
-    return v * bits;
-  }
-  if(sim.commonMap > 0.5){
-    var sum = 0.0;
-    let lc = max(1u, u32(sim.layerCount));
-    for(var li:u32=0u; li<lc; li=li+1u){
-      sum += sampleFieldNorm(pos, li);
-    }
-    let norm = sum / f32(lc);
-    let lp = layers[layerIndex];
-    let rawBits = max(1u, u32(lp.fieldInfo.z));
-    let zoomBias = i32(round(log2(max(0.01, sim.observerZoom))));
-    let bits = f32(clamp(i32(rawBits) + zoomBias, 1, 28));
-    return norm * bits;
-  }
-  return sampleFieldDNA(pos, layerIndex);
-}
-fn sampleTrail(pos:vec2f) -> vec3f {
-  let tpos = applyTopologyPos(pos);
-  let dim = textureDimensions(trailTex);
-  let w = max(dim.x, 1u);
-  let h = max(dim.y, 1u);
-  let sx = min(u32(tpos.x * f32(w)), w - 1u);
-  let sy = min(u32(tpos.y * f32(h)), h - 1u);
-  return textureLoad(trailTex, vec2i(i32(sx), i32(sy)), 0).rgb;
-}
-fn trailDecisionVec(pos:vec2f) -> vec3f {
-  let bg = vec3f(sim.bgR, sim.bgG, sim.bgB) * sim.bgAlpha;
-  let raw = sampleTrail(pos);
-  return raw - bg;
-}
-fn trailDecisionSignal(trailVec:vec3f, selfColor:vec3f, rel:vec3f, wTrail:f32, trailMode:i32) -> f32 {
-  let trailAbs = max(abs(trailVec) - vec3f(0.002), vec3f(0.0));
-  let totalTrail = trailAbs.r + trailAbs.g + trailAbs.b;
-  let totalNorm = clamp(totalTrail, 0.0, 1.0);
-  let selfDir = normalize(max(selfColor, vec3f(0.0001)));
-  let selfShare = clamp(dot(trailAbs, selfDir) / (totalTrail + 0.001), 0.0, 1.0);
-  let selfAmt = selfShare * totalNorm;
-  let otherAmt = (1.0 - selfShare) * totalNorm;
-  let emptyAmt = 1.0 - totalNorm;
-  return (rel.x * selfAmt + rel.y * otherAmt + rel.z * emptyAmt) * wTrail;
-}
-// --- helper: evaluate one sensor sample given resolved dir + rawDist ---
-fn evalOneSensor(pos:vec2f, hd:vec2f, dir:vec2f, scaledDist:f32,
-                 wDna:f32, wTrail:f32, rel:vec3f, selfColor:vec3f, beh:i32, own:f32,
-                 layerIndex:u32, seed:f32, trailMode:i32) -> vec4f { // xy=spos, z=metric, w=valid01
-  // World-space projection: scaledDist / worldW — niezależne od rozmiaru okna
-  let spos_raw = pos + dir * (scaledDist / max(sim.worldW, sim.worldH));
-  let spos = applyTopologyPos(spos_raw);
-  let trailVec = trailDecisionVec(spos);
-  let trailSignal = trailDecisionSignal(trailVec, selfColor, rel, wTrail, trailMode);
-  let sc = sampleFieldAny(spos, layerIndex)*wDna + trailSignal;
-  var metric = 0.0; var valid = true;
-  if(beh==0){      if(sc>0.0){valid=false;} metric=-sc; }
-  else if(beh==1){ if(sc>0.0){valid=false;} metric=sc+1000.0; }
-  else if(beh==2){
-    var eff=sc;
-    let tunnel=hash21(spos*97.13+vec2f(seed,sim.time))<0.2;
-    if(sc>0.0){ if(tunnel){eff=-0.01;}else{valid=false;} }
-    metric=-eff;
-  } else if(beh==4){ metric=sc; }                             // Odwrócony: max napięcie
-  else if(beh==5){                                            // Rudy & Pumeks
-    if(own < 0.0){ metric=sc; }                              // spokojnie → eksploruj w górę
-    else { if(sc>0.0){valid=false;} metric=-sc; }             // niebezpiecznie → uciekaj
-  } else if(beh==6){ metric=-abs(sc); }                       // Claude: szuka granicy sc≈0
-  else { metric=own-sc; }                                     // Dr M Levin (beh==3)
-  return vec4f(spos, metric * sim.voltageScale, select(0.0,1.0,valid));
-}
-
+${SHARED_WGSL}
 fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32)->vec4f{
   let lp = layers[layerIndex];
   let preset = presets[u32(lp.fieldInfo.w)];
@@ -2420,119 +2464,7 @@ struct Particle { pos:vec2f, vel:vec2f, life:f32, seed:f32, layer:f32, _pad:f32,
 @group(0) @binding(6) var<storage, read_write> amandaOut  : array<vec4f>;
 @group(0) @binding(7) var                    commonMapTex : texture_2d<f32>;
 
-fn hash11(x:f32)->f32{ return fract(sin(x*127.1)*43758.5453123); }
-fn hash21(p:vec2f)->f32{ return fract(sin(dot(p, vec2f(127.1,311.7)))*43758.5453123); }
-fn applyLogicTurbo(a:u32, b:u32, mask:u32, bits:u32) -> u32 {
-  let bm = (1u << bits) - 1u;
-  return select(0u, ((~a & bm) & (~b & bm)), (mask & 1u) != 0u)
-       | select(0u, ((~a & bm) & b), ((mask >> 1u) & 1u) != 0u)
-       | select(0u, (a & (~b & bm)), ((mask >> 2u) & 1u) != 0u)
-       | select(0u, (a & b), ((mask >> 3u) & 1u) != 0u);
-}
-fn wrap01(v:f32) -> f32 { return fract(fract(v) + 1.0); }
-fn sampleFieldDNA(pos:vec2f, layerIndex:u32) -> f32 {
-  let lp = layers[layerIndex];
-  let rawBits = max(1u, u32(lp.fieldInfo.z));
-  let zoomBias = i32(round(log2(max(0.01, sim.observerZoom))));
-  let bits = u32(clamp(i32(rawBits) + zoomBias, 1, 28));
-  let p = 1u << bits; let mask = p - 1u;
-  let wx = min(u32(wrap01(pos.x) * f32(p)), p - 1u);
-  let wy = min(u32(wrap01(pos.y) * f32(p)), p - 1u);
-  let mode = u32(lp.fieldInfo.y);
-  var res:u32 = 0u;
-  if(mode <= 15u){ res = applyLogicTurbo(wx, wy, mode, bits); }
-  else if(mode == 16u){ res = (wx - wy) & mask; }
-  else if(mode == 17u){ res = select(wy - wx, wx - wy, wx >= wy) & mask; }
-  else if(mode == 18u){ res = (wx + wy) & mask; }
-  else { res = (wx * wy) & mask; }
-  let pc = countOneBits(res);
-  let raw = f32(i32(pc) - i32(bits - pc));
-  // normalizeDna (extra.z): dziel przez bits → wynik [-1,+1] jak w commonMap
-  return select(raw, raw / max(1.0, f32(bits)), layers[layerIndex].extra.z > 0.5);
-}
-fn sampleFieldNorm(pos:vec2f, layerIndex:u32) -> f32 {
-  let bits = max(1.0, layers[layerIndex].fieldInfo.z);
-  return sampleFieldDNA(pos, layerIndex) / bits;
-}
-fn sampleFieldAny(pos:vec2f, layerIndex:u32) -> f32 {
-  // Bitmap override / commonMap cache — dokładnie jak w głównym compute shaderze.
-  if(sim.bitmapEnabled > 0.5 || sim.commonMap > 0.5){
-    let tpos = applyTopologyPos(pos);
-    let dim = textureDimensions(commonMapTex);
-    let cx = min(u32(tpos.x * f32(dim.x)), dim.x - 1u);
-    let cy = min(u32(tpos.y * f32(dim.y)), dim.y - 1u);
-    let v = textureLoad(commonMapTex, vec2i(i32(cx), i32(cy)), 0).r;
-    let lp = layers[layerIndex];
-    let rawBits = max(1u, u32(lp.fieldInfo.z));
-    let zoomBias = i32(round(log2(max(0.01, sim.observerZoom))));
-    let bits = f32(clamp(i32(rawBits) + zoomBias, 1, 28));
-    return v * bits;
-  }
-  return sampleFieldDNA(pos, layerIndex);
-}
-fn applyTopologyPos(pos: vec2f) -> vec2f {
-  let topo = i32(sim.sensorTopo + 0.5);
-  if (topo >= 1) {
-    let cr = sim.circleRadius;
-    let d  = pos - vec2f(0.5, 0.5);
-    let dist = length(d);
-    if (dist > cr && dist > 0.0001) {
-      let overshoot = dist - cr;
-      return vec2f(0.5, 0.5) - normalize(d) * max(0.001, cr - overshoot);
-    }
-    if (topo == 2 && sim.wormholeR > 0.0 && dist < sim.wormholeR && dist > 0.0001) {
-      return vec2f(0.5, 0.5) + normalize(d) * (cr - 0.001);
-    }
-    return pos;
-  }
-  return vec2f(wrap01(pos.x), wrap01(pos.y));
-}
-fn sampleTrail(pos:vec2f) -> vec3f {
-  let tpos = applyTopologyPos(pos);
-  let dim = textureDimensions(trailTex);
-  let w = max(dim.x, 1u); let h = max(dim.y, 1u);
-  let sx = min(u32(tpos.x * f32(w)), w - 1u);
-  let sy = min(u32(tpos.y * f32(h)), h - 1u);
-  return textureLoad(trailTex, vec2i(i32(sx), i32(sy)), 0).rgb;
-}
-fn trailDecisionVec(pos:vec2f) -> vec3f {
-  let bg = vec3f(sim.bgR, sim.bgG, sim.bgB) * sim.bgAlpha;
-  return sampleTrail(pos) - bg;
-}
-fn trailDecisionSignal(trailVec:vec3f, selfColor:vec3f, rel:vec3f, wTrail:f32, trailMode:i32) -> f32 {
-  let trailAbs = max(abs(trailVec) - vec3f(0.002), vec3f(0.0));
-  let totalTrail = trailAbs.r + trailAbs.g + trailAbs.b;
-  let totalNorm = clamp(totalTrail, 0.0, 1.0);
-  let selfDir = normalize(max(selfColor, vec3f(0.0001)));
-  let selfShare = clamp(dot(trailAbs, selfDir) / (totalTrail + 0.001), 0.0, 1.0);
-  let selfAmt = selfShare * totalNorm;
-  let otherAmt = (1.0 - selfShare) * totalNorm;
-  let emptyAmt = 1.0 - totalNorm;
-  return (rel.x * selfAmt + rel.y * otherAmt + rel.z * emptyAmt) * wTrail;
-}
-fn evalOneSensor(pos:vec2f, hd:vec2f, dir:vec2f, scaledDist:f32,
-                 wDna:f32, wTrail:f32, rel:vec3f, selfColor:vec3f, beh:i32, own:f32,
-                 layerIndex:u32, seed:f32, trailMode:i32) -> vec4f {
-  // World-space projection: scaledDist / worldW — niezależne od rozmiaru okna
-  let spos_raw = pos + dir * (scaledDist / max(sim.worldW, sim.worldH));
-  let spos = applyTopologyPos(spos_raw);
-  let tv = trailDecisionVec(spos);
-  let ts = trailDecisionSignal(tv, selfColor, rel, wTrail, trailMode);
-  let sc = sampleFieldAny(spos, layerIndex)*wDna + ts;
-  var metric = 0.0; var valid = true;
-  if(beh==0){      if(sc>0.0){valid=false;} metric=-sc; }
-  else if(beh==1){ if(sc>0.0){valid=false;} metric=sc+1000.0; }
-  else if(beh==2){
-    var eff=sc;
-    let tunnel=hash21(spos*97.13+vec2f(seed,sim.time))<0.2;
-    if(sc>0.0){ if(tunnel){eff=-0.01;}else{valid=false;} }
-    metric=-eff;
-  } else if(beh==4){ metric=sc; }
-  else if(beh==5){ if(own < 0.0){ metric=sc; } else { if(sc>0.0){valid=false;} metric=-sc; } }
-  else if(beh==6){ metric=-abs(sc); }
-  else { metric=own-sc; }
-  return vec4f(spos, metric * sim.voltageScale, select(0.0,1.0,valid));
-}
+${SHARED_WGSL}
 fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32) -> vec4f {
   let lp = layers[layerIndex];
   let preset     = presets[u32(lp.fieldInfo.w)];
