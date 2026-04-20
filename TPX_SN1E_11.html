@@ -3,78 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Symulator Światła · NOT REAL ENGINE · 1.0</title>
-<!--
-CHANGELOG
-─────────────────────────────────────────────────────────────────────
-v1.0  (0.9 → 1.0)  —  sesja 2025-04-19
-─────────────────────────────────────────────────────────────────────
-[video]   codec order: mp4/avc1 → webm/vp8 → webm/vp9 → webm
-          mp4 path: brak fixWebmDuration, extension .mp4
-          kompatybilność: Clipchamp, Windows, YouTube
-[video]   simState.recSaveMeta (false) — toggle "Meta z filmem" w DEBUG
-
-[save]    Zapisz → saveStateAsLight(): push do taśmy + sessionExportLight()
-[save]    Wczytaj → sessionImportLight()
-[save]    usunięto: exportState(), importStateFromFile()
-
-[life]    nowy model: mode('eternal'|'mortal') jako root decyzji
-          onDeath('vanish'|'emitter'|'here'|'scatter') zastąpił respawnMode
-          birth('random'|'keep'|'emitter') zastąpił velocityMode
-          panel warunkowy: onDeath/birth/lifespan tylko gdy mode='mortal'
-          preset "Kwant" (scatter + mortal) dodany
-          applyLifePreset auto-ustawia lifespan
-          backwards compat: gasLife() obsługuje stare .light
-          shader: scatter = respawnMode 3 (random rx,ry)
-
-[bitmap]  commonMapMode: 'off'|'dna'|'bitmap' zastąpił commonMap+bitmapEnabled
-          _switch przepisany na N opcji; type:'switch' dla 3-button seg control
-          buildCommonMap shader: gdy bitmapEnabled → sample bitmapTex nie DNA
-          sampleFieldAny compute shader: gdy bitmapEnabled → textureLoad(commonMapTex)
-          ensureCommonMapCache() wywołany w frame loop (był martwy)
-          binding 7 (commonMapTex) dodany do computeBindGroups
-          bitmapPreviewData (CPU copy) → drawCommonVizInto → podgląd w GAZY
-          wbudowane ikony jako presety bitmap (ICONS → canvas → r8unorm texture)
-          UI: [Nie][DNA][Mapa] w sekcji Tryby, sub-opcje widoczne tylko gdy Mapa
-
-─────────────────────────────────────────────────────────────────────
-NASTĘPNA SESJA — lista tasków
-─────────────────────────────────────────────────────────────────────
-TODO [dark theme + i18n]  ✓ DONE — dark/light + PL/EN toggle w top barze
-  · Architektura: UI_TOKENS = { colors: { light:{}, dark:{} }, text: { pl:{}, en:{} } }
-  · Przełącznik w top barze (już jest "Dark" button, TODO: applyTheme linia 5083)
-  · Drugie sety kolorów do wycyzelowania z Amandą
-  · i18n: głównie param registry (label) + sekcje
-  · System z łatwym rozszerzaniem o kolejne języki/motywy
-
-TODO [zakresy parametrów]
-  · Pass po każdym parametrze — rozszerzyć min/max dla efektów ekstremalnych
-  · Priorytety: rozdzielczość, rozmiar świata, zasięg sensora, głębia bitowa
-
-TODO [uzupełnienie presetów sensorycznych i decyzyjnych]
-  · Osobny pass, kilka nowych presetów do dopisania
-
-TODO [bitmapy nice-to-have]
-  · "Zapisz mapę wspólną jako bitmapę" — GPU readback r32float → canvas
-  · Wymaga staging buffer + mapAsync, podobnie jak Amanda readback
-
-TODO [ikony — weryfikacja]
-  · Pass z Amandą kiedy będzie gotowa lista co gdzie brakuje
-
-TODO [light format cleanup przed publikacją]
-  · Usunąć backwards compat (gasLife() stare nazwy pól)
-  · Ujednolicić format .light/1 do finalnej specyfikacji
-  · Versioning w magic stringu: 'tempolux.light/2'
-
-TODO [QA przejazd]
-  · Przejechać po każdym parametrze czy wygląda na działający
-  · Sprawdzić life/death presety z nowym modelem
-  · Test bitmap z różnymi zdjęciami
-
-TODO [strona i publikacja]
-  · Osobna sesja — poza tym plikiem
-─────────────────────────────────────────────────────────────────────
--->
+<title>Światło NOTREAL 1 ENGINE</title>
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap');
 /* CSS baseline — canvas i HUD używają tych zmiennych */
@@ -1634,42 +1563,41 @@ function sanitizeParticleConfig(){
 }
 function resize(){
   const dpr = Math.min(devicePixelRatio||1, 2);
-  // Projekcja: stały rozmiar w CSS px — niezależny od okna przeglądarki
   const projW = simState.projW || 1280;
   const projH = simState.projH || 720;
   const w = Math.max(1, Math.floor(projW * dpr));
   const h = Math.max(1, Math.floor(projH * dpr));
-  console.log(`[resize] proj=${projW}×${projH} dpr=${dpr} canvas=${w}×${h}`);
+
   if(canvas.width !== w || canvas.height !== h){
     canvas.width = w; canvas.height = h;
     overlayCanvas.width = w; overlayCanvas.height = h;
     if(device && context && format) context.configure({device, format, alphaMode:'premultiplied'});
   }
-  // Canvas CSS = fixed projW×projH, wyśrodkowany przez flex w cvWrap
-  canvas.style.width  = overlayCanvas.style.width  = projW + 'px';
+
+  canvas.style.width = overlayCanvas.style.width = projW + 'px';
   canvas.style.height = overlayCanvas.style.height = projH + 'px';
-  // Canvas absolutnie pozycjonowany wewnątrz flex — centrowanie przez inset
-  canvas.style.top = overlayCanvas.style.top = '';
-  canvas.style.left = overlayCanvas.style.left = '';
-  canvas.style.position = overlayCanvas.style.position = 'relative';
-  // uiCanvas pokrywa całe okno (UI panele, top bar)
+  
+  // TWARDE TRZYMANIE POZYCJI I ORIGINU
+  canvas.style.position = overlayCanvas.style.position = 'absolute';
+  canvas.style.left = overlayCanvas.style.left = '0px';
+  canvas.style.top = overlayCanvas.style.top = '0px';
+  canvas.style.transformOrigin = overlayCanvas.style.transformOrigin = '0 0';
+
   const rect = cvWrap.getBoundingClientRect();
   const cssW = Math.floor(rect.width), cssH = Math.floor(rect.height);
   if(uiCanvas.width !== cssW || uiCanvas.height !== cssH){
     uiCanvas.width = cssW; uiCanvas.height = cssH;
   }
-  uiCanvas.style.width = cssW + 'px'; uiCanvas.style.height = cssH + 'px';
-  if(!cameraInited){ cameraInited = true; fitToView(); return; }
-  applyTransform(); renderOverlay();
-  const ctx2 = canvas.getContext('2d');
-  if(ctx2 && !device){
-    ctx2.strokeStyle='rgba(184,146,42,0.8)'; ctx2.lineWidth=2;
-    ctx2.strokeRect(4,4,canvas.width-8,canvas.height-8);
-    ctx2.beginPath(); ctx2.moveTo(0,0); ctx2.lineTo(canvas.width,canvas.height);
-    ctx2.moveTo(canvas.width,0); ctx2.lineTo(0,canvas.height); ctx2.stroke();
-    ctx2.fillStyle='rgba(184,146,42,0.9)'; ctx2.font=`${Math.max(12,canvas.height*0.05)}px monospace`;
-    ctx2.fillText(`${canvas.width}×${canvas.height} · waiting for WebGPU`, 16, canvas.height/2);
+  uiCanvas.style.width = cssW + 'px';
+  uiCanvas.style.height = cssH + 'px';
+
+  if(!cameraInited){
+    cameraInited = true;
+    fitToView();
+    return;
   }
+  applyTransform();
+  renderOverlay();
 }
 function setStatus(msg){statusHint.textContent = msg;}
 
@@ -6014,21 +5942,36 @@ function applyProjectionViewport(){
   const projH = simState.projH || 720;
   const w = Math.max(1, Math.floor(projW * dpr));
   const h = Math.max(1, Math.floor(projH * dpr));
+
   if(canvas.width !== w || canvas.height !== h){
     canvas.width = w; canvas.height = h;
     overlayCanvas.width = w; overlayCanvas.height = h;
     if(device && context && format) context.configure({device, format, alphaMode:'premultiplied'});
-    simState.worldW = null; simState.worldH = null;  // reset world dims
-    createTrailTargets(); createCommonMapTarget(); rebuildTrailBindGroups();
+    
+    simState.worldW = null; 
+    simState.worldH = null; 
+    
+    createTrailTargets();
+    createCommonMapTarget();
+    rebuildTrailBindGroups();
+    
     clearTimeout(_resizeRebuildTimer);
-    _resizeRebuildTimer = setTimeout(() => { if(device) rebuild(); }, 100);
+    _resizeRebuildTimer = setTimeout(() => {
+      if(device) rebuild();
+    }, 100);
   }
-  canvas.style.width  = overlayCanvas.style.width  = projW + 'px';
+
+  canvas.style.width = overlayCanvas.style.width = projW + 'px';
   canvas.style.height = overlayCanvas.style.height = projH + 'px';
+  
+  // TWARDE TRZYMANIE POZYCJI I ORIGINU
   canvas.style.position = overlayCanvas.style.position = 'absolute';
   canvas.style.left = overlayCanvas.style.left = '0px';
   canvas.style.top = overlayCanvas.style.top = '0px';
-  applyTransform(); renderOverlay();
+  canvas.style.transformOrigin = overlayCanvas.style.transformOrigin = '0 0';
+
+  applyTransform();
+  renderOverlay();
 }
 window.addEventListener('resize', onViewportResize);
 new ResizeObserver(onViewportResize).observe(cvWrap);
@@ -6104,7 +6047,7 @@ function rebuildAmandaBindGroups(){
     {binding:4, resource: trailViews[i]},
     {binding:5, resource:{buffer:particleBuffer}},
     {binding:6, resource:{buffer:amandaOutBuffer}},
-    {binding:7, resource: bitmapView},
+    {binding:7, resource: commonMapView},
   ]}));
 }
 function rebuildTrailBindGroups(){
