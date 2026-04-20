@@ -231,6 +231,7 @@ function setLayerCountFromGasMenu(nextCount, nextSelected=selectedLayer){
   simState.layerCount = clamp(Math.round(nextCount)||1, 1, MAX_LAYERS);
   selectedLayer = clamp(Math.round(nextSelected)||0, 0, simState.layerCount-1);
   ensureGasStorage();
+syncWorldState();
   sanitizeGasParticleCounts();
   invalidateCommonGpuCache();
   rebuild();
@@ -416,6 +417,8 @@ const simState = {
   observerLink: false,   // czy zoom kamery moduluje bits (observer zoom)
   observerBaseScale: 1.0,// captured zoom baseline
   worldScale: 1.0,       // rozmiar świata symulacji względem canvasu: <1 = sensory dalej sięgają, >1 = bliżej
+  worldW: 1.0,
+  worldH: 1.0,
   simRes: 'auto',
   simSubsteps: 1,
   hideHud: false,
@@ -577,6 +580,8 @@ const TRAIL_FORMAT = 'rgba8unorm';
 let particleCount = 0, perLayerCount = 0, selectedLayer = 0, selectedObserved = 0;
 let lastTime = 0, fpsSmooth = 0, _frameCount = 0;
 let scale=1, panX=0, panY=0, rotation=0, dragMode='none', dragSX=0, dragSY=0, dragEmitGi=-1;
+const world = { w: 1.0, h: 1.0 };
+const camera = { cx: 0.5, cy: 0.5, zoom: 1.0, rot: 0.0 };
 let cameraInited=false;
 let showBigSensor=false;
 const WINDOW_TOGGLE_ORDER = ['sim','gas','particles','amanda','session','camera','debug','controls'];
@@ -616,6 +621,12 @@ const sensorData = new Float32Array(MAX_PRESETS * MAX_SAMPLES * 4);
 // Colony brown buffer: per-layer sorted sensor copies (6 layers × 8 samples × 4 floats)
 const brownSensorData = new Float32Array(MAX_LAYERS * MAX_SAMPLES * 4);
 let layersDirty = true;
+
+
+function syncWorldState(){
+  world.w = Math.max(1e-6, simState.worldW || 1.0);
+  world.h = Math.max(1e-6, simState.worldH || 1.0);
+}
 
 function hexToRgb01(hex){const h=hex.replace('#','');return [parseInt(h.slice(0,2),16)/255,parseInt(h.slice(2,4),16)/255,parseInt(h.slice(4,6),16)/255];}
 function clamp(v,a,b){return Math.min(b,Math.max(a,v));}
@@ -3354,7 +3365,50 @@ window.addEventListener('keydown', e=>{
   }
 });
 
-function applyTransform(){ const deg=rotation*180/Math.PI; const tr=`translate(${panX}px,${panY}px) rotate(${deg}deg) scale(${scale})`; canvas.style.transform=tr; overlayCanvas.style.transform=tr; invalidateCommonGpuCache(); debugStats.zoom=`${scale.toFixed(2)}×${rotation!==0?` · ${Math.round(deg)}°`:''}`; }
+
+function syncCameraFromView(){
+  const dpr=Math.min(devicePixelRatio||1,2);
+  const rect=cvWrap.getBoundingClientRect();
+  const vw=Math.max(1, rect.width);
+  const vh=Math.max(1, rect.height);
+  const cw=canvas.width/dpr, ch=canvas.height/dpr;
+  const wx = (vw*0.5 - panX) / Math.max(scale,1e-6);
+  const wy = (vh*0.5 - panY) / Math.max(scale,1e-6);
+  camera.cx = (wx * dpr) / Math.max(cw,1) * world.w;
+  camera.cy = (wy * dpr) / Math.max(ch,1) * world.h;
+  camera.zoom = scale;
+  camera.rot = rotation;
+}
+function worldToCanvas(wx, wy){
+  return {
+    x: (wx / Math.max(world.w,1e-6)) * canvas.width,
+    y: (wy / Math.max(world.h,1e-6)) * canvas.height
+  };
+}
+function canvasToWorld(px, py){
+  return {
+    x: (px / Math.max(canvas.width,1)) * world.w,
+    y: (py / Math.max(canvas.height,1)) * world.h
+  };
+}
+function worldToScreen(wx, wy){
+  const pt = worldToCanvas(wx, wy);
+  const dpr=Math.min(devicePixelRatio||1,2);
+  const x0 = pt.x / dpr;
+  const y0 = pt.y / dpr;
+  const rect=cvWrap.getBoundingClientRect();
+  const c=Math.cos(rotation), s=Math.sin(rotation);
+  return {
+    x: panX + x0*c - y0*s,
+    y: panY + x0*s + y0*c
+  };
+}
+function screenToWorld(ex, ey){
+  const wp = s2w(ex, ey);
+  return canvasToWorld(wp.x, wp.y);
+}
+
+function applyTransform(){ const deg=rotation*180/Math.PI; const tr=`translate(${panX}px,${panY}px) rotate(${deg}deg) scale(${scale})`; canvas.style.transform=tr; overlayCanvas.style.transform=tr; syncCameraFromView(); invalidateCommonGpuCache(); debugStats.zoom=`${scale.toFixed(2)}×${rotation!==0?` · ${Math.round(deg)}°`:''}`; }
 function fitToView(){
   const dpr=Math.min(devicePixelRatio||1,2);
   const rect=cvWrap.getBoundingClientRect();
@@ -3366,9 +3420,14 @@ function fitToView(){
   panX=(rect.width-cw*scale)/2;
   panY=(rect.height-ch*scale)/2;
   applyTransform();
+  syncCameraFromView();
 }
 function s2w(ex,ey){ const rect=cvWrap.getBoundingClientRect(); const dx=(ex-rect.left)-panX, dy=(ey-rect.top)-panY; const c=Math.cos(-rotation), s=Math.sin(-rotation); const dpr=Math.min(devicePixelRatio||1,2); return {x:((dx*c-dy*s)*dpr)/scale, y:((dx*s+dy*c)*dpr)/scale}; }
-function emitterScreenPos(gi){ const g=simState.gases[gi]; const dpr=Math.min(devicePixelRatio||1,2); const x=(g.emitter.x*canvas.width)/dpr*scale, y=(g.emitter.y*canvas.height)/dpr*scale; const c=Math.cos(rotation), s=Math.sin(rotation); return {x:panX + x*c - y*s, y:panY + x*s + y*c}; }
+function emitterScreenPos(gi){
+  const g=simState.gases[gi];
+  const pt = worldToScreen(g.emitter.x * world.w, g.emitter.y * world.h);
+  return pt;
+}; }
 function findEmitter(ex,ey){ const rect=cvWrap.getBoundingClientRect(); for(let gi=simState.layerCount-1; gi>=0; gi--){ const pt=emitterScreenPos(gi); if(Math.hypot(ex-rect.left-pt.x, ey-rect.top-pt.y) < 16) return gi; } return -1; }
 function moveEmitter(e){
   const gi=dragEmitGi>=0?dragEmitGi:selectedLayer;
@@ -5037,6 +5096,32 @@ function drawCameraPanel(ui){
     label:'Pan Y', type:'number', min:-4000, max:4000, step:10,
     get: () => Math.round(panY), set: v=>{ panY=v; applyTransform(); },
   });
+  ui.row('cam.cx', {
+    label:'Center X', type:'number', min:0, max:1000, step:1,
+    fmt: v => (v/1000).toFixed(3),
+    get: () => Math.round(camera.cx * 1000),
+    set: v  => {
+      camera.cx = Math.max(0, Math.min(world.w, v/1000));
+      const dpr=Math.min(devicePixelRatio||1,2);
+      const rect=cvWrap.getBoundingClientRect();
+      const cw=canvas.width/dpr;
+      panX = rect.width*0.5 - ((camera.cx / Math.max(world.w,1e-6)) * cw) * scale;
+      applyTransform();
+    },
+  });
+  ui.row('cam.cy', {
+    label:'Center Y', type:'number', min:0, max:1000, step:1,
+    fmt: v => (v/1000).toFixed(3),
+    get: () => Math.round(camera.cy * 1000),
+    set: v  => {
+      camera.cy = Math.max(0, Math.min(world.h, v/1000));
+      const dpr=Math.min(devicePixelRatio||1,2);
+      const rect=cvWrap.getBoundingClientRect();
+      const ch=canvas.height/dpr;
+      panY = rect.height*0.5 - ((camera.cy / Math.max(world.h,1e-6)) * ch) * scale;
+      applyTransform();
+    },
+  });
   ui.row('cam.rot', {
     label:'Obrót', type:'number', min:-180, max:180, step:1,
     fmt: v => v+'°',
@@ -5733,7 +5818,7 @@ function renderOverlay(){
   for(let gi=0; gi<simState.layerCount; gi++){
     const g=simState.gases[gi];
     const isPoint = g.lc.mode==='point';
-    const px=g.emitter.x*overlayCanvas.width, py=g.emitter.y*overlayCanvas.height;
+    const p0=worldToCanvas(g.emitter.x * world.w, g.emitter.y * world.h); const px=p0.x, py=p0.y;
     const active = gi===selectedLayer;
     const alpha = isPoint ? (active?'':'88') : (active?'55':'33');
     overlayCtx.strokeStyle = g.color + alpha;
@@ -5751,7 +5836,6 @@ function renderOverlay(){
       const heading={x:g.emitter.vx||0.001, y:g.emitter.vy||0};
       const hlen=Math.hypot(heading.x,heading.y)||1;
       const hx=heading.x/hlen, hy=heading.y/hlen;
-      const canW=overlayCanvas.width, canH=overlayCanvas.height;
       for(let si=0; si<preset.samples.length; si++){
         const s=preset.samples[si];
         const dist=s[0]*sensorScale, ang=s[1], rel=s[2]>0.5;
@@ -5761,8 +5845,15 @@ function renderOverlay(){
         // ZMIENIONE: Aplikacja worldScl dla linii rysowanych na ekranie!
         const worldDist = (dist / Math.max(canvas.width, canvas.height, 1)) / worldScl; 
         
-        const tx=((g.emitter.x+dir.x*worldDist+1)%1)*canW;
-        const ty=((g.emitter.y+dir.y*worldDist+1)%1)*canH;
+        let wx = g.emitter.x + dir.x*worldDist;
+        let wy = g.emitter.y + dir.y*worldDist;
+        if(simState.sensorTopology===0){
+          wx = ((wx % world.w) + world.w) % world.w;
+          wy = ((wy % world.h) + world.h) % world.h;
+        }
+        const p1 = worldToCanvas(wx, wy);
+        const tx=p1.x;
+        const ty=p1.y;
         overlayCtx.strokeStyle=rel?'rgba(255,220,60,0.5)':'rgba(180,180,255,0.45)';
         overlayCtx.lineWidth=1*dpr;
         overlayCtx.setLineDash([3*dpr,3*dpr]);
@@ -5786,8 +5877,9 @@ function renderOverlay(){
     overlayCtx.shadowBlur = trailStyle.glow;
     overlayCtx.beginPath();
     for(let i = startI; i < op.trail.length; i++){
-      const px = op.trail[i].x * canvas.width;
-      const py = op.trail[i].y * canvas.height;
+      const pp = worldToCanvas(op.trail[i].x * world.w, op.trail[i].y * world.h);
+      const px = pp.x;
+      const py = pp.y;
       i === startI ? overlayCtx.moveTo(px, py) : overlayCtx.lineTo(px, py);
     }
     overlayCtx.stroke();
@@ -6172,6 +6264,7 @@ async function init(){
 }
 
 function rebuild(){
+  syncWorldState();
   resize();
   sanitizeParticleConfig();
   particleCount = Math.min(sanitizeGasParticleCounts(), getMaxParticlesByApi());
