@@ -231,7 +231,6 @@ function setLayerCountFromGasMenu(nextCount, nextSelected=selectedLayer){
   simState.layerCount = clamp(Math.round(nextCount)||1, 1, MAX_LAYERS);
   selectedLayer = clamp(Math.round(nextSelected)||0, 0, simState.layerCount-1);
   ensureGasStorage();
-syncWorldState();
   sanitizeGasParticleCounts();
   invalidateCommonGpuCache();
   rebuild();
@@ -417,8 +416,6 @@ const simState = {
   observerLink: false,   // czy zoom kamery moduluje bits (observer zoom)
   observerBaseScale: 1.0,// captured zoom baseline
   worldScale: 1.0,       // rozmiar świata symulacji względem canvasu: <1 = sensory dalej sięgają, >1 = bliżej
-  worldW: 1.0,
-  worldH: 1.0,
   simRes: 'auto',
   simSubsteps: 1,
   hideHud: false,
@@ -580,8 +577,6 @@ const TRAIL_FORMAT = 'rgba8unorm';
 let particleCount = 0, perLayerCount = 0, selectedLayer = 0, selectedObserved = 0;
 let lastTime = 0, fpsSmooth = 0, _frameCount = 0;
 let scale=1, panX=0, panY=0, rotation=0, dragMode='none', dragSX=0, dragSY=0, dragEmitGi=-1;
-const world = { w: 1.0, h: 1.0 };
-const camera = { cx: 0.5, cy: 0.5, zoom: 1.0, rot: 0.0 };
 let cameraInited=false;
 let showBigSensor=false;
 const WINDOW_TOGGLE_ORDER = ['sim','gas','particles','amanda','session','camera','debug','controls'];
@@ -621,12 +616,6 @@ const sensorData = new Float32Array(MAX_PRESETS * MAX_SAMPLES * 4);
 // Colony brown buffer: per-layer sorted sensor copies (6 layers × 8 samples × 4 floats)
 const brownSensorData = new Float32Array(MAX_LAYERS * MAX_SAMPLES * 4);
 let layersDirty = true;
-
-
-function syncWorldState(){
-  world.w = Math.max(1e-6, simState.worldW || 1.0);
-  world.h = Math.max(1e-6, simState.worldH || 1.0);
-}
 
 function hexToRgb01(hex){const h=hex.replace('#','');return [parseInt(h.slice(0,2),16)/255,parseInt(h.slice(2,4),16)/255,parseInt(h.slice(4,6),16)/255];}
 function clamp(v,a,b){return Math.min(b,Math.max(a,v));}
@@ -3365,50 +3354,7 @@ window.addEventListener('keydown', e=>{
   }
 });
 
-
-function syncCameraFromView(){
-  const dpr=Math.min(devicePixelRatio||1,2);
-  const rect=cvWrap.getBoundingClientRect();
-  const vw=Math.max(1, rect.width);
-  const vh=Math.max(1, rect.height);
-  const cw=canvas.width/dpr, ch=canvas.height/dpr;
-  const wx = (vw*0.5 - panX) / Math.max(scale,1e-6);
-  const wy = (vh*0.5 - panY) / Math.max(scale,1e-6);
-  camera.cx = (wx * dpr) / Math.max(cw,1) * world.w;
-  camera.cy = (wy * dpr) / Math.max(ch,1) * world.h;
-  camera.zoom = scale;
-  camera.rot = rotation;
-}
-function worldToCanvas(wx, wy){
-  return {
-    x: (wx / Math.max(world.w,1e-6)) * canvas.width,
-    y: (wy / Math.max(world.h,1e-6)) * canvas.height
-  };
-}
-function canvasToWorld(px, py){
-  return {
-    x: (px / Math.max(canvas.width,1)) * world.w,
-    y: (py / Math.max(canvas.height,1)) * world.h
-  };
-}
-function worldToScreen(wx, wy){
-  const pt = worldToCanvas(wx, wy);
-  const dpr=Math.min(devicePixelRatio||1,2);
-  const x0 = pt.x / dpr;
-  const y0 = pt.y / dpr;
-  const rect=cvWrap.getBoundingClientRect();
-  const c=Math.cos(rotation), s=Math.sin(rotation);
-  return {
-    x: panX + x0*c - y0*s,
-    y: panY + x0*s + y0*c
-  };
-}
-function screenToWorld(ex, ey){
-  const wp = s2w(ex, ey);
-  return canvasToWorld(wp.x, wp.y);
-}
-
-function applyTransform(){ const deg=rotation*180/Math.PI; const tr=`translate(${panX}px,${panY}px) rotate(${deg}deg) scale(${scale})`; canvas.style.transform=tr; overlayCanvas.style.transform=tr; syncCameraFromView(); invalidateCommonGpuCache(); debugStats.zoom=`${scale.toFixed(2)}×${rotation!==0?` · ${Math.round(deg)}°`:''}`; }
+function applyTransform(){ const deg=rotation*180/Math.PI; const tr=`translate(${panX}px,${panY}px) rotate(${deg}deg) scale(${scale})`; canvas.style.transform=tr; overlayCanvas.style.transform=tr; invalidateCommonGpuCache(); debugStats.zoom=`${scale.toFixed(2)}×${rotation!==0?` · ${Math.round(deg)}°`:''}`; }
 function fitToView(){
   const dpr=Math.min(devicePixelRatio||1,2);
   const rect=cvWrap.getBoundingClientRect();
@@ -3420,14 +3366,40 @@ function fitToView(){
   panX=(rect.width-cw*scale)/2;
   panY=(rect.height-ch*scale)/2;
   applyTransform();
-  syncCameraFromView();
 }
 function s2w(ex,ey){ const rect=cvWrap.getBoundingClientRect(); const dx=(ex-rect.left)-panX, dy=(ey-rect.top)-panY; const c=Math.cos(-rotation), s=Math.sin(-rotation); const dpr=Math.min(devicePixelRatio||1,2); return {x:((dx*c-dy*s)*dpr)/scale, y:((dx*s+dy*c)*dpr)/scale}; }
-function emitterScreenPos(gi){
-  const g=simState.gases[gi];
-  const pt = worldToScreen(g.emitter.x * world.w, g.emitter.y * world.h);
-  return pt;
+
+// ── Kanoniczne transformy world ↔ screen ────────────────────────────────────
+// world = [0,1]² przestrzeń symulacji
+// screen = piksele overlayCanvas (nie CSS piksele — fizyczne piksele canvasu)
+//
+// Kamera: (panX, panY) w CSS pikselach, scale, rotation — aplikowane przez CSS transform.
+// overlayCanvas ma ten sam transform co gpuCanvas, więc rysujemy w przestrzeni
+// "pre-transform" canvasu (physical pixels, origin top-left).
+//
+// worldToScreen: world [0,1] → canvas physical pixels
+function worldToScreen(wx, wy){
+  const dpr = Math.min(devicePixelRatio||1, 2);
+  return {
+    x: wx * (overlayCanvas.width),
+    y: wy * (overlayCanvas.height),
+  };
 }
+// screenToWorld: canvas physical pixels → world [0,1]
+function screenToWorld(sx, sy){
+  return {
+    x: sx / overlayCanvas.width,
+    y: sy / overlayCanvas.height,
+  };
+}
+// worldDist: odległość w world units z odległości sensorowej (rawDist w SENSOR_UNIT_PX)
+// Spójna z GPU evalOneSensor: scaledDist / (canvasSize * worldScale)
+function worldDist(rawDistPx, sensorScale){
+  const canvasDim = Math.max(overlayCanvas.width, overlayCanvas.height, 1);
+  const worldScl  = Math.max(0.05, simState.worldScale || 1.0);
+  return (rawDistPx * sensorScale) / (canvasDim * worldScl);
+}
+function emitterScreenPos(gi){ const g=simState.gases[gi]; const dpr=Math.min(devicePixelRatio||1,2); const x=(g.emitter.x*canvas.width)/dpr*scale, y=(g.emitter.y*canvas.height)/dpr*scale; const c=Math.cos(rotation), s=Math.sin(rotation); return {x:panX + x*c - y*s, y:panY + x*s + y*c}; }
 function findEmitter(ex,ey){ const rect=cvWrap.getBoundingClientRect(); for(let gi=simState.layerCount-1; gi>=0; gi--){ const pt=emitterScreenPos(gi); if(Math.hypot(ex-rect.left-pt.x, ey-rect.top-pt.y) < 16) return gi; } return -1; }
 function moveEmitter(e){
   const gi=dragEmitGi>=0?dragEmitGi:selectedLayer;
@@ -5096,32 +5068,6 @@ function drawCameraPanel(ui){
     label:'Pan Y', type:'number', min:-4000, max:4000, step:10,
     get: () => Math.round(panY), set: v=>{ panY=v; applyTransform(); },
   });
-  ui.row('cam.cx', {
-    label:'Center X', type:'number', min:0, max:1000, step:1,
-    fmt: v => (v/1000).toFixed(3),
-    get: () => Math.round(camera.cx * 1000),
-    set: v  => {
-      camera.cx = Math.max(0, Math.min(world.w, v/1000));
-      const dpr=Math.min(devicePixelRatio||1,2);
-      const rect=cvWrap.getBoundingClientRect();
-      const cw=canvas.width/dpr;
-      panX = rect.width*0.5 - ((camera.cx / Math.max(world.w,1e-6)) * cw) * scale;
-      applyTransform();
-    },
-  });
-  ui.row('cam.cy', {
-    label:'Center Y', type:'number', min:0, max:1000, step:1,
-    fmt: v => (v/1000).toFixed(3),
-    get: () => Math.round(camera.cy * 1000),
-    set: v  => {
-      camera.cy = Math.max(0, Math.min(world.h, v/1000));
-      const dpr=Math.min(devicePixelRatio||1,2);
-      const rect=cvWrap.getBoundingClientRect();
-      const ch=canvas.height/dpr;
-      panY = rect.height*0.5 - ((camera.cy / Math.max(world.h,1e-6)) * ch) * scale;
-      applyTransform();
-    },
-  });
   ui.row('cam.rot', {
     label:'Obrót', type:'number', min:-180, max:180, step:1,
     fmt: v => v+'°',
@@ -5796,100 +5742,95 @@ function drawCanvasUI(){
 function renderOverlay(){
   overlayCtx.clearRect(0,0,overlayCanvas.width,overlayCanvas.height);
   const dpr=Math.min(devicePixelRatio||1,2);
+
+  // ── Granice topologii ──────────────────────────────────────────────────────
   if((simState.particleTopology||0) >= 1 || (simState.sensorTopology||0) >= 1 || (simState.emitterTopology||0) >= 1){
-    const r = simState.circleRadius ?? 0.45;
-    const cx = overlayCanvas.width/2, cy = overlayCanvas.height/2;
+    const r  = simState.circleRadius ?? 0.45;
+    const c  = worldToScreen(0.5, 0.5);
     const px = r * overlayCanvas.width;
     overlayCtx.save();
     overlayCtx.strokeStyle = 'rgba(255,255,255,0.12)';
     overlayCtx.lineWidth = 1;
     overlayCtx.setLineDash([4,8]);
-    overlayCtx.beginPath(); overlayCtx.arc(cx,cy,px,0,Math.PI*2); overlayCtx.stroke();
-    
-    // Rysuj tunel Wormhole wewnątrz układu (delikatny czerwony jako ostrzeżenie)
+    overlayCtx.beginPath(); overlayCtx.arc(c.x, c.y, px, 0, Math.PI*2); overlayCtx.stroke();
     if((simState.particleTopology||0) === 2 || (simState.sensorTopology||0) === 2 || (simState.emitterTopology||0) === 2){
       const wr = simState.wormholeR ?? 0.04;
       const wx = wr * overlayCanvas.width;
-      overlayCtx.strokeStyle = 'rgba(239, 68, 68, 0.25)'; // Użycie akcentu negatywnego
-      overlayCtx.beginPath(); overlayCtx.arc(cx,cy,wx,0,Math.PI*2); overlayCtx.stroke();
+      overlayCtx.strokeStyle = 'rgba(239, 68, 68, 0.25)';
+      overlayCtx.beginPath(); overlayCtx.arc(c.x, c.y, wx, 0, Math.PI*2); overlayCtx.stroke();
     }
     overlayCtx.restore();
   }
+
+  // ── Emitory i sensory ──────────────────────────────────────────────────────
   for(let gi=0; gi<simState.layerCount; gi++){
-    const g=simState.gases[gi];
-    const isPoint = g.lc.mode==='point';
-    const p0=worldToCanvas(g.emitter.x * world.w, g.emitter.y * world.h); const px=p0.x, py=p0.y;
-    const active = gi===selectedLayer;
-    const alpha = isPoint ? (active?'':'88') : (active?'55':'33');
+    const g   = simState.gases[gi];
+    const ep  = worldToScreen(g.emitter.x, g.emitter.y);
+    const isPoint = g.lc.mode === 'point';
+    const active  = gi === selectedLayer;
+    const alpha   = isPoint ? (active?'':'88') : (active?'55':'33');
     overlayCtx.strokeStyle = g.color + alpha;
-    overlayCtx.lineWidth = isPoint ? 2*dpr : 1*dpr;
+    overlayCtx.lineWidth   = isPoint ? 2*dpr : 1*dpr;
     if(!isPoint) overlayCtx.setLineDash([4*dpr, 4*dpr]);
-    const r = isPoint ? 10*dpr : 7*dpr;
-    overlayCtx.beginPath(); overlayCtx.arc(px,py,r,0,Math.PI*2); overlayCtx.stroke();
+    const r   = isPoint ? 10*dpr : 7*dpr;
+    overlayCtx.beginPath(); overlayCtx.arc(ep.x, ep.y, r, 0, Math.PI*2); overlayCtx.stroke();
     const arm = isPoint ? 14*dpr : 10*dpr;
-    overlayCtx.beginPath(); overlayCtx.moveTo(px-arm,py); overlayCtx.lineTo(px+arm,py); overlayCtx.moveTo(px,py-arm); overlayCtx.lineTo(px,py+arm); overlayCtx.stroke();
+    overlayCtx.beginPath(); overlayCtx.moveTo(ep.x-arm,ep.y); overlayCtx.lineTo(ep.x+arm,ep.y);
+                             overlayCtx.moveTo(ep.x,ep.y-arm); overlayCtx.lineTo(ep.x,ep.y+arm); overlayCtx.stroke();
     if(!isPoint) overlayCtx.setLineDash([]);
-    if(gi===selectedLayer){
-      const preset=SENSOR_PRESETS.find(p=>p.id===g.sampler.preset)||SENSOR_PRESETS[0];
-      const sensorScale=Math.max(0.05, g.sampler.sensorScale||1);
-      const worldScl = Math.max(0.05, simState.worldScale || 1.0); // <--- DODANE SKALOWANIE
-      const heading={x:g.emitter.vx||0.001, y:g.emitter.vy||0};
-      const hlen=Math.hypot(heading.x,heading.y)||1;
-      const hx=heading.x/hlen, hy=heading.y/hlen;
-      for(let si=0; si<preset.samples.length; si++){
-        const s=preset.samples[si];
-        const dist=s[0]*sensorScale, ang=s[1], rel=s[2]>0.5;
-        const ca=Math.cos(ang), sa=Math.sin(ang);
-        const dir=rel?{x:hx*ca-hy*sa,y:hx*sa+hy*ca}:{x:ca,y:sa};
-        
-        // ZMIENIONE: Aplikacja worldScl dla linii rysowanych na ekranie!
-        const worldDist = (dist / Math.max(canvas.width, canvas.height, 1)) / worldScl; 
-        
-        let wx = g.emitter.x + dir.x*worldDist;
-        let wy = g.emitter.y + dir.y*worldDist;
-        if(simState.sensorTopology===0){
-          wx = ((wx % world.w) + world.w) % world.w;
-          wy = ((wy % world.h) + world.h) % world.h;
-        }
-        const p1 = worldToCanvas(wx, wy);
-        const tx=p1.x;
-        const ty=p1.y;
-        overlayCtx.strokeStyle=rel?'rgba(255,220,60,0.5)':'rgba(180,180,255,0.45)';
-        overlayCtx.lineWidth=1*dpr;
-        overlayCtx.setLineDash([3*dpr,3*dpr]);
-        overlayCtx.beginPath(); overlayCtx.moveTo(px,py); overlayCtx.lineTo(tx,ty); overlayCtx.stroke();
+
+    // Sensor arms — tylko dla wybranej warstwy
+    if(gi === selectedLayer){
+      const preset      = SENSOR_PRESETS.find(p=>p.id===g.sampler.preset) || SENSOR_PRESETS[0];
+      const sensorScale = Math.max(0.05, g.sampler.sensorScale || 1);
+      const hx = g.emitter.vx || 0.001, hy = g.emitter.vy || 0;
+      const hlen = Math.hypot(hx, hy) || 1;
+      const hdx = hx/hlen, hdy = hy/hlen;
+      for(const s of preset.samples){
+        const dist = s[0], ang = s[1], rel = s[2] > 0.5;
+        const ca = Math.cos(ang), sa = Math.sin(ang);
+        const dx = rel ? hdx*ca - hdy*sa : ca;
+        const dy = rel ? hdx*sa + hdy*ca : sa;
+        // worldDist: spójne z GPU evalOneSensor
+        const wd = worldDist(dist, sensorScale);
+        // wrap01 topology
+        const tx = ((g.emitter.x + dx*wd) % 1 + 1) % 1;
+        const ty = ((g.emitter.y + dy*wd) % 1 + 1) % 1;
+        const tp = worldToScreen(tx, ty);
+        overlayCtx.strokeStyle = rel ? 'rgba(255,220,60,0.5)' : 'rgba(180,180,255,0.45)';
+        overlayCtx.lineWidth = 1*dpr;
+        overlayCtx.setLineDash([3*dpr, 3*dpr]);
+        overlayCtx.beginPath(); overlayCtx.moveTo(ep.x,ep.y); overlayCtx.lineTo(tp.x,tp.y); overlayCtx.stroke();
         overlayCtx.setLineDash([]);
-        overlayCtx.fillStyle=rel?'rgba(255,220,60,0.8)':'rgba(180,180,255,0.8)';
-        overlayCtx.beginPath(); overlayCtx.arc(tx,ty,3*dpr,0,Math.PI*2); overlayCtx.fill();
+        overlayCtx.fillStyle = rel ? 'rgba(255,220,60,0.8)' : 'rgba(180,180,255,0.8)';
+        overlayCtx.beginPath(); overlayCtx.arc(tp.x, tp.y, 3*dpr, 0, Math.PI*2); overlayCtx.fill();
       }
     }
   }
-  // ── Observed particles overlay ──────────────────────────────────────────
+
+  // ── Observed particles overlay ─────────────────────────────────────────────
   for(const op of observed.particles){
     if(op.trail.length < 2) continue;
-    const tLen = Math.max(2, Math.min(op.trail.length, trailStyle.length));
+    const tLen   = Math.max(2, Math.min(op.trail.length, trailStyle.length));
     const startI = op.trail.length - tLen;
     const alphaHex = Math.round(trailStyle.opacity * 255).toString(16).padStart(2,'0');
     overlayCtx.save();
     overlayCtx.strokeStyle = op.color + alphaHex;
-    overlayCtx.lineWidth = trailStyle.width * dpr;
+    overlayCtx.lineWidth   = trailStyle.width * dpr;
     overlayCtx.shadowColor = op.color;
-    overlayCtx.shadowBlur = trailStyle.glow;
+    overlayCtx.shadowBlur  = trailStyle.glow;
     overlayCtx.beginPath();
     for(let i = startI; i < op.trail.length; i++){
-      const pp = worldToCanvas(op.trail[i].x * world.w, op.trail[i].y * world.h);
-      const px = pp.x;
-      const py = pp.y;
-      i === startI ? overlayCtx.moveTo(px, py) : overlayCtx.lineTo(px, py);
+      const sp = worldToScreen(op.trail[i].x, op.trail[i].y);
+      i === startI ? overlayCtx.moveTo(sp.x, sp.y) : overlayCtx.lineTo(sp.x, sp.y);
     }
     overlayCtx.stroke();
-    // kółko na aktualnej pozycji
     const last = op.trail[op.trail.length - 1];
+    const lsp = worldToScreen(last.x, last.y);
     overlayCtx.shadowBlur = trailStyle.glow * 2;
-    overlayCtx.beginPath();
-    overlayCtx.arc(last.x * canvas.width, last.y * canvas.height, trailStyle.dotR * dpr, 0, Math.PI*2);
+    overlayCtx.beginPath(); overlayCtx.arc(lsp.x, lsp.y, trailStyle.dotR * dpr, 0, Math.PI*2);
     overlayCtx.strokeStyle = op.color;
-    overlayCtx.lineWidth = 2 * dpr;
+    overlayCtx.lineWidth   = 2 * dpr;
     overlayCtx.stroke();
     overlayCtx.restore();
   }
@@ -6017,20 +5958,42 @@ cvWrap.addEventListener('wheel', e=>{
   if(winManager.hitAny(e.clientX, e.clientY, uiCanvas.height)) return;
   e.preventDefault(); zoomAtClient(e.clientX, e.clientY, e.deltaY<0?1.12:1/1.12);
 }, {passive:false});
-window.addEventListener('resize', ()=>{
+// ── Resize policy: viewport tylko — silnik osobno ──────────────────────────
+// Viewport (canvas CSS + overlayCanvas) zmienia się natychmiast.
+// Rebuild trail textures tylko gdy rozmiar fizyczny się zmienił (simRes='auto').
+// Brak bezpośredniego rebuild() przy resize — kamera/projekcja to nie silnik.
+let _resizeRebuildTimer = null;
+function onViewportResize(){
   if(!device) return;
-  const ow=canvas.width, oh=canvas.height; resize();
-  if(canvas.width!==ow || canvas.height!==oh){ createTrailTargets(); createCommonMapTarget(); rebuildTrailBindGroups(); }
-});
-// ResizeObserver — tylko gdy device już istnieje, żeby nie bić w init()
+  const ow = canvas.width, oh = canvas.height;
+  resize();  // tylko viewport/CSS — nie dotyka GPU pipelines
+  if(canvas.width !== ow || canvas.height !== oh){
+    // Rozmiar fizyczny się zmienił — trzeba przebudować trail textures
+    createTrailTargets();
+    createCommonMapTarget();
+    rebuildTrailBindGroups();
+    // Debouncowany rebuild silnika — daje chwilę na ustabilizowanie się okna
+    clearTimeout(_resizeRebuildTimer);
+    _resizeRebuildTimer = setTimeout(() => {
+      if(device) rebuild();
+    }, 250);
+  }
+  // Zawsze: uaktualnij projekcję i overlay
+  applyTransform();
+  renderOverlay();
+}
+window.addEventListener('resize', onViewportResize);
 new ResizeObserver(()=>{
-  if(!device) return;   // init jeszcze trwa — ignoruj
+  if(!device) return;
   const ow=canvas.width, oh=canvas.height;
   resize();
   if(canvas.width!==ow || canvas.height!==oh){
     context.configure({device, format, alphaMode:'premultiplied'});
     createTrailTargets(); createCommonMapTarget(); rebuildTrailBindGroups();
+    clearTimeout(_resizeRebuildTimer);
+    _resizeRebuildTimer = setTimeout(() => { if(device) rebuild(); }, 250);
   }
+  applyTransform(); renderOverlay();
 }).observe(cvWrap);
 
 
@@ -6264,7 +6227,6 @@ async function init(){
 }
 
 function rebuild(){
-  syncWorldState();
   resize();
   sanitizeParticleConfig();
   particleCount = Math.min(sanitizeGasParticleCounts(), getMaxParticlesByApi());
