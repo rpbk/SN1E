@@ -551,8 +551,24 @@ const simState = {
   bitmapMidpoint: 0.5,  // punkt neutralny bitmapy (0-1); 0.5 = mid-grey = 0 pola
   startupPreset: 0,
   gases: Array.from({length:MAX_LAYERS}, (_,i)=>createDefaultGas(i)),
+  audio: {
+    enabled: false,
+    master: 35,
+    root: 5, // A2
+    scale: 1, // minor pentatonic
+    tuning: 2, // hybrid
+    thresholdOn: true,
+    threshold: 24,
+    stereoWidth: 100,
+    layers: Array.from({length:MAX_LAYERS}, (_,i)=>({
+      instrument: i % 6,
+      volume: 75,
+      mute: false,
+    })),
+  },
 };
 ensureGasStorage();
+ensureAudioConfig();
 
 let device, context, format;
 let simBuffer, layerBuffer, particleBuffer, sensorBuffer, presetBuffer, brownSensorBuffer;
@@ -698,7 +714,7 @@ let lastTime = 0, fpsSmooth = 0, _frameCount = 0;
 let scale=1, panX=0, panY=0, rotation=0, dragMode='none', dragSX=0, dragSY=0, dragEmitGi=-1;
 let cameraInited=false;
 let showBigSensor=false;
-const WINDOW_TOGGLE_ORDER = ['sim','gas','particles','amanda','session','camera','debug','controls'];
+const WINDOW_TOGGLE_ORDER = ['sim','gas','particles','amanda','audio','session','camera','debug','controls'];
 function toggleWindowBySlot(slot){
   const id = WINDOW_TOGGLE_ORDER[slot-1];
   if(!id) return;
@@ -766,6 +782,7 @@ const UI_COLORS = {
   camera: '#76B6FF',
   debug: '#00FF00',
   controls: '#FBAD53',
+  audio: '#22c55e',
   
   // Stany przełączników ON / OFF
   yesBg: '#111111',                     // Włączony = czarne tło
@@ -795,7 +812,7 @@ const THEMES = {
     yesBg:'#111111', yesText:'#ffffff', noBg:'rgba(0,0,0,0.05)', noText:'rgba(0,0,0,0.4)',
     barBg:'rgba(0,0,0,0.06)', sliderFill:'#111111', sliderFillHov:'#333333', sliderFillAct:'#000000',
     simulator:'#facc15', gas:'#f87171', particle:'#f8fafc', amanda:'#FF265C',
-    session:'#B376FF', camera:'#76B6FF', debug:'#00FF00', controls:'#FBAD53',
+    session:'#B376FF', camera:'#76B6FF', debug:'#00FF00', controls:'#FBAD53', audio:'#22c55e',
     previewLabelBg:'rgba(255,255,255,0.9)', previewFrame:'rgba(0,0,0,0.1)',
   },
   dark: {
@@ -808,7 +825,7 @@ const THEMES = {
     yesBg:'#e8e8e6', yesText:'#0e0e14', noBg:'rgba(255,255,255,0.07)', noText:'rgba(255,255,255,0.35)',
     barBg:'rgba(255,255,255,0.08)', sliderFill:'#e8e8e6', sliderFillHov:'#ccccca', sliderFillAct:'#ffffff',
     simulator:'#000000', gas:'#f87171', particle:'#000000', amanda:'#FF265C',
-    session:'#621D9E', camera:'#3379CA', debug:'#00AC00', controls:'#DE7C0D',
+    session:'#621D9E', camera:'#3379CA', debug:'#00AC00', controls:'#DE7C0D', audio:'#22c55e',
     previewLabelBg:'rgba(14,14,20,0.85)', previewFrame:'rgba(255,255,255,0.12)',
   },
 };
@@ -828,8 +845,8 @@ const UI_TEXT = {
     'Sterowanie':'Controls',
     'Tożsamość':'Identity','Obserwacja':'Observation','Decyzja':'Decision',
     'Cykl życia':'Life cycle','Lista gazów':'Gas list','Gazy':'Gases',
-    'Cząstki':'Particles','Kamera':'Camera','Sesja':'Session','Debug':'Debug',
-    'Ruch i ciało':'Motion & body','Bitmap DNA':'Bitmap DNA',
+    'Cząstki':'Particles','Kamera':'Camera','Sesja':'Session','Debug':'Debug','Audio':'Audio',
+    'Ruch i ciało':'Motion & body','Bitmap DNA':'Bitmap DNA','Mistrz':'Master','Strojenie':'Tuning','Próg eventu':'Event threshold','Szerokość stereo':'Stereo width','Instrument':'Instrument','Głośność':'Volume','Mute':'Mute',
     // parametry
     'Gazy ':'Gases ','Cząstki / gaz':'Particles / gas',
     'Zanikanie śladu':'Trail decay','Kolor tła':'Background color',
@@ -1778,6 +1795,274 @@ function resize(){
   renderOverlay();
 }
 function setStatus(msg){statusHint.textContent = msg;}
+
+
+// ── Audio v1 — only existing system data, no synthetic physics ─────────────
+const AUDIO_ROOTS = [
+  {lbl:'C2', hz:65.41},{lbl:'D2', hz:73.42},{lbl:'E2', hz:82.41},{lbl:'F2', hz:87.31},
+  {lbl:'G2', hz:98.00},{lbl:'A2', hz:110.00},{lbl:'B2', hz:123.47},{lbl:'C3', hz:130.81},
+  {lbl:'D3', hz:146.83},{lbl:'E3', hz:164.81},{lbl:'G3', hz:196.00},{lbl:'A3', hz:220.00},
+];
+const AUDIO_SCALES = [
+  {lbl:'Chromatyczna', steps:[0,1,2,3,4,5,6,7,8,9,10,11]},
+  {lbl:'Minor pent', steps:[0,3,5,7,10]},
+  {lbl:'Major pent', steps:[0,2,4,7,9]},
+  {lbl:'Minor', steps:[0,2,3,5,7,8,10]},
+  {lbl:'Major', steps:[0,2,4,5,7,9,11]},
+  {lbl:'Blues', steps:[0,3,5,6,7,10]},
+];
+const AUDIO_TUNINGS = ['Mikrotonalny','Kwantyzowany','Hybrid'];
+const AUDIO_INSTRUMENTS = [
+  {lbl:'Sine pad', wave:'sine', ghost:'sine', filter:'lowpass', q:0.6, detune:0, ghostMix:0.20, gainMul:0.90},
+  {lbl:'Triangle pad', wave:'triangle', ghost:'sine', filter:'lowpass', q:0.8, detune:-3, ghostMix:0.18, gainMul:0.95},
+  {lbl:'Soft bass', wave:'sawtooth', ghost:'triangle', filter:'lowpass', q:1.2, detune:-1200, ghostMix:0.10, gainMul:0.70},
+  {lbl:'Glass pluck', wave:'triangle', ghost:'sine', filter:'bandpass', q:2.8, detune:1200, ghostMix:0.22, gainMul:0.80},
+  {lbl:'Metal bell', wave:'square', ghost:'sine', filter:'highpass', q:2.0, detune:700, ghostMix:0.15, gainMul:0.70},
+  {lbl:'Reed', wave:'sawtooth', ghost:'square', filter:'bandpass', q:1.4, detune:0, ghostMix:0.12, gainMul:0.82},
+  {lbl:'Noise-ish', wave:'square', ghost:'triangle', filter:'highpass', q:3.5, detune:1900, ghostMix:0.08, gainMul:0.62},
+  {lbl:'Choir', wave:'triangle', ghost:'triangle', filter:'lowpass', q:0.5, detune:12, ghostMix:0.28, gainMul:0.90},
+];
+const audioRuntime = {
+  ctx: null,
+  masterGain: null,
+  limiter: null,
+  voices: Array.from({length:MAX_LAYERS}, ()=>({
+    ready:false,
+    mainOsc:null, ghostOsc:null, filter:null, mainGain:null, ghostGain:null, mixGain:null, pan:null,
+    lastHeading:0, lastSpeed:0, lastTrigAt:0,
+  })),
+};
+
+function ensureAudioConfig(){
+  if(!simState.audio || typeof simState.audio !== 'object') simState.audio = {};
+  const a = simState.audio;
+  if(typeof a.enabled !== 'boolean') a.enabled = false;
+  if(!Number.isFinite(a.master)) a.master = 35;
+  if(!Number.isFinite(a.root)) a.root = 5;
+  if(!Number.isFinite(a.scale)) a.scale = 1;
+  if(!Number.isFinite(a.tuning)) a.tuning = 2;
+  if(typeof a.thresholdOn !== 'boolean') a.thresholdOn = true;
+  if(!Number.isFinite(a.threshold)) a.threshold = 24;
+  if(!Number.isFinite(a.stereoWidth)) a.stereoWidth = 100;
+  if(!Array.isArray(a.layers)) a.layers = [];
+  while(a.layers.length < MAX_LAYERS) a.layers.push({instrument:a.layers.length % AUDIO_INSTRUMENTS.length, volume:75, mute:false});
+  for(let i=0;i<MAX_LAYERS;i++){
+    const g = a.layers[i] || (a.layers[i]={});
+    if(!Number.isFinite(g.instrument)) g.instrument = i % AUDIO_INSTRUMENTS.length;
+    if(!Number.isFinite(g.volume)) g.volume = 75;
+    if(typeof g.mute !== 'boolean') g.mute = false;
+  }
+}
+function audioClamp(v,a,b){ return Math.min(b, Math.max(a, v)); }
+function audioRootHz(){ ensureAudioConfig(); return AUDIO_ROOTS[simState.audio.root|0]?.hz || 110; }
+function audioScaleDef(){ ensureAudioConfig(); return AUDIO_SCALES[simState.audio.scale|0] || AUDIO_SCALES[1]; }
+function audioEnsure(){
+  ensureAudioConfig();
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if(!AC) return null;
+  if(!audioRuntime.ctx){
+    const ctx = new AC();
+    const limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -18;
+    limiter.knee.value = 12;
+    limiter.ratio.value = 6;
+    limiter.attack.value = 0.003;
+    limiter.release.value = 0.12;
+    const master = ctx.createGain();
+    master.gain.value = Math.max(0.0001, simState.audio.master/100);
+    master.connect(limiter);
+    limiter.connect(ctx.destination);
+    audioRuntime.ctx = ctx;
+    audioRuntime.masterGain = master;
+    audioRuntime.limiter = limiter;
+  }
+  if(audioRuntime.ctx.state === 'suspended') audioRuntime.ctx.resume().catch(()=>{});
+  if(audioRuntime.masterGain) audioRuntime.masterGain.gain.setTargetAtTime(Math.max(0.0001, simState.audio.master/100), audioRuntime.ctx.currentTime, 0.05);
+  return audioRuntime.ctx;
+}
+function audioStopAll(now=null){
+  if(!audioRuntime.ctx) return;
+  const t = now ?? audioRuntime.ctx.currentTime;
+  for(const v of audioRuntime.voices){
+    if(v.mainGain) v.mainGain.gain.setTargetAtTime(0.0001, t, 0.06);
+    if(v.ghostGain) v.ghostGain.gain.setTargetAtTime(0.0001, t, 0.08);
+    if(v.mixGain) v.mixGain.gain.setTargetAtTime(0.0001, t, 0.06);
+  }
+}
+function audioSetEnabled(on){
+  ensureAudioConfig();
+  simState.audio.enabled = !!on;
+  if(on){
+    audioEnsure();
+    setStatus('AUDIO · ON');
+  } else {
+    audioStopAll();
+    setStatus('AUDIO · OFF');
+  }
+}
+function audioInstrumentDef(gi){
+  ensureAudioConfig();
+  const idx = simState.audio.layers[gi]?.instrument ?? 0;
+  return AUDIO_INSTRUMENTS[idx] || AUDIO_INSTRUMENTS[0];
+}
+function audioEnsureVoice(gi){
+  const ctx = audioEnsure();
+  if(!ctx) return null;
+  const v = audioRuntime.voices[gi];
+  if(v.ready) return v;
+  v.mainOsc = ctx.createOscillator();
+  v.ghostOsc = ctx.createOscillator();
+  v.filter = ctx.createBiquadFilter();
+  v.mainGain = ctx.createGain();
+  v.ghostGain = ctx.createGain();
+  v.mixGain = ctx.createGain();
+  v.pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+  v.mainGain.gain.value = 0.0001;
+  v.ghostGain.gain.value = 0.0001;
+  v.mixGain.gain.value = 0.0001;
+  const inst = audioInstrumentDef(gi);
+  v.mainOsc.type = inst.wave;
+  v.ghostOsc.type = inst.ghost;
+  v.filter.type = inst.filter;
+  v.filter.frequency.value = 900;
+  v.filter.Q.value = inst.q;
+  v.mainOsc.connect(v.mainGain);
+  v.ghostOsc.connect(v.ghostGain);
+  v.mainGain.connect(v.filter);
+  v.ghostGain.connect(v.filter);
+  if(v.pan){ v.filter.connect(v.pan); v.pan.connect(v.mixGain); }
+  else { v.filter.connect(v.mixGain); }
+  v.mixGain.connect(audioRuntime.masterGain);
+  v.mainOsc.start();
+  v.ghostOsc.start();
+  v.ready = true;
+  return v;
+}
+function audioApplyInstrument(gi){
+  const v = audioRuntime.voices[gi];
+  if(!v?.ready || !audioRuntime.ctx) return;
+  const inst = audioInstrumentDef(gi);
+  const now = audioRuntime.ctx.currentTime;
+  v.mainOsc.type = inst.wave;
+  v.ghostOsc.type = inst.ghost;
+  v.filter.type = inst.filter;
+  v.filter.Q.setTargetAtTime(inst.q, now, 0.08);
+}
+function audioScaleFreqFromHeading(rootHz, heading, tuning){
+  const ang01 = ((heading + Math.PI) / (Math.PI * 2));
+  const centered = (heading / Math.PI);
+  if(tuning === 0){
+    const semis = centered * 7;
+    return rootHz * Math.pow(2, semis / 12);
+  }
+  const scale = audioScaleDef().steps;
+  const idx = Math.max(0, Math.min(scale.length-1, Math.floor(ang01 * scale.length)));
+  const qSemi = scale[idx];
+  if(tuning === 1){
+    return rootHz * Math.pow(2, qSemi / 12);
+  }
+  const microSemi = centered * 2.5;
+  return rootHz * Math.pow(2, (qSemi + microSemi) / 12);
+}
+function audioSpawnRole(g){
+  const m = g?.lc?.mode || 'chaos';
+  if(m === 'point') return 'event';
+  if(m === 'sensors') return 'both';
+  return 'field';
+}
+function audioTriggerEvent(gi, freq, amp, pan, filterHz){
+  const ctx = audioEnsure();
+  if(!ctx || !simState.audio.enabled) return;
+  const layer = simState.audio.layers[gi] || {volume:75,mute:false};
+  if(layer.mute) return;
+  const inst = audioInstrumentDef(gi);
+  const t0 = ctx.currentTime;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  const filter = ctx.createBiquadFilter();
+  const panner = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+  osc.type = inst.wave;
+  osc.frequency.setValueAtTime(freq, t0);
+  osc.frequency.exponentialRampToValueAtTime(Math.max(35, freq * 0.985), t0 + 0.12);
+  filter.type = inst.filter === 'highpass' ? 'bandpass' : inst.filter;
+  filter.frequency.value = Math.max(120, filterHz);
+  filter.Q.value = Math.max(0.5, inst.q * 1.4);
+  const burst = audioClamp(amp * inst.gainMul * (layer.volume/100), 0.0001, 0.35);
+  gain.gain.setValueAtTime(0.0001, t0);
+  gain.gain.linearRampToValueAtTime(burst, t0 + 0.008);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.22);
+  osc.connect(filter);
+  filter.connect(gain);
+  if(panner){ panner.pan.value = pan; gain.connect(panner); panner.connect(audioRuntime.masterGain); }
+  else gain.connect(audioRuntime.masterGain);
+  osc.start(t0);
+  osc.stop(t0 + 0.26);
+}
+function audioTick(dt){
+  ensureAudioConfig();
+  if(!simState.audio.enabled){ if(audioRuntime.ctx) audioStopAll(); return; }
+  const ctx = audioEnsure();
+  if(!ctx || !audioRuntime.masterGain) return;
+  const now = ctx.currentTime;
+  const rootHz = audioRootHz();
+  const tuning = simState.audio.tuning|0;
+  const thresholdNorm = audioClamp((simState.audio.threshold||24) / 180, 0, 1);
+  for(let gi=0; gi<simState.layerCount; gi++){
+    const gas = simState.gases[gi];
+    const voice = audioEnsureVoice(gi);
+    if(!voice) continue;
+    audioApplyInstrument(gi);
+    const layerCfg = simState.audio.layers[gi] || {volume:75,mute:false};
+    const inst = audioInstrumentDef(gi);
+    const vx = gas.emitter?.vx || 0;
+    const vy = gas.emitter?.vy || 0;
+    const speed = Math.hypot(vx, vy);
+    const heading = speed > 1e-7 ? Math.atan2(vy, vx) : voice.lastHeading || 0;
+    const role = audioSpawnRole(gas);
+    const sensorPreset = SENSOR_PRESETS.find(p=>p.id===gas.sampler?.preset) || SENSOR_PRESETS[0];
+    const sensorCount = (sensorPreset?.samples || []).length || 1;
+    const panBase = audioClamp((((gas.emitter?.x ?? 0.5) - 0.5) * 2) * ((simState.audio.stereoWidth||100)/100), -1, 1);
+    const behBias = ((gas.dec?.behavior ?? 0) - 2.5) / 8;
+    const pan = audioClamp(panBase + behBias, -1, 1);
+    const freq = audioScaleFreqFromHeading(rootHz, heading, tuning);
+    const ghostFreq = Math.max(25, freq * Math.pow(2, ((sensorCount % 12) / 24)));
+    const baseMove = audioClamp(speed * 160, 0, 1);
+    const moveGain = role === 'field' ? (0.03 + baseMove * 0.22) : role === 'both' ? (0.018 + baseMove * 0.16) : (0.01 + baseMove * 0.09);
+    const layerGain = layerCfg.mute ? 0 : audioClamp(moveGain * (layerCfg.volume/100) * inst.gainMul, 0.0001, 0.45);
+    const ghostGain = layerCfg.mute ? 0 : audioClamp((sensorCount / 32) * 0.06 * (role === 'event' ? 0.55 : 1.0) * (layerCfg.volume/100), 0.0001, 0.12);
+    const filterHz = audioClamp(240 + (gas.field?.bits || 8) * 110 + (gas.motion?.lifespan || 0) * 0.02 + (gas.body?.threshold || 0) * 40 + sensorCount * 16, 140, 7800);
+    voice.mainOsc.frequency.setTargetAtTime(freq, now, 0.06);
+    voice.ghostOsc.frequency.setTargetAtTime(ghostFreq, now, 0.09);
+    voice.mainOsc.detune.setTargetAtTime(inst.detune + (gas.field?.dna || 0) * 2.5, now, 0.08);
+    voice.ghostOsc.detune.setTargetAtTime(inst.detune + 1200 + ((gas.field?.bits || 8) * 4), now, 0.1);
+    voice.filter.frequency.setTargetAtTime(filterHz, now, 0.08);
+    voice.mainGain.gain.setTargetAtTime(layerGain, now, 0.08);
+    voice.ghostGain.gain.setTargetAtTime(ghostGain * inst.ghostMix, now, 0.12);
+    voice.mixGain.gain.setTargetAtTime(1.0, now, 0.1);
+    if(voice.pan) voice.pan.pan.setTargetAtTime(pan, now, 0.08);
+
+    const dHeading = Math.abs(Math.atan2(Math.sin(heading - (voice.lastHeading||heading)), Math.cos(heading - (voice.lastHeading||heading))));
+    const dHeadingNorm = dHeading / Math.PI;
+    const dSpeed = Math.abs(speed - (voice.lastSpeed||0));
+    const trigSense = simState.audio.thresholdOn ? thresholdNorm : 0.16;
+    const canTrig = (now - (voice.lastTrigAt||0)) > (role === 'event' ? 0.085 : 0.16);
+    const shouldTrig = canTrig && (role === 'event' || role === 'both') && ((dHeadingNorm > trigSense) || (dSpeed > trigSense * 0.004));
+    if(shouldTrig){
+      const burstHz = Math.max(40, audioScaleFreqFromHeading(rootHz, heading + (gas.body?.threshold || 0) * 0.02, 1));
+      const burstAmp = audioClamp(0.05 + dHeadingNorm * 0.22 + dSpeed * 24, 0.02, 0.26);
+      audioTriggerEvent(gi, burstHz, burstAmp, pan, filterHz);
+      if(role === 'both') audioTriggerEvent(gi, burstHz * 2, burstAmp * 0.42, pan * 0.8, Math.min(9000, filterHz * 1.3));
+      voice.lastTrigAt = now;
+    }
+    voice.lastHeading = heading;
+    voice.lastSpeed = speed;
+  }
+}
+function audioSummaryLine(){
+  ensureAudioConfig();
+  const active = simState.gases.slice(0, simState.layerCount).filter((_,i)=>!(simState.audio.layers[i]?.mute)).length;
+  return `${simState.audio.enabled ? 'ON' : 'OFF'} · ${AUDIO_ROOTS[simState.audio.root|0]?.lbl || 'A2'} · ${AUDIO_SCALES[simState.audio.scale|0]?.lbl || 'Minor pent'} · ${active}/${simState.layerCount}`;
+}
 
 function writePresetBuffers(){
   let sensorOffset = 0;
@@ -3245,6 +3530,21 @@ regParam({id:'sim.wormholeR',label:'Promień wormhole',type:'number',min:1,max:4
   fmt:v=>(v/100).toFixed(2),
   get:()=>Math.round((simState.wormholeR??0.04)*100),
   set:v=>{simState.wormholeR=v/100;}});
+
+regParam({id:'audio.enabled',label:'Audio',type:'list',opts:['OFF','ON'],get:()=>simState.audio.enabled?1:0,set:v=>{audioSetEnabled(!!v); renderUI();}});
+regParam({id:'audio.master',label:'Mistrz',type:'number',min:0,max:100,step:1,fmt:v=>v+'%',get:()=>Math.round(simState.audio.master||35),set:v=>{simState.audio.master=audioClamp(Math.round(v),0,100); if(audioRuntime.masterGain && audioRuntime.ctx) audioRuntime.masterGain.gain.setTargetAtTime(Math.max(0.0001, simState.audio.master/100), audioRuntime.ctx.currentTime, 0.05); renderUI();}});
+regParam({id:'audio.root',label:'Root',type:'list',opts:AUDIO_ROOTS.map(o=>o.lbl),get:()=>simState.audio.root|0,set:v=>{simState.audio.root=v; renderUI();}});
+regParam({id:'audio.scale',label:'Skala',type:'list',opts:AUDIO_SCALES.map(o=>o.lbl),get:()=>simState.audio.scale|0,set:v=>{simState.audio.scale=v; renderUI();}});
+regParam({id:'audio.tuning',label:'Strojenie',type:'list',opts:AUDIO_TUNINGS,get:()=>simState.audio.tuning|0,set:v=>{simState.audio.tuning=v; renderUI();}});
+regParam({id:'audio.thresholdOn',label:'Threshold',type:'list',opts:['OFF','ON'],get:()=>simState.audio.thresholdOn?1:0,set:v=>{simState.audio.thresholdOn=!!v; renderUI();}});
+regParam({id:'audio.threshold',label:'Próg eventu',type:'number',min:0,max:180,step:1,fmt:v=>v+'°',get:()=>Math.round(simState.audio.threshold||24),set:v=>{simState.audio.threshold=audioClamp(Math.round(v),0,180); renderUI();}});
+regParam({id:'audio.stereoWidth',label:'Szerokość stereo',type:'number',min:0,max:200,step:5,fmt:v=>v+'%',get:()=>Math.round(simState.audio.stereoWidth||100),set:v=>{simState.audio.stereoWidth=audioClamp(Math.round(v),0,200); renderUI();}});
+for(let ai=0; ai<MAX_LAYERS; ai++){
+  regParam({id:`a${ai}.instrument`,label:'Instrument',type:'list',opts:AUDIO_INSTRUMENTS.map(o=>o.lbl),get:()=>simState.audio.layers[ai]?.instrument||0,set:v=>{ensureAudioConfig(); simState.audio.layers[ai].instrument=v; audioApplyInstrument(ai); renderUI();}});
+  regParam({id:`a${ai}.volume`,label:'Głośność',type:'number',min:0,max:100,step:1,fmt:v=>v+'%',get:()=>Math.round(simState.audio.layers[ai]?.volume||75),set:v=>{ensureAudioConfig(); simState.audio.layers[ai].volume=audioClamp(Math.round(v),0,100); renderUI();}});
+  regParam({id:`a${ai}.mute`,label:'Mute',type:'list',opts:['OFF','ON'],get:()=>simState.audio.layers[ai]?.mute?1:0,set:v=>{ensureAudioConfig(); simState.audio.layers[ai].mute=!!v; renderUI();}});
+}
+
 for(let gi=0; gi<MAX_LAYERS; gi++){
   const g=()=>simState.gases[gi];
   regParam({id:`g${gi}.color`,label:'Kolor',type:'color',
@@ -3554,7 +3854,7 @@ window.addEventListener('keydown', e=>{
   if(k==='c' || k==='C'){ e.preventDefault(); clearTrailNow(); return; }
   if(k==='Backspace'){ e.preventDefault(); observed.clear(); return; }
   if(uiStack.length===1){
-    if(k>='1' && k<='8'){ e.preventDefault(); toggleWindowBySlot(Number(k)); return; }
+    if(k>='1' && k<='9'){ e.preventDefault(); toggleWindowBySlot(Number(k)); return; }
     if(k==='r'){ rebuild(); renderUI(); return; }
   }
 });
@@ -5023,6 +5323,7 @@ function sessionImportLight(){
 
       // twarde podstawienie pełnego stanu 1.0
       Object.assign(simState, JSON.parse(JSON.stringify(first.sim)));
+      ensureAudioConfig();
 
       // sanity dla bieżącej appki 1.0
       if(!Array.isArray(simState.gases)) throw new Error('sim.gases must be an array');
@@ -5513,7 +5814,7 @@ function drawControlsPanel(ui){
     ui.display('C',         tx('wyczyść ślad'));
     ui.display('H',         tx('schowaj/pokaż'));
     ui.display('[ / ]',     tx('zmień gaz'));
-    ui.display('1 – 8',      tx('okna'));
+    ui.display('1 – 9',      tx('okna'));
     ui.display('Dwuklik',   tx('śledź cząstkę'));
     ui.display('Backspace', tx('wyczyść śledzenie'));
   }
@@ -5749,6 +6050,18 @@ function ensureWins(){
   }));
 
   winManager.add(new FloatWin({
+    id: 'audio',
+    x: MID_X,
+    y: 345,
+    title: tx('Audio'),
+    icon: ICONS.sterowanie,
+    color: UI_COLORS.audio,
+    content: drawAudioPanel,
+    visible: false,
+    collapsed: false
+  }));
+
+  winManager.add(new FloatWin({
     id: 'camera',
     x: MID_X,
     y: 675,
@@ -5761,6 +6074,39 @@ function ensureWins(){
   }));
 }
 
+
+
+// ══════════════════════════════════════════════════════════════════════
+// AUDIO panel content
+// v1: global base tuning + per-gas instrument/volume/mute.
+// Roles come from spawn mode; sound uses only existing gas/emitter data.
+// ══════════════════════════════════════════════════════════════════════
+function drawAudioPanel(ui){
+  ensureAudioConfig();
+  ui.row('audio.enabled', REG.params['audio.enabled']);
+  if(ui.section('audio.master','Audio',UI_COLORS.audio)){
+    ui.row('audio.master', REG.params['audio.master']);
+    ui.row('audio.root', REG.params['audio.root']);
+    ui.row('audio.scale', REG.params['audio.scale']);
+    ui.row('audio.tuning', REG.params['audio.tuning']);
+    ui.row('audio.thresholdOn', REG.params['audio.thresholdOn']);
+    if(simState.audio.thresholdOn) ui.row('audio.threshold', REG.params['audio.threshold']);
+    ui.row('audio.stereoWidth', REG.params['audio.stereoWidth']);
+    ui.display('Model', audioSummaryLine());
+  }
+  if(ui.section('audio.gases','Głosy gazów',UI_COLORS.audio)){
+    for(let gi=0; gi<simState.layerCount; gi++){
+      const gas = simState.gases[gi];
+      const roleMap = {chaos:'pole', point:'event', sensors:'mixed'};
+      const title = `Gaz ${GAS_NAMES[gi]} · ${roleMap[gas.lc?.mode||'chaos'] || 'pole'}`;
+      if(ui.section(`audio.layer.${gi}`, title, gas.color || UI_COLORS.audio)){
+        ui.row(`a${gi}.instrument`, REG.params[`a${gi}.instrument`]);
+        ui.row(`a${gi}.volume`, REG.params[`a${gi}.volume`]);
+        ui.row(`a${gi}.mute`, REG.params[`a${gi}.mute`]);
+      }
+    }
+  }
+}
 
 // ══════════════════════════════════════════════════════════════════════
 // AMANDA TURING panel content
@@ -5881,6 +6227,7 @@ function drawTopBarContent(ui){
     {id:'gas',       label:'Gazy',          icon: ICONS.gazy},
     {id:'particles', label:'Cząstka',       icon: ICONS.czasteczka},
     {id:'amanda',    label:'Amanda Turing', icon: ICONS.amanda},
+    {id:'audio',     label:'Audio',         icon: ICONS.sterowanie},
     {id:'session',   label:'Sesja',         icon: ICONS.sesja},
     {id:'camera',    label:'Kamera',        icon: ICONS.camera},
     {id:'debug',     label:'Debug',         icon: ICONS.debog},
@@ -6653,6 +7000,7 @@ function frame(t){
 
   if(simState.amandaMode) updateDnaDots();
   inputTick();
+  audioTick(dt);
   renderOverlay();
   // flush deferred UI actions (called outside drawCanvasUI to avoid re-entrancy)
   if(_uiPending.rebuild){ _uiPending.rebuild=false; rebuild(); }
