@@ -177,6 +177,156 @@ function createDefaultGas(index){
   };
 }
 
+function makeGasPatch(index, patch = {}){
+  return Object.assign(createDefaultGas(index), patch);
+}
+
+function applyStartupPreset(presetIndex = 0){
+  ensureGasStorage();
+
+  // wspólne dla wszystkich presetów
+  simState.projW = 1024;
+  simState.projH = 1024;
+  simState.simRes = '2K';
+  simState.worldW = null;
+  simState.worldH = null;
+
+  // wyczyść bazę
+  for(let i=0;i<MAX_LAYERS;i++) simState.gases[i] = createDefaultGas(i);
+
+  if(presetIndex === 0){
+    // PRESET 1 — 1 gaz
+    simState.layerCount = 1;
+    simState.gases[0] = makeGasPatch(0, {
+      particleCount: 220000,
+      field: { dna: 6, bits: 8 }, // XOR
+      sampler: {
+        preset: 'mandala',
+        wDna: 100,
+        wTrail: 45,
+        sensorScale: 1,
+        zeroSense: 'raw',
+        trailMode: 'raw',
+        selfBias: 1.0,
+        otherBias: -0.2,
+        emptyBias: 0.0,
+        normalizeDna: false,
+      },
+      dec: { behavior: 0 },
+      motion: { speed: 100, lifespan: 0 },
+      body: { bodyRange: 30, threshold: 0, traceMind: 0, traceBody: 0, stepFraction: 1.0, ageFade: 0 },
+      lc: { mode: 'chaos' },
+      emitter: { x: 0.5, y: 0.5, vx: 0.001, vy: 0.0003 },
+      life: { preset: 'immortal', mode:'eternal', onDeath:'vanish', birth:'emitter', spawnRate: 0.0 },
+    });
+  } else if(presetIndex === 1){
+    // PRESET 2 — 2 gazy
+    simState.layerCount = 2;
+
+    simState.gases[0] = makeGasPatch(0, {
+      particleCount: 180000,
+      field: { dna: 6, bits: 8 }, // XOR
+      sampler: {
+        preset: 'radar',
+        wDna: 100,
+        wTrail: 40,
+        sensorScale: 1,
+        zeroSense: 'raw',
+        trailMode: 'raw',
+        selfBias: 1.0,
+        otherBias: -0.35,
+        emptyBias: 0.0,
+        normalizeDna: false,
+      },
+      dec: { behavior: 0 },
+      emitter: { x: 0.34, y: 0.50, vx: 0.0012, vy: 0.0 },
+    });
+
+    simState.gases[1] = makeGasPatch(1, {
+      particleCount: 180000,
+      field: { dna: 14, bits: 8 }, // OR
+      sampler: {
+        preset: 'v_wide',
+        wDna: 100,
+        wTrail: 55,
+        sensorScale: 1,
+        zeroSense: 'raw',
+        trailMode: 'raw',
+        selfBias: 1.0,
+        otherBias: -0.35,
+        emptyBias: 0.0,
+        normalizeDna: false,
+      },
+      dec: { behavior: 4 },
+      emitter: { x: 0.66, y: 0.50, vx: -0.0012, vy: 0.0 },
+    });
+  } else {
+    // PRESET 3 — 3 gazy
+    simState.layerCount = 3;
+
+    simState.gases[0] = makeGasPatch(0, {
+      particleCount: 140000,
+      field: { dna: 6, bits: 8 },
+      sampler: {
+        preset: 'radar',
+        wDna: 100,
+        wTrail: 40,
+        sensorScale: 1,
+        zeroSense: 'raw',
+        trailMode: 'raw',
+        selfBias: 1.0,
+        otherBias: -0.30,
+        emptyBias: 0.0,
+        normalizeDna: false,
+      },
+      dec: { behavior: 0 },
+      emitter: { x: 0.50, y: 0.28, vx: 0.0, vy: 0.0012 },
+    });
+
+    simState.gases[1] = makeGasPatch(1, {
+      particleCount: 140000,
+      field: { dna: 8, bits: 8 },
+      sampler: {
+        preset: 'blob8',
+        wDna: 100,
+        wTrail: 50,
+        sensorScale: 1,
+        zeroSense: 'raw',
+        trailMode: 'raw',
+        selfBias: 1.0,
+        otherBias: -0.30,
+        emptyBias: 0.0,
+        normalizeDna: false,
+      },
+      dec: { behavior: 1 },
+      emitter: { x: 0.30, y: 0.72, vx: 0.0010, vy: -0.0005 },
+    });
+
+    simState.gases[2] = makeGasPatch(2, {
+      particleCount: 140000,
+      field: { dna: 14, bits: 8 },
+      sampler: {
+        preset: 'fwd_wide',
+        wDna: 100,
+        wTrail: 60,
+        sensorScale: 1,
+        zeroSense: 'raw',
+        trailMode: 'raw',
+        selfBias: 1.0,
+        otherBias: -0.30,
+        emptyBias: 0.0,
+        normalizeDna: false,
+      },
+      dec: { behavior: 4 },
+      emitter: { x: 0.70, y: 0.72, vx: -0.0010, vy: -0.0005 },
+    });
+  }
+
+  selectedLayer = 0;
+  sanitizeGasParticleCounts();
+  simState.startupPreset = presetIndex;
+}
+
 function cloneGas(gas){
   return JSON.parse(JSON.stringify(gas));
 }
@@ -361,25 +511,25 @@ const themeState = { dark: false };
 
 const simState = {
   paused: false,         // zatrzymanie symulacji (UI żyje)
-  blurDecay: 30,
+  blurDecay: 60,
   commonMap: false,      // DEPRECATED — pochodna commonMapMode; zostaje dla compat z sessionLog
   commonMapMode: 'off',  // 'off' | 'dna' | 'bitmap' — first-class tryb mapy wspólnej
   voltageScale: 1.0,       // mnożnik napięć (global)
   amandaMode: false,
-  amandaIntervalFrames: 0,  // min kroków między zmianami (0 = bez hamulca)
+  amandaIntervalFrames: 60,  // min kroków między zmianami (0 = bez hamulca)
   amandaBits:   true,       // zmienia głębię bitową
-  amandaDna:    false,      // cykluje regułę DNA
+  amandaDna:    true,      // cykluje regułę DNA
   amandaSensor: false,      // cykluje preset sensora
   amandaLife:   false,      // cykluje preset życia
   brownMode: 'off',      // 'off' | 'colony' | 'individual'
   brownFirst: 'left',    // 'left' | 'right'  (pierwsza noga Browna)
   observerLink: false,   // czy zoom kamery moduluje bits (observer zoom)
   observerBaseScale: 1.0,// captured zoom baseline
-  simRes: 'auto',
+  simRes: '2K',
   simSubsteps: 1,
   // ── Projekcja: stały rozmiar ekranu symulacji (CSS px), niezależny od okna ─
-  projW: 1280,
-  projH: 720,
+  projW: 1024,
+  projH: 1024,
   // ── Explicit world dimensions — engine space, niezależne od okna ─────────
   // worldW/worldH to "ile units świat ma" — sensory i odległości są w tych unitach.
   // Zmieniane tylko przy zmianie simRes, nie przy resize okna.
@@ -399,6 +549,7 @@ const simState = {
   perLayer: 200000,
   recSaveMeta: false,   // czy zapisywać plik .json z metadanymi obok eksportu wideo
   bitmapMidpoint: 0.5,  // punkt neutralny bitmapy (0-1); 0.5 = mid-grey = 0 pola
+  startupPreset: 0,
   gases: Array.from({length:MAX_LAYERS}, (_,i)=>createDefaultGas(i)),
 };
 ensureGasStorage();
@@ -3026,12 +3177,14 @@ regParam({id:'sim.simRes',label:'Rozdzielczość symulacji',type:'list',
   set:v=>{simState.simRes=['auto','1K','2K','4K','8K'][v]; simState.worldW=null; simState.worldH=null; createTrailTargets(); createCommonMapTarget(); rebuildTrailBindGroups(); writeSimData(); renderUI();}});
 // ── Projekcja: stały rozmiar ekranu (CSS px) ─────────────────────────────
 const PROJ_PRESETS = [
-  {v:'720p',  lbl:'720p · 1280×720',   w:1280, h:720},
-  {v:'1080p', lbl:'1080p · 1920×1080', w:1920, h:1080},
-  {v:'1440p', lbl:'1440p · 2560×1440', w:2560, h:1440},
-  {v:'sq720', lbl:'1:1 · 720×720',     w:720,  h:720},
-  {v:'sq1080',lbl:'1:1 · 1080×1080',   w:1080, h:1080},
-  {v:'custom',lbl:'Custom',            w:null, h:null},
+  {v:'720p',   lbl:'720p · 1280×720',   w:1280, h:720},
+  {v:'1080p',  lbl:'1080p · 1920×1080', w:1920, h:1080},
+  {v:'1440p',  lbl:'1440p · 2560×1440', w:2560, h:1440},
+  {v:'sq720',  lbl:'1:1 · 720×720',     w:720,  h:720},
+  {v:'sq1024', lbl:'1:1 · 1024×1024',   w:1024, h:1024},
+  {v:'sq1080', lbl:'1:1 · 1080×1080',   w:1080, h:1080},
+  {v:'sq4098', lbl:'1:1 · 4096x4096',   w:4096, h:4096},
+  {v:'custom', lbl:'Custom',            w:null, h:null},
 ];
 function applyProjPreset(v){
   const p = PROJ_PRESETS.find(x=>x.v===v);
@@ -6218,6 +6371,11 @@ function rebuildTrailBindGroups(){
   rebuildCommonMapBindGroup();
 }
 
+function pickRandomStartupPreset(){
+  const presetIndex = Math.floor(Math.random() * 3); // 0,1,2
+  applyStartupPreset(presetIndex);
+}
+
 async function init(){
   console.log('[init] start, navigator.gpu=', !!navigator.gpu);
   if(!navigator.gpu){ setStatus('WebGPU not available'); return; }
@@ -6235,6 +6393,7 @@ async function init(){
   context = canvas.getContext('webgpu');
   format = navigator.gpu.getPreferredCanvasFormat();
   resize();  // ← najpierw poprawny rozmiar, potem configure
+  pickRandomStartupPreset();
   context.configure({device,format,alphaMode:'premultiplied'});
   console.log('[init] WebGPU OK, format=', format, 'canvas=', canvas.width+'×'+canvas.height);
 
