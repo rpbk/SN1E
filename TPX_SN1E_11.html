@@ -3,11 +3,34 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Symulator Światła · NOT REAL ENGINE · 1.0</title>
-<!--
-THIS IS AN EMBEDDED SIMPLIFIED VERSION OF ŚN1E SOFTWARE, made specifically to run at www.tempolux.life.
-OPEN SOURCED BY RAFAŁ PIOTR JAKUB BORKOWSKI (WÓJCIK).
--->
+<title>ŚN1E: Światło NOTREAL 1 ENGINE</title>
+/*
+MIT License
+
+Copyright (c) 2026 Rafał Piotr Jakub Borkowski
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and its underlying model, to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of the Software,
+and to permit persons to whom the Software is furnished to do so,
+subject to the following condition:
+
+The above copyright notice and this permission notice shall be included
+in all copies or substantial portions of the Software.
+
+THE SOFTWARE AND MODEL IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
+ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE
+OR OTHER DEALINGS IN THE SOFTWARE.
+*/
+/*
+Jeszcze jedna sprawa, ten kod jest świeżutki. Jak farba podeschnie a ja siły podreperuję,
+to go uładnimy. Ważne, że działa. I to jak!
+RPJBW1991
+*/
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap');
 /* CSS baseline — canvas i HUD używają tych zmiennych */
@@ -18,21 +41,20 @@ body{
   background:var(--bg);
   color:#fff;
   font-family:var(--ui-font);
-  width:333px;
-  height:333px;
+  height:100vh;
   overflow:hidden;
   user-select:none;
   overscroll-behavior:none;
 }
 #cv-wrap{
-  position:relative;
-  width:333px;
-  height:333px;
+  position:fixed;inset:0;
   background:#111;
   overflow:hidden;
   cursor:default;
   touch-action:none;
-  display:block;
+  display:flex;
+  align-items:center;
+  justify-content:center;
 }
 #cv-wrap.panning{cursor:grabbing}
 #cv-wrap.dragging-emitter{cursor:crosshair}
@@ -80,15 +102,6 @@ canvas#uiCanvas{
 </div>
 <input type="color" id="col-proxy" style="position:fixed;opacity:0;pointer-events:none;top:0;left:0">
 <script type="module">
-// ── EMBED MODE ────────────────────────────────────────────────────────────────
-// Wersja preview: 600×222, bez UI, bez kamery, auto-randomize co 3s
-const EMBED_MODE = true;
-const EMBED_W = 333, EMBED_H = 333;
-const EMBED_GAS_MIN = 1, EMBED_GAS_MAX = 3;
-const EMBED_MAX_PER_GAS = 20000;
-const EMBED_RANDOMIZE_MS = 3000;
-// ─────────────────────────────────────────────────────────────────────────────
-
 const canvas = document.getElementById('gpuCanvas');
 const overlayCanvas = document.getElementById('overlayCanvas');
 const overlayCtx = overlayCanvas.getContext('2d');
@@ -141,7 +154,7 @@ const DEFAULT_GAS_PRESET = ['ortho','v_nrw','blob8','radar','diag','pelne','fwd1
 function createDefaultGas(index){
   return {
     color: palette[index%palette.length],
-    particleCount: EMBED_MODE ? EMBED_MAX_PER_GAS : 200000,
+    particleCount: 200000,
     field: { dna: DEFAULT_GAS_DNA[index%DEFAULT_GAS_DNA.length], bits: 8 },
     sampler: {
       preset: DEFAULT_GAS_PRESET[index%DEFAULT_GAS_PRESET.length],
@@ -339,8 +352,9 @@ const SENSOR_PRESETS = [
 ];
 
 const SPAWN_OPTIONS = [
-  {v:'chaos', lbl:'Chaos · wszędzie'},
-  {v:'point', lbl:'Punkt · emiter'},
+  {v:'chaos', lbl:'Wszędzie'},
+  {v:'point', lbl:'Emiter)'},
+  {v:'sensors', lbl:'Sensory'},
 ];
 
 const themeState = { dark: false };
@@ -351,39 +365,38 @@ const simState = {
   commonMap: false,      // DEPRECATED — pochodna commonMapMode; zostaje dla compat z sessionLog
   commonMapMode: 'off',  // 'off' | 'dna' | 'bitmap' — first-class tryb mapy wspólnej
   voltageScale: 1.0,       // mnożnik napięć (global)
-  amandaMode: true,
+  amandaMode: false,
   amandaIntervalFrames: 0,  // min kroków między zmianami (0 = bez hamulca)
   amandaBits:   true,       // zmienia głębię bitową
-  amandaDna:    true,      // cykluje regułę DNA
-  amandaSensor: true,      // cykluje preset sensora
+  amandaDna:    false,      // cykluje regułę DNA
+  amandaSensor: false,      // cykluje preset sensora
   amandaLife:   false,      // cykluje preset życia
   brownMode: 'off',      // 'off' | 'colony' | 'individual'
   brownFirst: 'left',    // 'left' | 'right'  (pierwsza noga Browna)
   observerLink: false,   // czy zoom kamery moduluje bits (observer zoom)
   observerBaseScale: 1.0,// captured zoom baseline
-  worldScale: 1.0,       // rozmiar świata symulacji względem canvasu: <1 = sensory dalej sięgają, >1 = bliżej
-  simRes: '2k',
+  simRes: 'auto',
   simSubsteps: 1,
   // ── Projekcja: stały rozmiar ekranu symulacji (CSS px), niezależny od okna ─
-  projW: EMBED_MODE ? EMBED_W : 1280,
-  projH: EMBED_MODE ? EMBED_H : 720,
+  projW: 1280,
+  projH: 720,
   // ── Explicit world dimensions — engine space, niezależne od okna ─────────
   // worldW/worldH to "ile units świat ma" — sensory i odległości są w tych unitach.
   // Zmieniane tylko przy zmianie simRes, nie przy resize okna.
   // Domyślnie: null → inicjalizowane przy pierwszym getSimSize().
   worldW: null,
   worldH: null,
-  hideHud: EMBED_MODE ? true : false,
-  bgColor: [1, 1, 1],   // [r,g,b] 0-1 — kolor tła trail (steruje fade + blend mode)
+  hideHud: false,
+  bgColor: [0, 0, 0],   // [r,g,b] 0-1 — kolor tła trail (steruje fade + blend mode)
   bgAlpha: 1.0,          // 0=przezroczyste 1=pełne — Amanda mode
   reversed: false,       // cofanie czasu
-  particleTopology: 1,   // 0=toroid, 1=circle, 2=circle+wormhole
-  sensorTopology: 1,     // 0=toroid, 1=circle, 2=circle+wormhole
-  emitterTopology: 1,    // 0=toroid, 1=circle, 2=circle+wormhole (JS only)
+  particleTopology: 0,   // 0=toroid, 1=circle, 2=circle+wormhole
+  sensorTopology: 0,     // 0=toroid, 1=circle, 2=circle+wormhole
+  emitterTopology: 0,    // 0=toroid, 1=circle, 2=circle+wormhole (JS only)
   circleRadius: 0.45,    // promień świata
   wormholeR: 0.04,       // promień wormhole
-  layerCount: EMBED_MODE ? (Math.floor(Math.random()*(EMBED_GAS_MAX-EMBED_GAS_MIN+1))+EMBED_GAS_MIN) : 1,
-  perLayer: EMBED_MODE ? EMBED_MAX_PER_GAS : 200000,
+  layerCount: 1,
+  perLayer: 200000,
   recSaveMeta: false,   // czy zapisywać plik .json z metadanymi obok eksportu wideo
   bitmapMidpoint: 0.5,  // punkt neutralny bitmapy (0-1); 0.5 = mid-grey = 0 pola
   gases: Array.from({length:MAX_LAYERS}, (_,i)=>createDefaultGas(i)),
@@ -1577,49 +1590,41 @@ function sanitizeParticleConfig(){
 }
 function resize(){
   const dpr = Math.min(devicePixelRatio||1, 2);
-  // Projekcja: stały rozmiar w CSS px — niezależny od okna przeglądarki
   const projW = simState.projW || 1280;
   const projH = simState.projH || 720;
   const w = Math.max(1, Math.floor(projW * dpr));
   const h = Math.max(1, Math.floor(projH * dpr));
-  console.log(`[resize] proj=${projW}×${projH} dpr=${dpr} canvas=${w}×${h}`);
+
   if(canvas.width !== w || canvas.height !== h){
     canvas.width = w; canvas.height = h;
     overlayCanvas.width = w; overlayCanvas.height = h;
     if(device && context && format) context.configure({device, format, alphaMode:'premultiplied'});
   }
-  // Canvas CSS = fixed projW×projH, wyśrodkowany przez flex w cvWrap
-  canvas.style.width  = overlayCanvas.style.width  = projW + 'px';
+
+  canvas.style.width = overlayCanvas.style.width = projW + 'px';
   canvas.style.height = overlayCanvas.style.height = projH + 'px';
-  // Canvas absolutnie pozycjonowany wewnątrz flex — centrowanie przez inset
-  if(EMBED_MODE){
-    canvas.style.position = overlayCanvas.style.position = 'absolute';
-    canvas.style.top = overlayCanvas.style.top = '0px';
-    canvas.style.left = overlayCanvas.style.left = '0px';
-  } else {
-    canvas.style.top = overlayCanvas.style.top = '';
-    canvas.style.left = overlayCanvas.style.left = '';
-    canvas.style.position = overlayCanvas.style.position = 'relative';
-  }
-  // uiCanvas pokrywa całe okno (UI panele, top bar)
+  
+  // TWARDE TRZYMANIE POZYCJI I ORIGINU
+  canvas.style.position = overlayCanvas.style.position = 'absolute';
+  canvas.style.left = overlayCanvas.style.left = '0px';
+  canvas.style.top = overlayCanvas.style.top = '0px';
+  canvas.style.transformOrigin = overlayCanvas.style.transformOrigin = '0 0';
+
   const rect = cvWrap.getBoundingClientRect();
-  const cssW = EMBED_MODE ? EMBED_W : Math.floor(rect.width);
-  const cssH = EMBED_MODE ? EMBED_H : Math.floor(rect.height);
+  const cssW = Math.floor(rect.width), cssH = Math.floor(rect.height);
   if(uiCanvas.width !== cssW || uiCanvas.height !== cssH){
     uiCanvas.width = cssW; uiCanvas.height = cssH;
   }
-  uiCanvas.style.width = cssW + 'px'; uiCanvas.style.height = cssH + 'px';
-  if(!cameraInited){ cameraInited = true; fitToView(); return; }
-  applyTransform(); renderOverlay();
-  const ctx2 = canvas.getContext('2d');
-  if(ctx2 && !device){
-    ctx2.strokeStyle='rgba(184,146,42,0.8)'; ctx2.lineWidth=2;
-    ctx2.strokeRect(4,4,canvas.width-8,canvas.height-8);
-    ctx2.beginPath(); ctx2.moveTo(0,0); ctx2.lineTo(canvas.width,canvas.height);
-    ctx2.moveTo(canvas.width,0); ctx2.lineTo(0,canvas.height); ctx2.stroke();
-    ctx2.fillStyle='rgba(184,146,42,0.9)'; ctx2.font=`${Math.max(12,canvas.height*0.05)}px monospace`;
-    ctx2.fillText(`${canvas.width}×${canvas.height} · waiting for WebGPU`, 16, canvas.height/2);
+  uiCanvas.style.width = cssW + 'px';
+  uiCanvas.style.height = cssH + 'px';
+
+  if(!cameraInited){
+    cameraInited = true;
+    fitToView();
+    return;
   }
+  applyTransform();
+  renderOverlay();
 }
 function setStatus(msg){statusHint.textContent = msg;}
 
@@ -1645,18 +1650,22 @@ function writePresetBuffers(){
   device.queue.writeBuffer(sensorBuffer, 0, sensorData);
 }
 
-function buildParticles(count, layers){
+function buildParticles(count, layers) {
   const out = new Float32Array(count * PARTICLE_FLOATS);
   let idx = 0;
-  for(let li=0; li<layers; li++){
+  
+  for (let li = 0; li < layers; li++) {
     const g = simState.gases[li];
     const gasCount = getGasParticleCount(li);
-    for(let k=0; k<gasCount && idx<count; k++, idx++){
+    
+    for (let k = 0; k < gasCount && idx < count; k++, idx++) {
       const base = idx * PARTICLE_FLOATS;
       const a = Math.random() * Math.PI * 2;
-      if(g.lc.mode==='chaos'){
+      
+      // 1. CHAOS - wszędzie
+      if (g.lc.mode === 'chaos') {
         // circular world: spawn w kole żeby uniknąć rogowych artefaktów
-        if((simState.particleTopology||0) >= 1){
+        if ((simState.particleTopology || 0) >= 1) {
           const cr = simState.circleRadius ?? 0.45;
           const r2 = Math.sqrt(Math.random()) * cr * 0.98;
           out[base+0] = 0.5 + Math.cos(a) * r2;
@@ -1665,25 +1674,77 @@ function buildParticles(count, layers){
           out[base+0] = Math.random() * 0.9999;
           out[base+1] = Math.random() * 0.9999;
         }
-      } else {
+      } 
+      // 2. SENSORY - na pozycjach czułków lub na emiterze
+      else if (g.lc.mode === 'sensors') {
+        const preset = SENSOR_PRESETS.find(p => p.id === g.sampler.preset) || SENSOR_PRESETS[0];
+        const sensorScale = Math.max(0.05, g.sampler.sensorScale || 1);
+        let ex = g.emitter.x;
+        let ey = g.emitter.y;
+        
+        // Losujemy punkt: ilość czułków + 1 (dodatkowa szansa na spawn w głównym centrum emitera)
+        const sIdx = Math.floor(Math.random() * (preset.samples.length + 1));
+        
+        if (sIdx < preset.samples.length) {
+          const s = preset.samples[sIdx];
+          const rawDistPx = s[0];
+          const ang = s[1];
+          const rel = s[2] > 0.5;
+          
+          const hdX = g.emitter.vx || 0.001;
+          const hdY = g.emitter.vy || 0;
+          const hlen = Math.hypot(hdX, hdY) || 1;
+          const hdx = hdX / hlen;
+          const hdy = hdY / hlen;
+          
+          const ca = Math.cos(ang);
+          const sa = Math.sin(ang);
+          const dx = rel ? hdx * ca - hdy * sa : ca;
+          const dy = rel ? hdx * sa + hdy * ca : sa;
+          
+          //Przeliczanie pixeli na znormalizowane wartości
+          const ss = getSimSize();
+          const worldW = simState.worldW || ss.w;
+          const worldH = simState.worldH || ss.h;
+          const ws = Math.max(0.05, simState.worldScale || 1.0);
+          const scaledDist = (rawDistPx * sensorScale) / (Math.max(worldW, worldH));
+          
+          ex += dx * scaledDist;
+          ey += dy * scaledDist;
+        }
+        
+        const r = Math.random() * 0.01;
+        out[base+0] = clamp(ex + Math.cos(a)*r, 0, 0.9999);
+        out[base+1] = clamp(ey + Math.sin(a)*r, 0, 0.9999);
+      } 
+      // 3. PUNKT - bazowy emiter (domyślny)
+      else {
         const r = Math.random() * 0.04;
         out[base+0] = clamp(g.emitter.x + Math.cos(a)*r, 0, 0.9999);
         out[base+1] = clamp(g.emitter.y + Math.sin(a)*r, 0, 0.9999);
       }
+      
+      // -- Reszta parametrów cząstki --
       const speedMult = Math.max(0.01, (g.motion.speed ?? 100) / 100);
       out[base+2] = Math.cos(a) * 0.0015 * speedMult;
       out[base+3] = Math.sin(a) * 0.0015 * speedMult;
-      if(k === 0){ g.emitter.vx = out[base+2]; g.emitter.vy = out[base+3]; }
-      out[base+4] = 1.0;                        // life
-      out[base+5] = Math.random() * 1000;        // seed
-      out[base+6] = li;                          // layer
-      out[base+7] = 0;                           // _pad (reserved)
-      out[base+8] = 0.5 + Math.random() * 0.5;  // energy [0,1] — nasycenie, zaczyna pełne
-      out[base+9] = 0;                           // age — 0 przy narodzinach
-      out[base+10]= (Math.random()*2)-1;         // character [-1,+1] — kybalion gender, losowy na start
-      out[base+11]= 0;                           // memory — ostatnia wartość sensora
+      
+      if (k === 0) { 
+        g.emitter.vx = out[base+2]; 
+        g.emitter.vy = out[base+3]; 
+      }
+      
+      out[base+4]  = 1.0;                        // life
+      out[base+5]  = Math.random() * 1000;       // seed
+      out[base+6]  = li;                         // layer
+      out[base+7]  = 0;                          // _pad (reserved)
+      out[base+8]  = 0.5 + Math.random() * 0.5;  // energy [0,1] — nasycenie, zaczyna pełne
+      out[base+9]  = 0;                          // age — 0 przy narodzinach
+      out[base+10] = (Math.random()*2)-1;        // character [-1,+1] — kybalion gender, losowy na start
+      out[base+11] = 0;                          // memory — ostatnia wartość sensora
     }
   }
+  
   return out;
 }
 
@@ -1727,6 +1788,11 @@ function writeLayerData(randomize=false){
     layerData[base+25] = respawnModeIdx;  // 0=none 1=emitter 2=same_pos
     layerData[base+26] = deathModeIdx;    // 0=none 1=age
     layerData[base+27] = (g.sampler.zeroSense==='inertia') ? 1 : 0;
+    // DODANE: Wstrzyknięcie trybu "sensors" do GPU w slocie extra.w
+    layerData[base+28] = 0; // extra.x
+    layerData[base+29] = 0; // extra.y
+    layerData[base+30] = 0; // extra.z
+    layerData[base+31] = (g.lc.mode === 'sensors') ? 1.0 : 0.0; // extra.w
   }
   if(device && layerBuffer){ device.queue.writeBuffer(layerBuffer, 0, layerData); }
   layersDirty = false;
@@ -1762,7 +1828,7 @@ function writeSimData(dt=1/60){
   simData[9]  = simState.brownMode==='colony'?1 : simState.brownMode==='individual'?2 : 0;
   simData[10] = simState.brownFirst==='right'?1:0;
   simData[11] = simState.observerLink ? (scale / Math.max(0.001, simState.observerBaseScale)) : 1.0;
-  simData[12] = Math.max(0.05, simState.worldScale || 1.0);
+  simData[12] = 1.0;
   const [br,bg,bb] = simState.bgColor;
   simData[13] = br; simData[14] = bg; simData[15] = bb;
   simData[16] = simState.bgAlpha ?? 1.0;
@@ -1805,7 +1871,7 @@ struct SimParams {
   brownMode    : f32,     // slot 9
   brownFirst   : f32,     // slot 10
   observerZoom : f32,     // slot 11
-  worldScale   : f32,     // slot 12
+  worldScale   : f32,     // slot 12 // AKTUALNIE WOLNY, worldScale wywalony z systemu
   bgR          : f32,     // slot 13
   bgG          : f32,     // slot 14
   bgB          : f32,     // slot 15
@@ -2283,8 +2349,43 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
   if (isDead && !isEmitter && spawnRate > 0.0) {
     let rnd = hash11(p.seed + sim.time * 17.0 + f32(i) * 0.618);
     if (rnd < spawnRate) {
-      let emPos = particles[emitterIndex].pos;
-      let ex = emPos.x; let ey = emPos.y;
+      let li = u32(p.layer);
+        let lp = layers[li];
+        let emPos = particles[emitterIndex].pos;
+        var ex = emPos.x;
+        var ey = emPos.y;
+        
+        // Tryb "Sensory" (flaga w extra.w, wstrzyknięta po stronie JS)
+        if (lp.extra.w > 0.5) {
+           let presetId = u32(lp.fieldInfo.w);
+           let presetMeta = presets[presetId];
+           let sampleCount = presetMeta.count;
+           
+           // Unikalny offset losowy per spawn tiku
+           let sIdx = u32(hash11(p.seed + sim.time * 2.1 + f32(i)) * f32(sampleCount + 1u));
+           
+           if (sIdx < sampleCount) {
+               let sInfo = sensorSamples[presetMeta.offset + sIdx];
+               let dist = sInfo.dist; let ang = sInfo.angle; let rel = sInfo.relative > 0.5;
+               
+               let ev = particles[emitterIndex].vel;
+               var hdx = ev.x; var hdy = ev.y;
+               let hlen = length(vec2f(hdx, hdy));
+               if (hlen > 0.0001) { hdx /= hlen; hdy /= hlen; } else { hdx = 0.001; hdy = 0.0; }
+               
+               let ca = cos(ang); let sa = sin(ang);
+               let dx = select(ca, hdx*ca - hdy*sa, rel);
+               let dy = select(sa, hdx*sa + hdy*ca, rel);
+               
+               let sensorScale = max(lp.senseInfo.w, 0.05);
+               let scaledDist = (dist * sensorScale) / max(sim.worldW, sim.worldH);
+               
+               let posRaw = vec2f(ex + dx * scaledDist, ey + dy * scaledDist);
+               let tpw = applyTopologyPos(posRaw);
+               ex = tpw.x;
+               ey = tpw.y;
+           }
+        }
       let a = hash11(p.seed + sim.time * 1.7 + f32(i)) * 6.2831853;
       let r = hash11(p.seed + 19.0 + f32(i) * 0.07) * 0.035;
       p.pos = vec2f(ex + cos(a)*r, ey + sin(a)*r);
@@ -2915,10 +3016,6 @@ regParam({id:'sim.observerLink',label:'👁 powiąż zoom z obserwatorem',type:'
     if(v) simState.observerBaseScale=scale;
     renderUI();
   }});
-regParam({id:'sim.worldScale',label:'Rozmiar świata',type:'number',min:1,max:2000,step:5,
-  fmt:v=>(v/100).toFixed(2)+'×  · '+(v<100?'sensory dalej':'v>100'?'sensory bliżej':'canvas=świat'),
-  get:()=>Math.round((simState.worldScale||1.0)*100),
-  set:v=>{simState.worldScale=clamp(v/100, 0.05, 4.0);}});
 regParam({id:'sim.voltageScale',label:'Siła napięć',type:'number',min:0,max:2000,step:5,
   fmt:v=>(v/100).toFixed(2)+'×',
   get:()=>Math.round((simState.voltageScale??1.0)*100),
@@ -3318,10 +3415,6 @@ function getProjectionCssSize(){
 }
 function applyTransform(){ const deg=rotation*180/Math.PI; const tr=`translate(${panX}px,${panY}px) rotate(${deg}deg) scale(${scale})`; canvas.style.transform=tr; overlayCanvas.style.transform=tr; invalidateCommonGpuCache(); debugStats.zoom=`${scale.toFixed(2)}×${rotation!==0?` · ${Math.round(deg)}°`:''}`; }
 function fitToView(){
-  if(EMBED_MODE){
-    scale=1; rotation=0; panX=0; panY=0;
-    applyTransform(); return;
-  }
   const rect=cvWrap.getBoundingClientRect();
   const proj=getProjectionCssSize();
   const scaleX=rect.width/proj.w, scaleY=rect.height/proj.h;
@@ -4699,30 +4792,16 @@ function sessionRecClear(){
 
 // ── Dyskietka .light — eksport ────────────────────────────────────────
 // ── .light format helpers ────────────────────────────────────────────
-// ensureImportedGasDefaults: wypełnia pola których brakuje w starszych plikach.
-// Wywoływane na każdym gazie po imporcie — forward i backward compat.
-function ensureImportedGasDefaults(g){
-  if(!g.motion)  g.motion = { speed:100, lifespan:0 };
-  if(g.motion.speed == null) g.motion.speed = 100;
-  if(!g.body)    g.body = { bodyRange:30, threshold:0, stepFraction:1.0, ageFade:0 };
-  if(g.body.ageFade    == null) g.body.ageFade    = 0;
-  if(g.body.stepFraction == null) g.body.stepFraction = 1.0;
-  if(!g.life)    g.life = { preset:'immortal', mode:'eternal', onDeath:'vanish', birth:'emitter', spawnRate:0 };
-  if(!g.sampler) g.sampler = { preset:'ortho', wDna:100, wTrail:40, sensorScale:1, zeroSense:'raw', trailMode:'raw', selfBias:1.0, otherBias:-0.3, emptyBias:0.0 };
-  if(!g.dec)     g.dec = { behavior:0 };
-  if(!g.lc)      g.lc  = { mode:'chaos' };
-  if(!g.emitter) g.emitter = { x:0.5, y:0.5, vx:0.001, vy:0 };
-  if(!g.field)   g.field = { dna:6, bits:8 };
-  return g;
-}
 
 function sessionExportLight(){
   if(sessionRec.states.length === 0){
     setStatus('.light · brak stanów — zacznij od ⏺ REC w sekcji SESJA');
     return;
   }
+
   const first = sessionRec.states[0];
   const last  = sessionRec.states[sessionRec.states.length - 1];
+
   const cassette = {
     magic:      'tempolux.light/2',
     version:    2,
@@ -4731,70 +4810,96 @@ function sessionExportLight(){
     createdAt:  new Date().toISOString(),
     every:      sessionRec.every,
     frames:     sessionRec.states.length,
-    durationMs: last.t - first.t,
+    durationMs: Math.max(0, (last?.t ?? 0) - (first?.t ?? 0)),
     sessionLog: JSON.parse(JSON.stringify(sessionLog)),
-    states:     sessionRec.states,
+    states:     JSON.parse(JSON.stringify(sessionRec.states)),
   };
+
   const json = JSON.stringify(cassette);
   const blob = new Blob([json], { type: 'application/json' });
   const url  = URL.createObjectURL(blob);
   const seed = SESSION_SEED.toString(16).toUpperCase();
+
   Object.assign(document.createElement('a'), {
-    href: url, download: `latentspace_${seed}_${Date.now()}.light`
+    href: url,
+    download: `latentspace_1p0_session_${seed}_${Date.now()}.light`
   }).click();
+
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
-  setStatus(`.light · zapisano ${cassette.frames} klatek · ${(json.length/1048576).toFixed(2)} MB`);
+  setStatus(`.light 1.0 · zapisano ${cassette.frames} klatek · ${(json.length/1048576).toFixed(2)} MB`);
 }
 
 // ── Dyskietka .light — import ─────────────────────────────────────────
 function sessionImportLight(){
   const inp = document.createElement('input');
-  inp.type = 'file'; inp.accept = '.light,application/json';
+  inp.type = 'file';
+  inp.accept = '.light,application/json';
+
   inp.onchange = async (e) => {
     const file = e.target.files[0];
     if(!file) return;
+
     try {
       const text = await file.text();
       const cassette = JSON.parse(text);
-      // Akceptuj /1 (stary) i /2 (1.0)
-      if(!cassette || !String(cassette.magic||'').startsWith('tempolux.light/')){
-        alert('.light · zły format — brak magic "tempolux.light/*"');
+
+      if(!cassette || cassette.magic !== 'tempolux.light/2'){
+        alert('.light · obsługiwany jest wyłącznie format tempolux.light/2');
         return;
       }
-      sessionRec.states   = cassette.states || [];
-      sessionRec.every    = cassette.every ?? 1;
+      if(cassette.version !== 2){
+        alert('.light · niezgodna wersja formatu');
+        return;
+      }
+      if(!Array.isArray(cassette.states) || cassette.states.length < 1){
+        alert('.light · plik nie zawiera stanów');
+        return;
+      }
+
+      const first = cassette.states[0];
+      if(!first || !first.sim || !first.view){
+        alert('.light · pierwszy stan jest niekompletny');
+        return;
+      }
+
+      // twarde podstawienie sesji
+      sessionRec.states   = cassette.states;
+      sessionRec.every    = Number.isFinite(cassette.every) ? cassette.every : 1;
       sessionRec.bytes    = text.length;
       sessionRec._counter = 0;
-      // Zastosuj pierwszy stan z kasety do żywej symulacji
-      const first = cassette.states?.[0];
-      if(first && first.sim){
-        Object.assign(simState, first.sim);
-        // Uzupełnij nowe pola simState których mogło nie być w starym pliku
-        if(simState.commonMapMode == null) simState.commonMapMode = 'off';
-        if(simState.bitmapMidpoint == null) simState.bitmapMidpoint = 0.5;
-        if(simState.recSaveMeta == null) simState.recSaveMeta = false;
-        // Uzupełnij gazy do MAX_LAYERS i wypełnij defaults
-        while(simState.gases.length < MAX_LAYERS)
-          simState.gases.push(JSON.parse(JSON.stringify(simState.gases[0])));
-        simState.gases.forEach(ensureImportedGasDefaults);
-        if(first.view){
-          scale           = first.view.scale            ?? scale;
-          panX            = first.view.panX             ?? panX;
-          panY            = first.view.panY             ?? panY;
-          rotation        = first.view.rotation         ?? rotation;
-          selectedLayer   = first.view.selectedLayer    ?? selectedLayer;
-          selectedObserved= first.view.selectedObserved ?? selectedObserved;
-        }
-        _uiPending.rebuild = true;
+
+      // twarde podstawienie pełnego stanu 1.0
+      Object.assign(simState, JSON.parse(JSON.stringify(first.sim)));
+
+      // sanity dla bieżącej appki 1.0
+      if(!Array.isArray(simState.gases)) throw new Error('sim.gases must be an array');
+      if(simState.gases.length !== MAX_LAYERS){
+        throw new Error(`sim.gases must have exactly ${MAX_LAYERS} entries`);
       }
+
+      scale            = Number.isFinite(first.view.scale) ? first.view.scale : scale;
+      panX             = Number.isFinite(first.view.panX) ? first.view.panX : panX;
+      panY             = Number.isFinite(first.view.panY) ? first.view.panY : panY;
+      rotation         = Number.isFinite(first.view.rotation) ? first.view.rotation : rotation;
+      selectedLayer    = Number.isInteger(first.view.selectedLayer) ? first.view.selectedLayer : selectedLayer;
+      selectedObserved = Number.isInteger(first.view.selectedObserved) ? first.view.selectedObserved : selectedObserved;
+
+      selectedLayer = clamp(selectedLayer, 0, Math.max(0, simState.layerCount - 1));
+      selectedObserved = clamp(selectedObserved, 0, Math.max(0, observed.particles.length - 1));
+
+      ensureGasStorage();
+      sanitizeGasParticleCounts();
+
+      _uiPending.rebuild = true;
+
       const seedHex = (cassette.seed ?? 0).toString(16).toUpperCase();
-      const ver = cassette.magic.split('/')[1] || '?';
-      setStatus(`.light v${ver} · wczytano ${cassette.frames} klatek · seed ${seedHex}`);
-    } catch(err){
+      setStatus(`.light 1.0 · wczytano ${cassette.frames ?? cassette.states.length} klatek · seed ${seedHex}`);
+    } catch(err) {
       console.error('[.light import]', err);
       alert('.light · błąd parsowania: ' + err.message);
     }
   };
+
   inp.click();
 }
 
@@ -4804,10 +4909,18 @@ function sessionImportLight(){
 function saveStateAsLight(){
   const snap = {
     step: _simStep,
-    t:    0,
-    sim:  JSON.parse(JSON.stringify(simState)),
-    view: { scale, panX, panY, rotation, selectedLayer, selectedObserved },
+    t: 0,
+    sim: JSON.parse(JSON.stringify(simState)),
+    view: {
+      scale,
+      panX,
+      panY,
+      rotation,
+      selectedLayer,
+      selectedObserved
+    },
   };
+
   const cassette = {
     magic:      'tempolux.light/2',
     version:    2,
@@ -4820,15 +4933,19 @@ function saveStateAsLight(){
     sessionLog: JSON.parse(JSON.stringify(sessionLog)),
     states:     [snap],
   };
+
   const json = JSON.stringify(cassette);
   const blob = new Blob([json], { type: 'application/json' });
   const url  = URL.createObjectURL(blob);
   const seed = SESSION_SEED.toString(16).toUpperCase();
+
   Object.assign(document.createElement('a'), {
-    href: url, download: `latentspace_${seed}_${Date.now()}.light`
+    href: url,
+    download: `latentspace_1p0_state_${seed}_${Date.now()}.light`
   }).click();
+
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
-  setStatus('.light v2 · stan zapisany');
+  setStatus('.light 1.0 · stan zapisany');
 }
 function exportPng(){
   const tmp = Object.assign(document.createElement('canvas'), {width:canvas.width, height:canvas.height});
@@ -5729,7 +5846,6 @@ function drawCanvasUI(){
 
 function renderOverlay(){
   overlayCtx.clearRect(0,0,overlayCanvas.width,overlayCanvas.height);
-  if(EMBED_MODE) return; // embed: brak emitorów i sensorów
   const dpr=Math.min(devicePixelRatio||1,2);
 
   // ── Granice topologii ──────────────────────────────────────────────────────
@@ -5859,7 +5975,6 @@ cvWrap.addEventListener('dblclick', e=>{
 });
 
 cvWrap.addEventListener('pointerdown', e=>{
-  if(EMBED_MODE) return;
   if(winManager.hitAny(e.clientX, e.clientY, uiCanvas.height)) return; // block canvas + dock
   if(e.pointerType==='touch'){
     const now = performance.now();
@@ -5912,7 +6027,6 @@ window.addEventListener('pointercancel', e=>{
   if(activeCvPointers.size<2) pinchState=null;
 });
 window.addEventListener('pointermove', e=>{
-  if(EMBED_MODE) return;
   if(activeCvPointers.has(e.pointerId)) activeCvPointers.set(e.pointerId, {x:e.clientX, y:e.clientY});
   if(activeCvPointers.size===2){
     const pts=[...activeCvPointers.values()];
@@ -5948,7 +6062,6 @@ window.addEventListener('pointermove', e=>{
 },{passive:false});
 cvWrap.addEventListener('auxclick', e=>{ if(e.button===1) e.preventDefault(); });
 cvWrap.addEventListener('wheel', e=>{
-  if(EMBED_MODE){ e.preventDefault(); return; }
   if(winManager.hitAny(e.clientX, e.clientY, uiCanvas.height)) return;
   e.preventDefault(); zoomAtClient(e.clientX, e.clientY, e.deltaY<0?1.12:1/1.12);
 }, {passive:false});
@@ -5972,21 +6085,36 @@ function applyProjectionViewport(){
   const projH = simState.projH || 720;
   const w = Math.max(1, Math.floor(projW * dpr));
   const h = Math.max(1, Math.floor(projH * dpr));
+
   if(canvas.width !== w || canvas.height !== h){
     canvas.width = w; canvas.height = h;
     overlayCanvas.width = w; overlayCanvas.height = h;
     if(device && context && format) context.configure({device, format, alphaMode:'premultiplied'});
-    simState.worldW = null; simState.worldH = null;  // reset world dims
-    createTrailTargets(); createCommonMapTarget(); rebuildTrailBindGroups();
+    
+    simState.worldW = null; 
+    simState.worldH = null; 
+    
+    createTrailTargets();
+    createCommonMapTarget();
+    rebuildTrailBindGroups();
+    
     clearTimeout(_resizeRebuildTimer);
-    _resizeRebuildTimer = setTimeout(() => { if(device) rebuild(); }, 100);
+    _resizeRebuildTimer = setTimeout(() => {
+      if(device) rebuild();
+    }, 100);
   }
-  canvas.style.width  = overlayCanvas.style.width  = projW + 'px';
+
+  canvas.style.width = overlayCanvas.style.width = projW + 'px';
   canvas.style.height = overlayCanvas.style.height = projH + 'px';
+  
+  // TWARDE TRZYMANIE POZYCJI I ORIGINU
   canvas.style.position = overlayCanvas.style.position = 'absolute';
   canvas.style.left = overlayCanvas.style.left = '0px';
   canvas.style.top = overlayCanvas.style.top = '0px';
-  applyTransform(); renderOverlay();
+  canvas.style.transformOrigin = overlayCanvas.style.transformOrigin = '0 0';
+
+  applyTransform();
+  renderOverlay();
 }
 window.addEventListener('resize', onViewportResize);
 new ResizeObserver(onViewportResize).observe(cvWrap);
@@ -6384,35 +6512,7 @@ function updateDnaDots(){
     return `<span style="color:${col};transition:color .4s">●</span>`;
   }).join('');
 }
-
-
-
 init().catch(err=>{ console.error(err); setStatus(String(err && err.message || err)); });
-
-// ── EMBED: auto-randomize co EMBED_RANDOMIZE_MS ───────────────────────────
-if(EMBED_MODE){
-  setInterval(()=>{
-    // losuj liczbę gazów
-    const newCount = Math.floor(Math.random() * (EMBED_GAS_MAX - EMBED_GAS_MIN + 1)) + EMBED_GAS_MIN;
-    simState.layerCount = newCount;
-    ensureGasStorage();
-
-    // losuj niezależnie 3 topologie świata
-    simState.particleTopology = Math.floor(Math.random() * 3); // 0,1,2
-    simState.sensorTopology   = Math.floor(Math.random() * 3); // 0,1,2
-    simState.emitterTopology  = Math.floor(Math.random() * 3); // 0,1,2
-
-    // opcjonalnie: delikatnie też losuj parametry świata zależne od topologii
-    simState.circleRadius = 0.30 + Math.random() * 0.18; // ~0.30–0.48
-    simState.wormholeR    = 0.02 + Math.random() * 0.08; // ~0.02–0.10
-
-    // losuj parametry wszystkich gazów / emiterów
-    randomizeEmitters();
-
-    // przebuduj scenę z nową liczbą gazów i nową topologią
-    rebuild();
-  }, EMBED_RANDOMIZE_MS);
-}
 </script>
 </body>
 </html>
