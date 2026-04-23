@@ -170,7 +170,7 @@ function createDefaultGas(index){
     },
     dec: { behavior: index===1 ? 1 : 0 },
     motion: { speed: 100, lifespan: 0 },
-    body: { bodyRange: 30, threshold: 0, traceMind: 0, traceBody: 0, stepFraction: 1.0, ageFade: 0 },
+    body: { bodyRange: 30, threshold: 0, traceMind: 0, traceBody: 0, stepFraction: 1.0, ageFade: 0, opacity: 1.0 },
     lc: { mode:'chaos' },
     emitter: { x: 0.5, y: 0.5, vx: 0.001, vy: 0 },
     life: { preset: 'immortal', mode:'eternal', onDeath:'vanish', birth:'emitter', spawnRate: 0.0 },
@@ -214,7 +214,7 @@ function applyStartupPreset(presetIndex = 0){
       },
       dec: { behavior: 0 },
       motion: { speed: 100, lifespan: 0 },
-      body: { bodyRange: 30, threshold: 0, traceMind: 0, traceBody: 0, stepFraction: 1.0, ageFade: 0 },
+      body: { bodyRange: 30, threshold: 0, traceMind: 0, traceBody: 0, stepFraction: 1.0, ageFade: 0, opacity: 1.0 },
       lc: { mode: 'chaos' },
       emitter: { x: 0.5, y: 0.5, vx: 0.001, vy: 0.0003 },
       life: { preset: 'immortal', mode:'eternal', onDeath:'vanish', birth:'emitter', spawnRate: 0.0 },
@@ -573,6 +573,9 @@ const audioState = {
   smoothing: 60,       // 0–100 %, exponential smooth per feature
 
   _onsetCooldown: 0,   // klatki do następnego dozwolonego triggera
+  bpm: 0,              // wykryte BPM (0 = nieznane)
+  noteFrames: null,    // { whole, half, quarter, eighth, sixteenth } w klatkach @60fps
+  onsetNote: 2,        // indeks nuty dla cooldownu (0=1, 1=1/2, 2=1/4, 3=1/8, 4=1/16)
   // wygładzone wartości (smooth output)
   smooth: { rms:0, bass:0, mid:0, treble:0, centroid:0 },
 
@@ -1025,6 +1028,11 @@ async function audioAnalyzeCurrentFile(){
 
   audioState.features = features;
   audioState.isAnalyzed = true;
+
+  // BPM detection
+  const bpm = estimateBPM(features.onset, 25);
+  audioState.bpm = bpm;
+  audioState.noteFrames = bpmToNoteFrames(bpm);
 }
 
 function audioPlay(){
@@ -1073,7 +1081,6 @@ function audioApplyToSim(){
   const s   = audioState.sample;
   const sm  = audioState.smooth;
   const str = clamp(audioState.strength / 100, 0, 2);
-  // exponential smooth: alpha = 1 - smoothing/100
   const alpha = 1 - clamp(audioState.smoothing / 100, 0, 0.99);
 
   sm.rms      += alpha * (s.rms      - sm.rms);
@@ -1082,32 +1089,42 @@ function audioApplyToSim(){
   sm.treble   += alpha * (s.treble   - sm.treble);
   sm.centroid += alpha * (s.centroid - sm.centroid);
 
-  // ── SENSOR BIASES (JA / NIE JA / NIC) ─────────────────────────────
-  // mid → selfBias, treble → otherBias, bass → emptyBias
-  // zakres -1..+1, przy str=1 pełna skala, przy str=0 neutral (0)
-  gas.sampler.selfBias  = clamp((sm.mid    - 0.5) * 2 * str, -1, 1);
-  gas.sampler.otherBias = clamp((sm.treble - 0.5) * 2 * str, -1, 1);
-  gas.sampler.emptyBias = clamp((sm.bass   - 0.5) * 2 * str, -1, 1);
+  // ── SENSOR BIASES — tylko gdy Amanda nie rządzi ─────────────────────
+  if(!simState.amandaMode){
+    gas.sampler.selfBias  = clamp((sm.mid    - 0.5) * 2 * str, -1, 1);
+    gas.sampler.otherBias = clamp((sm.treble - 0.5) * 2 * str, -1, 1);
+    gas.sampler.emptyBias = clamp((sm.bass   - 0.5) * 2 * str, -1, 1);
+  }
 
-  // ── RMS → PRĘDKOŚĆ (nowe!) ──────────────────────────────────────────
-  // pełna skala: 20 (cisza) → 1500 (max głośność)
-  const targetSpeed = 20 + sm.rms * 1480 * str;
-  gas.motion.speed = clamp(Math.round(targetSpeed), 1, 2000);
+  // ── RMS → PRĘDKOŚĆ ──────────────────────────────────────────────────
+  gas.motion.speed = clamp(Math.round(20 + sm.rms * 1480 * str), 1, 2000);
 
-  // ── CENTROID → GŁĘBIA BITOWA ────────────────────────────────────────
-  const centroidNorm = clamp((sm.centroid - 200) / (6000 - 200), 0, 1);
-  gas.field.bits = 1 + Math.floor(centroidNorm * 15);
+  // ── TREBLE → KROK RUCHU (stepFraction) ─────────────────────────────
+  gas.body.stepFraction = clamp(0.2 + sm.treble * 2.8 * str, 0.01, 5.0);
 
   // ── BASS → NAPIĘCIE GLOBALNE ────────────────────────────────────────
-  // bass steruje voltageScale całego świata (niskie freq = pole EM)
   simState.voltageScale = clamp(0.2 + sm.bass * 3.8 * str, 0, 4);
 
-  // ── ONSET → TRIGGER BEHAVIOR (z cooldown) ──────────────────────────
+  // ── CENTROID → ZANIKANIE ŚLADU (blurDecay) ─────────────────────────
+  // niskie centroid (ciemna muzyka) = gęste ślady; wysokie = ulotne
+  const centroidNorm = clamp((sm.centroid - 200) / (6000 - 200), 0, 1);
+  simState.blurDecay = Math.round(clamp(220 - centroidNorm * 200 * str, 0, 255));
+
+  // ── CENTROID → GŁĘBIA BITOWA ────────────────────────────────────────
+  gas.field.bits = 1 + Math.floor(centroidNorm * 15);
+
+  // ── ONSET TRIGGER — z cooldownem BPM ───────────────────────────────
+  const noteKeys = ['whole','half','quarter','eighth','sixteenth'];
+  const noteKey = noteKeys[audioState.onsetNote ?? 2];
+  const cooldownFrames = audioState.noteFrames
+    ? (audioState.noteFrames[noteKey] || 18)
+    : 18;
+
   if(audioState._onsetCooldown > 0){
     audioState._onsetCooldown--;
-  } else if(s.onset > 0.35){
+  } else if(s.onset > 0.35 && !simState.amandaMode){
     gas.dec.behavior = (gas.dec.behavior + 1) % BEH_OPTIONS.length;
-    audioState._onsetCooldown = 18; // ~300ms przy 60fps
+    audioState._onsetCooldown = cooldownFrames;
   }
 
   layersDirty = true;
@@ -1210,6 +1227,37 @@ function fftInPlace(re, im){
 
 function magnitudeAt(re, im, i){
   return Math.hypot(re[i], im[i]);
+}
+
+function estimateBPM(onset, hopMs){
+  // autocorrelacja onset envelope, zakres 55–180 BPM
+  const minLag = Math.round(60 / 180 * 1000 / hopMs);  // ~13 frames
+  const maxLag = Math.round(60 / 55  * 1000 / hopMs);  // ~44 frames
+  let bestLag = Math.round(60 / 120 * 1000 / hopMs);
+  let bestCorr = -Infinity;
+  const n = onset.length;
+  for(let lag = minLag; lag <= maxLag; lag++){
+    let corr = 0;
+    const count = n - lag;
+    if(count <= 0) continue;
+    for(let i = 0; i < count; i++) corr += onset[i] * onset[i + lag];
+    corr /= count;
+    if(corr > bestCorr){ bestCorr = corr; bestLag = lag; }
+  }
+  const bpm = Math.round(60 / (bestLag * hopMs / 1000));
+  return clamp(bpm, 55, 180);
+}
+
+function bpmToNoteFrames(bpm){
+  const beat = 60 / bpm;  // sekundy / ćwierćnuta
+  const fps = 60;
+  return {
+    whole:     Math.round(beat * 4 * fps),
+    half:      Math.round(beat * 2 * fps),
+    quarter:   Math.round(beat * fps),
+    eighth:    Math.round(beat * 0.5 * fps),
+    sixteenth: Math.max(1, Math.round(beat * 0.25 * fps)),
+  };
 }
 
 function analyzeBufferFast(samples, sampleRate, windowMs = 50, hopMs = 25){
@@ -2237,7 +2285,7 @@ function writeLayerData(randomize=false){
     layerData[base+0]=g.emitter.x; layerData[base+1]=g.emitter.y;
     layerData[base+2]=clamp(g.body.threshold||0, 0, 9999);
     layerData[base+3]=Math.min((g.body.bodyRange||30)*SENSOR_UNIT_PX, 99999);
-    layerData[base+4]=r; layerData[base+5]=gc; layerData[base+6]=b; layerData[base+7]=1;
+    layerData[base+4]=r; layerData[base+5]=gc; layerData[base+6]=b; layerData[base+7]=clamp(g.body.opacity??1.0, 0, 1);
     const life = gasLife(g);
     const velocityModeIdx = life.birth === 'keep' ? 1 : life.birth === 'emitter' ? 2 : 0;
     layerData[base+8]=velocityModeIdx; layerData[base+9]=g.field.dna;
@@ -2262,11 +2310,7 @@ function writeLayerData(randomize=false){
     layerData[base+25] = respawnModeIdx;  // 0=none 1=emitter 2=same_pos
     layerData[base+26] = deathModeIdx;    // 0=none 1=age
     layerData[base+27] = (g.sampler.zeroSense==='inertia') ? 1 : 0;
-    // DODANE: Wstrzyknięcie trybu "sensors" do GPU w slocie extra.w
-    layerData[base+28] = 0; // extra.x
-    layerData[base+29] = 0; // extra.y
-    layerData[base+30] = 0; // extra.z
-    layerData[base+31] = (g.lc.mode === 'sensors') ? 1.0 : 0.0; // extra.w
+    layerData[base+31] = (g.lc.mode === 'sensors') ? 1.0 : 0.0; // extra.w = sensors mode
   }
   if(device && layerBuffer){ device.queue.writeBuffer(layerBuffer, 0, layerData); }
   layersDirty = false;
@@ -3114,7 +3158,7 @@ fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) 
 @fragment
 fn fsParticles(in:VSOut) -> @location(0) vec4f {
   let d = length(in.local);
-  let alpha = max(0.0, 1.2 - d*0.9) * in.ageFactor;
+  let alpha = max(0.0, 1.2 - d*0.9) * in.ageFactor * in.color.w;
   let boost = 1.0 + in.sel * 0.35;
   let energyBright = 0.15 + in.energy * 0.85;
   let charShift = in.character * 0.12;
@@ -3646,6 +3690,10 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     fmt:v=>v===0?'OFF':(v>0?'→ ciemnieje':' → jaśnieje')+' '+Math.abs(v)+'%',
     get:()=>Math.round((g().body.ageFade??0)*100),
     set:v=>{g().body.ageFade=v/100; layersDirty=true; writeLayerData(false);}});
+  regParam({id:`g${gi}.b.opacity`,label:'Opacity',type:'number',min:0,max:100,step:1,
+    fmt:v=>v+'%',
+    get:()=>Math.round((g().body.opacity??1.0)*100),
+    set:v=>{g().body.opacity=v/100; layersDirty=true; writeLayerData(false);}});
   // BODY / MIND / SOUL
   regParam({id:`g${gi}.b.bodyRange`,label:'Zasięg ciała',type:'number',min:0,max:2000,step:1,
     fmt:v=>v===0?'MIND ONLY':v>=999?'ALL BODY':v+'px',
@@ -3674,6 +3722,10 @@ regParam({id:'audio.smoothing', label:'Wygładzenie', type:'number',
   fmt:v=>v+'%',
   get:()=>audioState.smoothing,
   set:v=>{ audioState.smoothing=v; }});
+regParam({id:'audio.onsetNote', label:'Onset = nuta', type:'list',
+  opts:['1 (całość)','1/2','1/4','1/8','1/16'],
+  get:()=>audioState.onsetNote??2,
+  set:v=>{ audioState.onsetNote=v; }});
 
 const uiStack=[{type:'root'}];
 let uiCursor=0;
@@ -5630,6 +5682,7 @@ function drawGasPanel(ui){
     ui.row(`g${gi}.b.stepFraction`, REG.params[`g${gi}.b.stepFraction`]);
     ui.row(`g${gi}.m.speed`,        REG.params[`g${gi}.m.speed`]);
     ui.row(`g${gi}.b.ageFade`,      REG.params[`g${gi}.b.ageFade`]);
+    ui.row(`g${gi}.b.opacity`,      REG.params[`g${gi}.b.opacity`]);
   }
   if(ui.section('g.life','Cykl życia',UI_COLORS.amanda)){
     ui.row(`g${gi}.l.mode`,        REG.params[`g${gi}.l.mode`]);
@@ -6150,6 +6203,7 @@ function drawAudioPanel(ui){
   ui.row('audio.targetGas', REG.params['audio.targetGas']);
   ui.row('audio.strength',  REG.params['audio.strength']);
   ui.row('audio.smoothing', REG.params['audio.smoothing']);
+  ui.row('audio.onsetNote', REG.params['audio.onsetNote']);
 
   // ── seek slider (tylko gdy plik wczytany) ───────────────────────────
   const duration = audioState.buffer ? audioState.buffer.duration : 0;
@@ -6166,6 +6220,15 @@ function drawAudioPanel(ui){
     });
   } else {
     ui.display('Plik', audioState.file ? audioState.file.name.substring(0,20) + '…' : '—');
+  }
+
+  // ── BPM ────────────────────────────────────────────────────────────
+  if(audioState.bpm > 0){
+    const nf = audioState.noteFrames;
+    const noteKeys = ['whole','half','quarter','eighth','sixteenth'];
+    const noteKey = noteKeys[audioState.onsetNote ?? 2];
+    const frames = nf ? nf[noteKey] : '—';
+    ui.display('BPM', audioState.bpm + '  (onset=' + frames + 'f)', UI_COLORS.acc);
   }
 
   // ── live feature bars (wygładzone) ─────────────────────────────────
