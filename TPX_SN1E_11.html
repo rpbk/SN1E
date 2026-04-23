@@ -576,6 +576,8 @@ const audioState = {
   bpm: 0,              // wykryte BPM (0 = nieznane)
   noteFrames: null,    // { whole, half, quarter, eighth, sixteenth } w klatkach @60fps
   onsetNote: 2,        // indeks nuty dla cooldownu (0=1, 1=1/2, 2=1/4, 3=1/8, 4=1/16)
+  _audioCtx:  null,    // AudioContext trzymany per audioEl (dla nagrywania)
+  _audioDest: null,    // MediaStreamDestinationNode
   // wygładzone wartości (smooth output)
   smooth: { rms:0, bass:0, mid:0, treble:0, centroid:0 },
 
@@ -998,6 +1000,13 @@ async function audioLoadFile(file){
 
   if(audioState.audioEl){
     audioState.audioEl.pause();
+  }
+
+  // Nowy element audio — stary AudioContext staje się nieaktualny
+  if(audioState._audioCtx){
+    audioState._audioCtx.close().catch(()=>{});
+    audioState._audioCtx  = null;
+    audioState._audioDest = null;
   }
 
   const url = URL.createObjectURL(file);
@@ -5173,12 +5182,6 @@ function recStart(){
   if(recState.mode !== 'idle') return;
   if(!('MediaRecorder' in window)){ alert('Brak MediaRecorder — użyj Chrome/Edge.'); return; }
 
-  let mime = 'video/mp4;codecs=avc1';
-  if(!MediaRecorder.isTypeSupported(mime)) mime = 'video/webm;codecs=vp8';
-  if(!MediaRecorder.isTypeSupported(mime)) mime = 'video/webm;codecs=vp9';
-  if(!MediaRecorder.isTypeSupported(mime)) mime = 'video/webm';
-  if(!MediaRecorder.isTypeSupported(mime)){ alert('Przeglądarka nie wspiera nagrywania wideo.'); return; }
-
   const W = canvas.width, H = canvas.height;
   const bitrate = Math.round((W * H) / (1920 * 1080) * 160_000_000);
 
@@ -5193,6 +5196,44 @@ function recStart(){
   recState._dupFrames = 0;
   recState._nextFrameAt = 0;
   recState._lastFrameTs = 0;
+
+  // ── Audio capture — wpinamy muzę do streama jeśli jest wczytana ────
+  recState._hasAudio = false;
+  if(audioState.audioEl && audioState.isAnalyzed){
+    try {
+      if(!audioState._audioCtx){
+        const actx = new AudioContext();
+        const dest = actx.createMediaStreamDestination();
+        const src  = actx.createMediaElementSource(audioState.audioEl);
+        src.connect(dest);
+        src.connect(actx.destination);  // głośniki dalej działają
+        audioState._audioCtx  = actx;
+        audioState._audioDest = dest;
+      }
+      const audioTrack = audioState._audioDest.stream.getAudioTracks()[0];
+      if(audioTrack){
+        recState._stream.addTrack(audioTrack);
+        recState._hasAudio = true;
+        console.log('[rec] Audio track added to stream');
+      }
+    } catch(e){
+      console.warn('[rec] Audio capture setup failed:', e);
+    }
+  }
+
+  // MIME — z opus gdy jest audio
+  let mime;
+  if(recState._hasAudio){
+    mime = 'video/webm;codecs=vp8,opus';
+    if(!MediaRecorder.isTypeSupported(mime)) mime = 'video/webm;codecs=vp9,opus';
+    if(!MediaRecorder.isTypeSupported(mime)) mime = 'video/webm';
+  } else {
+    mime = 'video/mp4;codecs=avc1';
+    if(!MediaRecorder.isTypeSupported(mime)) mime = 'video/webm;codecs=vp8';
+    if(!MediaRecorder.isTypeSupported(mime)) mime = 'video/webm;codecs=vp9';
+    if(!MediaRecorder.isTypeSupported(mime)) mime = 'video/webm';
+    if(!MediaRecorder.isTypeSupported(mime)){ alert('Przeglądarka nie wspiera nagrywania wideo.'); return; }
+  }
 
   recState.recorder = new MediaRecorder(recState._stream, {mimeType:mime, videoBitsPerSecond:bitrate});
   recState.recorder.ondataavailable = e => { if(e.data?.size > 0) recState.chunks.push(e.data); };
