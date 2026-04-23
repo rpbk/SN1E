@@ -569,8 +569,14 @@ const audioState = {
   currentFrame: 0,
 
   targetGas: 0,
+  strength: 100,       // 0–200 %, mnożnik siły efektów
+  smoothing: 60,       // 0–100 %, exponential smooth per feature
 
-  // live values (po sample)
+  _onsetCooldown: 0,   // klatki do następnego dozwolonego triggera
+  // wygładzone wartości (smooth output)
+  smooth: { rms:0, bass:0, mid:0, treble:0, centroid:0 },
+
+  // live values (raw po sample)
   sample: {
     rms: 0,
     bass: 0,
@@ -1064,25 +1070,44 @@ function audioApplyToSim(){
   const gas = simState.gases[audioState.targetGas];
   if(!gas) return;
 
-  const s = audioState.sample;
+  const s   = audioState.sample;
+  const sm  = audioState.smooth;
+  const str = clamp(audioState.strength / 100, 0, 2);
+  // exponential smooth: alpha = 1 - smoothing/100
+  const alpha = 1 - clamp(audioState.smoothing / 100, 0, 0.99);
 
-  // MID -> JA
-  gas.sampler.selfBias = -1 + s.mid * 2;
+  sm.rms      += alpha * (s.rms      - sm.rms);
+  sm.bass     += alpha * (s.bass     - sm.bass);
+  sm.mid      += alpha * (s.mid      - sm.mid);
+  sm.treble   += alpha * (s.treble   - sm.treble);
+  sm.centroid += alpha * (s.centroid - sm.centroid);
 
-  // TREBLE -> NIE JA
-  gas.sampler.otherBias = -1 + s.treble * 2;
+  // ── SENSOR BIASES (JA / NIE JA / NIC) ─────────────────────────────
+  // mid → selfBias, treble → otherBias, bass → emptyBias
+  // zakres -1..+1, przy str=1 pełna skala, przy str=0 neutral (0)
+  gas.sampler.selfBias  = clamp((sm.mid    - 0.5) * 2 * str, -1, 1);
+  gas.sampler.otherBias = clamp((sm.treble - 0.5) * 2 * str, -1, 1);
+  gas.sampler.emptyBias = clamp((sm.bass   - 0.5) * 2 * str, -1, 1);
 
-  // BASS -> NIC
-  gas.sampler.emptyBias = -1 + s.bass * 2;
+  // ── RMS → PRĘDKOŚĆ (nowe!) ──────────────────────────────────────────
+  // pełna skala: 20 (cisza) → 1500 (max głośność)
+  const targetSpeed = 20 + sm.rms * 1480 * str;
+  gas.motion.speed = clamp(Math.round(targetSpeed), 1, 2000);
 
-  // CENTROID -> GŁĘBIA BITOWA
-  // zakładamy sensowny zakres muzyczny ~200..6000 Hz
-  const centroidNorm = clamp((s.centroid - 200) / (6000 - 200), 0, 1);
+  // ── CENTROID → GŁĘBIA BITOWA ────────────────────────────────────────
+  const centroidNorm = clamp((sm.centroid - 200) / (6000 - 200), 0, 1);
   gas.field.bits = 1 + Math.floor(centroidNorm * 15);
 
-  // ONSET -> trigger na behavior
-  if(s.onset > 0.2){
+  // ── BASS → NAPIĘCIE GLOBALNE ────────────────────────────────────────
+  // bass steruje voltageScale całego świata (niskie freq = pole EM)
+  simState.voltageScale = clamp(0.2 + sm.bass * 3.8 * str, 0, 4);
+
+  // ── ONSET → TRIGGER BEHAVIOR (z cooldown) ──────────────────────────
+  if(audioState._onsetCooldown > 0){
+    audioState._onsetCooldown--;
+  } else if(s.onset > 0.35){
     gas.dec.behavior = (gas.dec.behavior + 1) % BEH_OPTIONS.length;
+    audioState._onsetCooldown = 18; // ~300ms przy 60fps
   }
 
   layersDirty = true;
@@ -3634,6 +3659,22 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
   regParam({id:`g${gi}.p.y`,label:'Pozycja Y',type:'number',min:0,max:1000,step:10,fmt:v=>(v/1000).toFixed(3),get:()=>Math.round(g().emitter.y*1000),set:v=>{g().emitter.y=v/1000; layersDirty=true; writeLayerData(false); updateSensorViz(); renderOverlay();}});
 }
 
+// ── Audio params ──────────────────────────────────────────────────────
+regParam({id:'audio.targetGas', label:'Gaz docelowy', type:'list',
+  opts:['G0','G1','G2','G3','G4','G5'],
+  get:()=>audioState.targetGas,
+  set:v=>{ audioState.targetGas = clamp(v, 0, simState.layerCount - 1); }});
+regParam({id:'audio.strength', label:'Siła efektów', type:'number',
+  min:0, max:200, step:5,
+  fmt:v=>v+'%',
+  get:()=>audioState.strength,
+  set:v=>{ audioState.strength=v; }});
+regParam({id:'audio.smoothing', label:'Wygładzenie', type:'number',
+  min:0, max:95, step:5,
+  fmt:v=>v+'%',
+  get:()=>audioState.smoothing,
+  set:v=>{ audioState.smoothing=v; }});
+
 const uiStack=[{type:'root'}];
 let uiCursor=0;
 const uiCollapsed = Object.create(null);
@@ -6075,109 +6116,69 @@ function ensureWins(){
 // AUDIO PANEL
 
 function drawAudioPanel(ui){
-  const p = ui.p;
-  const ctx = ui.ctx;
-  const bh = 32;
-  const gap = 6;
-  const bw = Math.floor((ui.W - p*2 - gap) / 2);
-
-  let bx = p;
-  let by = ui.y;
-
-  // LOAD FILE
-  let hov = ui.isHov(bx, by, bw, bh);
-  ctx.fillStyle = hov ? UI_COLORS.blockHover : UI_COLORS.paperSolid;
-  ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, LAYOUT.btnR); ctx.fill();
-  ctx.strokeStyle = UI_COLORS.lineStrong; ctx.lineWidth = 1; ctx.stroke();
-  ctx.fillStyle = UI_COLORS.text;
-  ctx.font = '500 11px "Inter",system-ui,sans-serif';
-  ctx.fillText('LOAD FILE', bx + 12, by + 20);
-  if(hov && Input.clicked){
+  // ── wiersz 1: LOAD FILE | ANALYZE ──────────────────────────────────
+  const act1 = ui.buttonGroup([
+    { label: 'LOAD FILE', icon: ICONS.wczytaj },
+    { label: audioState.isAnalyzed ? 'ANALYZED ✓' : 'ANALYZE',
+      color: audioState.isAnalyzed ? UI_COLORS.yesText : UI_COLORS.text }
+  ]);
+  if(act1 === 0){
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = 'audio/*';
-    input.onchange = (e)=>{
-      const file = e.target.files[0];
-      if(file) audioLoadFile(file);
-    };
+    input.onchange = (e)=>{ const file = e.target.files[0]; if(file) audioLoadFile(file); };
     input.click();
   }
-
-  // ANALYZE
-  bx += bw + gap;
-  hov = ui.isHov(bx, by, bw, bh);
-  ctx.fillStyle = hov ? UI_COLORS.blockHover : UI_COLORS.paperSolid;
-  ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, LAYOUT.btnR); ctx.fill();
-  ctx.strokeStyle = UI_COLORS.lineStrong; ctx.stroke();
-  ctx.fillStyle = UI_COLORS.text;
-  ctx.fillText('ANALYZE', bx + 12, by + 20);
-  if(hov && Input.clicked){
+  if(act1 === 1){
     audioAnalyzeCurrentFile().catch(err => {
       console.error(err);
       setStatus(String(err && err.message || err));
     });
   }
 
-  by += bh + 8;
-  bx = p;
+  // ── wiersz 2: PLAY/PAUSE | DRIVE ON/OFF ────────────────────────────
+  const act2 = ui.buttonGroup([
+    { label: audioState.isPlaying ? 'PAUSE' : 'PLAY',
+      icon:  audioState.isPlaying ? ICONS.pause : ICONS.play },
+    { label: audioState.driveEnabled ? 'DRIVE ON' : 'DRIVE OFF',
+      color: audioState.driveEnabled ? UI_COLORS.yesText : UI_COLORS.text }
+  ]);
+  if(act2 === 0){ if(audioState.isPlaying) audioPause(); else audioPlay(); }
+  if(act2 === 1){ audioState.driveEnabled = !audioState.driveEnabled; }
 
-  // PLAY / PAUSE
-  hov = ui.isHov(bx, by, bw, bh);
-  ctx.fillStyle = hov ? UI_COLORS.blockHover : UI_COLORS.paperSolid;
-  ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, LAYOUT.btnR); ctx.fill();
-  ctx.strokeStyle = UI_COLORS.lineStrong; ctx.stroke();
-  ctx.fillStyle = UI_COLORS.text;
-  ctx.fillText(audioState.isPlaying ? 'PAUSE' : 'PLAY', bx + 12, by + 20);
-  if(hov && Input.clicked){
-    if(audioState.isPlaying) audioPause();
-    else audioPlay();
+  // ── gaz docelowy + parametry ────────────────────────────────────────
+  ui.row('audio.targetGas', REG.params['audio.targetGas']);
+  ui.row('audio.strength',  REG.params['audio.strength']);
+  ui.row('audio.smoothing', REG.params['audio.smoothing']);
+
+  // ── seek slider (tylko gdy plik wczytany) ───────────────────────────
+  const duration = audioState.buffer ? audioState.buffer.duration : 0;
+  if(duration > 0){
+    ui.row('audio.seek', {
+      type: 'number',
+      label: 'Czas',
+      min: 0,
+      max: Math.round(duration * 10),
+      step: 1,
+      fmt: v => (v/10).toFixed(1) + ' / ' + duration.toFixed(1) + ' s',
+      get: () => Math.round(audioState.currentTime * 10),
+      set: v => { if(audioState.audioEl) audioState.audioEl.currentTime = v / 10; }
+    });
+  } else {
+    ui.display('Plik', audioState.file ? audioState.file.name.substring(0,20) + '…' : '—');
   }
 
-  // DRIVE ON/OFF
-  bx += bw + gap;
-  hov = ui.isHov(bx, by, bw, bh);
-  ctx.fillStyle = audioState.driveEnabled
-    ? (hov ? UI_COLORS.blockHover : UI_COLORS.yesBg)
-    : (hov ? UI_COLORS.blockHover : UI_COLORS.paperSolid);
-  ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, LAYOUT.btnR); ctx.fill();
-  ctx.strokeStyle = UI_COLORS.lineStrong; ctx.stroke();
-  ctx.fillStyle = audioState.driveEnabled ? UI_COLORS.yesText : UI_COLORS.text;
-  ctx.fillText(audioState.driveEnabled ? 'DRIVE ON' : 'DRIVE OFF', bx + 12, by + 20);
-  if(hov && Input.clicked){
-    audioState.driveEnabled = !audioState.driveEnabled;
-  }
-
-  by += bh + 12;
-
-  const rows = [
-    ['FILE', audioState.file ? audioState.file.name : '—'],
-    ['ANALYZED', audioState.isAnalyzed ? 'YES' : 'NO'],
-    ['TIME', audioState.currentTime.toFixed(2)],
-    ['RMS', audioState.sample.rms.toFixed(3)],
-    ['BASS', audioState.sample.bass.toFixed(3)],
-    ['MID', audioState.sample.mid.toFixed(3)],
-    ['TREBLE', audioState.sample.treble.toFixed(3)],
-  ];
-
-  for(const [k,v] of rows){
-    const ry = by;
-    ctx.fillStyle = UI_COLORS.paperSolid;
-    ctx.beginPath(); ctx.roundRect(p, ry, ui.W - p*2, 28, LAYOUT.btnR); ctx.fill();
-    ctx.strokeStyle = UI_COLORS.line; ctx.stroke();
-
-    ctx.fillStyle = UI_COLORS.dim;
-    ctx.font = '500 11px "Inter",system-ui,sans-serif';
-    ctx.fillText(k, p + 10, ry + 18);
-
-    ctx.fillStyle = UI_COLORS.text;
-    ctx.textAlign = 'right';
-    ctx.fillText(String(v), ui.W - p - 10, ry + 18);
-    ctx.textAlign = 'left';
-
-    by += 32;
-  }
-
-  ui.y = by + 4;
+  // ── live feature bars (wygładzone) ─────────────────────────────────
+  const sm = audioState.smooth;
+  ui.bar('RMS',      sm.rms,      0, 1);
+  ui.bar('Bass',     sm.bass,     0, 1);
+  ui.bar('Mid',      sm.mid,      0, 1);
+  ui.bar('Treble',   sm.treble,   0, 1);
+  ui.bar('Centroid', sm.centroid, 0, 8000, UI_COLORS.acc);
+  if(audioState._onsetCooldown > 0)
+    ui.display('Onset', '▮ ' + audioState._onsetCooldown, UI_COLORS.yesText);
+  else
+    ui.display('Onset', audioState.sample.onset > 0.35 ? '▮ HIT' : '—');
 }
 
 // ══════════════════════════════════════════════════════════════════════
