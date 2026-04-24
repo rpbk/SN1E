@@ -1084,9 +1084,6 @@ function audioSampleAtTime(t){
 function audioApplyToSim(){
   if(!audioState.driveEnabled) return;
 
-  const gas = simState.gases[audioState.targetGas];
-  if(!gas) return;
-
   const s   = audioState.sample;
   const sm  = audioState.smooth;
   const str = clamp(audioState.strength / 100, 0, 2);
@@ -1098,43 +1095,52 @@ function audioApplyToSim(){
   sm.treble   += alpha * (s.treble   - sm.treble);
   sm.centroid += alpha * (s.centroid - sm.centroid);
 
-  // ── SENSOR BIASES — tylko gdy Amanda nie rządzi ─────────────────────
-  if(!simState.amandaMode){
-    gas.sampler.selfBias  = clamp((sm.mid    - 0.5) * 2 * str, -1, 1);
-    gas.sampler.otherBias = clamp((sm.treble - 0.5) * 2 * str, -1, 1);
-    gas.sampler.emptyBias = clamp((sm.bass   - 0.5) * 2 * str, -1, 1);
-  }
+  const all = audioState.targetGas === 6;
+  const indices = all
+    ? Array.from({length: simState.layerCount}, (_, i) => i)
+    : [clamp(audioState.targetGas, 0, simState.layerCount - 1)];
 
-  // ── RMS → PRĘDKOŚĆ ──────────────────────────────────────────────────
-  gas.motion.speed = clamp(Math.round(20 + sm.rms * 1480 * str), 1, 2000);
-
-  // ── TREBLE → KROK RUCHU (stepFraction) ─────────────────────────────
-  gas.body.stepFraction = clamp(0.2 + sm.treble * 2.8 * str, 0.01, 5.0);
-
-  // ── BASS → NAPIĘCIE GLOBALNE ────────────────────────────────────────
-  simState.voltageScale = clamp(0.2 + sm.bass * 3.8 * str, 0, 4);
-
-  // ── CENTROID → ZANIKANIE ŚLADU (blurDecay) ─────────────────────────
-  // niskie centroid (ciemna muzyka) = gęste ślady; wysokie = ulotne
   const centroidNorm = clamp((sm.centroid - 200) / (6000 - 200), 0, 1);
-  simState.blurDecay = Math.round(clamp(220 - centroidNorm * 200 * str, 0, 255));
 
-  // ── CENTROID → GŁĘBIA BITOWA ────────────────────────────────────────
-  gas.field.bits = 1 + Math.floor(centroidNorm * 15);
+  for(const gi of indices){
+    const gas = simState.gases[gi];
+    if(!gas) continue;
 
-  // ── ONSET TRIGGER — z cooldownem BPM ───────────────────────────────
-  const noteKeys = ['whole','half','quarter','eighth','sixteenth'];
-  const noteKey = noteKeys[audioState.onsetNote ?? 2];
-  const cooldownFrames = audioState.noteFrames
-    ? (audioState.noteFrames[noteKey] || 18)
-    : 18;
+    // ── SENSOR BIASES — tylko gdy Amanda nie rządzi ───────────────────
+    if(!simState.amandaMode){
+      gas.sampler.selfBias  = clamp((sm.mid    - 0.5) * 2 * str, -1, 1);
+      gas.sampler.otherBias = clamp((sm.treble - 0.5) * 2 * str, -1, 1);
+      gas.sampler.emptyBias = clamp((sm.bass   - 0.5) * 2 * str, -1, 1);
+    }
 
-  if(audioState._onsetCooldown > 0){
-    audioState._onsetCooldown--;
-  } else if(s.onset > 0.35 && !simState.amandaMode){
-    gas.dec.behavior = (gas.dec.behavior + 1) % BEH_OPTIONS.length;
-    audioState._onsetCooldown = cooldownFrames;
+    // ── RMS → PRĘDKOŚĆ ────────────────────────────────────────────────
+    gas.motion.speed = clamp(Math.round(20 + sm.rms * 1480 * str), 1, 2000);
+
+    // ── TREBLE → KROK RUCHU ───────────────────────────────────────────
+    gas.body.stepFraction = clamp(0.2 + sm.treble * 2.8 * str, 0.01, 5.0);
+
+    // ── CENTROID → GŁĘBIA BITOWA ──────────────────────────────────────
+    gas.field.bits = 1 + Math.floor(centroidNorm * 15);
+
+    // ── ONSET TRIGGER — z cooldownem BPM ─────────────────────────────
+    if(!simState.amandaMode){
+      const noteKeys = ['whole','half','quarter','eighth','sixteenth'];
+      const noteKey = noteKeys[audioState.onsetNote ?? 2];
+      const cooldownFrames = audioState.noteFrames
+        ? (audioState.noteFrames[noteKey] || 18)
+        : 18;
+      if(audioState._onsetCooldown > 0){
+        audioState._onsetCooldown--;
+      } else if(s.onset > 0.35){
+        gas.dec.behavior = (gas.dec.behavior + 1) % BEH_OPTIONS.length;
+        audioState._onsetCooldown = cooldownFrames;
+      }
+    }
   }
+
+  // ── GLOBALNE (raz, nie per gaz) ────────────────────────────────────
+  simState.voltageScale = clamp(0.2 + sm.bass * 3.8 * str, 0, 4);
+  simState.blurDecay    = Math.round(clamp(220 - centroidNorm * 200 * str, 0, 255));
 
   layersDirty = true;
 }
@@ -3718,9 +3724,9 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
 
 // ── Audio params ──────────────────────────────────────────────────────
 regParam({id:'audio.targetGas', label:'Gaz docelowy', type:'list',
-  opts:['G0','G1','G2','G3','G4','G5'],
+  opts:['G0','G1','G2','G3','G4','G5','Wszystkie'],
   get:()=>audioState.targetGas,
-  set:v=>{ audioState.targetGas = clamp(v, 0, simState.layerCount - 1); }});
+  set:v=>{ audioState.targetGas = v <= 5 ? clamp(v, 0, simState.layerCount - 1) : 6; }});
 regParam({id:'audio.strength', label:'Siła efektów', type:'number',
   min:0, max:200, step:5,
   fmt:v=>v+'%',
@@ -6409,6 +6415,7 @@ function drawTopBarContent(ui){
     {id:'camera',    label:'Kamera',        icon: ICONS.camera},
     {id:'debug',     label:'Debug',         icon: ICONS.debog},
     {id:'controls',  label:'Sterowanie',    icon: ICONS.sterowanie},
+    { id:'cymagics', label:'Cymagics',      icon: ICONS.sesja },
   ];
   for(const w of wins){
     const win = winManager.get(w.id);
@@ -7196,6 +7203,604 @@ function updateDnaDots(){
     return `<span style="color:${col};transition:color .4s">●</span>`;
   }).join('');
 }
+// ══════════════════════════════════════════════════════════════════════
+// JEFF'S CYMAGICS — tekst → trajektoria emitera + syntezator bitowy
+// Patch do ŚN1E Audio v2
+//
+// JAK WKLEIĆ:
+//   1. Wklej cały ten blok WEWNĄTRZ <script type="module">,
+//      tuż PRZED ostatnią linią: init().catch(err=>{ ... })
+//
+//   2. W funkcji drawTopBarContent znajdź tablicę `wins` i dodaj:
+//      { id:'cymagics', label:'♪ Cymagics', icon: ICONS.sesja },
+// ══════════════════════════════════════════════════════════════════════
+ 
+// ── State ─────────────────────────────────────────────────────────────
+const cymState = {
+  text:          '',
+  bytes:         [],   // [{bx, by, bits}] — pary z aktywnego mappingu
+  pcFrame:       0,
+  playing:       false,
+  mapping:       0,    // 0 = Jeffrey (UTF-8 pary), 1 = Piramida (WIP)
+  audioEnabled:  false,
+  waveType:      4,    // 0=sine 1=tri 2=sq 3=saw 4=bits→wave  ← default: bitowa
+  baseFreq:      220,
+  freqRange:     880,
+  vol:           0.35,
+  dna:           6,    // XOR — fraktal (index do DNA_OPTIONS)
+  bits:          8,
+  targetGas:     0,
+  pcSpeed:       7,    // klatek między krokami PC (~@60fps → ~8 kroków/s)
+  _framesSince:  0,
+  _lastPcPlayed: -1,
+  _taVisible:    false,
+};
+ 
+// ── Audio engine ──────────────────────────────────────────────────────
+let _cymACtx = null, _cymOsc = null, _cymEnv = null, _cymMaster = null;
+ 
+function cymInitAudio() {
+  if (_cymACtx) return;
+  _cymACtx   = new (window.AudioContext || window.webkitAudioContext)();
+  _cymMaster = _cymACtx.createGain();
+  _cymMaster.gain.value = cymState.vol;
+  _cymMaster.connect(_cymACtx.destination);
+}
+ 
+// Buduje PeriodicWave z bitów wyniku DNA — serce "bits→wave"
+// Każdy bit to próbka (+1 lub -1) jednego okresu fali.
+// Różne wartości pola → różny kształt → różny tembr.
+function cymMakeBitWave(result, bits) {
+  const N       = Math.min(bits, 32);
+  const samples = Array.from({length: N}, (_, i) => ((result >> i) & 1) ? 1.0 : -1.0);
+  const mean    = samples.reduce((a, x) => a + x, 0) / N;
+  for (let i = 0; i < N; i++) samples[i] -= mean;
+  const real = new Float32Array(N + 1), imag = new Float32Array(N + 1);
+  for (let k = 1; k <= Math.floor(N / 2); k++) {
+    let re = 0, im = 0;
+    for (let n = 0; n < N; n++) {
+      const a = 2 * Math.PI * k * n / N;
+      re += samples[n] * Math.cos(a);
+      im -= samples[n] * Math.sin(a);
+    }
+    real[k] = re / (N / 2);
+    imag[k] = im / (N / 2);
+  }
+  return _cymACtx.createPeriodicWave(real, imag, { disableNormalization: false });
+}
+ 
+const CYM_WAVE_LABELS = ['sine', 'triangle', 'square', 'sawtooth', 'bits→wave'];
+const CYM_WAVE_TYPES  = ['sine', 'triangle', 'square', 'sawtooth',  null]; // null = bitowa
+ 
+function cymPlayTone(bx, by) {
+  if (!cymState.audioEnabled) return;
+  cymInitAudio();
+  if (_cymACtx.state === 'suspended') _cymACtx.resume();
+ 
+  const result = fieldValueForMode(bx, by, cymState.dna, cymState.bits);
+  const spin   = spinFromValue(result, cymState.bits);
+  const norm   = (spin + cymState.bits) / (2 * cymState.bits);
+  const freq   = Math.max(20, cymState.baseFreq + norm * cymState.freqRange);
+  const wt     = CYM_WAVE_TYPES[cymState.waveType];
+  const vol    = cymState.vol;
+  const ramp   = 0.04;
+ 
+  if (!_cymOsc) {
+    _cymOsc = _cymACtx.createOscillator();
+    _cymEnv = _cymACtx.createGain();
+    if (wt === null) _cymOsc.setPeriodicWave(cymMakeBitWave(result, cymState.bits));
+    else             _cymOsc.type = wt;
+    _cymOsc.frequency.setValueAtTime(freq, _cymACtx.currentTime);
+    _cymEnv.gain.setValueAtTime(0, _cymACtx.currentTime);
+    _cymEnv.gain.linearRampToValueAtTime(vol, _cymACtx.currentTime + 0.01);
+    _cymOsc.connect(_cymEnv);
+    _cymEnv.connect(_cymMaster);
+    _cymOsc.start();
+  } else {
+    if (wt === null) _cymOsc.setPeriodicWave(cymMakeBitWave(result, cymState.bits));
+    else             _cymOsc.type = wt;
+    _cymOsc.frequency.cancelScheduledValues(_cymACtx.currentTime);
+    _cymOsc.frequency.linearRampToValueAtTime(freq, _cymACtx.currentTime + ramp);
+    if (_cymEnv) {
+      _cymEnv.gain.cancelScheduledValues(_cymACtx.currentTime);
+      _cymEnv.gain.linearRampToValueAtTime(vol, _cymACtx.currentTime + ramp);
+    }
+  }
+}
+ 
+function cymStopAudio() {
+  if (_cymOsc) {
+    try {
+      if (_cymEnv) _cymEnv.gain.linearRampToValueAtTime(0, _cymACtx.currentTime + 0.1);
+      _cymOsc.stop(_cymACtx.currentTime + 0.12);
+    } catch(e) {}
+    _cymOsc = null; _cymEnv = null;
+  }
+}
+ 
+// ── Mappings ──────────────────────────────────────────────────────────
+// Interfejs: encode(text, bits) → [{bx, by, bits}]
+// bx = pozycja X na mapie DNA  (0 .. 2^bits-1)
+// by = pozycja Y na mapie DNA  (0 .. 2^bits-1)
+ 
+const CYMAGICS_MAPPINGS = [
+  {
+    label: 'Jeffrey — UTF-8 pary',
+    // Każdy bajt i para (byte[i], byte[i-1]) → punkt (x,y).
+    // To samo słowo = zawsze ta sama melodia.
+    encode(text, bits) {
+      const mask = (1 << bits) - 1;
+      const raw  = Array.from(new TextEncoder().encode(text));
+      if (!raw.length) return [];
+      return raw.map((b, i) => ({
+        bx:   b & mask,
+        by:   raw[Math.max(0, i - 1)] & mask,
+        bits,
+      }));
+    }
+  },
+  {
+    label: 'Piramida — drzewo binarne (WIP)',
+    // Placeholder — na razie alias do Jeffrey.
+    // Docelowo: litery → kody z piramidy Rafała, głębokość = auto bits.
+    encode(text, bits) {
+      return CYMAGICS_MAPPINGS[0].encode(text, bits);
+    }
+  },
+];
+ 
+function cymEncode() {
+  const m = CYMAGICS_MAPPINGS[cymState.mapping] ?? CYMAGICS_MAPPINGS[0];
+  cymState.bytes         = m.encode(cymState.text, cymState.bits);
+  cymState.pcFrame       = 0;
+  cymState._lastPcPlayed = -1;
+}
+ 
+// ── Tick — wywoływany co klatkę ────────────────────────────────────────
+function cymTick() {
+  if (!cymState.playing || !cymState.bytes.length) return;
+ 
+  cymState._framesSince++;
+  if (cymState._framesSince < cymState.pcSpeed) return;
+  cymState._framesSince = 0;
+  cymState.pcFrame      = (cymState.pcFrame + 1) % cymState.bytes.length;
+ 
+  const { bx, by, bits } = cymState.bytes[cymState.pcFrame];
+ 
+  // ── Ruch emitera ──────────────────────────────────────────────────
+  const gi = cymState.targetGas;
+  if (gi < simState.layerCount) {
+    const maxCoord = (1 << bits) - 1;
+    simState.gases[gi].emitter.x = bx / maxCoord;
+    simState.gases[gi].emitter.y = by / maxCoord;
+    layersDirty = true;
+  }
+ 
+  // ── Audio ─────────────────────────────────────────────────────────
+  if (cymState.audioEnabled && cymState.pcFrame !== cymState._lastPcPlayed) {
+    cymState._lastPcPlayed = cymState.pcFrame;
+    cymPlayTone(bx, by);
+  }
+}
+ 
+// ── Textarea overlay ──────────────────────────────────────────────────
+const cymTA = document.createElement('textarea');
+cymTA.id          = 'cym-textarea';
+cymTA.spellcheck  = false;
+cymTA.placeholder = 'wpisz → emiter tańczy, DNA gra...';
+Object.assign(cymTA.style, {
+  position:    'fixed',
+  zIndex:      '20',
+  display:     'none',
+  background:  'rgba(255,255,255,0.96)',
+  color:       '#111',
+  border:      '1px solid rgba(0,0,0,0.12)',
+  borderTop:   'none',
+  borderRadius:'0 0 6px 6px',
+  fontFamily:  '"Courier New", monospace',
+  fontSize:    '13px',
+  lineHeight:  '1.65',
+  padding:     '8px 10px',
+  resize:      'none',
+  outline:     'none',
+  caretColor:  '#FFD93D',
+  width:       '260px',
+  height:      '90px',
+  boxShadow:   '0 4px 16px rgba(0,0,0,0.1)',
+});
+document.body.appendChild(cymTA);
+ 
+cymTA.addEventListener('input', () => {
+  cymState.text = cymTA.value;
+  cymEncode();
+});
+ 
+// Pozycjonuje textarea pod oknem CymaGICs
+function cymSyncTA() {
+  const win = winManager.get('cymagics');
+  if (!win || !win.visible || !cymState._taVisible) {
+    cymTA.style.display = 'none';
+    return;
+  }
+  cymTA.style.display = 'block';
+  cymTA.style.left    = win.x + 'px';
+  cymTA.style.top     = (win.y + win.visibleH) + 'px';
+  cymTA.style.width   = win.totalW + 'px';
+}
+ 
+// ── Panel ─────────────────────────────────────────────────────────────
+function drawCymagicsPanel(ui) {
+  cymSyncTA();
+ 
+  const bytes = cymState.bytes;
+  const pc    = bytes.length ? (cymState.pcFrame % bytes.length) : 0;
+  const cur   = bytes[pc];
+ 
+  // ── Nagłówek PC ──────────────────────────────────────────────────
+  ui.header('PC STATUS');
+  ui.display(
+    'PC',
+    bytes.length ? `[${pc} / ${bytes.length}]` : '(pusty)',
+    UI_COLORS.text
+  );
+  if (cur) {
+    const glyph = (cur.bx >= 32 && cur.bx < 127)
+      ? `'${String.fromCharCode(cur.bx)}'`
+      : `0x${cur.bx.toString(16).padStart(2,'0').toUpperCase()}`;
+    const result = fieldValueForMode(cur.bx, cur.by, cymState.dna, cymState.bits);
+    const spin   = spinFromValue(result, cymState.bits);
+    const norm   = (spin + cymState.bits) / (2 * cymState.bits);
+    const freq   = (cymState.baseFreq + norm * cymState.freqRange).toFixed(1);
+    ui.display('znak', glyph, '#FFD93D');
+    ui.display('spin', (spin >= 0 ? '+' : '') + spin,
+      spin > 0 ? '#22c55e' : spin < 0 ? UI_COLORS.negative : UI_COLORS.dim);
+    ui.display('freq', freq + ' Hz', '#FFD93D');
+  } else {
+    ui.display('brak danych', '— wpisz tekst', UI_COLORS.dim);
+  }
+ 
+  // ── Transport ─────────────────────────────────────────────────────
+  ui.header('TRANSPORT');
+  const act0 = ui.buttonGroup([
+    { label: cymState.playing ? '⏸ Pauza' : '▶ Graj' },
+    { label: '↺ Reset' },
+    {
+      label: cymState.audioEnabled ? '♪ ON' : '♪ OFF',
+      color: cymState.audioEnabled ? '#22c55e' : UI_COLORS.dim,
+    },
+  ]);
+  if (act0 === 0) {
+    cymState.playing = !cymState.playing;
+    if (!cymState.playing) cymStopAudio();
+  }
+  if (act0 === 1) {
+    cymState.pcFrame       = 0;
+    cymState._lastPcPlayed = -1;
+    cymState._framesSince  = 0;
+  }
+  if (act0 === 2) {
+    cymState.audioEnabled = !cymState.audioEnabled;
+    if (!cymState.audioEnabled) cymStopAudio();
+    else cymInitAudio();
+  }
+ 
+  // ── Tekst + Mapping ───────────────────────────────────────────────
+  if (ui.section('cym.text', '⌨ Tekst & Mapping', '#FFD93D')) {
+    // Pole tekstowe
+    const actTA = ui.buttonGroup([{
+      label: cymState._taVisible ? '▲ Ukryj pole tekstowe' : '▼ Otwórz pole tekstowe',
+    }]);
+    if (actTA === 0) {
+      cymState._taVisible = !cymState._taVisible;
+      if (cymState._taVisible) setTimeout(() => cymTA.focus(), 50);
+    }
+    if (cymState.text.length) {
+      ui.display('tekst', cymState.text.length <= 20
+        ? `"${cymState.text}"`
+        : `"${cymState.text.slice(0,18)}…"`, UI_COLORS.dim);
+    }
+    ui.display('znaków', cymState.text.length, UI_COLORS.text);
+ 
+    // Mapping
+    ui.row('cym.mapping', {
+      label: 'Mapping', type: 'list',
+      opts: CYMAGICS_MAPPINGS.map(m => m.label),
+      get: () => cymState.mapping,
+      set: v  => { cymState.mapping = v; cymEncode(); },
+    });
+    ui.row('cym.bits', {
+      label: 'bits', type: 'number', min: 3, max: 12, step: 1,
+      get: () => cymState.bits,
+      set: v  => { cymState.bits = v | 0; cymEncode(); },
+    });
+    ui.row('cym.dna', {
+      label: 'DNA (audio)', type: 'list',
+      opts: DNA_OPTIONS.map(o => o.lbl),
+      get: () => cymState.dna,
+      set: v  => { cymState.dna = v; cymState._lastPcPlayed = -1; },
+    });
+    ui.row('cym.speed', {
+      label: 'Tempo (kl/krok)', type: 'number', min: 1, max: 120, step: 1,
+      get: () => cymState.pcSpeed,
+      set: v  => { cymState.pcSpeed = v | 0; },
+    });
+  }
+ 
+  // ── Audio ─────────────────────────────────────────────────────────
+  if (ui.section('cym.audio', '♪ Audio', '#FFD93D')) {
+    ui.row('cym.wave', {
+      label: 'Fala', type: 'list',
+      opts: CYM_WAVE_LABELS,
+      get: () => cymState.waveType,
+      set: v  => { cymState.waveType = v; cymState._lastPcPlayed = -1; },
+    });
+    ui.row('cym.base', {
+      label: 'Baza Hz', type: 'number', min: 40, max: 1200, step: 10,
+      get: () => cymState.baseFreq,
+      set: v  => { cymState.baseFreq = v; },
+    });
+    ui.row('cym.range', {
+      label: 'Zasięg Hz', type: 'number', min: 50, max: 4000, step: 50,
+      get: () => cymState.freqRange,
+      set: v  => { cymState.freqRange = v; },
+    });
+    ui.row('cym.vol', {
+      label: 'Vol', type: 'number', min: 0, max: 1, step: 0.01,
+      get: () => cymState.vol,
+      set: v  => {
+        cymState.vol = v;
+        if (_cymMaster) _cymMaster.gain.value = v;
+      },
+    });
+  }
+ 
+  // ── Routing ───────────────────────────────────────────────────────
+  if (ui.section('cym.routing', '→ Routing emitera', UI_COLORS.simulator)) {
+    ui.row('cym.gas', {
+      label: 'Gaz', type: 'number',
+      min: 0, max: () => simState.layerCount - 1, step: 1,
+      get: () => cymState.targetGas,
+      set: v  => { cymState.targetGas = v | 0; },
+    });
+    const gi = cymState.targetGas;
+    if (gi < simState.layerCount && cymState.bytes.length) {
+      const g = simState.gases[gi];
+      ui.display('emiter X', g.emitter.x.toFixed(4), '#22c55e');
+      ui.display('emiter Y', g.emitter.y.toFixed(4), '#22c55e');
+    }
+  }
+ 
+  // ── Help — wyjaśnienie bits→wave ──────────────────────────────────
+  if (ui.section('cym.help', '? Jak to działa', UI_COLORS.dim)) {
+    const ctx = ui.ctx;
+    const p   = ui.p;
+    const lh  = 15;
+    const lines = [
+      ['Każdy znak w tekście to bajt.', UI_COLORS.text],
+      ['Para (bajt[i], bajt[i-1]) tworzy', UI_COLORS.text],
+      ['punkt (x,y) na mapie DNA.', UI_COLORS.text],
+      ['', null],
+      ['spin = popcount( DNA(x,y) ) × 2 − bits', '#FFD93D'],
+      ['Im więcej jedynek → wyższy spin', UI_COLORS.dim],
+      ['→ wyższa częstotliwość.', UI_COLORS.dim],
+      ['', null],
+      ['bits→wave:', '#FFD93D'],
+      ['Bity wyniku DNA = próbki fali.', UI_COLORS.dim],
+      ['DNA robi DFT → PeriodicWave.', UI_COLORS.dim],
+      ['Każda wartość pola = inny tembr.', UI_COLORS.dim],
+      ['NAND(72,101) ≠ XOR(72,101)', '#FFD93D'],
+      ['', null],
+      ['To samo słowo → ta sama melodia.', UI_COLORS.text],
+      ['"Dzień" gra zawsze tak samo.', UI_COLORS.text],
+    ];
+    ctx.save();
+    for (const [line, color] of lines) {
+      if (!line) { ui.y += lh * 0.5; continue; }
+      ctx.fillStyle = color || UI_COLORS.dim;
+      ctx.font = '10px "Inter",system-ui,sans-serif';
+      ctx.fillText(line, p + 4, ui.y + 11);
+      ui.y += lh;
+    }
+    ctx.restore();
+    ui.y += 6;
+  }
+}
+ 
+// ── Hookowanie w pętlę klatek ─────────────────────────────────────────
+// audioRuntimeTick() jest wywoływane co klatkę w frame() — podpinamy się.
+const _cymOrigAudioTick = audioRuntimeTick;
+audioRuntimeTick = function () {
+  _cymOrigAudioTick();
+  cymTick();
+};
+ 
+// ── Rejestracja okna ──────────────────────────────────────────────────
+// ensureWins() tworzy okna przy pierwszym render — rozszerzamy je.
+const _cymOrigEnsureWins = ensureWins;
+ensureWins = function () {
+  _cymOrigEnsureWins();
+  if (winManager.get('cymagics')) return;  // już dodane
+  winManager.add(new FloatWin({
+    id:      'cymagics',
+    x:       24,
+    y:       200,
+    title:   "Jeff's CymaGICs",
+    color:   '#FFD93D',
+    w:       LAYOUT.winW,
+    maxH:    540,
+    content: drawCymagicsPanel,
+    visible: false,
+    collapsed: false,
+  }));
+};
+ 
+// ══════════════════════════════════════════════════════════════════════
+// KONIEC PATCHA — poniżej oryginalnie jest: init().catch(err=>{...})
+// ══════════════════════════════════════════════════════════════════════
+// ── FIX 1: Audio unlock ───────────────────────────────────────────────
+// Przeglądarka wymaga prawdziwego zdarzenia pointera żeby odblokować
+// AudioContext. RAF callback nie wystarcza — dlatego cisza mimo braku errorów.
+// Ten listener przechwyci KAŻDY klik i odblokuje kontekst gdy jest zawieszony.
+document.addEventListener('pointerdown', () => {
+  if (_cymACtx && _cymACtx.state === 'suspended') {
+    _cymACtx.resume().catch(() => {});
+  }
+}, false);
+ 
+// ── FIX 2: Auto-switch lc.mode → 'point' przy starcie ─────────────────
+// Domyślny tryb gazów to 'chaos' — cząstki spawnują się losowo,
+// pozycja emitera jest wtedy tylko ikoną w overlay.
+// Tryb 'point' sprawia że WSZYSTKIE cząstki tego gazu rodzą się z emitera.
+// Zapisujemy oryginalny tryb żeby móc go przywrócić po zatrzymaniu.
+const _cymOrigGasModes = {};
+ 
+function cymSetGasMode(gi, mode) {
+  if (gi >= simState.layerCount) return;
+  simState.gases[gi].lc.mode = mode;
+  layersDirty = true;
+  writeLayerData(false);
+}
+ 
+// Patch cymTick żeby przy pierwszym odtworzeniu przełączyć tryb gazu
+const _cymTickOriginal = cymTick;
+cymTick = function () {
+  // Przy starcie odtwarzania: zapamiętaj i przełącz tryb
+  if (cymState.playing && cymState.bytes.length) {
+    const gi = cymState.targetGas;
+    if (gi < simState.layerCount && simState.gases[gi].lc.mode !== 'point') {
+      _cymOrigGasModes[gi] = simState.gases[gi].lc.mode;
+      cymSetGasMode(gi, 'point');
+    }
+  }
+  _cymTickOriginal();
+};
+ 
+// Patch przycisku Stop — przywróć tryb gazu po zatrzymaniu
+// (znajdź w drawCymagicsPanel oryginalny handler act0===0 i rozszerz)
+// Tutaj nadpisujemy cymStopAudio żeby przy stopie przywrócić tryb
+const _cymOrigStop = cymStopAudio;
+cymStopAudio = function () {
+  _cymOrigStop();
+  // Przywróć oryginalne tryby gazów
+  for (const [gi, mode] of Object.entries(_cymOrigGasModes)) {
+    if (simState.gases[gi]) {
+      simState.gases[gi].lc.mode = mode;
+      layersDirty = true;
+    }
+  }
+  Object.keys(_cymOrigGasModes).forEach(k => delete _cymOrigGasModes[k]);
+  writeLayerData(false);
+};
+ 
+// ── FIX 3: Overlay — ścieżka znaków jak u Jeffreya ────────────────────
+// Rysuje na overlayCanvas:
+//   - linia łącząca kolejne punkty (bx,by) → trajektoria tekstu
+//   - kółka w każdym węźle, rozmiar = częstość odwiedzin
+//   - żółty glow + glyph na aktualnym PC
+function cymDrawOverlay() {
+  if (!cymState.bytes.length || !cymState.playing) return;
+ 
+  const ctx    = overlayCtx;
+  const bytes  = cymState.bytes;
+  const pc     = cymState.pcFrame % bytes.length;
+  const maxC   = (1 << cymState.bits) - 1;
+  const dpr    = Math.min(devicePixelRatio || 1, 2);
+ 
+  // Normalizuj pozycje
+  const pts = bytes.map(b => worldToScreen(b.bx / maxC, b.by / maxC));
+ 
+  // Zlicz częstość odwiedzin na każdy węzeł
+  const freq = {};
+  bytes.forEach((b, i) => {
+    const key = `${b.bx},${b.by}`;
+    freq[key] = (freq[key] || 0) + 1;
+  });
+  const maxFreq = Math.max(...Object.values(freq));
+ 
+  // ── Linia ścieżki ────────────────────────────────────────────────
+  const pathLen = Math.min(bytes.length, 200);
+  ctx.save();
+  ctx.strokeStyle = 'rgba(34,197,94,0.18)';
+  ctx.lineWidth   = Math.max(0.5, 1.5 * dpr);
+  ctx.beginPath();
+  for (let i = 0; i < pathLen; i++) {
+    const p = pts[i];
+    i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y);
+  }
+  ctx.stroke();
+ 
+  // ── Węzły — kółka ────────────────────────────────────────────────
+  for (let i = 0; i < bytes.length; i++) {
+    if (i === pc) continue;  // PC rysujemy osobno
+    const p       = pts[i];
+    const key     = `${bytes[i].bx},${bytes[i].by}`;
+    const density = (freq[key] || 0) / maxFreq;
+    const r       = Math.max(2, 3 * density) * dpr;
+    ctx.globalAlpha = 0.08 + density * 0.45;
+    ctx.fillStyle   = '#22c55e';
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+ 
+  // ── Aktualny PC — żółty glow + glyph ────────────────────────────
+  const cp  = pts[pc];
+  const bx  = bytes[pc].bx;
+  const glyph = (bx >= 32 && bx < 127) ? String.fromCharCode(bx) : '·';
+  const glowR = Math.max(12, 18 * dpr);
+  const dotR  = Math.max(7,  11 * dpr);
+  const fontSize = Math.max(8, 11 * dpr);
+ 
+  // Zewnętrzna poświata
+  ctx.globalAlpha = 0.2;
+  ctx.fillStyle   = '#FFD93D';
+  ctx.beginPath();
+  ctx.arc(cp.x, cp.y, glowR, 0, Math.PI * 2);
+  ctx.fill();
+ 
+  // Kółko PC
+  ctx.globalAlpha = 1;
+  ctx.fillStyle   = '#FFD93D';
+  ctx.beginPath();
+  ctx.arc(cp.x, cp.y, dotR, 0, Math.PI * 2);
+  ctx.fill();
+ 
+  // Glyph
+  ctx.fillStyle    = '#111';
+  ctx.font         = `bold ${fontSize}px "Courier New",monospace`;
+  ctx.textAlign    = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(glyph, cp.x, cp.y);
+  ctx.textAlign    = 'left';
+  ctx.textBaseline = 'alphabetic';
+ 
+  ctx.restore();
+}
+ 
+// Podpięcie overlay pod istniejący renderOverlay
+const _cymOrigRenderOverlay = renderOverlay;
+renderOverlay = function () {
+  _cymOrigRenderOverlay();
+  cymDrawOverlay();
+};
+ 
+// ══════════════════════════════════════════════════════════════════════
+// KONIEC FIX PATCHA
+// ════════════════════════════════════════════════════
+// AUDIO FIX — wklej zaraz za głównym blokiem cymagics (zastępuje poprzedni fix audio)
+// Kontekst tworzymy od razu — będzie suspended, ale pointerdown go odblokuje
+_cymACtx   = new (window.AudioContext || window.webkitAudioContext)();
+_cymMaster = _cymACtx.createGain();
+_cymMaster.gain.value = cymState.vol;
+_cymMaster.connect(_cymACtx.destination);
+
+// Odblokowanie — działa przy KAŻDYM kliknięciu, nie tylko przy przycisku ♪
+document.addEventListener('pointerdown', () => {
+  if (_cymACtx && _cymACtx.state !== 'running') {
+    _cymACtx.resume().catch(() => {});
+  }
+}, false);
 init().catch(err=>{ console.error(err); setStatus(String(err && err.message || err)); });
 </script>
 </body>
