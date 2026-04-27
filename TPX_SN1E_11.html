@@ -5731,15 +5731,22 @@ fiszkTA.addEventListener('input', () => {
 function fiszkSyncTA() {
   const win = winManager.get('gas');
   const gs = _fiszkGi >= 0 ? gasScripts[_fiszkGi] : null;
-  if (!win || !win.visible || !gs || !gs._editing) {
+  const show = win && win.visible && !win.collapsed && gs && gs._editing;
+  if (!show) {
     fiszkTA.style.display = 'none';
     return;
   }
-  fiszkTA.value = gs.text;
-  fiszkTA.style.display = 'block';
-  fiszkTA.style.left  = win.x + 'px';
-  fiszkTA.style.top   = (win.y + win.visibleH) + 'px';
-  fiszkTA.style.width = win.totalW + 'px';
+  // Pozycja: pod oknem gazu, ale nie wychodzimy poza ekran
+  const taH = 16 * 18 + 14;
+  const maxTop = uiCanvas.height - taH - 4;
+  const idealTop = win.y + win.visibleH;
+  fiszkTA.style.display  = 'block';
+  fiszkTA.style.left     = win.x + 'px';
+  fiszkTA.style.top      = Math.min(idealTop, maxTop) + 'px';
+  fiszkTA.style.width    = win.totalW + 'px';
+  fiszkTA.style.height   = taH + 'px';
+  fiszkTA.style.overflowY = 'auto';
+  if (fiszkTA.value !== gs.text) fiszkTA.value = gs.text;
 }
 
 function drawFiszkaSection(ui, gi) {
@@ -7331,7 +7338,8 @@ termInput.addEventListener('blur',   () => {
 
 function termSyncInput() {
   const win = winManager.get('terminal');
-  if (!win || !win.visible) {
+  const show = win && win.visible && !win.collapsed;
+  if (!show) {
     termInput.style.display = 'none';
     termSuggestEl.style.display = 'none';
     return;
@@ -7345,7 +7353,7 @@ function termSyncInput() {
 
 // ── Panel ─────────────────────────────────────────────────────────────
 function drawTerminalPanel(ui) {
-  termSyncInput();
+  // termSyncInput() wywoływane przez drawCanvasUI co klatkę
 
   const ctx = ui.ctx;
   const p   = ui.p;
@@ -7639,19 +7647,26 @@ function drawCanvasUI(){
   try {
     if(simState.hideHud){
       uiCtx.clearRect(0, 0, uiCanvas.width, uiCanvas.height);
+      // Ukryj wszystkie DOM overlay gdy HUD schowany
+      termInput.style.display = 'none';
+      termSuggestEl.style.display = 'none';
+      fiszkTA.style.display = 'none';
       return;
     }
     ensureWins();
     const gasWin = winManager.get('gas');
     if(gasWin) gasWin.color = simState.gases[selectedLayer].color || UI_COLORS.gas;
     syncBigSensorWindow();
-    // ZMIANA TYTUŁU SESJI:
     const sessionWin = winManager.get('session');
     if(sessionWin) sessionWin.title = `Sesja    ${sessionRec.states.length}`;
     winManager.render(uiCtx);
+
+    // Sync DOM overlays — zawsze, niezależnie od tego który panel jest aktywny
+    termSyncInput();
+    fiszkSyncTA();
   } finally { 
     _drawingUI = false; 
-    Input.wheelDelta = 0; // NAPRAWA SCROLLA: Zerujemy deltę po użyciu w LabUI!
+    Input.wheelDelta = 0;
   }
 }
 
