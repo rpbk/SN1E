@@ -7084,10 +7084,25 @@ function termExecute(rawLine) {
   } else if (valueToken && valueToken.startsWith('#')) {
     val = valueToken.toLowerCase(); // kolor hex
   } else {
-    val = parseFloat(valueToken);
-    if (isNaN(val)) {
-      termPush(`✗ "${valueToken}" — nie rozumiem wartości`, 'err');
-      return;
+    // Inline math: "+1", "-5", "*2", "/4", "%16"
+    // Działa też jako USTAW GAZ 1 DNA +1 (relatywne od aktualnej)
+    const mathMatch = valueToken && valueToken.match(/^([+\-*\/%])(\d+\.?\d*)$/);
+    if (mathMatch) {
+      const current = Number(reg.get()) || 0;
+      const operand = parseFloat(mathMatch[2]);
+      switch (mathMatch[1]) {
+        case '+': val = current + operand; break;
+        case '-': val = current - operand; break;
+        case '*': val = current * operand; break;
+        case '/': val = operand !== 0 ? current / operand : current; break;
+        case '%': val = operand !== 0 ? current % operand : current; break;
+      }
+    } else {
+      val = parseFloat(valueToken);
+      if (isNaN(val)) {
+        termPush(`✗ "${valueToken}" — nie rozumiem wartości`, 'err');
+        return;
+      }
     }
   }
 
