@@ -7292,7 +7292,7 @@ function cymPlayTone(bx, by) {
     else             _cymOsc.type = wt;
     _cymOsc.frequency.setValueAtTime(freq, _cymACtx.currentTime);
     _cymEnv.gain.setValueAtTime(0, _cymACtx.currentTime);
-    _cymEnv.gain.linearRampToValueAtTime(vol, _cymACtx.currentTime + 0.01);
+    _cymEnv.gain.linearRampToValueAtTime(1.0, _cymACtx.currentTime + 0.01); // envelope → 1.0; głośność w _cymMaster
     _cymOsc.connect(_cymEnv);
     _cymEnv.connect(_cymMaster);
     _cymOsc.start();
@@ -7303,7 +7303,7 @@ function cymPlayTone(bx, by) {
     _cymOsc.frequency.linearRampToValueAtTime(freq, _cymACtx.currentTime + ramp);
     if (_cymEnv) {
       _cymEnv.gain.cancelScheduledValues(_cymACtx.currentTime);
-      _cymEnv.gain.linearRampToValueAtTime(vol, _cymACtx.currentTime + ramp);
+      _cymEnv.gain.linearRampToValueAtTime(1.0, _cymACtx.currentTime + ramp); // envelope → 1.0; głośność w _cymMaster
     }
   }
 }
@@ -7481,7 +7481,7 @@ function drawCymagicsPanel(ui) {
   if (act0 === 2) {
     cymState.audioEnabled = !cymState.audioEnabled;
     if (!cymState.audioEnabled) cymStopAudio();
-    else cymInitAudio();
+    else if (_cymACtx && _cymACtx.state !== 'running') _cymACtx.resume().catch(() => {});
   }
  
   // ── Tekst + Mapping ───────────────────────────────────────────────
@@ -7637,16 +7637,6 @@ ensureWins = function () {
 // ══════════════════════════════════════════════════════════════════════
 // KONIEC PATCHA — poniżej oryginalnie jest: init().catch(err=>{...})
 // ══════════════════════════════════════════════════════════════════════
-// ── FIX 1: Audio unlock ───────────────────────────────────────────────
-// Przeglądarka wymaga prawdziwego zdarzenia pointera żeby odblokować
-// AudioContext. RAF callback nie wystarcza — dlatego cisza mimo braku errorów.
-// Ten listener przechwyci KAŻDY klik i odblokuje kontekst gdy jest zawieszony.
-document.addEventListener('pointerdown', () => {
-  if (_cymACtx && _cymACtx.state === 'suspended') {
-    _cymACtx.resume().catch(() => {});
-  }
-}, false);
- 
 // ── FIX 2: Auto-switch lc.mode → 'point' przy starcie ─────────────────
 // Domyślny tryb gazów to 'chaos' — cząstki spawnują się losowo,
 // pozycja emitera jest wtedy tylko ikoną w overlay.
