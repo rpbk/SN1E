@@ -7009,6 +7009,64 @@ function termExecute(rawLine) {
   const upper = line.toUpperCase();
   const tokens = upper.split(/\s+/);
 
+  // ── JEŻELI ────────────────────────────────────────────────────────
+  // Składnia: JEŻELI [GAZ N] PARAM OPERATOR WARTOŚĆ RESZTA_KOMENDY
+  // Operatory: > < = >= <= !=
+  if (tokens[0] === 'JEŻELI' || tokens[0] === 'JEZELI' || tokens[0] === 'IF') {
+    const rest = tokens.slice(1);
+
+    // Rozpoznaj [GAZ N]
+    let gi = -1;
+    let rr = rest;
+    if (rr[0] === 'GAZ') {
+      gi = parseInt(rr[1]) - 1;
+      rr = rr.slice(2);
+    }
+
+    // Znajdź operator (>, <, =, >=, <=, !=)
+    const OPS = ['>=','<=','!=','>','<','='];
+    let opIdx = -1, op = null;
+    for (let i = 0; i < rr.length; i++) {
+      const found = OPS.find(o => rr[i] === o);
+      if (found) { opIdx = i; op = found; break; }
+    }
+    if (!op) { termPush(`✗ JEŻELI — brak operatora (> < = >= <= !=)`, 'err'); return; }
+
+    const nameTokens = rr.slice(0, opIdx);
+    const lookup = gi >= 0 ? TERM_GAS : TERM_GLOBAL;
+    const found2 = termLookupParam(nameTokens, lookup);
+    const paramId = found2 ? (gi >= 0 ? `g${gi}.${found2.id}` : found2.id)
+                           : (nameTokens.length === 1 && REG.params[nameTokens[0].toLowerCase()] ? nameTokens[0].toLowerCase() : null);
+    if (!paramId || !REG.params[paramId]) {
+      termPush(`✗ JEŻELI — nieznany parametr "${nameTokens.join(' ')}"`, 'err'); return;
+    }
+
+    const rawThresh = rr[opIdx + 1];
+    const thresh = TERM_VALUES[rawThresh] !== undefined ? TERM_VALUES[rawThresh] : parseFloat(rawThresh);
+    if (isNaN(thresh)) { termPush(`✗ JEŻELI — nieznana wartość "${rawThresh}"`, 'err'); return; }
+
+    const current = Number(REG.params[paramId].get()) || 0;
+    const condMet = op === '>'  ? current >  thresh
+                  : op === '<'  ? current <  thresh
+                  : op === '>=' ? current >= thresh
+                  : op === '<=' ? current <= thresh
+                  : op === '!=' ? current !== thresh
+                  :               current === thresh;
+
+    if (condMet) {
+      // Reszta linii po wartości progu = komenda do wykonania
+      // Odtwarzamy z oryginalnej linii (zachowując wielkość liter)
+      const origTokens = line.trim().split(/\s+/);
+      // Policz ile tokenów zużył warunek (JEŻELI + [GAZ N] + nameTokens + op + thresh)
+      let skip = 1; // JEŻELI
+      if (gi >= 0) skip += 2; // GAZ N
+      skip += nameTokens.length + 1 + 1; // param + op + thresh
+      const actionLine = origTokens.slice(skip).join(' ');
+      if (actionLine.trim()) termExecute(actionLine);
+    }
+    return;
+  }
+
   const verb = TERM_VERBS[tokens[0]];
   if (!verb) {
     termPush(`✗ "${tokens[0]}"`, 'err');
