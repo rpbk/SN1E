@@ -988,8 +988,8 @@ function applyTheme(name){
       });
     }
   }
-  // Odśwież LabTextArea overlaye
-  for(const lta of _labTextAreas) lta.applyTheme(name);
+  // Odśwież LabTextArea overlaye — szanuj pinned theme (np. cymTA zawsze light)
+  for(const lta of _labTextAreas) lta.applyTheme(lta._pinned ? lta._theme : name);
   // Canvas background
   document.body.style.background = name === 'dark' ? '#0a0a10' : '#111';
   if(typeof renderUI === 'function') renderUI();
@@ -1044,6 +1044,29 @@ async function audioAnalyzeCurrentFile(){
   const bpm = estimateBPM(features.onset, 25);
   audioState.bpm = bpm;
   audioState.noteFrames = bpmToNoteFrames(bpm);
+}
+
+function audioUnloadFile(){
+  if(audioState.audioEl){
+    audioState.audioEl.pause();
+    audioState.audioEl.src = '';
+    audioState.audioEl = null;
+  }
+  if(audioState._audioCtx){
+    audioState._audioCtx.close().catch(()=>{});
+    audioState._audioCtx  = null;
+    audioState._audioDest = null;
+  }
+  audioState.file        = null;
+  audioState.buffer      = null;
+  audioState.features    = null;
+  audioState.isAnalyzed  = false;
+  audioState.isPlaying   = false;
+  audioState.bpm         = 0;
+  audioState.noteFrames  = null;
+  audioState.smooth      = { rms:0, bass:0, mid:0, treble:0, centroid:0 };
+  audioState.sample      = { rms:0, bass:0, mid:0, treble:0, centroid:0, onset:0 };
+  setStatus('Audio · plik usunięty');
 }
 
 function audioPlay(){
@@ -3730,6 +3753,10 @@ regParam({id:'audio.targetGas', label:'Gaz docelowy', type:'list',
   opts:['G0','G1','G2','G3','G4','G5','Wszystkie'],
   get:()=>audioState.targetGas,
   set:v=>{ audioState.targetGas = v <= 5 ? clamp(v, 0, simState.layerCount - 1) : 6; }});
+regParam({id:'audio.driveEnabled', label:'Powiąż', type:'list',
+  opts:['Nie','Tak'],
+  get:()=> audioState.driveEnabled ? 1 : 0,
+  set:v=>{ audioState.driveEnabled = (v === 1); }});
 regParam({id:'audio.strength', label:'Siła efektów', type:'number',
   min:0, max:200, step:5,
   fmt:v=>v+'%',
@@ -4720,18 +4747,20 @@ function createLabTextArea({ id, winId, lines = 1, placeholder = '', theme = 'li
     el: ta,
     _theme: theme,
     _winId: winId,
+    _pinned: theme !== 'auto',  // pinned = nie zmienia się z globalnym motywem
 
     applyTheme(name){
       api._theme = name;
-      const isDark = name === 'dark';
-      const T = THEMES[isDark ? 'dark' : 'light'];
+      const isDark = (name === 'dark') || (name === 'auto' && false); // auto → caller resolves
+      const resolvedName = (name === 'auto') ? 'light' : name;
+      const T = THEMES[resolvedName] || THEMES.light;
       Object.assign(ta.style, {
         background:  T.paperSolid,
         color:       T.text,
         border:      `1px solid ${T.lineStrong}`,
         borderTop:   'none',
-        caretColor:  isDark ? '#22c55e' : T.ink,
-        boxShadow:   isDark
+        caretColor:  resolvedName === 'dark' ? '#22c55e' : T.ink,
+        boxShadow:   resolvedName === 'dark'
           ? '0 8px 24px rgba(0,0,0,0.5)'
           : '0 4px 16px rgba(0,0,0,0.12)',
       });
@@ -5844,7 +5873,7 @@ const _fiszkLabTA = createLabTextArea({
   id:          'fiszk-ta',
   winId:       'gas',
   lines:       16,
-  theme:       'dark',
+  theme:       'auto',
   placeholder: Array(16).fill('// komenda lub puste').join('\n'),
   onChange:    v => { if(_fiszkGi >= 0) gasScripts[_fiszkGi].text = v; },
 });
@@ -6499,80 +6528,111 @@ function ensureWins(){
 
 // AUDIO PANEL
 
+function _audioGasOpts(){
+  // Dynamiczna lista gazów z aktualnej symulacji + "Wszystkie" na szczycie
+  const opts = ['Wszystkie'];
+  for(let i = 0; i < simState.layerCount; i++){
+    const g = simState.gases[i];
+    opts.push(g && g.name ? g.name : 'G' + (i + 1));
+  }
+  return opts;
+}
+
 function drawAudioPanel(ui){
-  // ── wiersz 1: LOAD FILE | ANALYZE ──────────────────────────────────
+  const hasFile    = !!audioState.file;
+  const isPlaying  = audioState.isPlaying;
+  const isAnalyzed = audioState.isAnalyzed;
+
+  // ── wiersz 1: Załaduj | Usuń plik ──────────────────────────────────
   const act1 = ui.buttonGroup([
-    { label: 'LOAD FILE', icon: ICONS.wczytaj },
-    { label: audioState.isAnalyzed ? 'ANALYZED ✓' : 'ANALYZE',
-      color: audioState.isAnalyzed ? UI_COLORS.yesText : UI_COLORS.text }
+    { label: tx('Załaduj'), icon: ICONS.wczytaj },
+    { label: tx('Usuń plik'), icon: ICONS.usun,
+      disabled: !hasFile, danger: hasFile },
   ]);
   if(act1 === 0){
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.accept = 'audio/*';
-    input.onchange = (e)=>{ const file = e.target.files[0]; if(file) audioLoadFile(file); };
-    input.click();
+    const inp = document.createElement('input');
+    inp.type   = 'file';
+    inp.accept = 'audio/*';
+    inp.onchange = async (e) => {
+      const file = e.target.files[0];
+      if(!file) return;
+      setStatus('Audio · ładowanie…');
+      await audioLoadFile(file);
+      setStatus('Audio · analizowanie…');
+      try {
+        await audioAnalyzeCurrentFile();
+        setStatus(`Audio · gotowe · ${audioState.bpm > 0 ? audioState.bpm + ' BPM' : 'BPM nieznane'}`);
+      } catch(err){
+        setStatus('Audio · błąd analizy: ' + (err && err.message || err));
+      }
+    };
+    inp.click();
   }
-  if(act1 === 1){
-    audioAnalyzeCurrentFile().catch(err => {
-      console.error(err);
-      setStatus(String(err && err.message || err));
-    });
-  }
+  if(act1 === 1 && hasFile) audioUnloadFile();
 
-  // ── wiersz 2: PLAY/PAUSE | DRIVE ON/OFF ────────────────────────────
+  // ── wiersz 2: Play/Pause (tylko gdy plik) ──────────────────────────
   const act2 = ui.buttonGroup([
-    { label: audioState.isPlaying ? 'PAUSE' : 'PLAY',
-      icon:  audioState.isPlaying ? ICONS.pause : ICONS.play },
-    { label: audioState.driveEnabled ? 'DRIVE ON' : 'DRIVE OFF',
-      color: audioState.driveEnabled ? UI_COLORS.yesText : UI_COLORS.text }
+    { label: isPlaying ? tx('Pauza') : tx('Graj'),
+      icon:  isPlaying ? ICONS.pause : ICONS.play,
+      disabled: !hasFile },
   ]);
-  if(act2 === 0){ if(audioState.isPlaying) audioPause(); else audioPlay(); }
-  if(act2 === 1){ audioState.driveEnabled = !audioState.driveEnabled; }
+  if(act2 === 0){ if(isPlaying) audioPause(); else audioPlay(); }
 
-  // ── gaz docelowy + parametry ────────────────────────────────────────
-  ui.row('audio.targetGas', REG.params['audio.targetGas']);
-  ui.row('audio.strength',  REG.params['audio.strength']);
-  ui.row('audio.smoothing', REG.params['audio.smoothing']);
-  ui.row('audio.onsetNote', REG.params['audio.onsetNote']);
-
-  // ── seek slider (tylko gdy plik wczytany) ───────────────────────────
+  // ── Plik — pierwszy parametr ────────────────────────────────────────
   const duration = audioState.buffer ? audioState.buffer.duration : 0;
   if(duration > 0){
     ui.row('audio.seek', {
-      type: 'number',
+      type:  'number',
       label: 'Czas',
-      min: 0,
-      max: Math.round(duration * 10),
-      step: 1,
-      fmt: v => (v/10).toFixed(1) + ' / ' + duration.toFixed(1) + ' s',
-      get: () => Math.round(audioState.currentTime * 10),
-      set: v => { if(audioState.audioEl) audioState.audioEl.currentTime = v / 10; }
+      min:   0,
+      max:   Math.round(duration * 10),
+      step:  1,
+      fmt:   v => (v/10).toFixed(1) + ' / ' + duration.toFixed(1) + ' s',
+      get:   () => Math.round(audioState.currentTime * 10),
+      set:   v => { if(audioState.audioEl) audioState.audioEl.currentTime = v / 10; }
     });
   } else {
-    ui.display('Plik', audioState.file ? audioState.file.name.substring(0,20) + '…' : '—');
+    ui.display('Plik', hasFile ? audioState.file.name.substring(0, 22) + '…' : '—');
   }
 
-  // ── BPM ────────────────────────────────────────────────────────────
-  if(audioState.bpm > 0){
+  // ── BPM (gdy zanalizowany) ──────────────────────────────────────────
+  if(isAnalyzed && audioState.bpm > 0){
     const nf = audioState.noteFrames;
     const noteKeys = ['whole','half','quarter','eighth','sixteenth'];
-    const noteKey = noteKeys[audioState.onsetNote ?? 2];
-    const frames = nf ? nf[noteKey] : '—';
+    const noteKey  = noteKeys[audioState.onsetNote ?? 2];
+    const frames   = nf ? nf[noteKey] : '—';
     ui.display('BPM', audioState.bpm + '  (onset=' + frames + 'f)', UI_COLORS.acc);
   }
 
-  // ── live feature bars (wygładzone) ─────────────────────────────────
-  const sm = audioState.smooth;
-  ui.bar('RMS',      sm.rms,      0, 1);
-  ui.bar('Bass',     sm.bass,     0, 1);
-  ui.bar('Mid',      sm.mid,      0, 1);
-  ui.bar('Treble',   sm.treble,   0, 1);
-  ui.bar('Centroid', sm.centroid, 0, 8000, UI_COLORS.acc);
-  if(audioState._onsetCooldown > 0)
-    ui.display('Onset', '▮ ' + audioState._onsetCooldown, UI_COLORS.yesText);
-  else
-    ui.display('Onset', audioState.sample.onset > 0.35 ? '▮ HIT' : '—');
+  // ── Parametry ────────────────────────────────────────────────────────
+  // Gaz docelowy — dynamiczna lista: Wszystkie (idx=0) + gazy symulatora
+  const gasOpts = _audioGasOpts();
+  ui.row('audio.targetGas', {
+    label: 'Gaz docelowy',
+    type:  'list',
+    opts:  gasOpts,
+    // wewnętrznie: 0=Wszystkie(6), 1..N = gaz 0..N-1
+    get:   () => audioState.targetGas === 6 ? 0 : audioState.targetGas + 1,
+    set:   v  => { audioState.targetGas = v === 0 ? 6 : clamp(v - 1, 0, simState.layerCount - 1); },
+  });
+  ui.row('audio.driveEnabled', REG.params['audio.driveEnabled']);
+  ui.row('audio.strength',     REG.params['audio.strength']);
+  ui.row('audio.smoothing',    REG.params['audio.smoothing']);
+  ui.row('audio.onsetNote',    REG.params['audio.onsetNote']);
+
+  // ── Live feature bars ───────────────────────────────────────────────
+  if(hasFile){
+    const sm = audioState.smooth;
+    ui.bar('RMS',      sm.rms,      0, 1);
+    ui.bar('Bass',     sm.bass,     0, 1);
+    ui.bar('Mid',      sm.mid,      0, 1);
+    ui.bar('Treble',   sm.treble,   0, 1);
+    ui.bar('Centroid', sm.centroid, 0, 8000, UI_COLORS.acc);
+    if(audioState._onsetCooldown > 0)
+      ui.display('Onset', '▮ ' + audioState._onsetCooldown, UI_COLORS.yesText);
+    else
+      ui.display('Onset', audioState.sample.onset > 0.35 ? '▮ HIT' : '—');
+  }
 }
 
 // ══════════════════════════════════════════════════════════════════════
@@ -7262,7 +7322,7 @@ const _termLabTA = createLabTextArea({
   id:          'term-input',
   winId:       'terminal',
   lines:       1,
-  theme:       'dark',
+  theme:       'auto',
   placeholder: '> USTAW GAZ 0 DNA XOR',
 });
 const termInput = _termLabTA.el;   // kompatybilność z eventami niżej
