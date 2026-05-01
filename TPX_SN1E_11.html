@@ -5576,6 +5576,7 @@ function sessionExportLight(){
       id: c.id, name: c.name, text: c.text, gases: c.gases,
       enabled: c.enabled, trigger: c.trigger,
       tickN: c.tickN, param: c.param, threshold: c.threshold,
+      gasConditions: c.gasConditions ?? {},
     })),
   };
 
@@ -5668,6 +5669,7 @@ function sessionImportLight(){
           tickN:     f.tickN     ?? 60,
           param:     f.param     ?? 'g0.particleCount',
           threshold: f.threshold ?? 0,
+          gasConditions: f.gasConditions ?? {},
           _counter:  0,
         }));
         fiszkiState._nextId = (Math.max(...fiszkiState.cards.map(c => c.id)) + 1) % 256;
@@ -5953,16 +5955,12 @@ function fiszkiDuplicateCard(id){
   return fiszkiNewCard({ ...src, name: src.name + ' kopia' });
 }
 
-function fiszkiRunCard(id){
-  const card = fiszkiState.cards.find(c => c.id === id);
-  if(!card) return;
-  const lines = card.text.split('\n');
-  for(const line of lines){
-    const t = line.trim();
-    if(t && !t.startsWith('//') && !t.startsWith('#')) termExecute(t);
-  }
-  setStatus(`Fiszka #${id.toString(16).toUpperCase().padStart(2,'0')} "${card.name}" · odpalona`);
-}
+// Aktualny kontekst gazowy podczas wykonywania fiszki.
+// null = brak kontekstu (manual run lub poza fiszką).
+// Wstrzykiwany do termExecute gdy brak explicit GAZ N w komendzie.
+let _fiszkCurrentGas  = null;
+const _FISZK_MAX_DEPTH = 8;
+let   _fiszkCallDepth  = 0;
 
 function fiszkiGetForGas(gi){
   return fiszkiState.cards.filter(c => c.gases.includes(gi));
@@ -5980,22 +5978,91 @@ function fiszkiOpenEdit(id){
   if(card) _fiszkEditLabTA.setValue(card.text);
 }
 
-// Replaces gasScriptTick — runs all enabled cards each sim frame
+function fiszkiRunCard(id){
+  const card = fiszkiState.cards.find(c => c.id === id);
+  if(!card) return;
+  const prev = _fiszkCurrentGas;
+  _fiszkCurrentGas = null;   // manual run — bez kontekstu gazu
+  const lines = card.text.split('\n');
+  for(const line of lines){
+    const t = line.trim();
+    if(t && !t.startsWith('//') && !t.startsWith('#')) termExecute(t);
+  }
+  _fiszkCurrentGas = prev;
+  setStatus(`Fiszka #${id.toString(16).toUpperCase().padStart(2,'0')} "${card.name}" · odpalona`);
+}
+
+// Wykonanie fiszki w kontekście konkretnego gazu.
+// Komendy bez explicit GAZ N defaultują do gi (via _fiszkCurrentGas).
+function _fiszkiRunCardForGas(id, gi){
+  const card = fiszkiState.cards.find(c => c.id === id);
+  if(!card) return;
+  const prev = _fiszkCurrentGas;
+  _fiszkCurrentGas = gi;
+  const lines = card.text.split('\n');
+  for(const line of lines){
+    const t = line.trim();
+    if(t && !t.startsWith('//') && !t.startsWith('#')) termExecute(t);
+  }
+  _fiszkCurrentGas = prev;
+}
+
+// Ewaluuje wartość parametru dla GAZ-JEŻELI.
+// Rozumie: skróty audio (rms/bass/mid/treble/centroid/onset),
+// parametry gazu (particleCount, m.speed…), parametry globalne.
+function _fiszkiGetParamVal(param, gi){
+  switch(param){
+    case 'rms':      return audioState.smooth.rms;
+    case 'bass':     return audioState.smooth.bass;
+    case 'mid':      return audioState.smooth.mid;
+    case 'treble':   return audioState.smooth.treble;
+    case 'centroid': return audioState.smooth.centroid;
+    case 'onset':    return audioState.sample.onset;
+  }
+  const gasId = `g${gi}.${param}`;
+  if(REG.params[gasId]) return Number(REG.params[gasId].get()) || 0;
+  if(REG.params[param]) return Number(REG.params[param].get()) || 0;
+  return 0;
+}
+
+// Replaces gasScriptTick — dual-JEŻELI dla wszystkich kart
 function fiszkiTickAll(){
   for(const card of fiszkiState.cards){
     if(!card.enabled || card.trigger === 'manual') continue;
-    let fire = false;
+
+    // ── FISZKA-JEŻELI ─────────────────────────────────────────────────
+    let fiszkFire = false;
     if(card.trigger === 'tick'){
       card._counter++;
-      if(card._counter >= card.tickN){ card._counter = 0; fire = true; }
+      if(card._counter >= card.tickN){ card._counter = 0; fiszkFire = true; }
     } else {
       const reg = REG.params[card.param];
       if(reg){
         const val = Number(reg.get()) || 0;
-        fire = card.trigger === 'gt' ? val > card.threshold : val < card.threshold;
+        fiszkFire = card.trigger === 'gt' ? val > card.threshold : val < card.threshold;
       }
     }
-    if(fire) fiszkiRunCard(card.id);
+    if(!fiszkFire) continue;
+
+    // ── GAZ-JEŻELI — per przypisany gaz ───────────────────────────────
+    const targets = card.gases.length > 0
+      ? card.gases
+      : Array.from({length: simState.layerCount}, (_, i) => i);
+
+    for(const gi of targets){
+      const cond = (card.gasConditions && card.gasConditions[gi]) ?? { trigger: 'always' };
+      let gazFire = false;
+
+      if(cond.trigger === 'always'){
+        gazFire = true;
+      } else {
+        const val = _fiszkiGetParamVal(cond.param ?? 'rms', gi);
+        gazFire = cond.trigger === 'gt' ? val > (cond.threshold ?? 0)
+                                        : val < (cond.threshold ?? 0);
+      }
+
+      if(gazFire) _fiszkiRunCardForGas(card.id, gi);
+    }
   }
 }
 
@@ -6021,6 +6088,84 @@ let _fiszkGi = -1;  // legacy, nieużywany
 function fiszkSyncTA() {
   // Inline editor w panelu gazu usunięty — edycja przez okno FISZKA
   _fiszkEditLabTA.sync(fiszkiState._editId !== null);
+}
+
+// ── GAZ-JEŻELI — warunek per para (gaz, fiszka) ─────────────────────
+// Param options dla GAZ-JEŻELI (skróty audio + kluczowe sim params)
+const _GAZJEZ_PARAMS = [
+  { label: 'RMS',       id: 'rms'        },
+  { label: 'Bass',      id: 'bass'       },
+  { label: 'Mid',       id: 'mid'        },
+  { label: 'Treble',    id: 'treble'     },
+  { label: 'Centroid',  id: 'centroid'   },
+  { label: 'Onset',     id: 'onset'      },
+  { label: 'Cząstki',   id: 'particleCount' },
+  { label: 'Prędkość',  id: 'm.speed'    },
+  { label: 'Napięcie',  id: 'sim.voltageScale' },
+];
+
+function _drawGasConditions(ui, card){
+  if(!card.gasConditions) card.gasConditions = {};
+
+  const ctx = ui.ctx;
+  ctx.fillStyle = ui.T.dim;
+  ctx.font = '11px "Inter",system-ui,sans-serif';
+  ctx.fillText('GAZ-JEŻELI', ui.p + 4, ui.y + 14);
+  ui.y += 18;
+
+  for(const gi of card.gases){
+    const col  = simState.gases[gi]?.color || UI_COLORS.gas;
+    const cond = card.gasConditions[gi] ?? { trigger: 'always' };
+
+    // Badge gazu
+    ctx.fillStyle = col;
+    ctx.beginPath(); ctx.roundRect(ui.p, ui.y, 26, 20, LAYOUT.btnR); ctx.fill();
+    ctx.fillStyle = readableTextOn(col);
+    ctx.font = 'bold 10px "Inter",system-ui,sans-serif';
+    ctx.textAlign = 'center'; ctx.fillText('G'+(gi+1), ui.p+13, ui.y+14); ctx.textAlign = 'left';
+
+    // Trigger switch (always / gt / lt)
+    const swOpts = ['ZAWSZE', '>', '<'];
+    const swX = ui.p + 30;
+    const swW = Math.floor((ui.W - swX - ui.p) / 3);
+    for(let si = 0; si < 3; si++){
+      const bx  = swX + si * (swW + 2);
+      const active = cond.trigger === ['always','gt','lt'][si];
+      const hov = ui.isHov(bx, ui.y, swW, 20);
+      if(hov && Input.clicked && !ui.dropdown){
+        cond.trigger = ['always','gt','lt'][si];
+        if(!cond.param)     cond.param     = 'rms';
+        if(cond.threshold === undefined) cond.threshold = 0;
+        card.gasConditions[gi] = cond;
+      }
+      ctx.fillStyle = active ? col : (hov ? UI_COLORS.blockHover : 'transparent');
+      ctx.beginPath(); ctx.roundRect(bx, ui.y, swW, 20, LAYOUT.btnR); ctx.fill();
+      ctx.strokeStyle = active ? col : UI_COLORS.line; ctx.lineWidth=1; ctx.stroke();
+      ctx.fillStyle = active ? readableTextOn(col) : UI_COLORS.dim;
+      ctx.font = '500 10px "Inter",system-ui,sans-serif';
+      ctx.textAlign = 'center'; ctx.fillText(swOpts[si], bx + swW/2, ui.y + 14); ctx.textAlign = 'left';
+    }
+    ui.y += 24;
+
+    // Param + threshold (tylko gdy nie 'always')
+    if(cond.trigger !== 'always'){
+      if(!card.gasConditions[gi]) card.gasConditions[gi] = cond;
+
+      ui.row(`fiszk.${card.id}.gc.${gi}.param`, {
+        label: '  Param', type: 'list',
+        opts:  _GAZJEZ_PARAMS.map(p => p.label),
+        get:   () => { const i = _GAZJEZ_PARAMS.findIndex(p => p.id === cond.param); return i >= 0 ? i : 0; },
+        set:   v  => { cond.param = _GAZJEZ_PARAMS[v].id; card.gasConditions[gi] = cond; },
+      });
+      ui.row(`fiszk.${card.id}.gc.${gi}.threshold`, {
+        label: '  Próg', type: 'number', min: -99999, max: 999999, step: 0.01,
+        fmt:   v => v.toFixed(3),
+        get:   () => cond.threshold ?? 0,
+        set:   v  => { cond.threshold = v; card.gasConditions[gi] = cond; },
+      });
+    }
+  }
+  ui.y += 4;
 }
 
 // ── Pomocnicze — wiersz przypisania gazów (w edytorze) ──────────────
@@ -6177,6 +6322,9 @@ function drawFiszkaEditPanel(ui){
 
   // Przypisanie gazów
   _drawGasAssignRow(ui, card);
+
+  // GAZ-JEŻELI — warunek per gaz (tylko dla przypisanych)
+  if(card.gases.length > 0) _drawGasConditions(ui, card);
 
   // Trigger
   ui.row(`fiszk.${card.id}.trigger`, {
@@ -7546,8 +7694,43 @@ function termExecute(rawLine) {
     termPush(`✗ "${tokens[0]}"`, 'err');
     return;
   }
-  if (verb === 'def' || verb === 'call') {
+  if (verb === 'def') {
     termPush(`✗ ${tokens[0]} — wkrótce™`, 'err');
+    return;
+  }
+  if (verb === 'call') {
+    // Składnia: WYWOŁAJ <id_hex_lub_dziesiętny>
+    // np. WYWOŁAJ 0A  lub  WYWOŁAJ 10
+    const raw = tokens[1];
+    if(!raw){ termPush('✗ WYWOŁAJ — podaj id fiszki (np. WYWOŁAJ 0A)', 'err'); return; }
+
+    // Limit głębokości stosu — zabezpieczenie przed pętlami
+    if(_fiszkCallDepth >= _FISZK_MAX_DEPTH){
+      termPush(`✗ WYWOŁAJ — max głębokość stosu (${_FISZK_MAX_DEPTH})`, 'err');
+      return;
+    }
+
+    const id = parseInt(raw, 16);
+    if(isNaN(id) || id < 0 || id > 255){
+      termPush(`✗ WYWOŁAJ — id poza zakresem (00–FF): "${raw}"`, 'err');
+      return;
+    }
+
+    const card = fiszkiGetCard(id);
+    if(!card){
+      termPush(`✗ WYWOŁAJ — brak fiszki #${raw.toUpperCase().padStart(2,'0')}`, 'err');
+      return;
+    }
+
+    _fiszkCallDepth++;
+    // Dziedziczy aktualny _fiszkCurrentGas — kontekst gazu przepływa przez stos
+    const lines = card.text.split('\n');
+    for(const line of lines){
+      const t = line.trim();
+      if(t && !t.startsWith('//') && !t.startsWith('#')) termExecute(t);
+    }
+    _fiszkCallDepth--;
+    termPush(`→ #${id.toString(16).toUpperCase().padStart(2,'0')} "${card.name}"`, 'out');
     return;
   }
   if (verb === 'reset') {
@@ -7568,6 +7751,9 @@ function termExecute(rawLine) {
     }
     rest = rest.slice(2);
   }
+
+  // Kontekst gazowy fiszki — gdy brak explicit GAZ N, defaultuj do wywołującego gazu
+  if(gasIndex < 0 && _fiszkCurrentGas !== null) gasIndex = _fiszkCurrentGas;
 
   // Dla GET — cała reszta to nazwa parametru
   // Dla SET/ADD — ostatni token to wartość, reszta to nazwa
