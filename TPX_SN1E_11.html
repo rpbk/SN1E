@@ -4626,7 +4626,8 @@ class LabUI {
     
     for(let i = 0; i < d.opts.length; i++){
       const iy = clY + i * this.rowH;
-      const hov = this._isTopmost && lx>=clX && lx<=clX+d.w && ly>=iy && ly<=iy+this.rowH;
+      // Hover działa bez _isTopmost — myszka może być poza oknem rodzica
+      const hov = lx>=clX && lx<=clX+d.w && ly>=iy && ly<=iy+this.rowH;
       if(hov){ 
         ctx.fillStyle=UI_COLORS.blockHover; 
         ctx.beginPath(); ctx.roundRect(clX, iy, d.w, this.rowH, i===0?[LAYOUT.btnR,LAYOUT.btnR,0,0] : i===d.opts.length-1?[0,0,LAYOUT.btnR,LAYOUT.btnR] : 0); ctx.fill();
@@ -4976,8 +4977,10 @@ class FloatWin {
 
       ctx.restore(); // Zdejmujemy clip!
       
-      // TERAZ rysujemy dropdown, który zawiśnie swobodnie nad wszystkim:
-      if(this._ui.dropdown && this._isTopmost) {
+      // TERAZ rysujemy dropdown, który zawiśnie swobodnie nad wszystkim.
+      // Dropdown renderujemy ZAWSZE gdy jest otwarty — nie tylko gdy _isTopmost.
+      // Myszka wyjechała za okno? Dropdown zostaje widoczny i klikalny.
+      if(this._ui.dropdown) {
          this._ui._drawDD();
       }
     }
@@ -5569,6 +5572,11 @@ function sessionExportLight(){
     durationMs: Math.max(0, (last?.t ?? 0) - (first?.t ?? 0)),
     sessionLog: JSON.parse(JSON.stringify(sessionLog)),
     states:     JSON.parse(JSON.stringify(sessionRec.states)),
+    fiszki:     fiszkiState.cards.map(c => ({
+      id: c.id, name: c.name, text: c.text, gases: c.gases,
+      enabled: c.enabled, trigger: c.trigger,
+      tickN: c.tickN, param: c.param, threshold: c.threshold,
+    })),
   };
 
   const json = JSON.stringify(cassette);
@@ -5647,6 +5655,23 @@ function sessionImportLight(){
       sanitizeGasParticleCounts();
 
       _uiPending.rebuild = true;
+
+      // Wczytaj fiszki jeśli są w cassette
+      if(Array.isArray(cassette.fiszki) && cassette.fiszki.length > 0){
+        fiszkiState.cards = cassette.fiszki.map(f => ({
+          id:        f.id        ?? 0,
+          name:      f.name      ?? `Fiszka #${(f.id ?? 0).toString(16).toUpperCase().padStart(2,'0')}`,
+          text:      f.text      ?? '',
+          gases:     Array.isArray(f.gases) ? f.gases : [],
+          enabled:   !!f.enabled,
+          trigger:   f.trigger   ?? 'tick',
+          tickN:     f.tickN     ?? 60,
+          param:     f.param     ?? 'g0.particleCount',
+          threshold: f.threshold ?? 0,
+          _counter:  0,
+        }));
+        fiszkiState._nextId = (Math.max(...fiszkiState.cards.map(c => c.id)) + 1) % 256;
+      }
 
       const seedHex = (cassette.seed ?? 0).toString(16).toUpperCase();
       setStatus(`.light 1.0 · wczytano ${cassette.frames ?? cassette.states.length} klatek · seed ${seedHex}`);
@@ -5868,108 +5893,392 @@ function gasScriptTick(gi) {
   }
 }
 
-// ── Textarea overlay dla edycji fiszki ────────────────────────────────
-const _fiszkLabTA = createLabTextArea({
-  id:          'fiszk-ta',
-  winId:       'gas',
+// ══════════════════════════════════════════════════════════════════════
+// FISZKI — named command cards, many-to-many gas assignment
+// Replaces per-gas gasScripts as the canonical store.
+//
+// FiszkaCard: { id, name, text, gases[], enabled, trigger,
+//               tickN, param, threshold, _counter }
+//
+// id = 0-255 (8-bit address in memory tree, displays as #XX hex)
+// gases = number[]  — [] means unassigned, [0,2] means gas 0 and 2
+// trigger = 'tick' | 'gt' | 'lt' | 'manual'
+// ══════════════════════════════════════════════════════════════════════
+
+const fiszkiState = {
+  cards:   [],
+  _editId: null,    // id card currently open in fiszka-edit window
+  _nextId: 0,       // next candidate id (cycles 0-255)
+};
+
+function _fiszkiNextId(){
+  for(let i = 0; i < 256; i++){
+    const id = (fiszkiState._nextId + i) % 256;
+    if(!fiszkiState.cards.find(c => c.id === id)){
+      fiszkiState._nextId = (id + 1) % 256;
+      return id;
+    }
+  }
+  return null;  // all 256 slots taken
+}
+
+function fiszkiNewCard(opts = {}){
+  const id = _fiszkiNextId();
+  if(id === null){ setStatus('Fiszki · brak miejsca (max 256)'); return null; }
+  const card = {
+    id,
+    name:      opts.name      ?? `Fiszka #${id.toString(16).toUpperCase().padStart(2,'0')}`,
+    text:      opts.text      ?? '',
+    gases:     opts.gases     ? [...opts.gases] : [],
+    enabled:   opts.enabled   ?? false,
+    trigger:   opts.trigger   ?? 'tick',
+    tickN:     opts.tickN     ?? 60,
+    param:     opts.param     ?? 'g0.particleCount',
+    threshold: opts.threshold ?? 0,
+    _counter:  0,
+  };
+  fiszkiState.cards.push(card);
+  return card;
+}
+
+function fiszkiDeleteCard(id){
+  const i = fiszkiState.cards.findIndex(c => c.id === id);
+  if(i >= 0) fiszkiState.cards.splice(i, 1);
+  if(fiszkiState._editId === id) fiszkiState._editId = null;
+}
+
+function fiszkiDuplicateCard(id){
+  const src = fiszkiState.cards.find(c => c.id === id);
+  if(!src) return null;
+  return fiszkiNewCard({ ...src, name: src.name + ' kopia' });
+}
+
+function fiszkiRunCard(id){
+  const card = fiszkiState.cards.find(c => c.id === id);
+  if(!card) return;
+  const lines = card.text.split('\n');
+  for(const line of lines){
+    const t = line.trim();
+    if(t && !t.startsWith('//') && !t.startsWith('#')) termExecute(t);
+  }
+  setStatus(`Fiszka #${id.toString(16).toUpperCase().padStart(2,'0')} "${card.name}" · odpalona`);
+}
+
+function fiszkiGetForGas(gi){
+  return fiszkiState.cards.filter(c => c.gases.includes(gi));
+}
+
+function fiszkiGetCard(id){
+  return fiszkiState.cards.find(c => c.id === id) ?? null;
+}
+
+function fiszkiOpenEdit(id){
+  fiszkiState._editId = id;
+  const win = winManager.get('fiszka-edit');
+  if(win){ win.visible = true; win.collapsed = false; winManager.bringToFront('fiszka-edit'); }
+  const card = fiszkiGetCard(id);
+  if(card) _fiszkEditLabTA.setValue(card.text);
+}
+
+// Replaces gasScriptTick — runs all enabled cards each sim frame
+function fiszkiTickAll(){
+  for(const card of fiszkiState.cards){
+    if(!card.enabled || card.trigger === 'manual') continue;
+    let fire = false;
+    if(card.trigger === 'tick'){
+      card._counter++;
+      if(card._counter >= card.tickN){ card._counter = 0; fire = true; }
+    } else {
+      const reg = REG.params[card.param];
+      if(reg){
+        const val = Number(reg.get()) || 0;
+        fire = card.trigger === 'gt' ? val > card.threshold : val < card.threshold;
+      }
+    }
+    if(fire) fiszkiRunCard(card.id);
+  }
+}
+
+// ── LabTextArea — editor fiszki w oknie fiszka-edit ────────────────────
+const _fiszkEditLabTA = createLabTextArea({
+  id:          'fiszk-edit-ta',
+  winId:       'fiszka-edit',
   lines:       16,
   theme:       'auto',
   placeholder: Array(16).fill('// komenda lub puste').join('\n'),
-  onChange:    v => { if(_fiszkGi >= 0) gasScripts[_fiszkGi].text = v; },
+  onChange:    v => {
+    const card = fiszkiGetCard(fiszkiState._editId);
+    if(card) card.text = v;
+  },
 });
-const fiszkTA = _fiszkLabTA.el;   // kompatybilność z kodem niżej
 
-let _fiszkGi = -1;  // który gaz jest edytowany
+// ── Stary textarea gaz-inline — deprecated, chowamy go ─────────────────
+const _fiszkLabTA = { el: document.createElement('textarea'), sync(){}, setValue(){}, focus(){}, blur(){} };
+const fiszkTA = _fiszkLabTA.el;   // shim żeby stary kod się nie posypał
+
+let _fiszkGi = -1;  // legacy, nieużywany
 
 function fiszkSyncTA() {
-  const gs = _fiszkGi >= 0 ? gasScripts[_fiszkGi] : null;
-  const show = gs && gs._editing;
-  // value sync (bez triggerowania onChange)
-  if(show) _fiszkLabTA.setValue(gs.text);
-  _fiszkLabTA.sync(show);
+  // Inline editor w panelu gazu usunięty — edycja przez okno FISZKA
+  _fiszkEditLabTA.sync(fiszkiState._editId !== null);
 }
 
-function drawFiszkaSection(ui, gi) {
-  const gs = gasScripts[gi];
-  _fiszkGi = gi;
-  fiszkSyncTA();
+// ── Pomocnicze — wiersz przypisania gazów (w edytorze) ──────────────
+function _drawGasAssignRow(ui, card){
+  const n = simState.layerCount;
+  const { p, gap } = ui;
+  const btnW = Math.floor((ui.W - p*2 - gap*(n-1)) / n);
+  const h = 22;
+  let bx = p;
+  const ctx = ui.ctx;
 
-  const gasColor = simState.gases[gi].color || UI_COLORS.simulator;
+  ctx.fillStyle = ui.T.dim;
+  ctx.font = '11px "Inter",system-ui,sans-serif';
+  ctx.fillText('Gazy', p + 4, ui.y + 14);
+  ui.y += 18;
 
-  if (!ui.section(`g${gi}.fiszka`, '📋 Fiszka', gasColor)) return;
+  for(let i = 0; i < n; i++){
+    const col = simState.gases[i]?.color || UI_COLORS.gas;
+    const assigned = card.gases.includes(i);
+    const hov = ui.isHov(bx, ui.y, btnW - 2, h);
+    if(hov && Input.clicked && !ui.dropdown){
+      card.gases = assigned ? card.gases.filter(g => g !== i) : [...card.gases, i].sort((a,b)=>a-b);
+    }
+    ctx.fillStyle = assigned ? col : (hov ? UI_COLORS.blockHover : 'transparent');
+    ctx.beginPath(); ctx.roundRect(bx, ui.y, btnW - 2, h, LAYOUT.btnR); ctx.fill();
+    ctx.strokeStyle = assigned ? col : (hov ? UI_COLORS.lineStrong : UI_COLORS.line);
+    ctx.lineWidth = 1; ctx.stroke();
+    ctx.fillStyle = assigned ? readableTextOn(col) : UI_COLORS.dim;
+    ctx.font = 'bold 10px "Inter",system-ui,sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('G' + (i + 1), bx + (btnW - 2) / 2, ui.y + 15);
+    ctx.textAlign = 'left';
+    bx += btnW + gap;
+  }
+  ui.y += h + gap + 4;
+}
 
-  // Włącz / wyłącz
-  const actEnable = ui.buttonGroup([{
-    label: gs.enabled ? '● AKTYWNA' : '○ wyłączona',
-    color: gs.enabled ? '#22c55e' : UI_COLORS.dim,
-  }]);
-  if (actEnable === 0) { gs.enabled = !gs.enabled; gs._counter = 0; }
+// ── Wiersz fiszki w liście FISZKI ────────────────────────────────────
+function _drawFiszkiCardRow(ui, card){
+  const ctx = ui.ctx;
+  const { p, rowH, gap } = ui;
+  const h = rowH + 4;
+  const y = ui.y;
+
+  // Tło hover
+  const rowHov = ui.isHov(0, y, ui.W, h) && !ui.dropdown;
+  if(rowHov){ ctx.fillStyle = UI_COLORS.hover; ctx.beginPath(); ctx.roundRect(p, y, ui.W - p*2, h, LAYOUT.btnR); ctx.fill(); }
+
+  // Adres #HEX
+  ctx.fillStyle = UI_COLORS.dim;
+  ctx.font = '10px "Courier New", monospace';
+  const addrStr = '#' + card.id.toString(16).toUpperCase().padStart(2,'0');
+  ctx.fillText(addrStr, p + 4, y + 18);
+
+  // Nazwa
+  ctx.fillStyle = UI_COLORS.text;
+  ctx.font = '500 11px "Inter",system-ui,sans-serif';
+  const nameX = p + 34;
+  const nameMaxW = 108;
+  ctx.save(); ctx.beginPath(); ctx.rect(nameX, y, nameMaxW, h); ctx.clip();
+  ctx.fillText(card.name, nameX, y + 18);
+  ctx.restore();
+
+  // Kolorowe kółka gazów
+  let bdx = nameX + nameMaxW + 4;
+  if(card.gases.length === 0){
+    ctx.fillStyle = UI_COLORS.dimSoft; ctx.font = '10px "Inter",system-ui'; ctx.fillText('—', bdx, y + 18);
+  } else {
+    for(const gi of card.gases.slice(0, 4)){
+      const col = simState.gases[gi]?.color || UI_COLORS.gas;
+      ctx.fillStyle = col; ctx.beginPath(); ctx.arc(bdx + 5, y + h/2, 4, 0, Math.PI*2); ctx.fill();
+      bdx += 13;
+    }
+    if(card.gases.length > 4){ ctx.fillStyle = UI_COLORS.dim; ctx.font = '9px "Inter"'; ctx.fillText('+' + (card.gases.length-4), bdx, y + 18); }
+  }
+
+  // Prawa strona: dot aktywności | ▶ Odpal | ✎ Edytuj
+  const btnW = 26, btnH = h - 6;
+  const editX   = ui.W - p - btnW;
+  const runX    = editX - btnW - 2;
+  const dotX    = runX - 18;
+
+  // Dot aktywności (toggle kliknięciem)
+  const dotHov = ui.isHov(dotX, y + 2, 14, btnH);
+  if(dotHov && Input.clicked && !ui.dropdown){ card.enabled = !card.enabled; card._counter = 0; }
+  ctx.fillStyle = card.enabled ? '#22c55e' : UI_COLORS.dimSoft;
+  ctx.beginPath(); ctx.arc(dotX + 7, y + h/2, 5, 0, Math.PI*2); ctx.fill();
+
+  // ▶ Run
+  const runHov = ui.isHov(runX, y + 3, btnW, btnH);
+  ctx.fillStyle = runHov ? UI_COLORS.blockHover : 'transparent';
+  ctx.beginPath(); ctx.roundRect(runX, y + 3, btnW, btnH, LAYOUT.btnR); ctx.fill();
+  ctx.strokeStyle = runHov ? UI_COLORS.lineStrong : UI_COLORS.line; ctx.lineWidth = 1; ctx.stroke();
+  drawIcon(ctx, ICONS.play, runX + (btnW-14)/2, y + (h-14)/2, 14, UI_COLORS.text);
+  if(runHov && Input.clicked && !ui.dropdown) fiszkiRunCard(card.id);
+
+  // ✎ Edit (używamy duplikuj jako "otwórz")
+  const editHov = ui.isHov(editX, y + 3, btnW, btnH);
+  ctx.fillStyle = editHov ? UI_COLORS.blockHover : 'transparent';
+  ctx.beginPath(); ctx.roundRect(editX, y + 3, btnW, btnH, LAYOUT.btnR); ctx.fill();
+  ctx.strokeStyle = editHov ? UI_COLORS.lineStrong : UI_COLORS.line; ctx.stroke();
+  drawIcon(ctx, ICONS.wczytaj, editX + (btnW-14)/2, y + (h-14)/2, 14, UI_COLORS.text);
+  if(editHov && Input.clicked && !ui.dropdown) fiszkiOpenEdit(card.id);
+
+  ui.y += h + gap;
+}
+
+// ── FISZKI — lista wszystkich kart ──────────────────────────────────
+function drawFiszkiPanel(ui){
+  // Nowa + (opcjonalnie) migracja z gasScripts
+  const actNew = ui.buttonGroup([
+    { label: 'Nowa fiszka', icon: ICONS.dodaj },
+  ]);
+  if(actNew === 0){
+    const card = fiszkiNewCard();
+    if(card) fiszkiOpenEdit(card.id);
+  }
+
+  if(fiszkiState.cards.length === 0){
+    const ctx = ui.ctx;
+    ctx.fillStyle = UI_COLORS.dim; ctx.font = '11px "Inter",system-ui,sans-serif';
+    ctx.fillText('Brak fiszek — dodaj pierwszą', ui.p + 4, ui.y + 16);
+    ui.y += 24;
+    return;
+  }
+
+  ui.header(`${fiszkiState.cards.length} fiszek`);
+  for(const card of fiszkiState.cards) _drawFiszkiCardRow(ui, card);
+}
+
+// ── FISZKA EDIT — edytor jednej karty ──────────────────────────────
+function drawFiszkaEditPanel(ui){
+  const card = fiszkiGetCard(fiszkiState._editId);
+  if(!card){
+    const ctx = ui.ctx;
+    ctx.fillStyle = UI_COLORS.dim; ctx.font = '11px "Inter",system-ui,sans-serif';
+    ctx.fillText('Otwórz fiszkę z listy FISZKI', ui.p + 4, ui.y + 16);
+    ui.y += 24;
+    _fiszkEditLabTA.sync(false);
+    return;
+  }
+
+  // Adres + Nazwa (klik → prompt)
+  const addr = '#' + card.id.toString(16).toUpperCase().padStart(2,'0');
+  ui.display('Adres', addr, UI_COLORS.dim);
+
+  const actName = ui.buttonGroup([
+    { label: card.name.length > 26 ? card.name.slice(0,24)+'…' : card.name, icon: ICONS.dodaj },
+  ]);
+  if(actName === 0){
+    const n = window.prompt('Nazwa fiszki:', card.name);
+    if(n !== null && n.trim()) card.name = n.trim();
+  }
+
+  // Przypisanie gazów
+  _drawGasAssignRow(ui, card);
 
   // Trigger
-  ui.row(`g${gi}.fiszka.trigger`, {
+  ui.row(`fiszk.${card.id}.trigger`, {
     label: 'Trigger', type: 'list',
-    opts: ['ON_TICK', 'ON_PARAM >', 'ON_PARAM <'],
-    get: () => gs.trigger === 'tick' ? 0 : gs.trigger === 'gt' ? 1 : 2,
-    set: v => { gs.trigger = ['tick','gt','lt'][v]; gs._counter = 0; },
+    opts: ['ON_TICK', 'ON_PARAM >', 'ON_PARAM <', 'MANUAL'],
+    get: () => ['tick','gt','lt','manual'].indexOf(card.trigger),
+    set: v => { card.trigger = ['tick','gt','lt','manual'][v]; card._counter = 0; },
   });
-
-  if (gs.trigger === 'tick') {
-    ui.row(`g${gi}.fiszka.tickN`, {
+  if(card.trigger === 'tick'){
+    ui.row(`fiszk.${card.id}.tickN`, {
       label: 'Co N klatek', type: 'number', min: 1, max: 3600, step: 1,
-      get: () => gs.tickN,
-      set: v => { gs.tickN = Math.max(1, Math.round(v)); },
+      get: () => card.tickN,
+      set: v => { card.tickN = Math.max(1, Math.round(v)); },
     });
-  } else {
-    ui.row(`g${gi}.fiszka.param`, {
+  } else if(card.trigger !== 'manual'){
+    ui.row(`fiszk.${card.id}.param`, {
       label: 'Parametr', type: 'list',
-      opts: ['CZĄSTKI', 'PRĘDKOŚĆ', 'ŻYCIE', 'NAPIĘCIE', 'ZANIK'],
+      opts: ['CZĄSTKI','PRĘDKOŚĆ','ŻYCIE','NAPIĘCIE','ZANIK'],
       get: () => {
-        const ids = [`g${gi}.particleCount`,`g${gi}.m.speed`,`g${gi}.m.lifespan`,'sim.voltageScale','sim.decay'];
-        return Math.max(0, ids.indexOf(gs.param));
+        const ids = ['g0.particleCount','g0.m.speed','g0.m.lifespan','sim.voltageScale','sim.decay'];
+        return Math.max(0, ids.indexOf(card.param));
       },
       set: v => {
-        const ids = [`g${gi}.particleCount`,`g${gi}.m.speed`,`g${gi}.m.lifespan`,'sim.voltageScale','sim.decay'];
-        gs.param = ids[v];
+        const ids = ['g0.particleCount','g0.m.speed','g0.m.lifespan','sim.voltageScale','sim.decay'];
+        card.param = ids[v];
       },
     });
-    ui.row(`g${gi}.fiszka.threshold`, {
+    ui.row(`fiszk.${card.id}.threshold`, {
       label: 'Próg', type: 'number', min: -99999, max: 999999, step: 1,
-      get: () => gs.threshold,
-      set: v => { gs.threshold = v; },
+      get: () => card.threshold,
+      set: v => { card.threshold = v; },
     });
   }
 
-  // Edytor fiszki
-  const linesFilled = gs.text.split('\n').filter(l => l.trim() && !l.trim().startsWith('//') && !l.trim().startsWith('#')).length;
-  const actEdit = ui.buttonGroup([{
-    label: gs._editing ? '▲ zamknij edytor' : `▼ edytuj (${linesFilled}/16 komend)`,
-    color: gs._editing ? '#22c55e' : UI_COLORS.dim,
-  }]);
-  if (actEdit === 0) {
-    gs._editing = !gs._editing;
-    if (gs._editing) setTimeout(() => fiszkTA.focus(), 30);
-    else fiszkTA.blur();
-    fiszkSyncTA();
+  // Aktywna
+  ui.row(`fiszk.${card.id}.enabled`, {
+    label: 'Aktywna', type: 'list', opts: ['Nie','Tak'],
+    get: () => card.enabled ? 1 : 0,
+    set: v => { card.enabled = (v === 1); card._counter = 0; },
+  });
+
+  // Akcje
+  const actBtn = ui.buttonGroup([
+    { label: 'Odpal',    icon: ICONS.play },
+    { label: 'Duplikuj', icon: ICONS.duplikuj },
+    { label: 'Usuń',     icon: ICONS.usun, danger: true },
+  ]);
+  if(actBtn === 0) fiszkiRunCard(card.id);
+  if(actBtn === 1){ const c2 = fiszkiDuplicateCard(card.id); if(c2) fiszkiOpenEdit(c2.id); }
+  if(actBtn === 2){
+    if(confirm(`Usunąć "${card.name}"?`)){ fiszkiDeleteCard(card.id); }
   }
 
-  // Podgląd — pierwsze 3 niepuste linie
-  const ctx = ui.ctx, p = ui.p, lh = 13;
-  const preview = gs.text.split('\n').filter(l => l.trim()).slice(0, 3);
-  if (preview.length) {
-    ctx.save();
-    ctx.font = '10px "Courier New", monospace';
-    ctx.fillStyle = UI_COLORS.dim;
-    for (const line of preview) {
-      ctx.fillText(line.length > 38 ? line.slice(0,36)+'…' : line, p + 4, ui.y + 10);
-      ui.y += lh;
-    }
-    if (gs.text.split('\n').filter(l=>l.trim()).length > 3) {
-      ctx.fillText(`… +${gs.text.split('\n').filter(l=>l.trim()).length - 3} więcej`, p + 4, ui.y + 10);
-      ui.y += lh;
-    }
-    ctx.restore();
+  // Info o kodzie
+  const lf = card.text.split('\n').filter(l => l.trim() && !l.trim().startsWith('//')).length;
+  ui.display('Kod', `${lf} komend · edytuj poniżej`, UI_COLORS.dim);
+
+  // Sync kodu do textarea
+  _fiszkEditLabTA.setValue(card.text);
+  _fiszkEditLabTA.sync(true);
+}
+
+// ── Sekcja fiszki w panelu GAZU — uproszczona ───────────────────────
+function drawFiszkaSection(ui, gi){
+  const gasColor = simState.gases[gi].color || UI_COLORS.simulator;
+  if(!ui.section(`g${gi}.fiszka`, '📋 Fiszka', gasColor)) return;
+
+  // Otwórz okno FISZKI
+  const actOpen = ui.buttonGroup([
+    { label: 'Fiszki…', icon: ICONS.wczytaj },
+  ]);
+  if(actOpen === 0){
+    const win = winManager.get('fiszki');
+    if(win){ win.visible = true; win.collapsed = false; winManager.bringToFront('fiszki'); }
   }
-  ui.y += 4;
+
+  const assigned = fiszkiGetForGas(gi);
+  if(assigned.length === 0){
+    const ctx = ui.ctx;
+    ctx.fillStyle = UI_COLORS.dim; ctx.font = '11px "Inter",system-ui,sans-serif';
+    ctx.fillText('Brak fiszek dla tego gazu', ui.p + 4, ui.y + 14);
+    ui.y += 20;
+    return;
+  }
+
+  // Dla każdej przypisanej fiszki: enable toggle + szybkie odpalenie
+  for(const card of assigned){
+    const shortName = card.name.length > 16 ? card.name.slice(0,14)+'…' : card.name;
+    ui.row(`fiszk.${card.id}.en.g${gi}`, {
+      label:  `#${card.id.toString(16).toUpperCase().padStart(2,'0')} ${shortName}`,
+      type:   'list',
+      opts:   ['Nie','Tak'],
+      get:    () => card.enabled ? 1 : 0,
+      set:    v  => { card.enabled = (v === 1); card._counter = 0; },
+    });
+    const act2 = ui.buttonGroup([
+      { label: 'Odpal teraz', icon: ICONS.play },
+      { label: 'Edytuj',      icon: ICONS.duplikuj },
+    ]);
+    if(act2 === 0) fiszkiRunCard(card.id);
+    if(act2 === 1) fiszkiOpenEdit(card.id);
+  }
 }
 
 function drawGasPanel(ui){
@@ -6417,7 +6726,6 @@ function ensureWins(){
     title: 'Audio',
     icon: ICONS.sesja,
     color: '#9bd1ff',
-    w: 320,
     content: drawAudioPanel,
     visible: false,
     collapsed: false
@@ -6430,7 +6738,6 @@ function ensureWins(){
     title: tx('Debóg'),
     icon: ICONS.debog,
     color: UI_COLORS.debug,
-    w: 300,
     content: drawDebugPanel,
     visible: false,
     collapsed: false
@@ -6521,6 +6828,31 @@ function ensureWins(){
     w:       LAYOUT.winW,
     maxH:    400,
     content: drawTerminalPanel,
+    visible: false,
+    collapsed: false,
+  }));
+
+  winManager.add(new FloatWin({
+    id:      'fiszki',
+    x:       MID_X,
+    y:       WINDOW_Y,
+    title:   'Fiszki',
+    icon:    ICONS.zapisz,
+    color:   '#a78bfa',
+    maxH:    480,
+    content: drawFiszkiPanel,
+    visible: false,
+    collapsed: false,
+  }));
+
+  winManager.add(new FloatWin({
+    id:      'fiszka-edit',
+    x:       MID_X + LAYOUT.winW + 16,
+    y:       WINDOW_Y,
+    title:   'Fiszka',
+    icon:    ICONS.zapisz,
+    color:   '#a78bfa',
+    content: drawFiszkaEditPanel,
     visible: false,
     collapsed: false,
   }));
@@ -8449,7 +8781,7 @@ function frame(t){
   inputTick();
   renderOverlay();
   audioRuntimeTick();
-  for (let gi = 0; gi < simState.layerCount; gi++) gasScriptTick(gi);
+  fiszkiTickAll();
   // flush deferred UI actions (called outside drawCanvasUI to avoid re-entrancy)
   if(_uiPending.rebuild){ _uiPending.rebuild=false; rebuild(); }
   if(_uiPending.randomize){ _uiPending.randomize=false; randomizeEmitters(); }
