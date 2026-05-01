@@ -988,6 +988,8 @@ function applyTheme(name){
       });
     }
   }
+  // Odśwież LabTextArea overlaye
+  for(const lta of _labTextAreas) lta.applyTheme(name);
   // Canvas background
   document.body.style.background = name === 'dark' ? '#0a0a10' : '#111';
   if(typeof renderUI === 'function') renderUI();
@@ -4303,13 +4305,33 @@ class LabUI {
 
     for(let i=0; i<n; i++){
       const btn = typeof btns[i] === 'string' ? {label: btns[i]} : btns[i];
-      const hov = this.isHov(bx, this.y, w, h);
-      ctx.fillStyle = hov ? UI_COLORS.blockHover : 'transparent';
+      const isDanger   = !!btn.danger;
+      const isActive   = !!btn.active;
+      const isDisabled = !!btn.disabled;
+
+      // kolor akcentu przycisku: activeColor > danger-red > system acc
+      const accentColor = btn.activeColor || (isDanger ? UI_COLORS.negative : this.T.acc);
+
+      // kolor contentu (ikona + label)
+      const contentColor = btn.color
+        || (isActive   ? (isDanger ? UI_COLORS.white : this.T.btnText)
+          : (isDanger  ? UI_COLORS.negative
+          :              UI_COLORS.text));
+
+      const hov = !isDisabled && this.isHov(bx, this.y, w, h);
+
+      if(isDisabled) ctx.globalAlpha = 0.38;
+
+      // tło: active = wypełnione accentem, hover = blockHover, reszta = transparent
+      ctx.fillStyle = isActive ? accentColor : (hov ? UI_COLORS.blockHover : 'transparent');
       ctx.beginPath(); ctx.roundRect(bx, this.y, w, h, LAYOUT.btnR); ctx.fill();
-      ctx.strokeStyle = hov ? UI_COLORS.lineStrong : UI_COLORS.line;
+
+      // border: danger zawsze czerwony, active/hover = lineStrong, reszta = line
+      ctx.strokeStyle = isDanger ? UI_COLORS.negative
+                      : (isActive || hov) ? UI_COLORS.lineStrong
+                      : UI_COLORS.line;
       ctx.lineWidth = 1; ctx.stroke();
 
-      const contentColor = btn.color || UI_COLORS.text;
       const label = tx(btn.label || '');
       ctx.fillStyle = contentColor;
       ctx.font = '500 11px "Inter",system-ui,sans-serif';
@@ -4317,8 +4339,7 @@ class LabUI {
 
       if(btn.icon && label){
         const textW = ctx.measureText(label).width;
-        const iconSize = 16;
-        const gapInner = 6;
+        const iconSize = 16, gapInner = 6;
         const groupW = iconSize + gapInner + textW;
         const startX = bx + (w - groupW) / 2;
         drawIcon(ctx, btn.icon, startX, this.y + (h - iconSize)/2, iconSize, contentColor);
@@ -4333,6 +4354,8 @@ class LabUI {
 
       ctx.textAlign = 'left';
       ctx.textBaseline = 'alphabetic';
+      if(isDisabled) ctx.globalAlpha = 1.0;
+
       if(hov && Input.clicked && !this.dropdown) clickedIdx = i;
       bx += w + gap;
     }
@@ -4628,6 +4651,118 @@ class LabUI {
   }
 }
 
+
+// ══════════════════════════════════════════════════════════════════════
+// LabTextArea — parametryczny overlay tekstowy
+//
+// Jeden komponent dla wszystkich inputów: fiszka (16 linii, dark),
+// cymagics (5 linii, light), terminal (1 linia, dark).
+// N linii → N=1 zachowuje się jak single-line (Enter zablokowany).
+//
+// API:
+//   ta.sync(visible)    — wywołuj każdą klatkę RAF, sync pozycja + widoczność
+//   ta.applyTheme(name) — 'light' | 'dark', wywoływane przez globalny applyTheme()
+//   ta.getValue()       — aktualna wartość
+//   ta.setValue(v)      — ustaw wartość (bez triggerowania onChange)
+//   ta.focus()          — focus z bezpiecznym setTimeout
+//   ta.blur()           — blur
+//   ta.el               — raw HTMLTextAreaElement do podpinania własnych eventów
+// ══════════════════════════════════════════════════════════════════════
+
+const _LABTA = {
+  LINE_H:  18,   // px na linię — sync z fontSize 12px + lineHeight
+  PAD_V:   10,   // padding top+bottom łącznie
+  PAD_H:   10,   // padding left+right łącznie (po stronie)
+  FONT:    '"Courier New", monospace',
+  FONT_SZ: '12px',
+  Z_INDEX: '19',
+};
+
+// Rejestr — odświeżany przez globalny applyTheme()
+const _labTextAreas = [];
+
+function createLabTextArea({ id, winId, lines = 1, placeholder = '', theme = 'light', onChange = null }){
+  const ta = document.createElement('textarea');
+  ta.id           = id;
+  ta.spellcheck   = false;
+  ta.autocomplete = 'off';
+  ta.rows         = lines;
+
+  const taH = lines * _LABTA.LINE_H + _LABTA.PAD_V;
+
+  Object.assign(ta.style, {
+    position:     'fixed',
+    zIndex:       _LABTA.Z_INDEX,
+    display:      'none',
+    height:       taH + 'px',
+    fontFamily:   _LABTA.FONT,
+    fontSize:     _LABTA.FONT_SZ,
+    lineHeight:   _LABTA.LINE_H + 'px',
+    padding:      `${Math.floor(_LABTA.PAD_V / 2)}px ${Math.floor(_LABTA.PAD_H / 2)}px`,
+    resize:       'none',
+    outline:      'none',
+    overflowY:    lines > 4 ? 'auto' : 'hidden',
+    borderTop:    'none',
+    borderRadius: `0 0 ${LAYOUT.borderR}px ${LAYOUT.borderR}px`,
+    boxSizing:    'border-box',
+  });
+
+  // Single-line: Enter nie wkrada się jako newline
+  if(lines === 1){
+    ta.addEventListener('keydown', e => { if(e.key === 'Enter') e.preventDefault(); });
+  }
+
+  ta.placeholder = placeholder;
+  if(onChange) ta.addEventListener('input', () => onChange(ta.value));
+  document.body.appendChild(ta);
+
+  const api = {
+    el: ta,
+    _theme: theme,
+    _winId: winId,
+
+    applyTheme(name){
+      api._theme = name;
+      const isDark = name === 'dark';
+      const T = THEMES[isDark ? 'dark' : 'light'];
+      Object.assign(ta.style, {
+        background:  T.paperSolid,
+        color:       T.text,
+        border:      `1px solid ${T.lineStrong}`,
+        borderTop:   'none',
+        caretColor:  isDark ? '#22c55e' : T.ink,
+        boxShadow:   isDark
+          ? '0 8px 24px rgba(0,0,0,0.5)'
+          : '0 4px 16px rgba(0,0,0,0.12)',
+      });
+    },
+
+    sync(visible = true){
+      const win = winManager.get(api._winId);
+      if(!win || !win.visible || win.collapsed || !visible){
+        ta.style.display = 'none';
+        return;
+      }
+      const H = lines * _LABTA.LINE_H + _LABTA.PAD_V;
+      const screenH = uiCanvas ? uiCanvas.height : window.innerHeight;
+      const idealTop = win.y + win.visibleH;
+      const top = Math.min(idealTop, screenH - H - 4);
+      ta.style.display = 'block';
+      ta.style.left    = win.x + 'px';
+      ta.style.top     = top + 'px';
+      ta.style.width   = win.totalW + 'px';
+    },
+
+    getValue(){ return ta.value; },
+    setValue(v){ if(ta.value !== v) ta.value = v; },
+    focus(){ setTimeout(() => ta.focus(), 20); },
+    blur(){ ta.blur(); },
+  };
+
+  api.applyTheme(theme);
+  _labTextAreas.push(api);
+  return api;
+}
 
 // ══════════════════════════════════════════════════════════════════════
 // FloatWin — draggable, collapsible window that wraps a LabUI panel.
@@ -5705,48 +5840,24 @@ function gasScriptTick(gi) {
 }
 
 // ── Textarea overlay dla edycji fiszki ────────────────────────────────
-const fiszkTA = document.createElement('textarea');
-fiszkTA.id = 'fiszk-ta';
-fiszkTA.spellcheck = false;
-fiszkTA.placeholder = Array(16).fill('// komenda lub puste').join('\n');
-Object.assign(fiszkTA.style, {
-  position: 'fixed', zIndex: '19', display: 'none',
-  background: 'rgba(10,10,16,0.97)', color: '#e8e8e6',
-  border: '1px solid rgba(255,255,255,0.12)', borderTop: 'none',
-  borderRadius: '0 0 4px 4px',
-  fontFamily: '"Courier New", monospace', fontSize: '11px',
-  lineHeight: '1.6', padding: '6px 10px',
-  resize: 'none', outline: 'none', caretColor: '#22c55e',
-  width: '380px', height: String(16 * 18 + 14) + 'px',
-  boxShadow: '0 8px 24px rgba(0,0,0,0.5)',
+const _fiszkLabTA = createLabTextArea({
+  id:          'fiszk-ta',
+  winId:       'gas',
+  lines:       16,
+  theme:       'dark',
+  placeholder: Array(16).fill('// komenda lub puste').join('\n'),
+  onChange:    v => { if(_fiszkGi >= 0) gasScripts[_fiszkGi].text = v; },
 });
-document.body.appendChild(fiszkTA);
+const fiszkTA = _fiszkLabTA.el;   // kompatybilność z kodem niżej
 
 let _fiszkGi = -1;  // który gaz jest edytowany
 
-fiszkTA.addEventListener('input', () => {
-  if (_fiszkGi >= 0) gasScripts[_fiszkGi].text = fiszkTA.value;
-});
-
 function fiszkSyncTA() {
-  const win = winManager.get('gas');
   const gs = _fiszkGi >= 0 ? gasScripts[_fiszkGi] : null;
-  const show = win && win.visible && !win.collapsed && gs && gs._editing;
-  if (!show) {
-    fiszkTA.style.display = 'none';
-    return;
-  }
-  // Pozycja: pod oknem gazu, ale nie wychodzimy poza ekran
-  const taH = 16 * 18 + 14;
-  const maxTop = uiCanvas.height - taH - 4;
-  const idealTop = win.y + win.visibleH;
-  fiszkTA.style.display  = 'block';
-  fiszkTA.style.left     = win.x + 'px';
-  fiszkTA.style.top      = Math.min(idealTop, maxTop) + 'px';
-  fiszkTA.style.width    = win.totalW + 'px';
-  fiszkTA.style.height   = taH + 'px';
-  fiszkTA.style.overflowY = 'auto';
-  if (fiszkTA.value !== gs.text) fiszkTA.value = gs.text;
+  const show = gs && gs._editing;
+  // value sync (bez triggerowania onChange)
+  if(show) _fiszkLabTA.setValue(gs.text);
+  _fiszkLabTA.sync(show);
 }
 
 function drawFiszkaSection(ui, gi) {
@@ -6148,71 +6259,46 @@ function drawSensorBigPanel(ui){
 
 // ── SESSION panel content ─────────────────────────────────────────────
 function drawSessionPanel(ui){
-  const p = ui.p;
-  const mode = sessionRec.mode;
+  const mode      = sessionRec.mode;
   const hasStates = sessionRec.states.length > 0;
-  const isRec = mode === 'recording';
-  const ctx = ui.ctx;
+  const isRec     = mode === 'recording';
 
-  // Obliczanie szerokości 4 przycisków w jednym wierszu
-  const btnGap = 6;
-  const bw = Math.floor((ui.W - p*2 - btnGap*3) / 4); 
-  const bh = 32;
-  const by = ui.y;
-  let bx = p;
+  const act = ui.buttonGroup([
+    {
+      label:       tx(isRec ? 'Stop' : 'Zapisuj'),
+      icon:        isRec ? ICONS.stopRec : ICONS.rec,
+      active:      isRec,
+      activeColor: '#ef4444',
+      danger:      isRec,
+    },
+    {
+      label:    tx('Do pliku'),
+      icon:     ICONS.zapisz,
+      disabled: !hasStates,
+    },
+    {
+      label: tx('Z pliku'),
+      icon:  ICONS.wczytaj,
+    },
+    {
+      label:    tx('Wyczyść'),
+      icon:     ICONS.usun,
+      disabled: !hasStates || isRec,
+      danger:   true,
+    },
+  ]);
 
-  // Przycisk 1: Zapisuj / Stop
-  const hov1 = ui.isHov(bx, by, bw, bh);
-  ctx.fillStyle = isRec ? 'rgba(239, 68, 68, 0.1)' : (hov1 ? UI_COLORS.blockHover : UI_COLORS.paperSolid);
-  ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, LAYOUT.btnR); ctx.fill();
-  ctx.strokeStyle = isRec ? '#ef4444' : UI_COLORS.lineStrong; ctx.lineWidth = 1; ctx.stroke();
-  drawIcon(ctx, isRec ? ICONS.stopRec : ICONS.rec, bx + 12, by + 8, 16, isRec ? '#ef4444' : UI_COLORS.text);
-  ctx.fillStyle = isRec ? '#ef4444' : UI_COLORS.text;
-  ctx.font = '500 11px "Inter",system-ui,sans-serif';
-  ctx.fillText(tx(isRec ? 'Stop' : 'Zapisuj'), bx + 32, by + 20);
-  if(hov1 && Input.clicked) { if(isRec) sessionRecStop(); else sessionRecStart(); }
-  bx += bw + btnGap;
+  if(act === 0){ if(isRec) sessionRecStop(); else sessionRecStart(); }
+  if(act === 1 && hasStates) sessionExportLight();
+  if(act === 2) sessionImportLight();
+  if(act === 3 && hasStates && !isRec){
+    if(confirm('Wyczyścić z pamięci RAM?')) sessionRecClear();
+  }
 
-  // Przycisk 2: Do pliku (Zapisz)
-  const hov2 = ui.isHov(bx, by, bw, bh);
-  ctx.globalAlpha = hasStates ? 1.0 : 0.4;
-  ctx.fillStyle = hov2 && hasStates ? UI_COLORS.blockHover : UI_COLORS.paperSolid;
-  ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, LAYOUT.btnR); ctx.fill();
-  ctx.strokeStyle = UI_COLORS.lineStrong; ctx.stroke();
-  drawIcon(ctx, ICONS.zapisz, bx + 8, by + 8, 16, UI_COLORS.text);
-  ctx.fillStyle = UI_COLORS.text; ctx.fillText(tx('Do pliku'), bx + 28, by + 20);
-  if(hov2 && Input.clicked && hasStates) sessionExportLight();
-  ctx.globalAlpha = 1.0;
-  bx += bw + btnGap;
-
-  // Przycisk 3: Z pliku (Wczytaj)
-  const hov3 = ui.isHov(bx, by, bw, bh);
-  ctx.fillStyle = hov3 ? UI_COLORS.blockHover : UI_COLORS.paperSolid;
-  ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, LAYOUT.btnR); ctx.fill();
-  ctx.strokeStyle = UI_COLORS.lineStrong; ctx.stroke();
-  drawIcon(ctx, ICONS.wczytaj, bx + 12, by + 8, 16, UI_COLORS.text);
-  ctx.fillStyle = UI_COLORS.text; ctx.fillText(tx('Z pliku'), bx + 32, by + 20);
-  if(hov3 && Input.clicked) sessionImportLight();
-  bx += bw + btnGap;
-
-  // Przycisk 4: Wyczyść
-  const hov4 = ui.isHov(bx, by, bw, bh);
-  ctx.globalAlpha = (hasStates && !isRec) ? 1.0 : 0.4;
-  ctx.fillStyle = hov4 && hasStates && !isRec ? 'rgba(239, 68, 68, 0.05)' : UI_COLORS.paperSolid;
-  ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, LAYOUT.btnR); ctx.fill();
-  ctx.strokeStyle = '#ef4444'; ctx.stroke();
-  drawIcon(ctx, ICONS.usun, bx + 8, by + 8, 16, '#ef4444');
-  ctx.fillStyle = '#ef4444'; ctx.fillText(tx('Wyczyść'), bx + 28, by + 20);
-  if(hov4 && Input.clicked && hasStates && !isRec) { if(confirm('Wyczyścić z pamięci RAM?')) sessionRecClear(); }
-  ctx.globalAlpha = 1.0;
-
-  ui.y += bh + 16;
-
-  // Sekcja Statusu
-  if(ui.section('ses.stats','Stan', UI_COLORS.text)){
-    ui.display('Tryb',    tx(isRec ? 'Nagrywa...' : 'Stop'));
-    ui.display('Stanów',  sessionRec.states.length);
-    ui.display('Pamięć',  sessionRecMB() + ' MB');
+  if(ui.section('ses.stats', 'Stan', UI_COLORS.text)){
+    ui.display('Tryb',   tx(isRec ? 'Nagrywa...' : 'Stop'));
+    ui.display('Stanów', sessionRec.states.length);
+    ui.display('Pamięć', sessionRecMB() + ' MB');
   }
 }
 
@@ -6665,32 +6751,21 @@ function cymTick() {
 }
 
 // ── Textarea overlay ──────────────────────────────────────────────────
-const cymTA = document.createElement('textarea');
-cymTA.id          = 'cym-textarea';
-cymTA.spellcheck  = false;
-cymTA.placeholder = 'wpisz → emiter tańczy, DNA gra...';
-Object.assign(cymTA.style, {
-  position: 'fixed', zIndex: '20', display: 'none',
-  background: 'rgba(255,255,255,0.96)', color: '#111',
-  border: '1px solid rgba(0,0,0,0.12)', borderTop: 'none',
-  borderRadius: '0 0 6px 6px',
-  fontFamily: '"Courier New", monospace', fontSize: '13px',
-  lineHeight: '1.65', padding: '8px 10px',
-  resize: 'none', outline: 'none', caretColor: '#FFD93D',
-  width: '260px', height: '90px',
-  boxShadow: '0 4px 16px rgba(0,0,0,0.1)',
+// theme: 'light' — Jeff's Cymagics ma jasne tło celowo (tekst na jasnym tle = kontrast dla zapisu)
+const _cymLabTA = createLabTextArea({
+  id:          'cym-textarea',
+  winId:       'cymagics',
+  lines:       5,
+  theme:       'light',
+  placeholder: 'wpisz → emiter tańczy, DNA gra...',
+  onChange:    v => { cymState.text = v; cymEncode(); },
 });
-document.body.appendChild(cymTA);
-cymTA.addEventListener('input', () => { cymState.text = cymTA.value; cymEncode(); });
+const cymTA = _cymLabTA.el;   // kompatybilność z kodem niżej
 
 function cymSyncTA() {
-  const win = winManager.get('cymagics');
-  if (!win || !win.visible || !cymState._taVisible) { cymTA.style.display = 'none'; return; }
-  cymTA.style.display = 'block';
-  cymTA.style.left    = win.x + 'px';
-  cymTA.style.top     = (win.y + win.visibleH) + 'px';
-  cymTA.style.width   = win.totalW + 'px';
+  _cymLabTA.sync(cymState._taVisible);
 }
+
 
 // ── Overlay — ścieżka znaków na overlayCanvas ─────────────────────────
 function cymDrawOverlay() {
@@ -7183,23 +7258,14 @@ function termExecute(rawLine) {
 }
 
 // ── DOM input ─────────────────────────────────────────────────────────
-const termInput = document.createElement('input');
-termInput.id          = 'term-input';
-termInput.type        = 'text';
-termInput.placeholder = '> USTAW GAZ 0 DNA XOR';
-termInput.spellcheck  = false;
-termInput.autocomplete = 'off';
-Object.assign(termInput.style, {
-  position: 'fixed', zIndex: '20', display: 'none',
-  background: 'rgba(10,10,16,0.97)', color: '#e8e8e6',
-  border: '1px solid rgba(255,255,255,0.15)', borderTop: 'none',
-  borderRadius: '0 0 4px 4px',
-  fontFamily: '"Courier New", monospace', fontSize: '12px',
-  padding: '6px 10px', outline: 'none',
-  caretColor: '#22c55e', width: '380px',
-  boxShadow: '0 4px 16px rgba(0,0,0,0.4)',
+const _termLabTA = createLabTextArea({
+  id:          'term-input',
+  winId:       'terminal',
+  lines:       1,
+  theme:       'dark',
+  placeholder: '> USTAW GAZ 0 DNA XOR',
 });
-document.body.appendChild(termInput);
+const termInput = _termLabTA.el;   // kompatybilność z eventami niżej
 
 // ── Autocomplete ──────────────────────────────────────────────────────
 const termSuggestEl = document.createElement('div');
@@ -7339,15 +7405,8 @@ termInput.addEventListener('blur',   () => {
 function termSyncInput() {
   const win = winManager.get('terminal');
   const show = win && win.visible && !win.collapsed;
-  if (!show) {
-    termInput.style.display = 'none';
-    termSuggestEl.style.display = 'none';
-    return;
-  }
-  termInput.style.display = 'block';
-  termInput.style.left    = win.x + 'px';
-  termInput.style.top     = (win.y + win.visibleH) + 'px';
-  termInput.style.width   = win.totalW + 'px';
+  _termLabTA.sync(show);
+  if(!show) { termSuggestEl.style.display = 'none'; return; }
   termSyncSuggest();
 }
 
@@ -7648,9 +7707,9 @@ function drawCanvasUI(){
     if(simState.hideHud){
       uiCtx.clearRect(0, 0, uiCanvas.width, uiCanvas.height);
       // Ukryj wszystkie DOM overlay gdy HUD schowany
-      termInput.style.display = 'none';
+      _termLabTA.sync(false);
       termSuggestEl.style.display = 'none';
-      fiszkTA.style.display = 'none';
+      _fiszkLabTA.sync(false);
       return;
     }
     ensureWins();
