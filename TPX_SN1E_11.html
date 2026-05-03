@@ -4904,6 +4904,9 @@ const bibliaState = {
   verbose:    false,
   _lastFrame: -1,
   _subIdx:    0,
+  // Playback scheduler
+  playback:   false,   // czy scheduler jest aktywny
+  _schedIdx:  0,       // indeks w entries[] do którego dotarliśmy
 };
 
 function _bibliaGasColor(gi){
@@ -5050,6 +5053,94 @@ function bibliaImportTxt(text){
   setStatus(`Biblia · wczytano ${executed} komend${skipped ? ` (${skipped} błędów)` : ''}`);
 }
 
+// ── Scheduler — wykonuje wpisy Biblii w ich timestampach ──────────────
+// Wywołuj każdą klatkę z frame(). Ignoruje wpisy @GENESIS (już wykonane
+// przez rebuild + fresh state przed frame 0).
+function bibliaSchedulerTick(){
+  if(!bibliaState.playback) return;
+  const entries = bibliaLog._entries();
+  let fired = 0;
+
+  while(bibliaState._schedIdx < entries.length){
+    const e = entries[bibliaState._schedIdx];
+
+    // Pomiń nagłówki i wpisy bez komendy
+    if(!e._raw || !e.addr || e.addr === '@GENESIS' || e.addr === null){
+      bibliaState._schedIdx++; continue;
+    }
+
+    const addrStr  = String(e.addr);
+    const dotIdx   = addrStr.indexOf('.');
+    const entryFrame = dotIdx >= 0 ? parseInt(addrStr.slice(0, dotIdx)) : NaN;
+
+    if(isNaN(entryFrame)){  bibliaState._schedIdx++; continue; }
+    if(entryFrame < _frameCount){ bibliaState._schedIdx++; continue; } // przeszłość
+    if(entryFrame > _frameCount){ break; } // przyszłość — czekamy
+
+    // entryFrame === _frameCount — czas!
+    const prevFS = _fromScript;
+    _fromScript = true;
+    try { termExecute(e._raw); } catch(_){}
+    _fromScript = prevFS;
+    bibliaState._schedIdx++;
+    fired++;
+  }
+
+  if(bibliaState._schedIdx >= entries.length){
+    bibliaState.playback = false;
+    setStatus('Biblia · playback zakończony');
+  }
+}
+
+// ── bibliaLoadForPlayback — wczytaj plik i przygotuj do odtworzenia ──
+// Nie wykonuje żadnych komend — scheduler zrobi to w swoim czasie.
+function bibliaLoadForPlayback(text){
+  // 1. Wyczyść obecną biblię
+  bibliaLog.clear();
+
+  // 2. Parsuj plik i ładuj wpisy do bibliaLog z _raw
+  const lines = text.split('\n');
+  let genesisMode = false;
+
+  for(const raw of lines){
+    const trimmed = raw.trim();
+    if(!trimmed || trimmed === '---'){ genesisMode = false; continue; }
+
+    if(trimmed.startsWith('@')){
+      genesisMode = trimmed === '@GENESIS';
+      if(genesisMode) bibliaLog.pushNote('@GENESIS', UI_COLORS.acc, '0.0');
+      continue;
+    }
+
+    // Parsuj adres
+    const addrMatch = raw.match(/^\s*([\d@][^\s]*)/);
+    const addr = addrMatch ? addrMatch[1] : null;
+
+    // Parsuj źródło i komendę
+    const withoutAddr = raw.replace(/^\s*[\d@][^\s]*\s+/, '').trim();
+    const cmd = withoutAddr.replace(/^(GLOBAL|INTERFACE|GAZ\s+\d+)\s+/i, '').trim();
+    if(!cmd) continue;
+
+    // Dodaj wpis do bibliaLog (bez wykonywania)
+    const col = genesisMode ? UI_COLORS.dim : UI_COLORS.text;
+    bibliaLog.push([{ text: cmd, color: col }], addr);
+    const last = bibliaLog._entries()[bibliaLog._entries().length - 1];
+    if(last) last._raw = cmd;
+  }
+
+  // 3. Reset framecount i stan biblia
+  _frameCount = 0;
+  bibliaState._lastFrame = -1;
+  bibliaState._subIdx    = 0;
+  bibliaState._schedIdx  = 0;
+  bibliaState.playback   = true;
+
+  // 4. Rebuild — czysty stan GPU (ghost defaults przed frame 0)
+  rebuildDebounced(0);
+
+  setStatus(`Biblia · załadowano ${bibliaLog.length} wpisów · playback start`);
+}
+
 function drawBibliaPanel(ui){
   const act = ui.buttonGroup([
     { label: bibliaState.paused  ? 'Wznów'  : 'Pauza',
@@ -5070,7 +5161,7 @@ function drawBibliaPanel(ui){
     inp.onchange = e => {
       const f = e.target.files[0]; if(!f) return;
       const r = new FileReader();
-      r.onload = ev => bibliaImportTxt(ev.target.result);
+      r.onload = ev => bibliaLoadForPlayback(ev.target.result);
       r.readAsText(f, 'utf-8');
     };
     inp.click();
@@ -9269,7 +9360,7 @@ function frame(t){
   _frameCount++;
   const dt = Math.min(0.05, lastTime ? (t-lastTime)/1000 : 1/60); lastTime = t; fpsSmooth = fpsSmooth ? fpsSmooth*0.9 + (1/dt)*0.1 : 1/dt;
   if(_frameCount===1){
-    bibliaGenesis();  // pierwszy wpis Biblii — stan startowy
+    if(!bibliaState.playback) bibliaGenesis();  // auto-genesis tylko gdy nie playback
     console.log('[frame 1] canvas=',canvas.width+'×'+canvas.height,
       'particles=',particleCount,
       'trails=',trailTextures.length,
@@ -9337,6 +9428,7 @@ function frame(t){
   renderOverlay();
   audioRuntimeTick();
   fiszkiTickAll();
+  bibliaSchedulerTick();
   // flush deferred UI actions (called outside drawCanvasUI to avoid re-entrancy)
   if(_uiPending.rebuild){ _uiPending.rebuild=false; rebuild(); }
   if(_uiPending.randomize){ _uiPending.randomize=false; randomizeEmitters(); }
