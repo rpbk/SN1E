@@ -174,6 +174,8 @@ function createDefaultGas(index){
     lc: { mode:'chaos' },
     emitter: { x: 0.5, y: 0.5, vx: 0.001, vy: 0 },
     life: { preset: 'immortal', mode:'eternal', onDeath:'vanish', birth:'emitter', spawnRate: 0.0 },
+    reversed: false,      // per-gas kierunek czasu
+    mapMode:  'off',      // per-gas: 'off' | 'dna' | 'bitmap'
   };
 }
 
@@ -776,7 +778,7 @@ let activeUiTouchPointers = new Set();
 let lastUiTouchTs = -1;
 
 const simData = new Float32Array(28);
-const LAYER_FLOATS = 32;
+const LAYER_FLOATS = 36;  // +1 vec4f: perGas (x=reversed, y=mapMode, z/w=reserved)
 const layerData = new Float32Array(MAX_LAYERS * LAYER_FLOATS);
 const presetsData = new Uint32Array(MAX_PRESETS * 4);
 const sensorData = new Float32Array(MAX_PRESETS * MAX_SAMPLES * 4);
@@ -936,8 +938,8 @@ const UI_TEXT = {
     // kamera
     'Zoom':'Zoom','Obrót':'Rotation','Pozycja X':'Position X','Pozycja Y':'Position Y',
     // sesja
-    'Zapisuj':'Record','Stop':'Stop','Do pliku':'To file',
-    'Z pliku':'From file','Wyczyść':'Clear','Nagrywa...':'Recording...',
+    'Zapisuj':'Record','Stop':'Stop','Zapisz .dark':'To file',
+    'Wczytaj .dark':'From file','Wyczyść':'Clear','Nagrywa...':'Recording...',
     // status sesji
     'Tryb':'Mode','Stanów':'States','Pamięć':'Memory',
     // zdjęcie/nagrywaj
@@ -2362,6 +2364,12 @@ function writeLayerData(randomize=false){
     layerData[base+26] = deathModeIdx;    // 0=none 1=age
     layerData[base+27] = (g.sampler.zeroSense==='inertia') ? 1 : 0;
     layerData[base+31] = (g.lc.mode === 'sensors') ? 1.0 : 0.0; // extra.w = sensors mode
+    // perGas (slots 32-35)
+    layerData[base+32] = (g.reversed ?? false) ? 1.0 : 0.0;        // per-gas kierunek czasu
+    const _mapM = g.mapMode ?? 'off';
+    layerData[base+33] = _mapM === 'dna' ? 1.0 : _mapM === 'bitmap' ? 2.0 : 0.0;
+    layerData[base+34] = 0.0;
+    layerData[base+35] = 0.0;
   }
   if(device && layerBuffer){ device.queue.writeBuffer(layerBuffer, 0, layerData); }
   layersDirty = false;
@@ -2578,21 +2586,23 @@ fn sampleFieldNorm(pos:vec2f, layerIndex:u32) -> f32 {
 // sampleFieldAny: główny punkt wejścia dla sensorów. Hierarchia:
 //   bitmap > commonMap-DNA > własna warstwa DNA
 fn sampleFieldAny(pos:vec2f, layerIndex:u32) -> f32 {
-  if(sim.bitmapEnabled > 0.5){
+  let lp       = layers[layerIndex];
+  let mapMode  = lp.perGas.y;         // 0=own 1=commonDNA 2=bitmap
+  let rawBits  = max(1u, u32(lp.fieldInfo.z));
+  let zoomBias = i32(round(log2(max(0.01, sim.observerZoom))));
+  // bitmap — per-gas (mode==2) lub globalny fallback
+  if(mapMode > 1.5 || (sim.bitmapEnabled > 0.5 && mapMode < 0.5)){
     let tpos = applyTopologyPos(pos);
     let dim  = textureDimensions(commonMapTex);
     let cx   = min(u32(tpos.x * f32(dim.x)), dim.x - 1u);
     let cy   = min(u32(tpos.y * f32(dim.y)), dim.y - 1u);
     let v    = textureLoad(commonMapTex, vec2i(i32(cx), i32(cy)), 0).r;
-    let rawBits  = max(1u, u32(layers[layerIndex].fieldInfo.z));
-    let zoomBias = i32(round(log2(max(0.01, sim.observerZoom))));
     return v * f32(clamp(i32(rawBits) + zoomBias, 1, 28));
   }
-  if(sim.commonMap > 0.5){
+  // commonDNA — per-gas (mode==1) lub globalny fallback
+  if(mapMode > 0.5 || (sim.commonMap > 0.5 && mapMode < 0.5)){
     var sum = 0.0; let lc = max(1u, u32(sim.layerCount));
     for(var li:u32=0u; li<lc; li=li+1u){ sum += sampleFieldNorm(pos, li); }
-    let rawBits  = max(1u, u32(layers[layerIndex].fieldInfo.z));
-    let zoomBias = i32(round(log2(max(0.01, sim.observerZoom))));
     return (sum / f32(lc)) * f32(clamp(i32(rawBits) + zoomBias, 1, 28));
   }
   return sampleFieldDNA(pos, layerIndex);
@@ -2686,7 +2696,8 @@ struct LayerParams {
   respawnMode: f32,    // 0=none 1=emitter 2=same_pos
   deathMode  : f32,    // 0=none 1=age
   zeroSense  : f32,    // 0=raw 1=inertia
-  extra      : vec4f,  // x=baseSpeed y=ageFade z=normalizeDna w=_
+  extra      : vec4f,  // x=baseSpeed y=ageFade z=normalizeDna w=sensorsMode
+  perGas     : vec4f,  // x=reversed(0/1) y=mapMode(0=own 1=commonDNA 2=bitmap) z/w=reserved
 };
 struct Particle {
   pos       : vec2f,
@@ -2811,7 +2822,7 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
   let layerIndex = u32(p.layer) % max(1u, u32(sim.layerCount));
   let lp = layers[layerIndex];
 
-  if(sim.reversed > 0.5){
+  if(lp.perGas.x > 0.5){
     p.pos = vec2f(wrap01(p.pos.x - p.vel.x), wrap01(p.pos.y - p.vel.y));
     p.age = max(0.0, p.age - abs(sim.dt));
     particles[i] = p;
@@ -3753,6 +3764,14 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     fmt:v=>v===0?'OFF':v.toFixed(2),
     get:()=>g().body.threshold||0, set:v=>{g().body.threshold=v; layersDirty=true; writeLayerData(false);}});
 
+  regParam({id:`g${gi}.reversed`,label:'Kierunek czasu',type:'list',
+    opts:['→ Przód','← Wstecz'],
+    get:()=>(g().reversed ? 1 : 0),
+    set:v=>{ g().reversed=(v===1); layersDirty=true; writeLayerData(false); }});
+  regParam({id:`g${gi}.mapMode`,label:'Mapa',type:'list',
+    opts:['Własna','Wspólna DNA','Bitmapa'],
+    get:()=>{ const m=g().mapMode||'off'; return m==='dna'?1:m==='bitmap'?2:0; },
+    set:v=>{ g().mapMode=['off','dna','bitmap'][v]; layersDirty=true; writeLayerData(false); }});
   regParam({id:`g${gi}.l.mode`,label:'Tryb spawnu',type:'list',opts:SPAWN_OPTIONS.map(o=>o.lbl),get:()=>SPAWN_OPTIONS.findIndex(o=>o.v===g().lc.mode),set:v=>{g().lc.mode=SPAWN_OPTIONS[v].v; layersDirty=true; rebuild(); updateSensorViz(); renderUI();}});
   regParam({id:`g${gi}.p.x`,label:'Pozycja X',type:'number',min:0,max:1000,step:10,fmt:v=>(v/1000).toFixed(3),get:()=>Math.round(g().emitter.x*1000),set:v=>{g().emitter.x=v/1000; layersDirty=true; writeLayerData(false); updateSensorViz(); renderOverlay();}});
   regParam({id:`g${gi}.p.y`,label:'Pozycja Y',type:'number',min:0,max:1000,step:10,fmt:v=>(v/1000).toFixed(3),get:()=>Math.round(g().emitter.y*1000),set:v=>{g().emitter.y=v/1000; layersDirty=true; writeLayerData(false); updateSensorViz(); renderOverlay();}});
@@ -5934,7 +5953,7 @@ function sessionRecClear(){
 // ── Dyskietka .light — eksport ────────────────────────────────────────
 // ── .light format helpers ────────────────────────────────────────────
 
-function sessionExportLight(){
+function sessionExportDark(){
   if(sessionRec.states.length === 0){
     setStatus('.light · brak stanów — zacznij od ⏺ REC w sekcji SESJA');
     return;
@@ -5944,7 +5963,7 @@ function sessionExportLight(){
   const last  = sessionRec.states[sessionRec.states.length - 1];
 
   const cassette = {
-    magic:      'tempolux.light/2',
+    magic:      'tempolux.dark/1',
     version:    2,
     appVersion: '1.0',
     seed:       SESSION_SEED,
@@ -5973,11 +5992,11 @@ function sessionExportLight(){
   }).click();
 
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
-  setStatus(`.light 1.0 · zapisano ${cassette.frames} klatek · ${(json.length/1048576).toFixed(2)} MB`);
+  setStatus(`.dark 1.0 · zapisano ${cassette.frames} klatek · ${(json.length/1048576).toFixed(2)} MB`);
 }
 
 // ── Dyskietka .light — import ─────────────────────────────────────────
-function sessionImportLight(){
+function sessionImportDark(){
   const inp = document.createElement('input');
   inp.type = 'file';
   inp.accept = '.light,application/json';
@@ -5990,8 +6009,8 @@ function sessionImportLight(){
       const text = await file.text();
       const cassette = JSON.parse(text);
 
-      if(!cassette || cassette.magic !== 'tempolux.light/2'){
-        alert('.light · obsługiwany jest wyłącznie format tempolux.light/2');
+      if(!cassette || (cassette.magic !== 'tempolux.dark/1' && cassette.magic !== 'tempolux.light/2')){
+        alert('.light · obsługiwany jest wyłącznie format tempolux.dark/1');
         return;
       }
       if(cassette.version !== 2){
@@ -6058,7 +6077,7 @@ function sessionImportLight(){
       }
 
       const seedHex = (cassette.seed ?? 0).toString(16).toUpperCase();
-      setStatus(`.light 1.0 · wczytano ${cassette.frames ?? cassette.states.length} klatek · seed ${seedHex}`);
+      setStatus(`.dark 1.0 · wczytano ${cassette.frames ?? cassette.states.length} klatek · seed ${seedHex}`);
     } catch(err) {
       console.error('[.light import]', err);
       alert('.light · błąd parsowania: ' + err.message);
@@ -6087,7 +6106,7 @@ function saveStateAsLight(){
   };
 
   const cassette = {
-    magic:      'tempolux.light/2',
+    magic:      'tempolux.dark/1',
     version:    2,
     appVersion: '1.0',
     seed:       SESSION_SEED,
@@ -6110,7 +6129,7 @@ function saveStateAsLight(){
   }).click();
 
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
-  setStatus('.light 1.0 · stan zapisany');
+  setStatus('.dark 1.0 · stan zapisany');
 }
 function exportPng(){
   const tmp = Object.assign(document.createElement('canvas'), {width:canvas.width, height:canvas.height});
@@ -6884,6 +6903,8 @@ function drawGasPanel(ui){
   }
   if(ui.section('g.rel','Decyzja',UI_COLORS.particle)){
     ui.row(`g${gi}.d.beh`,          REG.params[`g${gi}.d.beh`]);
+    ui.row(`g${gi}.reversed`,       REG.params[`g${gi}.reversed`]);
+    ui.row(`g${gi}.mapMode`,        REG.params[`g${gi}.mapMode`]);
     ui.row(`g${gi}.s.selfBias`,     REG.params[`g${gi}.s.selfBias`]);
     ui.row(`g${gi}.s.otherBias`,    REG.params[`g${gi}.s.otherBias`]);
     ui.row(`g${gi}.s.emptyBias`,    REG.params[`g${gi}.s.emptyBias`]);
@@ -7145,40 +7166,45 @@ function drawSessionPanel(ui){
   const hasStates = sessionRec.states.length > 0;
   const isRec     = mode === 'recording';
 
-  const act = ui.buttonGroup([
-    {
-      label:       tx(isRec ? 'Stop' : 'Zapisuj'),
-      icon:        isRec ? ICONS.stopRec : ICONS.rec,
-      active:      isRec,
-      activeColor: '#ef4444',
-      danger:      isRec,
-    },
-    {
-      label:    tx('Do pliku'),
-      icon:     ICONS.zapisz,
-      disabled: !hasStates,
-    },
-    {
-      label: tx('Z pliku'),
-      icon:  ICONS.wczytaj,
-    },
-    {
-      label:    tx('Wyczyść'),
-      icon:     ICONS.usun,
-      disabled: !hasStates || isRec,
-      danger:   true,
-    },
+  // ── Biblia — primary save format ─────────────────────────────────────
+  ui.header('Biblia');
+  const actB = ui.buttonGroup([
+    { label: 'Zapisz .txt', icon: ICONS.zapisz,
+      disabled: bibliaLog.length === 0 },
+    { label: 'Wczytaj .txt', icon: ICONS.wczytaj },
   ]);
-
-  if(act === 0){ if(isRec) sessionRecStop(); else sessionRecStart(); }
-  if(act === 1 && hasStates) sessionExportLight();
-  if(act === 2) sessionImportLight();
-  if(act === 3 && hasStates && !isRec){
-    if(confirm('Wyczyścić z pamięci RAM?')) sessionRecClear();
+  if(actB === 0) bibliaExportTxt();
+  if(actB === 1){
+    const inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = '.txt,text/plain';
+    inp.onchange = e => {
+      const f = e.target.files[0]; if(!f) return;
+      const r = new FileReader();
+      r.onload = ev => bibliaLoadForPlayback(ev.target.result);
+      r.readAsText(f, 'utf-8');
+    };
+    inp.click();
   }
+  ui.display('Wpisów', bibliaLog.length, UI_COLORS.dim);
+  ui.display('Klatka', _frameCount, UI_COLORS.dim);
 
-  if(ui.section('ses.stats', 'Stan', UI_COLORS.text)){
-    ui.display('Tryb',   tx(isRec ? 'Nagrywa...' : 'Stop'));
+  // ── Pełnia — ciemna materia, pełny stan GPU ───────────────────────────
+  if(ui.section('ses.dark', '🌑 Pełnia .dark', UI_COLORS.text)){
+    const actD = ui.buttonGroup([
+      { label: isRec ? 'Stop' : 'Nagraj',
+        icon: isRec ? ICONS.stopRec : ICONS.rec,
+        active: isRec, activeColor: '#ef4444', danger: isRec },
+      { label: 'Zapisz', icon: ICONS.zapisz, disabled: !hasStates },
+      { label: 'Wczytaj', icon: ICONS.wczytaj },
+      { label: 'Wyczyść', icon: ICONS.usun,
+        disabled: !hasStates || isRec, danger: true },
+    ]);
+    if(actD === 0){ if(isRec) sessionRecStop(); else sessionRecStart(); }
+    if(actD === 1 && hasStates) sessionExportDark();
+    if(actD === 2) sessionImportDark();
+    if(actD === 3 && hasStates && !isRec){
+      if(confirm('Wyczyścić z pamięci RAM?')) sessionRecClear();
+    }
     ui.display('Stanów', sessionRec.states.length);
     ui.display('Pamięć', sessionRecMB() + ' MB');
   }
@@ -8008,6 +8034,8 @@ const TERM_GAS = {
   'NARODZINY':'life.birth','SPAWN':'life.spawnRate',
   'ZACHOWANIE':'d.beh','SPAWN TRYB':'l.mode',
   'EMITER X':'p.x','EMITER Y':'p.y',
+  'KIERUNEK':'reversed','CZAS':'reversed',
+  'MAPA':'mapMode','MAPA TRYB':'mapMode',
 };
 
 // Aliasy wartości — level 4 operacje + booleans
@@ -8206,6 +8234,18 @@ function termExecute(rawLine) {
       return;
     }
     rest = rest.slice(2);
+  }
+
+  // GAZY jako wildcard — USTAW GAZY DNA XOR → ustaw dla wszystkich gazów
+  // Odróżnienie: USTAW GAZY 3 (liczba) = ustaw ilość gazów (istniejące zachowanie)
+  //              USTAW GAZY DNA XOR     = wildcard dla wszystkich gazów
+  if(rest[0] === 'GAZY' && rest[1] && isNaN(parseFloat(rest[1]))){
+    const gazCmd = [tokens[0], 'GAZ', '?', ...rest.slice(1)];
+    for(let _gi = 0; _gi < simState.layerCount; _gi++){
+      gazCmd[2] = String(_gi + 1);
+      termExecute(gazCmd.join(' '));
+    }
+    return;
   }
 
   // Kontekst gazowy fiszki — gdy brak explicit GAZ N, defaultuj do wywołującego gazu
@@ -8702,11 +8742,33 @@ function drawBottomBarContent(ui){
 
   h.sep();
 
-  // 3. Sekcja Zapisz/Wczytaj
-  const svW = 82;
-  if(h.pill(ICONS.zapisz, tx('Zapisz'), svW, false, h.hovAt(svW))) saveStateAsLight();
-  const ldW = 88;
-  if(h.pill(ICONS.wczytaj, tx('Wczytaj'), ldW, false, h.hovAt(ldW))) sessionImportLight();
+  // 3. Sekcja Zapisz/Wczytaj — Biblia primary
+  const svW = 96;
+  if(h.pill(ICONS.zapisz, tx('Zapisz'), svW, false, h.hovAt(svW))) bibliaExportTxt();
+  const ldW = 100;
+  if(h.pill(ICONS.wczytaj, tx('Wczytaj'), ldW, false, h.hovAt(ldW))){
+    const inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = '.txt,text/plain';
+    inp.onchange = e => {
+      const f = e.target.files[0]; if(!f) return;
+      const r = new FileReader();
+      r.onload = ev => bibliaLoadForPlayback(ev.target.result);
+      r.readAsText(f, 'utf-8');
+    };
+    inp.click();
+  }
+
+  h.sep();
+
+  // Frame counter
+  const ctx = ui.ctx;
+  const frameStr = String(_frameCount);
+  const frameW = 20 + ctx.measureText(frameStr).width;
+  ctx.fillStyle = UI_COLORS.dim;
+  ctx.font = '11px "Courier New", monospace';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(frameStr, h.x + 6, 20);
+  h.x += frameW + 8;
 
   h.sep();
 
