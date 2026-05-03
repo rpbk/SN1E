@@ -4978,7 +4978,6 @@ function _logSeedEvent(context){
 // ── @GENESIS — dump wszystkich parametrów jako USTAW ─────────────────
 function bibliaGenesis(){
   _bibliaGenesis = true;
-  const skip = new Set(['audio.seek']);
   let sub = 0;
   bibliaLog.pushNote('@GENESIS', UI_COLORS.acc, '0.0');
   // Seed — wyróżniony jako pierwszy wpis genesis
@@ -4989,9 +4988,7 @@ function bibliaGenesis(){
     { text: '  #' + _genSH, color: UI_COLORS.text },
   ], `0.${sub}`);
   { const _ge = bibliaLog._entries()[bibliaLog._entries().length-1]; if(_ge) _ge._raw = `USTAW ZIARNO ${parseInt(_genSH,16)}`; }
-  const skip = new Set(['audio.seek', 'sim.seed']);
-  for(const [id, reg] of Object.entries(REG.params)){
-    if(skip.has(id) || typeof reg.get !== 'function') continue;
+  const skip = new Set(['audio.seek', 'sim.seed']);  // seed written above
     // Pomiń gazy których nie ma w symulacji
     const gm = id.match(/^g(\d+)\./);
     if(gm && parseInt(gm[1]) >= simState.layerCount) continue;
