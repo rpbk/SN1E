@@ -3589,10 +3589,10 @@ regParam({id:'sim.amandaBits',   label:'Głębia bitowa',  type:'list',opts:['Ni
 regParam({id:'sim.amandaDna',    label:'Reguła DNA',     type:'list',opts:['Nie','Tak'],get:()=>simState.amandaDna?1:0,   set:v=>{simState.amandaDna=!!v;}});
 regParam({id:'sim.amandaSensor', label:'Preset sensora', type:'list',opts:['Nie','Tak'],get:()=>simState.amandaSensor?1:0,set:v=>{simState.amandaSensor=!!v;}});
 regParam({id:'sim.amandaLife',   label:'Preset życia',   type:'list',opts:['Nie','Tak'],get:()=>simState.amandaLife?1:0,  set:v=>{simState.amandaLife=!!v;}});
-regParam({id:'sim.brownMode',label:'Tryb Browna',type:'list',opts:['Wył','Kolonia','Indywidualny'],
+regParam({id:'sim.brownMode',label:'Tryb Browna',type:'list',chaotic:true,opts:['Wył','Kolonia','Indywidualny'],
   get:()=>['off','colony','individual'].indexOf(simState.brownMode),
   set:v=>{simState.brownMode=['off','colony','individual'][v]; renderUI();}});
-regParam({id:'sim.brownFirst',label:'Browna · pierwsza noga',type:'list',opts:['Lewo','Prawo'],
+regParam({id:'sim.brownFirst',chaotic:true,label:'Browna · pierwsza noga',type:'list',opts:['Lewo','Prawo'],
   get:()=>simState.brownFirst==='right'?1:0,
   set:v=>{simState.brownFirst=v?'right':'left';}});
 regParam({id:'sim.observerLink',label:'👁 powiąż zoom z obserwatorem',type:'list',opts:['OFF','ON'],
@@ -3716,7 +3716,7 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     fmt:v=>(v/100).toFixed(2),
     get:()=>Math.round((g().sampler.emptyBias??0.0)*100),
     set:v=>{g().sampler.emptyBias=v/100; layersDirty=true; writeLayerData(false);}});
-  regParam({id:`g${gi}.d.beh`,label:'Zachowanie',type:'list',opts:BEH_OPTIONS.map(o=>o.lbl),get:()=>g().dec.behavior,set:v=>{g().dec.behavior=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
+  regParam({id:`g${gi}.d.beh`,label:'Zachowanie',chaotic:true,type:'list',opts:BEH_OPTIONS.map(o=>o.lbl),get:()=>g().dec.behavior,set:v=>{g().dec.behavior=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
   regParam({id:`g${gi}.m.lifespan`,label:'Długość życia',type:'number',min:0,max:36000,step:30,
     fmt:v=>v===0?'∞':String(v),
     get:()=>g().motion.lifespan||0,
@@ -3746,7 +3746,7 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     opts:['Losowa','Zachowana','Emiter'],
     get:()=>{ const m=gasLife(g()).birth; return m==='keep'?1:m==='emitter'?2:0; },
     set:v=>{ if(!g().life) g().life={}; g().life.birth=['random','keep','emitter'][v]; layersDirty=true; writeLayerData(false); }});
-  regParam({id:`g${gi}.life.spawnRate`,label:'Tempo spawnu',type:'number',min:0,max:100,step:0.5,
+  regParam({id:`g${gi}.life.spawnRate`,label:'Tempo spawnu',chaotic:true,type:'number',min:0,max:100,step:0.5,
     fmt:v=>Number(v).toFixed(1)+'%',
     get:()=>Math.round((((g().life&&g().life.spawnRate)||0)*1000))/10,
     set:v=>{ if(!g().life) applyLifePreset(g(),'rebirth'); g().life.spawnRate=Math.max(0,Math.min(1.0, Number(v)/100)); layersDirty=true; writeLayerData(false); }});
@@ -4993,6 +4993,8 @@ function _bibliaFmtVal(val){
 }
 
 // ── _logBibliaEvent — adres N.M ──────────────────────────────────────
+// Metadane zapisywane na wpisie (_meta), segmenty generowane dynamicznie
+// w draw() na podstawie aktualnego bibliaState.verbose.
 function _logBibliaEvent({ gasIdx, cardId, lineIdx, cond = 'PRAWDA', raw, source } = {}){
   if(bibliaState.paused) return;
   if(!raw || !raw.trim() || raw.trim().startsWith('//')) return;
@@ -5004,29 +5006,40 @@ function _logBibliaEvent({ gasIdx, cardId, lineIdx, cond = 'PRAWDA', raw, source
 
   const gasCol   = _bibliaGasColor(gasIdx);
   const hexId    = cardId !== null && cardId !== undefined
-    ? '#' + cardId.toString(16).toUpperCase().padStart(2,'0') : 'TERMINAL';
+    ? '#' + cardId.toString(16).toUpperCase().padStart(2,'00') : 'TERMINAL';
   const lineRef  = lineIdx !== null && lineIdx !== undefined ? ` L${lineIdx + 1}` : '';
   const gasLabel = source ?? (gasIdx !== null && gasIdx !== undefined ? `GAZ ${gasIdx + 1}` : 'GLOBAL');
 
-  if(bibliaState.verbose){
-    bibliaLog.push([
-      { text: gasLabel,                         color: gasCol,    bold: true },
-      { text: ' WOŁA ',                         color: UI_COLORS.dim },
-      { text: `FISZKA ${hexId}${lineRef}`,      color: UI_COLORS.acc },
-      { text: ' JEŻELI ',                       color: UI_COLORS.dim },
-      { text: cond, color: cond === 'PRAWDA' ? '#22c55e' : '#f87171' },
-      { text: '  ' },
-      { text: raw,                              color: UI_COLORS.text },
-    ], addr);
-  } else {
-    bibliaLog.push([
-      { text: gasLabel, color: gasCol, bold: true },
-      { text: '  ', dim: true },
-      { text: raw,  color: UI_COLORS.text },
-    ], addr);
-  }
+  // Placeholder segments (zastąpione przy każdym draw przez _meta)
+  bibliaLog.push([{ text: raw, color: UI_COLORS.text }], addr);
   const last = bibliaLog._entries()[bibliaLog._entries().length - 1];
-  if(last) last._raw = raw;
+  if(last){
+    last._raw  = raw;
+    last._meta = { gasLabel, gasCol, source: `FISZKA ${hexId}${lineRef}`, cond };
+  }
+}
+
+// Generuje segmenty wpisu na podstawie aktualnego verbose mode
+function _bibliaRenderEntry(entry){
+  if(!entry._meta) return;  // genesis/notki — bez meta, segmenty statyczne
+  const m = entry._meta;
+  if(bibliaState.verbose){
+    entry.segments = [
+      { text: m.gasLabel,  color: m.gasCol,  bold: true },
+      { text: ' WOŁA ',    color: UI_COLORS.dim },
+      { text: m.source,    color: UI_COLORS.acc },
+      { text: ' JEŻELI ',  color: UI_COLORS.dim },
+      { text: m.cond, color: m.cond === 'PRAWDA' ? '#22c55e' : '#f87171' },
+      { text: '  ' },
+      { text: entry._raw,  color: UI_COLORS.text },
+    ];
+  } else {
+    entry.segments = [
+      { text: m.gasLabel, color: m.gasCol, bold: true },
+      { text: '  ', dim: true },
+      { text: entry._raw, color: UI_COLORS.text },
+    ];
+  }
 }
 
 function bibliaExportTxt(){
@@ -5171,6 +5184,59 @@ function bibliaLoadForPlayback(text){
   setStatus(`Biblia · załadowano ${bibliaLog.length} wpisów · playback start`);
 }
 
+// ── CHAOSY — lista parametrów niedeterministycznych ───────────────────
+function drawChaosynPanel(ui){
+  const ctx = ui.ctx;
+  const p = ui.p;
+
+  const chaoticParams = Object.entries(REG.params).filter(([id, reg]) => reg.chaotic);
+
+  if(chaoticParams.length === 0){
+    ctx.fillStyle = UI_COLORS.dim;
+    ctx.font = '11px "Inter",system-ui,sans-serif';
+    ctx.fillText('Brak oflagowanych parametrów chaotycznych', p + 4, ui.y + 14);
+    ui.y += 20;
+    return;
+  }
+
+  // Grupuj po gazie
+  const byGas = {};
+  const globals = [];
+  for(const [id, reg] of chaoticParams){
+    const gm = id.match(/^g(\d+)\./);
+    if(gm){
+      const gi = parseInt(gm[1]);
+      if(gi >= simState.layerCount) continue;
+      if(!byGas[gi]) byGas[gi] = [];
+      byGas[gi].push({ id, reg });
+    } else {
+      globals.push({ id, reg });
+    }
+  }
+
+  // Globalne
+  if(globals.length){
+    ui.header('Globalne');
+    for(const { id, reg } of globals){
+      const val = reg.get ? reg.get() : '?';
+      const fmt = reg.fmt ? reg.fmt(val) : String(val);
+      ui.display(reg.label, fmt, UI_COLORS.negative);
+    }
+  }
+
+  // Per gaz
+  for(const [giStr, items] of Object.entries(byGas)){
+    const gi = parseInt(giStr);
+    const col = simState.gases[gi]?.color || UI_COLORS.gas;
+    ui.header(`GAZ ${gi + 1}`, col);
+    for(const { id, reg } of items){
+      const val = reg.get ? reg.get() : '?';
+      const fmt = reg.fmt ? reg.fmt(val) : String(val);
+      ui.display(reg.label, fmt, UI_COLORS.negative);
+    }
+  }
+}
+
 function drawBibliaPanel(ui){
   const act = ui.buttonGroup([
     { label: bibliaState.paused  ? 'Wznów'  : 'Pauza',
@@ -5182,7 +5248,11 @@ function drawBibliaPanel(ui){
     { label: 'Wczytaj .txt', icon: ICONS.wczytaj },
   ]);
   if(act === 0) bibliaState.paused  = !bibliaState.paused;
-  if(act === 1) bibliaState.verbose = !bibliaState.verbose;
+  if(act === 1){
+    bibliaState.verbose = !bibliaState.verbose;
+    // Re-render wszystkich wpisów przy zmianie trybu
+    for(const e of bibliaLog._entries()) _bibliaRenderEntry(e);
+  }
   if(act === 2) bibliaExportTxt();
   if(act === 3){
     const inp = document.createElement('input');
@@ -5203,6 +5273,8 @@ function drawBibliaPanel(ui){
   ]);
   if(act2 === 0) bibliaLog.clear();
 
+  // Upewnij się że wszystkie wpisy mają aktualne segmenty
+  for(const e of bibliaLog._entries()) _bibliaRenderEntry(e);
   ui.display('Wpisów', bibliaLog.length, UI_COLORS.dim);
   bibliaLog.draw(ui, { empty: 'Brak wpisów — uruchom fiszki lub wpisz komendę' });
 }
@@ -7416,6 +7488,19 @@ function ensureWins(){
   }));
 
   winManager.add(new FloatWin({
+    id:      'chaosy',
+    x:       MID_X + LAYOUT.winW + 16,
+    y:       WINDOW_Y + 60,
+    title:   'Chaosy',
+    icon:    ICONS.losuj,
+    color:   UI_COLORS.negative,
+    maxH:    400,
+    content: drawChaosynPanel,
+    visible: false,
+    collapsed: false,
+  }));
+
+  winManager.add(new FloatWin({
     id:      'biblia',
     x:       MID_X,
     y:       WINDOW_Y + 60,
@@ -8701,6 +8786,7 @@ function drawTopBarContent(ui){
     { id:'terminal', label:'Terminal',  icon: ICONS.debog },
     { id:'fiszki',   label:'Fiszki',    icon: ICONS.zapisz },
     { id:'biblia',   label:'Biblia',    icon: ICONS.zapisz },
+    { id:'chaosy',   label:'Chaosy',    icon: ICONS.losuj  },
   ];
   for(const w of wins){
     const win = winManager.get(w.id);
