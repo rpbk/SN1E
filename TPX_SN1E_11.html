@@ -4834,6 +4834,8 @@ function createLabLog({ maxLines = 512, lineH = 15, font = '11px "Courier New", 
 
     clear(){ entries.length = 0; },
 
+    _entries(){ return entries; },  // dostęp do surowych wpisów dla terminala
+
     // Rysuje linie wewnątrz LabUI — szanuje ui.y, nie clipuje (FloatWin to robi)
     draw(ui, opts = {}){
       if(entries.length === 0 && opts.empty){
@@ -4892,79 +4894,116 @@ function _labLogClip(ctx, text, maxW){
 // BIBLIA — log przyczynowy zdarzeń skryptowych
 // ══════════════════════════════════════════════════════════════════════
 
-const bibliaLog = createLabLog({ maxLines: 512, lineH: 15 });
+const bibliaLog = createLabLog({ maxLines: 1024, lineH: 15 });
 
 const bibliaState = {
-  paused:  false,   // zatrzymaj logowanie (czytelność)
-  verbose: false,   // pełna forma vs skrócona
+  paused:     false,
+  verbose:    false,
+  _lastFrame: -1,
+  _subIdx:    0,
 };
 
-// Kolor podmiotu (gazu) — z palety symulacji lub neutralny
 function _bibliaGasColor(gi){
   if(gi === null || gi === undefined) return UI_COLORS.dim;
   return simState.gases[gi]?.color || UI_COLORS.gas;
 }
 
-// Produkuje zdarzenie i wpisuje je do bibliaLog.
-// Wywołuje się z fiszkiRunCard i _fiszkiRunCardForGas.
+// ── @GENESIS — dump wszystkich parametrów jako USTAW ─────────────────
+function bibliaGenesis(){
+  bibliaLog.pushNote('@GENESIS', UI_COLORS.acc);
+  const skip = new Set(['audio.seek']);
+  for(const [id, reg] of Object.entries(REG.params)){
+    if(skip.has(id) || typeof reg.get !== 'function') continue;
+    const val = reg.get();
+    if(val === undefined || val === null) continue;
+    const cmd = _bibliaParamToCmd(id, val);
+    if(!cmd) continue;
+    const e = { addr: '@GENESIS', segments:[{ text: cmd, color: UI_COLORS.text }], _raw: cmd };
+    bibliaLog._entries().push(e);
+    if(bibliaLog._entries().length > 1024) bibliaLog._entries().shift();
+  }
+  bibliaLog.pushNote('---', UI_COLORS.dim);
+}
+
+function _bibliaParamToCmd(id, val){
+  const gasMatch = id.match(/^g(\d+)\.(.+)$/);
+  if(gasMatch){
+    const gi    = parseInt(gasMatch[1]);
+    const alias = _reverseLookup(TERM_GAS, gasMatch[2]);
+    if(!alias) return null;
+    return `USTAW GAZ ${gi + 1} ${alias} ${_bibliaFmtVal(val)}`;
+  }
+  const alias = _reverseLookup(TERM_GLOBAL, id);
+  if(alias) return `USTAW ${alias} ${_bibliaFmtVal(val)}`;
+  return null;
+}
+
+function _reverseLookup(dict, targetId){
+  for(const [k, v] of Object.entries(dict)) if(v === targetId) return k;
+  return null;
+}
+
+function _bibliaFmtVal(val){
+  if(typeof val === 'string')  return val;
+  if(Number.isInteger(val))    return String(val);
+  if(typeof val === 'number')  return val.toFixed(4);
+  return String(val);
+}
+
+// ── _logBibliaEvent — adres N.M ──────────────────────────────────────
 function _logBibliaEvent({ gasIdx, cardId, lineIdx, cond = 'PRAWDA', raw }){
   if(bibliaState.paused) return;
   if(!raw || !raw.trim() || raw.trim().startsWith('//')) return;
 
-  const gasCol = _bibliaGasColor(gasIdx);
-  const hexId  = cardId !== null && cardId !== undefined
-    ? '#' + cardId.toString(16).toUpperCase().padStart(2,'0')
-    : 'TERMINAL';
+  const frame = _frameCount;
+  if(frame !== bibliaState._lastFrame){ bibliaState._lastFrame = frame; bibliaState._subIdx = 0; }
+  bibliaState._subIdx++;
+  const addr = `${frame}.${bibliaState._subIdx}`;
 
-  const lineRef = lineIdx !== null && lineIdx !== undefined
-    ? ` L${lineIdx + 1}`
-    : '';
-
-  const source = `FISZKA ${hexId}${lineRef}`;
-  const gasLabel = gasIdx !== null && gasIdx !== undefined
-    ? `GAZ ${gasIdx + 1}`
-    : 'GLOBAL';
+  const gasCol   = _bibliaGasColor(gasIdx);
+  const hexId    = cardId !== null && cardId !== undefined
+    ? '#' + cardId.toString(16).toUpperCase().padStart(2,'0') : 'TERMINAL';
+  const lineRef  = lineIdx !== null && lineIdx !== undefined ? ` L${lineIdx + 1}` : '';
+  const gasLabel = gasIdx !== null && gasIdx !== undefined ? `GAZ ${gasIdx + 1}` : 'GLOBAL';
 
   if(bibliaState.verbose){
-    // Pełna forma — każdy element osobnym segmentem
     bibliaLog.push([
-      { text: gasLabel,  color: gasCol,          bold: true  },
-      { text: ' WOŁA ',  color: UI_COLORS.dim                },
-      { text: source,    color: UI_COLORS.acc                },
-      { text: ' JEŻELI ', color: UI_COLORS.dim               },
-      { text: cond,      color: cond === 'PRAWDA' ? '#22c55e' : '#f87171' },
-      { text: '  ',      color: UI_COLORS.dim                },
-      { text: raw,       color: UI_COLORS.text               },
-    ]);
+      { text: gasLabel,                         color: gasCol,    bold: true },
+      { text: ' WOŁA ',                         color: UI_COLORS.dim },
+      { text: `FISZKA ${hexId}${lineRef}`,      color: UI_COLORS.acc },
+      { text: ' JEŻELI ',                       color: UI_COLORS.dim },
+      { text: cond, color: cond === 'PRAWDA' ? '#22c55e' : '#f87171' },
+      { text: '  ' },
+      { text: raw,                              color: UI_COLORS.text },
+    ], addr);
   } else {
-    // Skrócona — podmiot + akcja
     bibliaLog.push([
-      { text: gasLabel,  color: gasCol, bold: true },
-      { text: '  ',      dim: true                 },
-      { text: raw,       color: UI_COLORS.text     },
-    ]);
+      { text: gasLabel, color: gasCol, bold: true },
+      { text: '  ', dim: true },
+      { text: raw,  color: UI_COLORS.text },
+    ], addr);
   }
+  const last = bibliaLog._entries()[bibliaLog._entries().length - 1];
+  if(last) last._raw = raw;
 }
 
 function drawBibliaPanel(ui){
-  // Kontrolki
   const act = ui.buttonGroup([
-    { label: bibliaState.paused  ? 'Wznów'   : 'Pauza',
+    { label: bibliaState.paused  ? 'Wznów'  : 'Pauza',
       active: bibliaState.paused, icon: bibliaState.paused ? ICONS.play : ICONS.pause },
-    { label: bibliaState.verbose ? 'Pełna'   : 'Skrócona',
+    { label: bibliaState.verbose ? 'Pełna'  : 'Skrócona',
       active: bibliaState.verbose },
+    { label: '@GENESIS', icon: ICONS.odbuduj },
     { label: 'Wyczyść', icon: ICONS.usun, danger: true,
       disabled: bibliaLog.length === 0 },
   ]);
   if(act === 0) bibliaState.paused  = !bibliaState.paused;
   if(act === 1) bibliaState.verbose = !bibliaState.verbose;
-  if(act === 2) bibliaLog.clear();
+  if(act === 2) bibliaGenesis();
+  if(act === 3) bibliaLog.clear();
 
-  ui.display('Zdarzeń', bibliaLog.length, UI_COLORS.dim);
-
-  bibliaLog.draw(ui, {
-    empty: 'Brak zdarzeń — uruchom fiszki lub wpisz komendę',
-  });
+  ui.display('Wpisów', bibliaLog.length, UI_COLORS.dim);
+  bibliaLog.draw(ui, { empty: 'Brak wpisów — uruchom fiszki lub wpisz komendę' });
 }
 
 // ══════════════════════════════════════════════════════════════════════
@@ -7891,6 +7930,17 @@ function termExecute(rawLine) {
     return;
   }
   if (verb === 'call') {
+    // WYWOŁAJ BIBLIA N.M — replay wpisu z Biblii po adresie
+    if(tokens[1] === 'BIBLIA'){
+      const addrRaw = tokens[2];
+      if(!addrRaw){ termPush('✗ WYWOŁAJ BIBLIA — podaj adres N.M', 'err'); return; }
+      const entry = bibliaLog._entries().find(e => String(e.addr) === addrRaw);
+      if(!entry){ termPush(`✗ WYWOŁAJ BIBLIA — brak adresu ${addrRaw}`, 'err'); return; }
+      if(!entry._raw){ termPush(`✗ WYWOŁAJ BIBLIA — brak komendy pod ${addrRaw}`, 'err'); return; }
+      termPush(`↺ BIBLIA ${addrRaw}: ${entry._raw}`, 'out');
+      termExecute(entry._raw);
+      return;
+    }
     // Składnia: WYWOŁAJ <id_hex_lub_dziesiętny>
     // np. WYWOŁAJ 0A  lub  WYWOŁAJ 10
     const raw = tokens[1];
