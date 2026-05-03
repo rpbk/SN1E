@@ -432,7 +432,7 @@ let _lastLogKey = null;
 function logParamChange(id, v){
   sessionLog.events.push({step: _simStep, t: Date.now() - sessionLog.startedAt, id, v});
   // Log UI-driven changes to Biblia
-  if(!_fromScript && !_bibliaGenesis && typeof _logBibliaEvent === 'function'){
+  if(!_fromScript && !_bibliaGenesis && _simReady && typeof _logBibliaEvent === 'function'){
     // Deduplicate: suwak trzymany na tej samej wartości → tylko jeden wpis
     const key = id + '=' + String(v);
     if(key === _lastLogKey) return;
@@ -765,6 +765,7 @@ let readTrailIndex = 0;
 const TRAIL_FORMAT = 'rgba8unorm';
 let particleCount = 0, perLayerCount = 0, selectedLayer = 0, selectedObserved = 0;
 let lastTime = 0, fpsSmooth = 0, _frameCount = 0;
+let _simReady = false;  // true po klatce 1 — blokuje logowanie przed inicjalizacją
 let _gpuFrameCount = 0;   // zawsze rośnie — niezależny od pauzy i simFps
 let _simAccum = 0;        // akumulator dt dla simFps throttle
 let scale=1, panX=0, panY=0, rotation=0, dragMode='none', dragSX=0, dragSY=0, dragEmitGi=-1;
@@ -3667,10 +3668,10 @@ regParam({id:'sim.substeps',label:'Substepy / klatka',type:'number',min:1,max:32
   fmt:v=>`${Math.round(v)}× sim`,
   get:()=>simState.simSubsteps||1,
   set:v=>{simState.simSubsteps=clamp(Math.round(v),1,32); renderUI();}});
-regParam({id:'sim.seed',label:'Seed sesji',type:'number',min:0,max:0xFFFFFFFF,step:1,
+regParam({id:'sim.seed',label:'Seed sesji',type:'number',min:0,max:0xFFFFFFFF,step:0x1000000,
   fmt: ()=> '#' + sessionSeedHex(),
   get: ()=> SESSION_SEED,
-  set: v => { setSessionSeed(v); _logSeedEvent('EDYCJA'); }});
+  set: v => { setSessionSeed(Math.round(v)); _logSeedEvent('EDYCJA'); }});
 regParam({id:'sim.simFps',label:'Prędkość sym.',type:'number',min:1,max:60,step:1,
   fmt: v => v >= 60 ? '60 fps · max' : v === 1 ? '1 fps · krok/s' : v + ' fps',
   get: () => simState.simFps ?? 60,
@@ -4977,6 +4978,8 @@ function _logSeedEvent(context){
 
 // ── @GENESIS — dump wszystkich parametrów jako USTAW ─────────────────
 function bibliaGenesis(){
+  // Nie duplikuj — jeśli już mamy wpisy genesis, skip
+  if(bibliaLog._entries().some(e => e.addr && String(e.addr).startsWith('0.'))) return;
   _bibliaGenesis = true;
   let sub = 0;
   bibliaLog.pushNote('@GENESIS', UI_COLORS.acc, '0.0');
@@ -5213,9 +5216,10 @@ function bibliaLoadForPlayback(text){
   }
 
   // 3. Reset framecount i stan biblia
-  _frameCount    = -1;  // frame() robi ++, więc pierwsza klatka to 0
+  _frameCount    = -1;
   _gpuFrameCount = 0;
   _simAccum      = 0;
+  _simReady      = false;
   bibliaState._lastFrame = -1;
   bibliaState._subIdx    = 0;
   bibliaState._schedIdx  = 0;
@@ -6214,50 +6218,6 @@ function sessionImportDark(){
   inp.click();
 }
 
-// ── Zapisz / Wczytaj stan — first-class .light ───────────────────────
-// saveStateAsLight: czysty jednoklatkowy snapshot → plik .light.
-// NIE modyfikuje sessionRec.states (taśma = tylko REC w panelu Sesja).
-function saveStateAsLight(){
-  const snap = {
-    step: _simStep,
-    t: 0,
-    sim: JSON.parse(JSON.stringify(simState)),
-    view: {
-      scale,
-      panX,
-      panY,
-      rotation,
-      selectedLayer,
-      selectedObserved
-    },
-  };
-
-  const cassette = {
-    magic:      'tempolux.dark/1',
-    version:    2,
-    appVersion: '1.0',
-    seed:       SESSION_SEED,
-    createdAt:  new Date().toISOString(),
-    every:      1,
-    frames:     1,
-    durationMs: 0,
-    sessionLog: JSON.parse(JSON.stringify(sessionLog)),
-    states:     [snap],
-  };
-
-  const json = JSON.stringify(cassette);
-  const blob = new Blob([json], { type: 'application/json' });
-  const url  = URL.createObjectURL(blob);
-  const seed = SESSION_SEED.toString(16).toUpperCase();
-
-  Object.assign(document.createElement('a'), {
-    href: url,
-    download: `latentspace_1p0_state_${seed}_${Date.now()}.light`
-  }).click();
-
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
-  setStatus('.dark 1.0 · stan zapisany');
-}
 function exportPng(){
   const tmp = Object.assign(document.createElement('canvas'), {width:canvas.width, height:canvas.height});
   const ctx = tmp.getContext('2d', {alpha:true});
@@ -6391,47 +6351,9 @@ function drawSimPanel(ui){
 // FISZKI — per-gas skrypty z triggerami
 // ══════════════════════════════════════════════════════════════════════
 
-const gasScripts = Array.from({length: MAX_LAYERS}, () => ({
-  enabled:  false,
-  trigger:  'tick',   // 'tick' | 'gt' | 'lt'
-  tickN:    60,       // ON_TICK co N klatek
-  param:    'g0.particleCount', // ON_PARAM — id regParam
-  threshold: 0,       // próg dla gt/lt
-  text:     '',       // 16 linii komend (newline-separated)
-  _counter: 0,        // wewnętrzny licznik klatek
-  _editing: false,    // czy textarea jest otwarta
-}));
-
-function gasScriptTick(gi) {
-  const gs = gasScripts[gi];
-  if (!gs.enabled) return;
-
-  let fire = false;
-
-  if (gs.trigger === 'tick') {
-    gs._counter++;
-    if (gs._counter >= gs.tickN) { gs._counter = 0; fire = true; }
-  } else {
-    const reg = REG.params[gs.param];
-    if (reg) {
-      const val = Number(reg.get()) || 0;
-      fire = gs.trigger === 'gt' ? val > gs.threshold : val < gs.threshold;
-    }
-  }
-
-  if (!fire) return;
-
-  const lines = gs.text.split('\n');
-  for (const line of lines) {
-    const t = line.trim();
-    if (t && !t.startsWith('//') && !t.startsWith('#')) termExecute(t);
-  }
-}
 
 // ══════════════════════════════════════════════════════════════════════
 // FISZKI — named command cards, many-to-many gas assignment
-// Replaces per-gas gasScripts as the canonical store.
-//
 // FiszkaCard: { id, name, text, gases[], enabled, trigger,
 //               tickN, param, threshold, _counter }
 //
@@ -6569,7 +6491,6 @@ function _fiszkiGetParamVal(param, gi){
   return 0;
 }
 
-// Replaces gasScriptTick — dual-JEŻELI dla wszystkich kart
 function fiszkiTickAll(){
   for(const card of fiszkiState.cards){
     if(!card.enabled || card.trigger === 'manual') continue;
@@ -6623,11 +6544,7 @@ const _fiszkEditLabTA = createLabTextArea({
   },
 });
 
-// ── Stary textarea gaz-inline — deprecated, chowamy go ─────────────────
-const _fiszkLabTA = { el: document.createElement('textarea'), sync(){}, setValue(){}, focus(){}, blur(){} };
-const fiszkTA = _fiszkLabTA.el;   // shim żeby stary kod się nie posypał
 
-let _fiszkGi = -1;  // legacy, nieużywany
 
 function fiszkSyncTA() {
   // Inline editor w panelu gazu usunięty — edycja przez okno FISZKA
@@ -6819,7 +6736,6 @@ function _drawFiszkiCardRow(ui, card){
 
 // ── FISZKI — lista wszystkich kart ──────────────────────────────────
 function drawFiszkiPanel(ui){
-  // Nowa + (opcjonalnie) migracja z gasScripts
   const actNew = ui.buttonGroup([
     { label: 'Nowa fiszka', icon: ICONS.dodaj },
   ]);
@@ -8291,10 +8207,8 @@ function termExecute(rawLine) {
     termPush(`✗ "${tokens[0]}"`, 'err');
     return;
   }
-  if (verb === 'def') {
-    termPush(`✗ ${tokens[0]} — wkrótce™`, 'err');
-    return;
-  }
+  // DEF — reserved for future use
+  if (verb === 'def') { termPush(`✗ DEF — jeszcze nieimplementowane`, 'err'); return; }
   if (verb === 'action') {
     const t = tokens[0];
     if(t === 'LOSUJ' || t === 'RANDOMIZE'){
@@ -8363,7 +8277,7 @@ function termExecute(rawLine) {
     return;
   }
   if (verb === 'reset') {
-    termPush(`✗ USUŃ — wkrótce™`, 'err');
+    termPush(`✗ USUŃ — nieimplementowane`, 'err');
     return;
   }
 
@@ -9578,6 +9492,7 @@ function frame(t){
 
   if(_frameCount===1){
     if(!bibliaState.playback) bibliaGenesis();
+    _simReady = true;
     console.log('[frame 1] canvas=',canvas.width+'×'+canvas.height,
       'particles=',particleCount,
       'trails=',trailTextures.length,
