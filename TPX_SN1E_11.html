@@ -5133,9 +5133,14 @@ function _logBibliaEvent({ gasIdx, cardId, lineIdx, cond = 'PRAWDA', raw, source
   const lineRef  = lineIdx !== null && lineIdx !== undefined ? ` L${lineIdx + 1}` : '';
   const gasLabel = source ?? (gasIdx !== null && gasIdx !== undefined ? `GAZ ${gasIdx + 1}` : 'GLOBAL');
 
-  // Placeholder segments — zostaną nadpisane przez _bibliaRenderEntry
-  // ale dla skróconej wersji używamy też syntax coloring
-  bibliaLog.push(_bibliaSyntaxSegments(raw, false), addr);
+  const cmdSegs = _bibliaSyntaxSegments(raw, false);
+  // W verbose: prefix źródła + kolorowa komenda
+  const segs = bibliaState.verbose ? [
+    { text: gasLabel + ' ', color: gasCol, bold: true },
+    { text: `FISZKA ${hexId}${lineRef}  `, color: UI_COLORS.acc },
+    ...cmdSegs,
+  ] : cmdSegs;
+  bibliaLog.push(segs, addr);
   const last = bibliaLog._entries()[bibliaLog._entries().length - 1];
   if(last){
     last._raw  = raw;
@@ -5393,8 +5398,10 @@ function bibliaLoadForPlayback(text){
   _fromScript    = true;
   _bibliaGenesis = true;
 
-  // 6. Cleanup — rebuild SYNCHRONICZNY (nie debounced, żeby scheduler startował po)
+  // 6. Cleanup — rebuild synchroniczny
   rebuild();
+  // Dajemy GPU jedną klatkę na settled state przed startem schedulera
+  bibliaState._pendingPlaybackStart = true;
 
   // 7. Parsuj i załaduj wpisy DO BIBLII (bez wykonywania)
   for(const raw of lines){
@@ -5412,9 +5419,10 @@ function bibliaLoadForPlayback(text){
 
     // Odetnij adres i prefix źródła
     const withoutAddr = raw.replace(/^\s*\S+\s+/, '').trim();
-    const cmd = withoutAddr
-      .replace(/^(GLOBAL|INTERFACE|SEED|GAZ\s+\d+)\s+/i, '')
-      .trim();
+    // Strip source prefix: GLOBAL / INTERFACE / SEED / GAZ N
+    // Handle multiple prefixes e.g. "GLOBAL  USTAW ..."
+    let cmd = withoutAddr;
+    cmd = cmd.replace(/^(GLOBAL|INTERFACE|SEED)\s+/i, '').trim();
     if(!cmd) continue;
 
     bibliaLog.push(_bibliaSyntaxSegments(cmd, isGenesis), addr);
@@ -5426,9 +5434,9 @@ function bibliaLoadForPlayback(text){
   _fromScript    = prevFS;
   _bibliaGenesis = prevGen;
 
-  // 8. Puść od klatki 0
-  bibliaState.playback = true;
-  simState.paused      = false;
+  // 8. Playback wystartuje w następnej klatce GPU (patrz frame loop)
+  // bibliaState.playback ustawiane przez _pendingPlaybackStart guard
+  simState.paused = false;
 
   setStatus(`Biblia · załadowano ${bibliaLog.length} wpisów · SEED #${sessionSeedHex()} · playback start`);
 }
@@ -5490,8 +5498,21 @@ function drawBibliaPanel(ui){
   if(act === 0) bibliaState.paused  = !bibliaState.paused;
   if(act === 1){
     bibliaState.verbose = !bibliaState.verbose;
-    // Re-render wszystkich wpisów przy zmianie trybu
-    for(const e of bibliaLog._entries()) _bibliaRenderEntry(e);
+    // Re-render: verbose dodaje prefix źródła, skrócona tylko komenda
+    for(const e of bibliaLog._entries()){
+      if(!e._raw || !e._meta) continue;
+      const m = e._meta;
+      const cmdSegs = _bibliaSyntaxSegments(e._raw, false);
+      if(bibliaState.verbose){
+        e.segments = [
+          { text: m.gasLabel + ' ', color: m.gasCol, bold: true },
+          { text: m.source + '  ', color: UI_COLORS.acc },
+          ...cmdSegs,
+        ];
+      } else {
+        e.segments = cmdSegs;
+      }
+    }
   }
   if(act === 2) bibliaExportTxt();
   if(act === 3){
@@ -5513,8 +5534,6 @@ function drawBibliaPanel(ui){
   ]);
   if(act2 === 0) bibliaLog.clear();
 
-  // Upewnij się że wszystkie wpisy mają aktualne segmenty
-  for(const e of bibliaLog._entries()) _bibliaRenderEntry(e);
   ui.display('Wpisów', bibliaLog.length, UI_COLORS.dim);
   bibliaLog.draw(ui, { empty: 'Brak wpisów — uruchom fiszki lub wpisz komendę' });
 }
@@ -9753,6 +9772,12 @@ function frame(t){
   inputTick();
   renderOverlay();
   audioRuntimeTick();
+  // Uruchom playback po jednej klatce od rebuild (GPU ready)
+  if(bibliaState._pendingPlaybackStart){
+    bibliaState._pendingPlaybackStart = false;
+    bibliaState.playback = true;
+    _frameCount = -1;  // reset — scheduler będzie od 0
+  }
   fiszkiTickAll();
   bibliaSchedulerTick();
   // flush deferred UI actions (called outside drawCanvasUI to avoid re-entrancy)
