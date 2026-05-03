@@ -5223,8 +5223,8 @@ function _bibliaSyntaxSegments(cmd, isGenesis){
   const tokens = cmd.trim().split(/\s+/);
   if(!tokens.length) return [{ text: cmd }];
 
-  // Genesis entries: dim verb, reszta normalnie ale bledsze
-  const verbColor = isGenesis ? UI_COLORS.dim : SYNTAX_COLORS.verb;
+  // Genesis i live entries mają te same kolory — adres 0.x już je odróżnia
+  // Różnica: genesis bez bold
 
   const segs = [];
   let i = 0;
@@ -5232,14 +5232,13 @@ function _bibliaSyntaxSegments(cmd, isGenesis){
   // Czasownik
   const verb = tokens[0].toUpperCase();
   if(TERM_VERBS_SET.has(verb)){
-    segs.push({ text: tokens[i++], color: verbColor, bold: !isGenesis });
+    segs.push({ text: tokens[i++], color: SYNTAX_COLORS.verb, bold: !isGenesis });
     if(i < tokens.length) segs.push({ text: ' ' });
   }
 
-  // GAZ N — stały kolor podmiotu (nie kolor gazu — mogłby być nieczytelny)
+  // GAZ N — stały kolor podmiotu
   if(i < tokens.length && tokens[i].toUpperCase() === 'GAZ' && tokens[i+1]){
-    const subjectColor = isGenesis ? UI_COLORS.dim : SYNTAX_COLORS.subject;
-    segs.push({ text: tokens[i] + ' ' + tokens[i+1], color: subjectColor, bold: !isGenesis });
+    segs.push({ text: tokens[i] + ' ' + tokens[i+1], color: SYNTAX_COLORS.subject, bold: !isGenesis });
     segs.push({ text: ' ' });
     i += 2;
   }
@@ -5254,17 +5253,14 @@ function _bibliaSyntaxSegments(cmd, isGenesis){
                  || ['ON','OFF','TAK','NIE','PRZÓD','WSTECZ'].includes(lastT.toUpperCase());
 
     if(rest.length > 1 && isValue){
-      const paramColor = isGenesis ? UI_COLORS.dim : SYNTAX_COLORS.param;
-      const valColor   = isGenesis ? UI_COLORS.dim
-                       : /^#/.test(lastT)                        ? SYNTAX_COLORS.hexcol
-                       : DNA_WORDS.has(lastT.toUpperCase())      ? SYNTAX_COLORS.keyword
-                       : SYNTAX_COLORS.value;
-      segs.push({ text: rest.slice(0, -1).join(' '), color: paramColor });
+      const valColor = /^#/.test(lastT)                   ? SYNTAX_COLORS.hexcol
+                     : DNA_WORDS.has(lastT.toUpperCase()) ? SYNTAX_COLORS.keyword
+                     : SYNTAX_COLORS.value;
+      segs.push({ text: rest.slice(0, -1).join(' '), color: SYNTAX_COLORS.param });
       segs.push({ text: ' ' });
       segs.push({ text: lastT, color: valColor });
     } else {
-      const col = isGenesis ? UI_COLORS.dim : SYNTAX_COLORS.param;
-      segs.push({ text: rest.join(' '), color: col });
+      segs.push({ text: rest.join(' '), color: SYNTAX_COLORS.param });
     }
   }
 
