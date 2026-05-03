@@ -407,10 +407,15 @@ const sessionLog = {
   startedAt: Date.now(),
   events: []  // {step, t, id, v}  — sparse, only on param change
 };
+let _lastLogKey = null;
 function logParamChange(id, v){
   sessionLog.events.push({step: _simStep, t: Date.now() - sessionLog.startedAt, id, v});
-  // Log UI-driven changes to Biblia (script-driven already logged via termExecute/_fiszkiRunCardForGas)
+  // Log UI-driven changes to Biblia
   if(!_fromScript && !_bibliaGenesis && typeof _logBibliaEvent === 'function'){
+    // Deduplicate: suwak trzymany na tej samej wartości → tylko jeden wpis
+    const key = id + '=' + String(v);
+    if(key === _lastLogKey) return;
+    _lastLogKey = key;
     const cmd = _bibliaParamToCmd ? _bibliaParamToCmd(id, v) : null;
     if(cmd) _logBibliaEvent({ gasIdx: null, cardId: null, lineIdx: null, raw: cmd, source: 'INTERFACE' });
   }
@@ -5014,17 +5019,21 @@ function bibliaImportTxt(text){
   let genesisMode = false;
   let executed = 0, skipped = 0;
 
+  // Import zawsze cichy — to przywracanie stanu, nie nowe zdarzenia
+  const prevFromScript = _fromScript;
+  const prevGenesis    = _bibliaGenesis;
+  _fromScript    = true;
+  _bibliaGenesis = true;
+
   for(const raw of lines){
     const trimmed = raw.trim();
-    if(!trimmed || trimmed === '---') continue;
+    // Reset genesisMode po separatorze
+    if(!trimmed || trimmed === '---'){ genesisMode = false; continue; }
 
-    // Nagłówki @NAZWA — przyszłe grupy
-    if(trimmed.startsWith('@')){
-      genesisMode = trimmed === '@GENESIS';
-      continue;
-    }
+    // Nagłówki @NAZWA
+    if(trimmed.startsWith('@')){ genesisMode = trimmed === '@GENESIS'; continue; }
 
-    // Odetnij adres (do pierwszej spacji po N.M lub @xxx)
+    // Odetnij adres
     const withoutAddr = raw.replace(/^\s*[\d@][^\s]*\s+/, '').trim();
     if(!withoutAddr) continue;
 
@@ -5032,12 +5041,12 @@ function bibliaImportTxt(text){
     const cmd = withoutAddr.replace(/^(GLOBAL|INTERFACE|GAZ\s+\d+)\s+/i, '').trim();
     if(!cmd) continue;
 
-    // Wykonaj — genesis lub replay
-    _bibliaReplay = !genesisMode;  // genesis = normalny log, replay = bez
     try { termExecute(cmd); executed++; }
     catch(e){ skipped++; }
-    _bibliaReplay = false;
   }
+
+  _fromScript    = prevFromScript;
+  _bibliaGenesis = prevGenesis;
   setStatus(`Biblia · wczytano ${executed} komend${skipped ? ` (${skipped} błędów)` : ''}`);
 }
 
@@ -6093,9 +6102,12 @@ function drawSimPanel(ui){
     {label: 'Tasuj',     icon: ICONS.losuj},
   ]);
   
-  if(action === 0) rebuild();
-  if(action === 1) randomizeEmitters();
-  if(action === 2) resetParticles();
+  if(action === 0){ rebuild();
+    _logBibliaEvent({ gasIdx: null, cardId: null, lineIdx: null, raw: 'PRZEBUDUJ', source: 'INTERFACE' }); }
+  if(action === 1){ writeLayerData(true); randomizeEmitters();
+    _logBibliaEvent({ gasIdx: null, cardId: null, lineIdx: null, raw: 'LOSUJ', source: 'INTERFACE' }); }
+  if(action === 2){ resetParticles();
+    _logBibliaEvent({ gasIdx: null, cardId: null, lineIdx: null, raw: 'TASUJ', source: 'INTERFACE' }); }
 
   if(ui.section('sim','Symulacja',UI_COLORS.simulator)){
     ui.row('sim.substeps', REG.params['sim.substeps']);
@@ -7944,6 +7956,7 @@ function termExecute(rawLine) {
   // _fromScript — sygnalizuje logParamChange że zmiana pochodzi ze skryptu, nie UI
   const prevFromScript = _fromScript;
   _fromScript = true;
+  _lastLogKey = null;  // reset dedup — skrypt może ustawiać tę samą wartość co UI
 
   // Loguj do Biblii tylko komendy z terminala (nie rekurencyjne wywołania z fiszek)
   if(_fiszkCurrentGas === null && _fiszkCallDepth === 0){
