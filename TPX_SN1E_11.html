@@ -5074,10 +5074,9 @@ function bibliaSchedulerTick(){
     const entryFrame = dotIdx >= 0 ? parseInt(addrStr.slice(0, dotIdx)) : NaN;
 
     if(isNaN(entryFrame)){  bibliaState._schedIdx++; continue; }
-    if(entryFrame < _frameCount){ bibliaState._schedIdx++; continue; } // przeszłość
     if(entryFrame > _frameCount){ break; } // przyszłość — czekamy
 
-    // entryFrame === _frameCount — czas!
+    // entryFrame <= _frameCount — czas (catch-up dla genesis i spóźnionych)
     const prevFS = _fromScript;
     _fromScript = true;
     try { termExecute(e._raw); } catch(_){}
@@ -5129,7 +5128,7 @@ function bibliaLoadForPlayback(text){
   }
 
   // 3. Reset framecount i stan biblia
-  _frameCount = 0;
+  _frameCount = -1;  // frame() robi ++, więc pierwsza klatka to 0
   bibliaState._lastFrame = -1;
   bibliaState._subIdx    = 0;
   bibliaState._schedIdx  = 0;
