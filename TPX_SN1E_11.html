@@ -4987,14 +4987,12 @@ function drawBibliaPanel(ui){
       active: bibliaState.paused, icon: bibliaState.paused ? ICONS.play : ICONS.pause },
     { label: bibliaState.verbose ? 'Pełna'  : 'Skrócona',
       active: bibliaState.verbose },
-    { label: '@GENESIS', icon: ICONS.odbuduj },
     { label: 'Wyczyść', icon: ICONS.usun, danger: true,
       disabled: bibliaLog.length === 0 },
   ]);
   if(act === 0) bibliaState.paused  = !bibliaState.paused;
   if(act === 1) bibliaState.verbose = !bibliaState.verbose;
-  if(act === 2) bibliaGenesis();
-  if(act === 3) bibliaLog.clear();
+  if(act === 2) bibliaLog.clear();
 
   ui.display('Wpisów', bibliaLog.length, UI_COLORS.dim);
   bibliaLog.draw(ui, { empty: 'Brak wpisów — uruchom fiszki lub wpisz komendę' });
@@ -7853,6 +7851,11 @@ function termExecute(rawLine) {
   if (!line) return;
   termPush(line, 'cmd');
 
+  // Loguj do Biblii tylko komendy z terminala (nie rekurencyjne wywołania z fiszek)
+  if(_fiszkCurrentGas === null && _fiszkCallDepth === 0){
+    _logBibliaEvent({ gasIdx: null, cardId: null, lineIdx: null, raw: line });
+  }
+
   const upper = line.toUpperCase();
   const tokens = upper.split(/\s+/);
 
@@ -9139,6 +9142,7 @@ function frame(t){
   _frameCount++;
   const dt = Math.min(0.05, lastTime ? (t-lastTime)/1000 : 1/60); lastTime = t; fpsSmooth = fpsSmooth ? fpsSmooth*0.9 + (1/dt)*0.1 : 1/dt;
   if(_frameCount===1){
+    bibliaGenesis();  // pierwszy wpis Biblii — stan startowy
     console.log('[frame 1] canvas=',canvas.width+'×'+canvas.height,
       'particles=',particleCount,
       'trails=',trailTextures.length,
