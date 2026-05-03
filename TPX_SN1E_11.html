@@ -409,6 +409,11 @@ const sessionLog = {
 };
 function logParamChange(id, v){
   sessionLog.events.push({step: _simStep, t: Date.now() - sessionLog.startedAt, id, v});
+  // Log UI-driven changes to Biblia (script-driven already logged via termExecute/_fiszkiRunCardForGas)
+  if(!_fromScript && !_bibliaGenesis && typeof _logBibliaEvent === 'function'){
+    const cmd = _bibliaParamToCmd ? _bibliaParamToCmd(id, v) : null;
+    if(cmd) _logBibliaEvent({ gasIdx: null, cardId: null, lineIdx: null, raw: cmd, source: 'INTERFACE' });
+  }
 }
 function exportSessionLog(){
   return JSON.stringify(sessionLog, null, 2);
@@ -4903,6 +4908,7 @@ function _bibliaGasColor(gi){
 
 // ── @GENESIS — dump wszystkich parametrów jako USTAW ─────────────────
 function bibliaGenesis(){
+  _bibliaGenesis = true;
   const skip = new Set(['audio.seek']);
   let sub = 0;
   bibliaLog.pushNote('@GENESIS', UI_COLORS.acc, '0.0');
@@ -4921,6 +4927,7 @@ function bibliaGenesis(){
     if(last) last._raw = cmd;
   }
   bibliaLog.pushNote('---', UI_COLORS.dim, null);
+  _bibliaGenesis = false;
 }
 
 function _bibliaParamToCmd(id, val){
@@ -4949,7 +4956,7 @@ function _bibliaFmtVal(val){
 }
 
 // ── _logBibliaEvent — adres N.M ──────────────────────────────────────
-function _logBibliaEvent({ gasIdx, cardId, lineIdx, cond = 'PRAWDA', raw }){
+function _logBibliaEvent({ gasIdx, cardId, lineIdx, cond = 'PRAWDA', raw, source } = {}){
   if(bibliaState.paused) return;
   if(!raw || !raw.trim() || raw.trim().startsWith('//')) return;
 
@@ -4962,7 +4969,7 @@ function _logBibliaEvent({ gasIdx, cardId, lineIdx, cond = 'PRAWDA', raw }){
   const hexId    = cardId !== null && cardId !== undefined
     ? '#' + cardId.toString(16).toUpperCase().padStart(2,'0') : 'TERMINAL';
   const lineRef  = lineIdx !== null && lineIdx !== undefined ? ` L${lineIdx + 1}` : '';
-  const gasLabel = gasIdx !== null && gasIdx !== undefined ? `GAZ ${gasIdx + 1}` : 'GLOBAL';
+  const gasLabel = source ?? (gasIdx !== null && gasIdx !== undefined ? `GAZ ${gasIdx + 1}` : 'GLOBAL');
 
   if(bibliaState.verbose){
     bibliaLog.push([
@@ -4985,18 +4992,86 @@ function _logBibliaEvent({ gasIdx, cardId, lineIdx, cond = 'PRAWDA', raw }){
   if(last) last._raw = raw;
 }
 
+function bibliaExportTxt(){
+  const lines = bibliaLog._entries().map(e => {
+    const addr  = e.addr != null ? String(e.addr).padEnd(10) : '          ';
+    const segs  = e.segments.map(s => s.text).join('');
+    return addr + segs;
+  });
+  const txt  = lines.join('\n');
+  const blob = new Blob([txt], { type: 'text/plain' });
+  const url  = URL.createObjectURL(blob);
+  const a    = document.createElement('a');
+  a.href     = url;
+  a.download = `snie_biblia_${_frameCount}.txt`;
+  a.click();
+  URL.revokeObjectURL(url);
+  setStatus(`Biblia · zapisano ${lines.length} wpisów`);
+}
+
+function bibliaImportTxt(text){
+  const lines = text.split('\n');
+  let genesisMode = false;
+  let executed = 0, skipped = 0;
+
+  for(const raw of lines){
+    const trimmed = raw.trim();
+    if(!trimmed || trimmed === '---') continue;
+
+    // Nagłówki @NAZWA — przyszłe grupy
+    if(trimmed.startsWith('@')){
+      genesisMode = trimmed === '@GENESIS';
+      continue;
+    }
+
+    // Odetnij adres (do pierwszej spacji po N.M lub @xxx)
+    const withoutAddr = raw.replace(/^\s*[\d@][^\s]*\s+/, '').trim();
+    if(!withoutAddr) continue;
+
+    // Odetnij prefix źródła: GLOBAL / INTERFACE / GAZ N
+    const cmd = withoutAddr.replace(/^(GLOBAL|INTERFACE|GAZ\s+\d+)\s+/i, '').trim();
+    if(!cmd) continue;
+
+    // Wykonaj — genesis lub replay
+    _bibliaReplay = !genesisMode;  // genesis = normalny log, replay = bez
+    try { termExecute(cmd); executed++; }
+    catch(e){ skipped++; }
+    _bibliaReplay = false;
+  }
+  setStatus(`Biblia · wczytano ${executed} komend${skipped ? ` (${skipped} błędów)` : ''}`);
+}
+
 function drawBibliaPanel(ui){
   const act = ui.buttonGroup([
     { label: bibliaState.paused  ? 'Wznów'  : 'Pauza',
       active: bibliaState.paused, icon: bibliaState.paused ? ICONS.play : ICONS.pause },
     { label: bibliaState.verbose ? 'Pełna'  : 'Skrócona',
       active: bibliaState.verbose },
-    { label: 'Wyczyść', icon: ICONS.usun, danger: true,
+    { label: 'Zapisz .txt', icon: ICONS.zapisz,
       disabled: bibliaLog.length === 0 },
+    { label: 'Wczytaj .txt', icon: ICONS.wczytaj },
   ]);
   if(act === 0) bibliaState.paused  = !bibliaState.paused;
   if(act === 1) bibliaState.verbose = !bibliaState.verbose;
-  if(act === 2) bibliaLog.clear();
+  if(act === 2) bibliaExportTxt();
+  if(act === 3){
+    const inp = document.createElement('input');
+    inp.type   = 'file';
+    inp.accept = '.txt,text/plain';
+    inp.onchange = e => {
+      const f = e.target.files[0]; if(!f) return;
+      const r = new FileReader();
+      r.onload = ev => bibliaImportTxt(ev.target.result);
+      r.readAsText(f, 'utf-8');
+    };
+    inp.click();
+  }
+
+  const act2 = ui.buttonGroup([
+    { label: 'Wyczyść', icon: ICONS.usun, danger: true,
+      disabled: bibliaLog.length === 0 },
+  ]);
+  if(act2 === 0) bibliaLog.clear();
 
   ui.display('Wpisów', bibliaLog.length, UI_COLORS.dim);
   bibliaLog.draw(ui, { empty: 'Brak wpisów — uruchom fiszki lub wpisz komendę' });
@@ -6169,6 +6244,9 @@ function fiszkiDuplicateCard(id){
 let _fiszkCurrentGas  = null;
 const _FISZK_MAX_DEPTH = 8;
 let   _fiszkCallDepth  = 0;
+let   _bibliaReplay    = false;
+let   _bibliaGenesis   = false;
+let   _fromScript      = false;  // true podczas termExecute / fiszka — odróżnia UI od skryptu
 
 function fiszkiGetForGas(gi){
   return fiszkiState.cards.filter(c => c.gases.includes(gi));
@@ -6210,6 +6288,7 @@ function _fiszkiRunCardForGas(id, gi){
   if(!card) return;
   const prev = _fiszkCurrentGas;
   _fiszkCurrentGas = gi;
+  const prevFS2 = _fromScript; _fromScript = true;
   const lines = card.text.split('\n');
   for(let li = 0; li < lines.length; li++){
     const t = lines[li].trim();
@@ -6218,6 +6297,7 @@ function _fiszkiRunCardForGas(id, gi){
       termExecute(t);
     }
   }
+  _fromScript = prevFS2;
   _fiszkCurrentGas = prev;
 }
 
@@ -7763,11 +7843,16 @@ const termState = {
 
 const TERM_VERBS = {
   'USTAW':'set','SET':'set',
-  'CZYTAJ':'get','GET':'get','CZYTAJ':'get',
+  'CZYTAJ':'get','GET':'get',
   'DODAJ':'add','ADD':'add',
   'USUŃ':'reset','RESET':'reset','USUN':'reset',
   'DEF':'def','ZDEFINIUJ':'def',
   'WYWOŁAJ':'call','CALL':'call','WYWOLAJ':'call',
+  'LOSUJ':'action','RANDOMIZE':'action',
+  'TASUJ':'action','SHUFFLE':'action',
+  'PRZEBUDUJ':'action','REBUILD':'action',
+  'PAUZA':'action','PAUSE':'action',
+  'GRAJ':'action','PLAY':'action',
 };
 
 const TERM_GLOBAL = {
@@ -7796,7 +7881,8 @@ const TERM_GLOBAL = {
   'AMANDA ZYCIE':'sim.amandaLife',
   'AUDIO GAZ':'audio.targetGas','AUDIO SIŁA':'audio.strength',
   'AUDIO SILA':'audio.strength','AUDIO WYGŁADZENIE':'audio.smoothing',
-  'AUDIO WYGŁADZENIE':'audio.smoothing','AUDIO NUTA':'audio.onsetNote',
+  'AUDIO WYGLADZENIE':'audio.smoothing','AUDIO NUTA':'audio.onsetNote',
+  'POWIĄŻ':'audio.driveEnabled','POWIAZ':'audio.driveEnabled',
 };
 
 const TERM_GAS = {
@@ -7854,6 +7940,10 @@ function termExecute(rawLine) {
   const line = rawLine.trim();
   if (!line) return;
   termPush(line, 'cmd');
+
+  // _fromScript — sygnalizuje logParamChange że zmiana pochodzi ze skryptu, nie UI
+  const prevFromScript = _fromScript;
+  _fromScript = true;
 
   // Loguj do Biblii tylko komendy z terminala (nie rekurencyjne wywołania z fiszek)
   if(_fiszkCurrentGas === null && _fiszkCallDepth === 0){
@@ -7928,6 +8018,26 @@ function termExecute(rawLine) {
   }
   if (verb === 'def') {
     termPush(`✗ ${tokens[0]} — wkrótce™`, 'err');
+    return;
+  }
+  if (verb === 'action') {
+    const t = tokens[0];
+    if(t === 'LOSUJ' || t === 'RANDOMIZE'){
+      writeLayerData(true); randomizeEmitters();
+      termPush('✓ Losuj — nowe DNA i emittery', 'ok');
+    } else if(t === 'TASUJ' || t === 'SHUFFLE'){
+      resetParticles();
+      termPush('✓ Tasuj — cząstki przetasowane', 'ok');
+    } else if(t === 'PRZEBUDUJ' || t === 'REBUILD'){
+      rebuildDebounced(0);
+      termPush('✓ Przebuduj', 'ok');
+    } else if(t === 'PAUZA' || t === 'PAUSE'){
+      simState.paused = true;
+      termPush('✓ Pauza', 'ok');
+    } else if(t === 'GRAJ' || t === 'PLAY'){
+      simState.paused = false;
+      termPush('✓ Graj', 'ok');
+    }
     return;
   }
   if (verb === 'call') {
