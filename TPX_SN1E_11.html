@@ -4979,19 +4979,16 @@ function _logSeedEvent(context){
 // ── @GENESIS — dump wszystkich parametrów jako USTAW ─────────────────
 function bibliaGenesis(){
   // Nie duplikuj — jeśli już mamy wpisy genesis, skip
-  if(bibliaLog._entries().some(e => e.addr && String(e.addr).startsWith('0.'))) return;
+  if(bibliaLog._entries().some(e => e.addr === '0.0')) return;
   _bibliaGenesis = true;
   let sub = 0;
-  bibliaLog.pushNote('@GENESIS', UI_COLORS.acc, '0.0');
-  // Seed — wyróżniony jako pierwszy wpis genesis
+  // 0.0 = seed — specjalny pierwszy wpis, zawsze, format: #HEX
   const _genSH = sessionSeedHex();
-  sub++;
   bibliaLog.push([
-    { text: 'SEED', color: UI_COLORS.acc, bold: true },
-    { text: '  #' + _genSH, color: UI_COLORS.text },
-  ], `0.${sub}`);
-  { const _ge = bibliaLog._entries()[bibliaLog._entries().length-1]; if(_ge) _ge._raw = `USTAW ZIARNO ${parseInt(_genSH,16)}`; }
-  const skip = new Set(['audio.seek', 'sim.seed']);  // seed written above
+    { text: '#' + _genSH, color: UI_COLORS.acc, bold: true },
+  ], '0.0');
+  { const _gs = bibliaLog._entries()[bibliaLog._entries().length-1]; if(_gs) _gs._raw = `USTAW ZIARNO ${parseInt(_genSH,16)}`; }
+  const skip = new Set(['audio.seek', 'sim.seed']);
   for(const [id, reg] of Object.entries(REG.params)){
     if(skip.has(id) || typeof reg.get !== 'function') continue;
     // Pomiń gazy których nie ma w symulacji
@@ -5179,109 +5176,93 @@ function bibliaSchedulerTick(){
   }
 }
 
-// ── bibliaLoadForPlayback — wczytaj plik i przygotuj do odtworzenia ──
-// Nie wykonuje żadnych komend — scheduler zrobi to w swoim czasie.
+// ── bibliaLoadForPlayback — 10-krokowy protokół importu ──────────────
+// 1. Zatrzymaj czas, ustaw na -1
+// 2. Cleanup → minimal waiting-for-seed state
+// 3. Walidacja pliku
+// 4. Wyczyść biblię
+// 5. Wyciągnij SEED z -1.seed i wstaw do systemu
+// 6. Dokończ cleanup z prawidłowym seedem
+// 7. Załaduj resztę wpisów do bibliaLog
+// 8. Puść od klatki 1
+// 9. Scheduler czeka z klatką N aż wszystkie wpisy N wykonane
+// 10. Readout nie loguje (cały import pod _bibliaReplay = true)
 function bibliaLoadForPlayback(text){
-  // 1. Wyczyść obecną biblię
+  // 1. Zatrzymaj
+  simState.paused = true;
+  _frameCount     = -1;
+  _gpuFrameCount  = 0;
+  _simAccum       = 0;
+  _simReady       = false;
+
+  // 3. Walidacja
+  const lines = text.split('\n').map(l => l.trimEnd());
+  if(!lines.some(l => l.includes('@GENESIS'))){
+    setStatus('Biblia · błąd: brak @GENESIS w pliku');
+    simState.paused = false;
+    return;
+  }
+
+  // 4. Wyczyść biblię
   bibliaLog.clear();
+  bibliaState._lastFrame = -1;
+  bibliaState._subIdx    = 0;
+  bibliaState._schedIdx  = 0;
+  bibliaState.playback   = false;
 
-  // 2. Parsuj plik i ładuj wpisy do bibliaLog z _raw
-  const lines = text.split('\n');
+  // 5. Wyciągnij SEED z 0.0 (musi być przed rebuild)
+  // Format: "0.0       #8CE17613" lub "0.0   GLOBAL  #8CE17613"
+  const seedLine = lines.find(l => /^\s*0\.0\b/.test(l));
+  if(seedLine){
+    const seedMatch = seedLine.match(/#([0-9A-Fa-f]{1,8})/);
+    if(seedMatch){
+      setSessionSeed(parseInt(seedMatch[1], 16));
+    }
+  }
+
+  // Cały import pod _bibliaReplay = true — readout nie trafia do Biblii (krok 10)
+  const prevReplay = _bibliaReplay;
+  const prevFS     = _fromScript;
+  const prevGen    = _bibliaGenesis;
+  _bibliaReplay = true;
+  _fromScript   = true;
+  _bibliaGenesis = true;
+
+  // 6. Cleanup z prawidłowym seedem — rebuild czyści stan GPU
+  rebuildDebounced(0);
+
+  // 7. Parsuj i załaduj wpisy DO BIBLII (bez wykonywania)
   let genesisMode = false;
-
   for(const raw of lines){
     const trimmed = raw.trim();
     if(!trimmed || trimmed === '---'){ genesisMode = false; continue; }
+    if(trimmed.startsWith('@')){ genesisMode = trimmed === '@GENESIS'; continue; }
 
-    if(trimmed.startsWith('@')){
-      genesisMode = trimmed === '@GENESIS';
-      if(genesisMode) bibliaLog.pushNote('@GENESIS', UI_COLORS.acc, '0.0');
-      continue;
-    }
-
-    // Parsuj adres
-    const addrMatch = raw.match(/^\s*([\d@][^\s]*)/);
+    const addrMatch = raw.match(/^\s*(-?[\d][^\s]*)/);
     const addr = addrMatch ? addrMatch[1] : null;
 
-    // Parsuj źródło i komendę
-    const withoutAddr = raw.replace(/^\s*[\d@][^\s]*\s+/, '').trim();
-    const cmd = withoutAddr.replace(/^(GLOBAL|INTERFACE|GAZ\s+\d+)\s+/i, '').trim();
-    if(!cmd) continue;
+    // Wyodrębnij komendę — odetnij adres i prefix źródła (GLOBAL/INTERFACE/SEED/GAZ N)
+    const withoutAddr = raw.replace(/^\s*-?[\d][^\s]*\s+/, '').trim();
+    const cmd = withoutAddr
+      .replace(/^(GLOBAL|INTERFACE|SEED|GAZ\s+\d+)\s+/i, '')
+      .trim();
+    if(!cmd || cmd.startsWith('@')) continue;
 
-    // Dodaj wpis do bibliaLog (bez wykonywania)
     const col = genesisMode ? UI_COLORS.dim : UI_COLORS.text;
     bibliaLog.push([{ text: cmd, color: col }], addr);
     const last = bibliaLog._entries()[bibliaLog._entries().length - 1];
     if(last) last._raw = cmd;
   }
 
-  // 3. Reset framecount i stan biblia
-  _frameCount    = -1;
-  _gpuFrameCount = 0;
-  _simAccum      = 0;
-  _simReady      = false;
-  bibliaState._lastFrame = -1;
-  bibliaState._subIdx    = 0;
-  bibliaState._schedIdx  = 0;
-  bibliaState.playback   = true;
+  _bibliaReplay  = prevReplay;
+  _fromScript    = prevFS;
+  _bibliaGenesis = prevGen;
 
-  // 4. Rebuild — czysty stan GPU (ghost defaults przed frame 0)
-  rebuildDebounced(0);
+  // 8. Puść od klatki 0 — scheduler wykona genesis (0.x) i resztę w swoich timestampach
+  bibliaState.playback = true;
+  simState.paused      = false;
 
-  setStatus(`Biblia · załadowano ${bibliaLog.length} wpisów · playback start`);
-}
-
-// ── CHAOSY — lista parametrów niedeterministycznych ───────────────────
-function drawChaosynPanel(ui){
-  const ctx = ui.ctx;
-  const p = ui.p;
-
-  // Objaśnienie modelu deterministyczności
-  ctx.save();
-  ctx.fillStyle = UI_COLORS.dim;
-  ctx.font = '10px "Inter",system-ui,sans-serif';
-  const note = 'Symulacja jest deterministyczna · niedeterminizm = inicjalizacja (LOSUJ)';
-  ctx.fillText(note, p + 4, ui.y + 12);
-  ctx.restore();
-  ui.y += 18;
-
-  // Sprawdzaj zachowania kwantowe per gaz
-  for(let gi = 0; gi < simState.layerCount; gi++){
-    const g = simState.gases[gi];
-    const beh = g?.dec?.behavior ?? 0;
-    const isQuantum = beh === 2;  // Kwantowy - tunel 20%
-    if(!isQuantum) continue;
-
-    const col = g.color || UI_COLORS.gas;
-    ctx.save();
-    ctx.fillStyle = col;
-    ctx.font = 'bold 11px "Inter",system-ui,sans-serif';
-    ctx.fillText(`GAZ ${gi+1}`, p + 4, ui.y + 14);
-    ctx.restore();
-    ui.y += 18;
-
-    const val = g.dec.behavior;
-    ui.display('Zachowanie', BEH_OPTIONS[val]?.lbl ?? String(val), UI_COLORS.negative);
-    ui.display('Uwaga', 'hash(seed+time) · nie Math.random()', UI_COLORS.dim);
-  }
-
-  // Pokaż globalne chaotic:true params
-  const hardChaotic = Object.entries(REG.params).filter(([,reg]) => reg.chaotic === true);
-  if(hardChaotic.length){
-    ui.header('Zawsze chaotyczne');
-    for(const [id, reg] of hardChaotic){
-      const val = reg.get ? reg.get() : '?';
-      const fmt = reg.fmt ? reg.fmt(val) : String(val);
-      ui.display(reg.label, fmt, UI_COLORS.negative);
-    }
-  }
-
-  if(hardChaotic.length === 0 && !Array.from({length:simState.layerCount},(_,i)=>simState.gases[i]?.dec?.behavior).includes(2)){
-    ctx.fillStyle = UI_COLORS.dim;
-    ctx.font = '11px "Inter",system-ui,sans-serif';
-    ctx.fillText('Brak aktywnych chaotycznych elementów', p + 4, ui.y + 14);
-    ui.y += 20;
-  }
+  setStatus(`Biblia · załadowano ${bibliaLog.length} wpisów · SEED #${sessionSeedHex()} · playback start`);
 }
 
 function drawBibliaPanel(ui){
