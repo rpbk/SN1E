@@ -8330,6 +8330,7 @@ const TERM_VERBS = {
   'DODAJ':'action','ADD GAZ':'action',
   'DUPLIKUJ':'action','DUPLICATE':'action',
   'USUŃ GAZ':'action','USUN GAZ':'action',
+  'OKNO':'action',
 };
 
 const TERM_GLOBAL = {
@@ -8363,6 +8364,8 @@ const TERM_GLOBAL = {
   'AUDIO SILA':'audio.strength','AUDIO WYGŁADZENIE':'audio.smoothing',
   'AUDIO WYGLADZENIE':'audio.smoothing','AUDIO NUTA':'audio.onsetNote',
   'POWIĄŻ':'audio.driveEnabled','POWIAZ':'audio.driveEnabled',
+  'CZĄSTKI NA GAZ':'sim.perLayer','CZASTKI NA GAZ':'sim.perLayer',
+  'WSPÓLNA MAPA':'sim.commonMapMode','WSPOLNA MAPA':'sim.commonMapMode',
 };
 
 const TERM_GAS = {
@@ -8536,8 +8539,27 @@ function termExecute(rawLine) {
       const _tgtGi = tokens[2] ? parseInt(tokens[2]) - 1 : selectedLayer;
       if(simState.layerCount <= 1){ termPush('✗ Nie można usunąć ostatniego gazu', 'err'); }
       else { selectedLayer = _tgtGi; removeSelectedGas(); rebuildDebounced(0); termPush(`✓ Usuń G${_tgtGi+1}`, 'ok'); }
+    } else if(t === 'OKNO'){
+      // OKNO <id> POKAŻ | SCHOWAJ | PRZEŁĄCZ
+      const winId  = tokens[1]?.toLowerCase();
+      const action = (tokens[2] || 'PRZEŁĄCZ').toUpperCase();
+      if(!winId){ termPush('✗ OKNO — podaj id okna (np. OKNO biblia POKAŻ)', 'err'); }
+      else {
+        const win = winManager.get(winId);
+        if(!win){ termPush(`✗ OKNO — brak okna "${winId}"`, 'err'); }
+        else {
+          if(action === 'POKAŻ' || action === 'POKAZ' || action === 'SHOW'){
+            win.visible = true; winManager.bringToFront(winId);
+          } else if(action === 'SCHOWAJ' || action === 'HIDE'){
+            win.visible = false;
+          } else {
+            win.visible = !win.visible;
+            if(win.visible) winManager.bringToFront(winId);
+          }
+          termPush(`✓ OKNO ${winId} → ${win.visible ? 'widoczne' : 'ukryte'}`, 'ok');
+        }
+      }
     }
-    _termDone(); return;
   }
   if (verb === 'call') {
     // WYWOŁAJ BIBLIA N.M — replay wpisu z Biblii po adresie
