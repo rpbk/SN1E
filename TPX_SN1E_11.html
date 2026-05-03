@@ -1093,8 +1093,10 @@ function applyTheme(name){
       });
     }
   }
-  // Odśwież LabTextArea overlaye — szanuj pinned theme (np. cymTA zawsze light)
+  // Odśwież LabTextArea overlaye — szanuj pinned theme
   for(const lta of _labTextAreas) lta.applyTheme(lta._pinned ? lta._theme : name);
+  // Odśwież kolory składni Biblii
+  SYNTAX_COLORS = SYNTAX_THEMES[name === 'dark' ? 'dark' : 'light'];
   // Canvas background
   document.body.style.background = name === 'dark' ? '#0a0a10' : '#111';
   if(typeof renderUI === 'function') renderUI();
@@ -5171,18 +5173,30 @@ function _bibliaRenderEntry(entry){
   }
 }
 
-// ── Kolory składni Biblii ─────────────────────────────────────────────
-// System kolorowania: czasownik, podmiot, parametr, wartość
-// TODO: propagować te kolory do autocomplete terminala i edytora fiszek
-const SYNTAX_COLORS = {
-  verb:    '#7dd3fc',   // jasny niebieski — USTAW DODAJ CZYTAJ LOSUJ
-  subject: null,        // kolor gazu (dynamiczny) lub dim dla GLOBAL
-  param:   '#d9f99d',   // jasna zieleń — nazwa parametru
-  value:   '#fde68a',   // żółty — wartość liczbowa
-  color:   '#f9a8d4',   // różowy — wartość #hex
-  keyword: '#c4b5fd',   // fiolet — DNA XOR AND etc
-  dim:     null,        // → UI_COLORS.dim
+// ── Kolory składni Biblii — theme-aware ──────────────────────────────
+// TODO: propagować do autocomplete terminala i edytora fiszek
+const SYNTAX_THEMES = {
+  dark: {
+    verb:    '#7dd3fc',  // niebieski
+    subject: '#86efac',  // zielony
+    param:   '#fde68a',  // żółty
+    value:   '#f1f5f9',  // jasny (prawie biały)
+    hexcol:  '#f9a8d4',  // różowy — #hex
+    keyword: '#c4b5fd',  // fiolet — XOR AND DNA
+  },
+  light: {
+    verb:    '#0369a1',  // ciemny niebieski
+    subject: '#166534',  // ciemny zielony
+    param:   '#92400e',  // ciemny amber
+    value:   '#1e293b',  // ciemny
+    hexcol:  '#9d174d',  // ciemny różowy
+    keyword: '#6d28d9',  // ciemny fiolet
+  },
 };
+// Aktualny zestaw — aktualizowany przez applyTheme()
+let SYNTAX_COLORS = SYNTAX_THEMES.dark;
+// Hook applyTheme żeby zmieniał kolory składni
+const _origApplyTheme_syntax = typeof applyTheme === 'function' ? applyTheme : null;
 
 const TERM_VERBS_SET = new Set(['USTAW','SET','DODAJ','ADD','CZYTAJ','GET',
   'LOSUJ','TASUJ','PRZEBUDUJ','GRAJ','PAUZA','WYWOŁAJ','WYWOLAJ','CALL',
@@ -5191,10 +5205,11 @@ const DNA_WORDS = new Set(['XOR','AND','OR','NAND','NOR','XNOR','ZERO','JEDEN',
   'A','B','IMPL','NOT-A','NOT-B','B>A','A>B']);
 
 function _bibliaSyntaxSegments(cmd, isGenesis){
-  if(isGenesis) return [{ text: cmd, color: UI_COLORS.dim }];
-
   const tokens = cmd.trim().split(/\s+/);
   if(!tokens.length) return [{ text: cmd }];
+
+  // Genesis entries: dim verb, reszta normalnie ale bledsze
+  const verbColor = isGenesis ? UI_COLORS.dim : SYNTAX_COLORS.verb;
 
   const segs = [];
   let i = 0;
@@ -5202,42 +5217,39 @@ function _bibliaSyntaxSegments(cmd, isGenesis){
   // Czasownik
   const verb = tokens[0].toUpperCase();
   if(TERM_VERBS_SET.has(verb)){
-    segs.push({ text: tokens[i++], color: SYNTAX_COLORS.verb, bold: true });
+    segs.push({ text: tokens[i++], color: verbColor, bold: !isGenesis });
     if(i < tokens.length) segs.push({ text: ' ' });
   }
 
-  // GAZ N — podmiot (kolor gazu jeśli możliwe)
+  // GAZ N — stały kolor podmiotu (nie kolor gazu — mogłby być nieczytelny)
   if(i < tokens.length && tokens[i].toUpperCase() === 'GAZ' && tokens[i+1]){
-    const gi = parseInt(tokens[i+1]) - 1;
-    const gasCol = (gi >= 0 && gi < simState.layerCount)
-      ? (simState.gases[gi]?.color || UI_COLORS.gas)
-      : UI_COLORS.dim;
-    segs.push({ text: tokens[i] + ' ' + tokens[i+1], color: gasCol, bold: true });
+    const subjectColor = isGenesis ? UI_COLORS.dim : SYNTAX_COLORS.subject;
+    segs.push({ text: tokens[i] + ' ' + tokens[i+1], color: subjectColor, bold: !isGenesis });
     segs.push({ text: ' ' });
     i += 2;
   }
 
-  // Reszta — parametr + wartość
-  // Szukamy gdzie kończy się parametr a zaczyna wartość
-  // Heurystyka: ostatni token jest wartością (liczba, #hex, ON/OFF, TAK/NIE, DNA word)
+  // Parametr + wartość
   if(i < tokens.length){
     const rest = tokens.slice(i);
     const lastT = rest[rest.length - 1];
-    const isValue = /^-?[\d.]+$/.test(lastT)           // liczba
-                 || /^#[0-9A-Fa-f]{3,8}$/.test(lastT)  // hex kolor
-                 || DNA_WORDS.has(lastT.toUpperCase())  // DNA keyword
+    const isValue = /^-?[\d.]+$/.test(lastT)
+                 || /^#[0-9A-Fa-f]{3,8}$/.test(lastT)
+                 || DNA_WORDS.has(lastT.toUpperCase())
                  || ['ON','OFF','TAK','NIE','PRZÓD','WSTECZ'].includes(lastT.toUpperCase());
 
     if(rest.length > 1 && isValue){
-      const paramStr = rest.slice(0, -1).join(' ');
-      segs.push({ text: paramStr, color: SYNTAX_COLORS.param });
+      const paramColor = isGenesis ? UI_COLORS.dim : SYNTAX_COLORS.param;
+      const valColor   = isGenesis ? UI_COLORS.dim
+                       : /^#/.test(lastT)                        ? SYNTAX_COLORS.hexcol
+                       : DNA_WORDS.has(lastT.toUpperCase())      ? SYNTAX_COLORS.keyword
+                       : SYNTAX_COLORS.value;
+      segs.push({ text: rest.slice(0, -1).join(' '), color: paramColor });
       segs.push({ text: ' ' });
-      const valColor = /^#/.test(lastT) ? SYNTAX_COLORS.color
-                     : DNA_WORDS.has(lastT.toUpperCase()) ? SYNTAX_COLORS.keyword
-                     : SYNTAX_COLORS.value;
       segs.push({ text: lastT, color: valColor });
     } else {
-      segs.push({ text: rest.join(' '), color: SYNTAX_COLORS.param });
+      const col = isGenesis ? UI_COLORS.dim : SYNTAX_COLORS.param;
+      segs.push({ text: rest.join(' '), color: col });
     }
   }
 
