@@ -3589,10 +3589,10 @@ regParam({id:'sim.amandaBits',   label:'Głębia bitowa',  type:'list',opts:['Ni
 regParam({id:'sim.amandaDna',    label:'Reguła DNA',     type:'list',opts:['Nie','Tak'],get:()=>simState.amandaDna?1:0,   set:v=>{simState.amandaDna=!!v;}});
 regParam({id:'sim.amandaSensor', label:'Preset sensora', type:'list',opts:['Nie','Tak'],get:()=>simState.amandaSensor?1:0,set:v=>{simState.amandaSensor=!!v;}});
 regParam({id:'sim.amandaLife',   label:'Preset życia',   type:'list',opts:['Nie','Tak'],get:()=>simState.amandaLife?1:0,  set:v=>{simState.amandaLife=!!v;}});
-regParam({id:'sim.brownMode',label:'Tryb Browna',type:'list',chaotic:true,opts:['Wył','Kolonia','Indywidualny'],
+regParam({id:'sim.brownMode',label:'Tryb Browna',type:'list',opts:['Wył','Kolonia','Indywidualny'],
   get:()=>['off','colony','individual'].indexOf(simState.brownMode),
   set:v=>{simState.brownMode=['off','colony','individual'][v]; renderUI();}});
-regParam({id:'sim.brownFirst',chaotic:true,label:'Browna · pierwsza noga',type:'list',opts:['Lewo','Prawo'],
+regParam({id:'sim.brownFirst',label:'Browna · pierwsza noga',type:'list',opts:['Lewo','Prawo'],
   get:()=>simState.brownFirst==='right'?1:0,
   set:v=>{simState.brownFirst=v?'right':'left';}});
 regParam({id:'sim.observerLink',label:'👁 powiąż zoom z obserwatorem',type:'list',opts:['OFF','ON'],
@@ -3716,7 +3716,7 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     fmt:v=>(v/100).toFixed(2),
     get:()=>Math.round((g().sampler.emptyBias??0.0)*100),
     set:v=>{g().sampler.emptyBias=v/100; layersDirty=true; writeLayerData(false);}});
-  regParam({id:`g${gi}.d.beh`,label:'Zachowanie',chaotic:true,type:'list',opts:BEH_OPTIONS.map(o=>o.lbl),get:()=>g().dec.behavior,set:v=>{g().dec.behavior=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
+  regParam({id:`g${gi}.d.beh`,label:'Zachowanie',chaotic:'conditional',type:'list',opts:BEH_OPTIONS.map(o=>o.lbl),get:()=>g().dec.behavior,set:v=>{g().dec.behavior=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
   regParam({id:`g${gi}.m.lifespan`,label:'Długość życia',type:'number',min:0,max:36000,step:30,
     fmt:v=>v===0?'∞':String(v),
     get:()=>g().motion.lifespan||0,
@@ -3746,7 +3746,7 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     opts:['Losowa','Zachowana','Emiter'],
     get:()=>{ const m=gasLife(g()).birth; return m==='keep'?1:m==='emitter'?2:0; },
     set:v=>{ if(!g().life) g().life={}; g().life.birth=['random','keep','emitter'][v]; layersDirty=true; writeLayerData(false); }});
-  regParam({id:`g${gi}.life.spawnRate`,label:'Tempo spawnu',chaotic:true,type:'number',min:0,max:100,step:0.5,
+  regParam({id:`g${gi}.life.spawnRate`,label:'Tempo spawnu',type:'number',min:0,max:100,step:0.5,
     fmt:v=>Number(v).toFixed(1)+'%',
     get:()=>Math.round((((g().life&&g().life.spawnRate)||0)*1000))/10,
     set:v=>{ if(!g().life) applyLifePreset(g(),'rebirth'); g().life.spawnRate=Math.max(0,Math.min(1.0, Number(v)/100)); layersDirty=true; writeLayerData(false); }});
@@ -5119,10 +5119,13 @@ function bibliaSchedulerTick(){
     if(entryFrame > _frameCount){ break; } // przyszłość — czekamy
 
     // entryFrame <= _frameCount — czas (catch-up dla genesis i spóźnionych)
-    const prevFS = _fromScript;
-    _fromScript = true;
+    const prevFS  = _fromScript;
+    const prevBR  = _bibliaReplay;
+    _fromScript   = true;
+    _bibliaReplay = true;   // scheduler = replay, nie loguj ponownie do Biblii
     try { termExecute(e._raw); } catch(_){}
-    _fromScript = prevFS;
+    _fromScript   = prevFS;
+    _bibliaReplay = prevBR;
     bibliaState._schedIdx++;
     fired++;
   }
@@ -5189,51 +5192,51 @@ function drawChaosynPanel(ui){
   const ctx = ui.ctx;
   const p = ui.p;
 
-  const chaoticParams = Object.entries(REG.params).filter(([id, reg]) => reg.chaotic);
+  // Objaśnienie modelu deterministyczności
+  ctx.save();
+  ctx.fillStyle = UI_COLORS.dim;
+  ctx.font = '10px "Inter",system-ui,sans-serif';
+  const note = 'Symulacja jest deterministyczna · niedeterminizm = inicjalizacja (LOSUJ)';
+  ctx.fillText(note, p + 4, ui.y + 12);
+  ctx.restore();
+  ui.y += 18;
 
-  if(chaoticParams.length === 0){
+  // Sprawdzaj zachowania kwantowe per gaz
+  for(let gi = 0; gi < simState.layerCount; gi++){
+    const g = simState.gases[gi];
+    const beh = g?.dec?.behavior ?? 0;
+    const isQuantum = beh === 2;  // Kwantowy - tunel 20%
+    if(!isQuantum) continue;
+
+    const col = g.color || UI_COLORS.gas;
+    ctx.save();
+    ctx.fillStyle = col;
+    ctx.font = 'bold 11px "Inter",system-ui,sans-serif';
+    ctx.fillText(`GAZ ${gi+1}`, p + 4, ui.y + 14);
+    ctx.restore();
+    ui.y += 18;
+
+    const val = g.dec.behavior;
+    ui.display('Zachowanie', BEH_OPTIONS[val]?.lbl ?? String(val), UI_COLORS.negative);
+    ui.display('Uwaga', 'hash(seed+time) · nie Math.random()', UI_COLORS.dim);
+  }
+
+  // Pokaż globalne chaotic:true params
+  const hardChaotic = Object.entries(REG.params).filter(([,reg]) => reg.chaotic === true);
+  if(hardChaotic.length){
+    ui.header('Zawsze chaotyczne');
+    for(const [id, reg] of hardChaotic){
+      const val = reg.get ? reg.get() : '?';
+      const fmt = reg.fmt ? reg.fmt(val) : String(val);
+      ui.display(reg.label, fmt, UI_COLORS.negative);
+    }
+  }
+
+  if(hardChaotic.length === 0 && !Array.from({length:simState.layerCount},(_,i)=>simState.gases[i]?.dec?.behavior).includes(2)){
     ctx.fillStyle = UI_COLORS.dim;
     ctx.font = '11px "Inter",system-ui,sans-serif';
-    ctx.fillText('Brak oflagowanych parametrów chaotycznych', p + 4, ui.y + 14);
+    ctx.fillText('Brak aktywnych chaotycznych elementów', p + 4, ui.y + 14);
     ui.y += 20;
-    return;
-  }
-
-  // Grupuj po gazie
-  const byGas = {};
-  const globals = [];
-  for(const [id, reg] of chaoticParams){
-    const gm = id.match(/^g(\d+)\./);
-    if(gm){
-      const gi = parseInt(gm[1]);
-      if(gi >= simState.layerCount) continue;
-      if(!byGas[gi]) byGas[gi] = [];
-      byGas[gi].push({ id, reg });
-    } else {
-      globals.push({ id, reg });
-    }
-  }
-
-  // Globalne
-  if(globals.length){
-    ui.header('Globalne');
-    for(const { id, reg } of globals){
-      const val = reg.get ? reg.get() : '?';
-      const fmt = reg.fmt ? reg.fmt(val) : String(val);
-      ui.display(reg.label, fmt, UI_COLORS.negative);
-    }
-  }
-
-  // Per gaz
-  for(const [giStr, items] of Object.entries(byGas)){
-    const gi = parseInt(giStr);
-    const col = simState.gases[gi]?.color || UI_COLORS.gas;
-    ui.header(`GAZ ${gi + 1}`, col);
-    for(const { id, reg } of items){
-      const val = reg.get ? reg.get() : '?';
-      const fmt = reg.fmt ? reg.fmt(val) : String(val);
-      ui.display(reg.label, fmt, UI_COLORS.negative);
-    }
   }
 }
 
