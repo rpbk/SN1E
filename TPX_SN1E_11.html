@@ -5121,9 +5121,9 @@ function _bibliaFmtVal(val){
 // Metadane zapisywane na wpisie (_meta), segmenty generowane dynamicznie
 // w draw() na podstawie aktualnego bibliaState.verbose.
 function _logBibliaEvent({ gasIdx, cardId, lineIdx, cond = 'PRAWDA', raw, source } = {}){
-  // Replay/odczyt Biblii nigdy nie może sam dopisywać do Biblii.
-  // Inaczej po dojściu do końca pliku odczyt zaczyna karmić własny log.
-  if(_bibliaReplay) return;
+  // Replay/import GENESIS nigdy nie może sam dopisywać do Biblii.
+  // Inaczej odczyt albo inicjalizacja pliku zaczyna karmić własny log.
+  if(_bibliaReplay || _bibliaGenesis) return;
   if(bibliaState.paused) return;
   if(!raw || !raw.trim() || raw.trim().startsWith('//')) return;
 
@@ -5133,47 +5133,50 @@ function _logBibliaEvent({ gasIdx, cardId, lineIdx, cond = 'PRAWDA', raw, source
   const addr = `${frame}.${bibliaState._subIdx}`;
 
   const gasCol   = _bibliaGasColor(gasIdx);
-  const hexId    = cardId !== null && cardId !== undefined
-    ? '#' + cardId.toString(16).toUpperCase().padStart(2,'00') : 'TERMINAL';
   const lineRef  = lineIdx !== null && lineIdx !== undefined ? ` L${lineIdx + 1}` : '';
-  const gasLabel = source ?? (gasIdx !== null && gasIdx !== undefined ? `GAZ ${gasIdx + 1}` : 'GLOBAL');
+  const gasLabel = gasIdx !== null && gasIdx !== undefined ? `GAZ ${gasIdx + 1}` : 'GLOBAL';
+  const eventSrc = cardId !== null && cardId !== undefined
+    ? `FISZKA #${cardId.toString(16).toUpperCase().padStart(2,'0')}${lineRef}`
+    : (source || 'TERMINAL');
 
   const cmdSegs = _bibliaSyntaxSegments(raw, false);
-  // W verbose: prefix źródła + kolorowa komenda
   const segs = bibliaState.verbose ? [
     { text: gasLabel + ' ', color: gasCol, bold: true },
-    { text: `FISZKA ${hexId}${lineRef}  `, color: UI_COLORS.acc },
+    { text: eventSrc + '  ', color: UI_COLORS.acc },
     ...cmdSegs,
   ] : cmdSegs;
   bibliaLog.push(segs, addr);
   const last = bibliaLog._entries()[bibliaLog._entries().length - 1];
   if(last){
     last._raw  = raw;
-    last._meta = { gasLabel, gasCol, source: `FISZKA ${hexId}${lineRef}`, cond };
+    last._meta = { gasLabel, gasCol, source: eventSrc, cond };
   }
 }
 
 // Generuje segmenty wpisu na podstawie aktualnego verbose mode
 function _bibliaRenderEntry(entry){
-  if(!entry._meta) return;  // genesis/notki — bez meta, segmenty statyczne
-  const m = entry._meta;
-  if(bibliaState.verbose){
-    entry.segments = [
-      { text: m.gasLabel,  color: m.gasCol,  bold: true },
-      { text: ' WOŁA ',    color: UI_COLORS.dim },
-      { text: m.source,    color: UI_COLORS.acc },
-      { text: ' JEŻELI ',  color: UI_COLORS.dim },
-      { text: m.cond, color: m.cond === 'PRAWDA' ? '#22c55e' : '#f87171' },
-      { text: '  ' },
-      { text: entry._raw,  color: UI_COLORS.text },
-    ];
-  } else {
-    entry.segments = [
-      { text: m.gasLabel, color: m.gasCol, bold: true },
-      { text: '  ', dim: true },
-      { text: entry._raw, color: UI_COLORS.text },
-    ];
+  if(!entry || !entry._raw) return;
+
+  // Skrócona = czysta komenda. Pełna = kontekst + czysta komenda.
+  // Importowane wpisy z GENESIS nie mają _meta, więc zostają czystą komendą.
+  const isGenesis = String(entry.addr ?? '').startsWith('0.');
+  const cmdSegs = _bibliaSyntaxSegments(entry._raw, isGenesis);
+
+  if(!bibliaState.verbose || !entry._meta){
+    entry.segments = cmdSegs;
+    return;
   }
+
+  const m = entry._meta;
+  entry.segments = [
+    { text: m.gasLabel + ' ', color: m.gasCol, bold: true },
+    { text: m.source + '  ', color: UI_COLORS.acc },
+    ...cmdSegs,
+  ];
+}
+
+function _bibliaRefreshAllEntries(){
+  for(const e of bibliaLog._entries()) _bibliaRenderEntry(e);
 }
 
 // ── Kolory składni Biblii — theme-aware ──────────────────────────────
@@ -5263,12 +5266,9 @@ function _bibliaSyntaxSegments(cmd, isGenesis){
 function bibliaExportTxt(){
   const lines = bibliaLog._entries().map(e => {
     const addr = e.addr != null ? String(e.addr).padEnd(10) : '          ';
-    const segs  = e.segments.filter(s => !s._verboseOnly).map(s => s.text).join('').trim();
-    if(!segs) return null;
-    const src = e._meta ? (e._meta.source.startsWith('FISZKA') ? e._meta.gasLabel + '  ' + e._meta.source
-                          : e._meta.gasLabel) : '';
-    const srcPad = src ? src.padEnd(12) : '';
-    return addr + (srcPad ? srcPad + '  ' + segs : segs);
+    const cmd  = (e._raw || e.segments.map(s => s.text).join('')).trim();
+    if(!cmd) return null;
+    return addr + cmd;
   }).filter(Boolean);
 
   const txt  = lines.join('\n');
@@ -5525,21 +5525,8 @@ function drawBibliaPanel(ui){
   if(act === 0) bibliaState.paused  = !bibliaState.paused;
   if(act === 1){
     bibliaState.verbose = !bibliaState.verbose;
-    // Re-render: verbose dodaje prefix źródła, skrócona tylko komenda
-    for(const e of bibliaLog._entries()){
-      if(!e._raw || !e._meta) continue;
-      const m = e._meta;
-      const cmdSegs = _bibliaSyntaxSegments(e._raw, false);
-      if(bibliaState.verbose){
-        e.segments = [
-          { text: m.gasLabel + ' ', color: m.gasCol, bold: true },
-          { text: m.source + '  ', color: UI_COLORS.acc },
-          ...cmdSegs,
-        ];
-      } else {
-        e.segments = cmdSegs;
-      }
-    }
+    _bibliaRefreshAllEntries();
+    renderUI();
   }
   if(act === 2) bibliaExportTxt();
   if(act === 3){
