@@ -5133,8 +5133,9 @@ function _logBibliaEvent({ gasIdx, cardId, lineIdx, cond = 'PRAWDA', raw, source
   const lineRef  = lineIdx !== null && lineIdx !== undefined ? ` L${lineIdx + 1}` : '';
   const gasLabel = source ?? (gasIdx !== null && gasIdx !== undefined ? `GAZ ${gasIdx + 1}` : 'GLOBAL');
 
-  // Placeholder segments (zastąpione przy każdym draw przez _meta)
-  bibliaLog.push([{ text: raw, color: UI_COLORS.text }], addr);
+  // Placeholder segments — zostaną nadpisane przez _bibliaRenderEntry
+  // ale dla skróconej wersji używamy też syntax coloring
+  bibliaLog.push(_bibliaSyntaxSegments(raw, false), addr);
   const last = bibliaLog._entries()[bibliaLog._entries().length - 1];
   if(last){
     last._raw  = raw;
@@ -5165,12 +5166,91 @@ function _bibliaRenderEntry(entry){
   }
 }
 
+// ── Kolory składni Biblii ─────────────────────────────────────────────
+// System kolorowania: czasownik, podmiot, parametr, wartość
+// TODO: propagować te kolory do autocomplete terminala i edytora fiszek
+const SYNTAX_COLORS = {
+  verb:    '#7dd3fc',   // jasny niebieski — USTAW DODAJ CZYTAJ LOSUJ
+  subject: null,        // kolor gazu (dynamiczny) lub dim dla GLOBAL
+  param:   '#d9f99d',   // jasna zieleń — nazwa parametru
+  value:   '#fde68a',   // żółty — wartość liczbowa
+  color:   '#f9a8d4',   // różowy — wartość #hex
+  keyword: '#c4b5fd',   // fiolet — DNA XOR AND etc
+  dim:     null,        // → UI_COLORS.dim
+};
+
+const TERM_VERBS_SET = new Set(['USTAW','SET','DODAJ','ADD','CZYTAJ','GET',
+  'LOSUJ','TASUJ','PRZEBUDUJ','GRAJ','PAUZA','WYWOŁAJ','WYWOLAJ','CALL',
+  'JEŻELI','JEZELI','IF']);
+const DNA_WORDS = new Set(['XOR','AND','OR','NAND','NOR','XNOR','ZERO','JEDEN',
+  'A','B','IMPL','NOT-A','NOT-B','B>A','A>B']);
+
+function _bibliaSyntaxSegments(cmd, isGenesis){
+  if(isGenesis) return [{ text: cmd, color: UI_COLORS.dim }];
+
+  const tokens = cmd.trim().split(/\s+/);
+  if(!tokens.length) return [{ text: cmd }];
+
+  const segs = [];
+  let i = 0;
+
+  // Czasownik
+  const verb = tokens[0].toUpperCase();
+  if(TERM_VERBS_SET.has(verb)){
+    segs.push({ text: tokens[i++], color: SYNTAX_COLORS.verb, bold: true });
+    if(i < tokens.length) segs.push({ text: ' ' });
+  }
+
+  // GAZ N — podmiot (kolor gazu jeśli możliwe)
+  if(i < tokens.length && tokens[i].toUpperCase() === 'GAZ' && tokens[i+1]){
+    const gi = parseInt(tokens[i+1]) - 1;
+    const gasCol = (gi >= 0 && gi < simState.layerCount)
+      ? (simState.gases[gi]?.color || UI_COLORS.gas)
+      : UI_COLORS.dim;
+    segs.push({ text: tokens[i] + ' ' + tokens[i+1], color: gasCol, bold: true });
+    segs.push({ text: ' ' });
+    i += 2;
+  }
+
+  // Reszta — parametr + wartość
+  // Szukamy gdzie kończy się parametr a zaczyna wartość
+  // Heurystyka: ostatni token jest wartością (liczba, #hex, ON/OFF, TAK/NIE, DNA word)
+  if(i < tokens.length){
+    const rest = tokens.slice(i);
+    const lastT = rest[rest.length - 1];
+    const isValue = /^-?[\d.]+$/.test(lastT)           // liczba
+                 || /^#[0-9A-Fa-f]{3,8}$/.test(lastT)  // hex kolor
+                 || DNA_WORDS.has(lastT.toUpperCase())  // DNA keyword
+                 || ['ON','OFF','TAK','NIE','PRZÓD','WSTECZ'].includes(lastT.toUpperCase());
+
+    if(rest.length > 1 && isValue){
+      const paramStr = rest.slice(0, -1).join(' ');
+      segs.push({ text: paramStr, color: SYNTAX_COLORS.param });
+      segs.push({ text: ' ' });
+      const valColor = /^#/.test(lastT) ? SYNTAX_COLORS.color
+                     : DNA_WORDS.has(lastT.toUpperCase()) ? SYNTAX_COLORS.keyword
+                     : SYNTAX_COLORS.value;
+      segs.push({ text: lastT, color: valColor });
+    } else {
+      segs.push({ text: rest.join(' '), color: SYNTAX_COLORS.param });
+    }
+  }
+
+  return segs.length ? segs : [{ text: cmd }];
+}
+
+// ── bibliaExportTxt — bez linii "---" ────────────────────────────────
 function bibliaExportTxt(){
   const lines = bibliaLog._entries().map(e => {
-    const addr  = e.addr != null ? String(e.addr).padEnd(10) : '          ';
-    const segs  = e.segments.map(s => s.text).join('');
-    return addr + segs;
-  });
+    const addr = e.addr != null ? String(e.addr).padEnd(10) : '          ';
+    const segs  = e.segments.filter(s => !s._verboseOnly).map(s => s.text).join('').trim();
+    if(!segs) return null;
+    const src = e._meta ? (e._meta.source.startsWith('FISZKA') ? e._meta.gasLabel + '  ' + e._meta.source
+                          : e._meta.gasLabel) : '';
+    const srcPad = src ? src.padEnd(12) : '';
+    return addr + (srcPad ? srcPad + '  ' + segs : segs);
+  }).filter(Boolean);
+
   const txt  = lines.join('\n');
   const blob = new Blob([txt], { type: 'text/plain' });
   const url  = URL.createObjectURL(blob);
@@ -5278,25 +5358,25 @@ function bibliaLoadForPlayback(text){
   _simAccum       = 0;
   _simReady       = false;
 
-  // 3. Walidacja
   const lines = text.split('\n').map(l => l.trimEnd());
-  if(!lines.some(l => l.includes('@GENESIS'))){
-    setStatus('Biblia · błąd: brak @GENESIS w pliku');
+
+  // 3. Walidacja — nowy format: musi mieć wpis 0.0 (seed)
+  if(!lines.some(l => /^\s*0\.0\b/.test(l))){
+    setStatus('Biblia · błąd: brak wpisu 0.0 (seed) w pliku');
     simState.paused = false;
     return;
   }
 
-  // 4. Wyczyść biblię
+  // 4. Wyczyść biblię i stan
   bibliaLog.clear();
   bibliaState._lastFrame = -1;
   bibliaState._subIdx    = 0;
   bibliaState._schedIdx  = 0;
   bibliaState.playback   = false;
 
-  // 5. Wyciągnij SEED z 0.0 — obsługuje bits (32 zera/jedynki), polski (8 liter), hex (#XXXXXXXX)
+  // 5. Wyciągnij SEED z 0.0 — bits/polski/hex
   const seedLine = lines.find(l => /^\s*0\.0\b/.test(l));
   if(seedLine){
-    // Próbuj kolejno: 32 bity, polskihex 8 liter, hex
     const bitsMatch  = seedLine.match(/\b([01]{32})\b/);
     const polskiMatch= seedLine.match(/\b([A-ZĄĆĘŁŃÓŚŹŻ]{8})\b/);
     const hexMatch   = seedLine.match(/#([0-9A-Fa-f]{8})/);
@@ -5305,36 +5385,39 @@ function bibliaLoadForPlayback(text){
     else if(hexMatch)    setSessionSeed(hexMatch[1]);
   }
 
-  // Cały import pod _bibliaReplay = true — readout nie trafia do Biblii (krok 10)
+  // Cały import cichy (krok 10)
   const prevReplay = _bibliaReplay;
   const prevFS     = _fromScript;
   const prevGen    = _bibliaGenesis;
-  _bibliaReplay = true;
-  _fromScript   = true;
+  _bibliaReplay  = true;
+  _fromScript    = true;
   _bibliaGenesis = true;
 
-  // 6. Cleanup z prawidłowym seedem — rebuild czyści stan GPU
-  rebuildDebounced(0);
+  // 6. Cleanup — rebuild SYNCHRONICZNY (nie debounced, żeby scheduler startował po)
+  rebuild();
 
   // 7. Parsuj i załaduj wpisy DO BIBLII (bez wykonywania)
-  let genesisMode = false;
   for(const raw of lines){
     const trimmed = raw.trim();
-    if(!trimmed || trimmed === '---'){ genesisMode = false; continue; }
-    if(trimmed.startsWith('@')){ genesisMode = trimmed === '@GENESIS'; continue; }
+    if(!trimmed || trimmed === '---') continue;
+    if(trimmed.startsWith('@')) continue;  // legacy @GENESIS — skip
 
-    const addrMatch = raw.match(/^\s*(-?[\d][^\s]*)/);
+    const addrMatch = raw.match(/^\s*(\S+)/);
     const addr = addrMatch ? addrMatch[1] : null;
+    if(!addr) continue;
 
-    // Wyodrębnij komendę — odetnij adres i prefix źródła (GLOBAL/INTERFACE/SEED/GAZ N)
-    const withoutAddr = raw.replace(/^\s*-?[\d][^\s]*\s+/, '').trim();
+    // Czy to wpis z klatki 0? (genesis)
+    const frameN = parseFloat(addr);
+    const isGenesis = !isNaN(frameN) && frameN === 0;
+
+    // Odetnij adres i prefix źródła
+    const withoutAddr = raw.replace(/^\s*\S+\s+/, '').trim();
     const cmd = withoutAddr
       .replace(/^(GLOBAL|INTERFACE|SEED|GAZ\s+\d+)\s+/i, '')
       .trim();
-    if(!cmd || cmd.startsWith('@')) continue;
+    if(!cmd) continue;
 
-    const col = genesisMode ? UI_COLORS.dim : UI_COLORS.text;
-    bibliaLog.push([{ text: cmd, color: col }], addr);
+    bibliaLog.push(_bibliaSyntaxSegments(cmd, isGenesis), addr);
     const last = bibliaLog._entries()[bibliaLog._entries().length - 1];
     if(last) last._raw = cmd;
   }
@@ -5343,7 +5426,7 @@ function bibliaLoadForPlayback(text){
   _fromScript    = prevFS;
   _bibliaGenesis = prevGen;
 
-  // 8. Puść od klatki 0 — scheduler wykona genesis (0.x) i resztę w swoich timestampach
+  // 8. Puść od klatki 0
   bibliaState.playback = true;
   simState.paused      = false;
 
