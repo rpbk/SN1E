@@ -5344,6 +5344,50 @@ function bibliaLoadForPlayback(text){
   setStatus(`Biblia · załadowano ${bibliaLog.length} wpisów · SEED #${sessionSeedHex()} · playback start`);
 }
 
+function drawChaosynPanel(ui){
+  const ctx = ui.ctx;
+  const p = ui.p;
+
+  ctx.save();
+  ctx.fillStyle = UI_COLORS.dim;
+  ctx.font = '10px "Inter",system-ui,sans-serif';
+  ctx.fillText('Symulacja jest deterministyczna · niedeterminizm = inicjalizacja (LOSUJ)', p + 4, ui.y + 12);
+  ctx.restore();
+  ui.y += 18;
+
+  // Zachowania kwantowe
+  for(let gi = 0; gi < simState.layerCount; gi++){
+    const g = simState.gases[gi];
+    if((g?.dec?.behavior ?? 0) !== 2) continue;
+    const col = g.color || UI_COLORS.gas;
+    ctx.save();
+    ctx.fillStyle = col;
+    ctx.font = 'bold 11px "Inter",system-ui,sans-serif';
+    ctx.fillText(`GAZ ${gi+1}`, p + 4, ui.y + 14);
+    ctx.restore();
+    ui.y += 18;
+    ui.display('Zachowanie', BEH_OPTIONS[2].lbl, UI_COLORS.negative);
+    ui.display('Uwaga', 'hash(seed+time) · deterministyczny', UI_COLORS.dim);
+  }
+
+  // Globalne chaotic:true
+  const hard = Object.entries(REG.params).filter(([,r]) => r.chaotic === true);
+  if(hard.length){
+    ui.header('Zawsze chaotyczne');
+    for(const [id, reg] of hard){
+      const val = reg.get ? reg.get() : '?';
+      ui.display(reg.label, reg.fmt ? reg.fmt(val) : String(val), UI_COLORS.negative);
+    }
+  }
+
+  if(!hard.length && !Array.from({length:simState.layerCount},(_,i)=>simState.gases[i]?.dec?.behavior).includes(2)){
+    ctx.fillStyle = UI_COLORS.dim;
+    ctx.font = '11px "Inter",system-ui,sans-serif';
+    ctx.fillText('Brak aktywnych chaotycznych elementów', p + 4, ui.y + 14);
+    ui.y += 20;
+  }
+}
+
 function drawBibliaPanel(ui){
   const act = ui.buttonGroup([
     { label: bibliaState.paused  ? 'Wznów'  : 'Pauza',
