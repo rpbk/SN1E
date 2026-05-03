@@ -3741,10 +3741,25 @@ regParam({id:'sim.substeps',label:'Substepy / klatka',type:'number',min:1,max:32
   fmt:v=>`${Math.round(v)}× sim`,
   get:()=>simState.simSubsteps||1,
   set:v=>{simState.simSubsteps=clamp(Math.round(v),1,32); renderUI();}});
-regParam({id:'sim.seed',label:'Seed sesji',type:'number',min:0,max:0xFFFFFFFF,step:0x1000000,
-  fmt: ()=> sessionSeedPolski() + '  #' + sessionSeedHex(),
-  get: ()=> SESSION_SEED,
-  set: v => { setSessionSeed(Math.round(v)); _logSeedEvent('EDYCJA'); }});
+// Seed jako specjalny action-param (klik → prompt z polskihex/hex)
+regParam({id:'sim.seed',label:'Seed',type:'list',
+  opts: [sessionSeedPolski() + '  #' + sessionSeedHex()],  // dynamicznie
+  get: ()=> 0,
+  set: ()=> {
+    const input = window.prompt(
+      'Wpisz seed:\n· 8 liter POLSKIHEX (np. CEBAGJUR)\n· hex #XXXXXXXX\n· 32 bity 0/1',
+      sessionSeedPolski()
+    );
+    if(input !== null && input.trim()){
+      setSessionSeed(input.trim());
+      _logSeedEvent('EDYCJA');
+      // Odśwież opts z nowym seedem
+      const reg = REG.params['sim.seed'];
+      if(reg) reg.opts = [sessionSeedPolski() + '  #' + sessionSeedHex()];
+    }
+  },
+  _seedParam: true  // marker dla renderowania
+});
 regParam({id:'sim.simFps',label:'Prędkość sym.',type:'number',min:1,max:60,step:1,
   fmt: v => v >= 60 ? '60 fps · max' : v === 1 ? '1 fps · krok/s' : v + ' fps',
   get: () => simState.simFps ?? 60,
@@ -8287,6 +8302,9 @@ const TERM_VERBS = {
   'PRZEBUDUJ':'action','REBUILD':'action',
   'PAUZA':'action','PAUSE':'action',
   'GRAJ':'action','PLAY':'action',
+  'DODAJ':'action','ADD GAZ':'action',
+  'DUPLIKUJ':'action','DUPLICATE':'action',
+  'USUŃ GAZ':'action','USUN GAZ':'action',
 };
 
 const TERM_GLOBAL = {
@@ -8478,6 +8496,19 @@ function termExecute(rawLine) {
     } else if(t === 'GRAJ' || t === 'PLAY'){
       simState.paused = false;
       termPush('✓ Graj', 'ok');
+    } else if(t === 'DODAJ' || t === 'ADD'){
+      addGasFromMenu();
+      rebuildDebounced(0);
+      termPush(`✓ Dodaj gaz → G${simState.layerCount}`, 'ok');
+    } else if(t === 'DUPLIKUJ' || t === 'DUPLICATE'){
+      const _srcGi = tokens[2] ? parseInt(tokens[2]) - 1 : selectedLayer;
+      addGasFromMenu(_srcGi);
+      rebuildDebounced(0);
+      termPush(`✓ Duplikuj G${_srcGi+1} → G${simState.layerCount}`, 'ok');
+    } else if(t === 'USUŃ' || t === 'USUN'){
+      const _tgtGi = tokens[2] ? parseInt(tokens[2]) - 1 : selectedLayer;
+      if(simState.layerCount <= 1){ termPush('✗ Nie można usunąć ostatniego gazu', 'err'); }
+      else { selectedLayer = _tgtGi; removeSelectedGas(); rebuildDebounced(0); termPush(`✓ Usuń G${_tgtGi+1}`, 'ok'); }
     }
     _termDone(); return;
   }
@@ -9632,6 +9663,7 @@ async function init(){
   createTrailTargets();
   createCommonMapTarget();
   rebuild();
+  applyTheme('light');  // inicjalizuj kolory na domyślny motyw
   setStatus(`Running. Trail RGB sense live · max particles API ${maxParticlesByApi.toLocaleString()} · WG ${WORKGROUP}`);
   renderUI();
   updateSensorViz();
