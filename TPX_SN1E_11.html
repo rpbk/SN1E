@@ -552,6 +552,7 @@ const simState = {
   bgColor: [0, 0, 0],   // [r,g,b] 0-1 — kolor tła trail (steruje fade + blend mode)
   bgAlpha: 1.0,          // 0=przezroczyste 1=pełne — Amanda mode
   reversed: false,       // cofanie czasu
+  simFps:   60,          // prędkość symulacji w klatkach/s (1–60)
   particleTopology: 0,   // 0=toroid, 1=circle, 2=circle+wormhole
   sensorTopology: 0,     // 0=toroid, 1=circle, 2=circle+wormhole
   emitterTopology: 0,    // 0=toroid, 1=circle, 2=circle+wormhole (JS only)
@@ -745,6 +746,8 @@ let readTrailIndex = 0;
 const TRAIL_FORMAT = 'rgba8unorm';
 let particleCount = 0, perLayerCount = 0, selectedLayer = 0, selectedObserved = 0;
 let lastTime = 0, fpsSmooth = 0, _frameCount = 0;
+let _gpuFrameCount = 0;   // zawsze rośnie — niezależny od pauzy i simFps
+let _simAccum = 0;        // akumulator dt dla simFps throttle
 let scale=1, panX=0, panY=0, rotation=0, dragMode='none', dragSX=0, dragSY=0, dragEmitGi=-1;
 let cameraInited=false;
 let showBigSensor=false;
@@ -3643,6 +3646,10 @@ regParam({id:'sim.substeps',label:'Substepy / klatka',type:'number',min:1,max:32
   fmt:v=>`${Math.round(v)}× sim`,
   get:()=>simState.simSubsteps||1,
   set:v=>{simState.simSubsteps=clamp(Math.round(v),1,32); renderUI();}});
+regParam({id:'sim.simFps',label:'Prędkość sym.',type:'number',min:1,max:60,step:1,
+  fmt: v => v >= 60 ? '60 fps · max' : v === 1 ? '1 fps · krok/s' : v + ' fps',
+  get: () => simState.simFps ?? 60,
+  set: v => { simState.simFps = Math.max(1, Math.min(60, Math.round(v))); }});
 regParam({id:'sim.hideHud',label:'HUD',type:'list',opts:['POKAŻ','SCHOWAJ'],
   get:()=>simState.hideHud?1:0,
   set:v=>{simState.hideHud=!!v; applyHudVisibility(); renderUI();}});
@@ -5150,7 +5157,9 @@ function bibliaLoadForPlayback(text){
   }
 
   // 3. Reset framecount i stan biblia
-  _frameCount = -1;  // frame() robi ++, więc pierwsza klatka to 0
+  _frameCount    = -1;  // frame() robi ++, więc pierwsza klatka to 0
+  _gpuFrameCount = 0;
+  _simAccum      = 0;
   bibliaState._lastFrame = -1;
   bibliaState._subIdx    = 0;
   bibliaState._schedIdx  = 0;
@@ -6223,6 +6232,7 @@ function drawSimPanel(ui){
 
   if(ui.section('sim','Symulacja',UI_COLORS.simulator)){
     ui.row('sim.substeps', REG.params['sim.substeps']);
+    ui.row('sim.simFps',   REG.params['sim.simFps']);
   }
   if(ui.section('proj','Projekcja',UI_COLORS.simulator)){
     ui.row('sim.projPreset', REG.params['sim.projPreset']);
@@ -7995,6 +8005,7 @@ const TERM_GLOBAL = {
   'FORMAT':'sim.projPreset','SZEROKOŚĆ':'sim.projW','SZEROKOSC':'sim.projW',
   'WYSOKOŚĆ':'sim.projH','WYSOKOSC':'sim.projH',
   'SUBSTEPY':'sim.substeps',
+  'PRĘDKOŚĆ SIM':'sim.simFps','PREDKOSC SIM':'sim.simFps','FPS':'sim.simFps',
   'TŁO KOLOR':'sim.bgColor','TLO KOLOR':'sim.bgColor',
   'TŁO ALFA':'sim.bgAlpha','TLO ALFA':'sim.bgAlpha',
   'CZAS':'sim.reversed','HUD':'sim.hideHud',
@@ -9412,10 +9423,27 @@ function randomizeEmitters(){
 }
 
 function frame(t){
-  _frameCount++;
-  const dt = Math.min(0.05, lastTime ? (t-lastTime)/1000 : 1/60); lastTime = t; fpsSmooth = fpsSmooth ? fpsSmooth*0.9 + (1/dt)*0.1 : 1/dt;
+  // ── GPU frame counter — zawsze rośnie, nie zależy od pauzy ───────────
+  _gpuFrameCount++;
+  const dt = Math.min(0.05, lastTime ? (t-lastTime)/1000 : 1/60); lastTime = t;
+  fpsSmooth = fpsSmooth ? fpsSmooth*0.9 + (1/dt)*0.1 : 1/dt;
+
+  // ── Simulation FPS throttle ──────────────────────────────────────────
+  // simFps=60 → każda klatka GPU = klatka sim. simFps=1 → co ~1s.
+  const targetSimInterval = 1 / Math.max(1, simState.simFps ?? 60);
+  _simAccum = (_simAccum || 0) + dt;
+  const shouldSimStep = _simAccum >= targetSimInterval;
+  if(shouldSimStep) _simAccum -= targetSimInterval;
+
+  // ── Simulation frame counter — tylko gdy sim jest aktywna ────────────
+  if(shouldSimStep && !simState.paused){
+    _frameCount++;
+  } else if(shouldSimStep && simState._stepOnce){
+    _frameCount++;  // krok ręczny liczy jako klatka
+  }
+
   if(_frameCount===1){
-    if(!bibliaState.playback) bibliaGenesis();  // auto-genesis tylko gdy nie playback
+    if(!bibliaState.playback) bibliaGenesis();
     console.log('[frame 1] canvas=',canvas.width+'×'+canvas.height,
       'particles=',particleCount,
       'trails=',trailTextures.length,
@@ -9425,7 +9453,7 @@ function frame(t){
       'fadeBG=',fadeBindGroups.length,
       'displayBG=',displayBindGroups.length);
   }
-  if(_frameCount===60) console.log('[frame 60] fps=',fpsSmooth.toFixed(1),'canvas=',canvas.width+'×'+canvas.height);
+  if(_gpuFrameCount===60) console.log('[frame 60] fps=',fpsSmooth.toFixed(1),'canvas=',canvas.width+'×'+canvas.height);
   fpsEl.textContent = fpsSmooth.toFixed(1); msEl.textContent = (dt*1000).toFixed(2);
   debugStats.seed = SESSION_SEED.toString(16).toUpperCase();
   debugStats.log = sessionLog.events.length;
@@ -9435,7 +9463,8 @@ function frame(t){
   updateBrownSensors();
   const hasPointLayers = simState.gases.slice(0,simState.layerCount).some(g=>g.lc.mode==='point');
 
-  if(!simState.paused || simState._stepOnce){
+  // ── Simulation step — tylko gdy powinniśmy i nie jesteśmy na pauzie ──
+  if(shouldSimStep && (!simState.paused || simState._stepOnce)){
     simState._stepOnce = false;
     const substeps = Math.max(1, simState.simSubsteps||1);
     const subDt = dt / substeps;
