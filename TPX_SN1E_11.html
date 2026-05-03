@@ -4996,6 +4996,7 @@ function createLabLog({ maxLines = 512, lineH = 15, font = '11px "Courier New", 
         let x = p + 68;
 
         for(const seg of entry.segments){
+          if(seg._verboseOnly && !bibliaState?.verbose) continue;
           ctx.font = seg.bold ? fontBold : font;
           ctx.fillStyle = seg.dim ? UI_COLORS.dim : (seg.color ?? UI_COLORS.text);
           if(seg.italic) ctx.fillStyle = seg.color ?? UI_COLORS.dim;
@@ -5044,8 +5045,13 @@ function _logSeedEvent(context){
   const pl  = sessionSeedPolski();
   const hex = sessionSeedHex();
   const bit = sessionSeedBits();
-  _logBibliaEvent({ gasIdx: null, cardId: null, lineIdx: null,
-    raw: `${bit}  ${pl}  #${hex}  ← ${context}`, source: 'SEED' });
+  bibliaLog.push([
+    { text: pl,  color: UI_COLORS.acc, bold: true },
+    { text: '  #' + hex, color: UI_COLORS.text },
+    { text: '  ' + bit + '  ← ' + context, color: UI_COLORS.dim, _verboseOnly: true },
+    { text: '  ← ' + context, color: UI_COLORS.dim, _verboseOnly: false },
+  ], `${_frameCount}.seed`);
+  { const last = bibliaLog._entries()[bibliaLog._entries().length-1]; if(last) last._raw = `USTAW ZIARNO ${SESSION_SEED}`; }
 }
 
 // ── @GENESIS — dump wszystkich parametrów jako USTAW ─────────────────
@@ -5054,15 +5060,15 @@ function bibliaGenesis(){
   if(bibliaLog._entries().some(e => e.addr === '0.0')) return;
   _bibliaGenesis = true;
   let sub = 0;
-  // 0.0 = rozeta seeda — bits · polski · hex
+  // 0.0 = rozeta seeda
   const _genSH  = sessionSeedHex();
   const _genPL  = sessionSeedPolski();
   const _genBIT = sessionSeedBits();
+  // Skrócona: polski + hex | Pełna: bity + polski + hex
   bibliaLog.push([
-    { text: _genBIT, color: UI_COLORS.dim   },
-    { text: '  ', },
-    { text: _genPL,  color: UI_COLORS.acc,  bold: true },
+    { text: _genPL,  color: UI_COLORS.acc, bold: true, _seedPL: true },
     { text: '  #' + _genSH, color: UI_COLORS.text },
+    { text: '  ' + _genBIT, color: UI_COLORS.dim, _verboseOnly: true },
   ], '0.0');
   { const _gs = bibliaLog._entries()[bibliaLog._entries().length-1]; if(_gs) _gs._raw = `USTAW ZIARNO ${SESSION_SEED}`; }
   const skip = new Set(['audio.seek', 'sim.seed']);
