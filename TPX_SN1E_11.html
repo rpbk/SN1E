@@ -3006,6 +3006,7 @@ struct LayerParams {
   deathMode  : f32,    // 0=none 1=age
   zeroSense  : f32,    // 0=raw 1=inertia
   extra      : vec4f,  // x=baseSpeed y=ageFade z=normalizeDna w=_
+  perGas     : vec4f,  // x=reversed y=mapMode z/w=reserved
 };
 @group(0) @binding(0) var<uniform> sim : SimParams;
 @group(0) @binding(1) var<storage, read> layers : array<LayerParams>;
@@ -3081,6 +3082,7 @@ struct LayerParams {
   deathMode  : f32,    // 0=none 1=age
   zeroSense  : f32,    // 0=raw 1=inertia
   extra      : vec4f,  // x=baseSpeed y=ageFade z=normalizeDna w=_
+  perGas     : vec4f,  // x=reversed y=mapMode z/w=reserved
 };
 struct PresetMeta { offset:u32, count:u32, _a:u32, _b:u32, };
 struct SensorSample { dist:f32, angle:f32, relative:f32, _pad:f32, };
@@ -3171,6 +3173,7 @@ struct LayerParams {
   deathMode  : f32,    // 0=none 1=age
   zeroSense  : f32,    // 0=raw 1=inertia
   extra      : vec4f,  // x=baseSpeed y=ageFade z=normalizeDna w=_
+  perGas     : vec4f,  // x=reversed y=mapMode z/w=reserved
 };
 struct Particle {
   pos       : vec2f,
@@ -8735,18 +8738,7 @@ function drawBottomBarContent(ui){
   ui.ctx.globalAlpha = prevAlpha;
 
   // Frame counter — zaraz po Krok, 9 cyfr szerokości, bez separatora
-  {
-    const ctx = ui.ctx;
-    const fStr = String(_frameCount).padStart(9, ' ');
-    ctx.save();
-    ctx.font = '11px "Courier New", monospace';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = UI_COLORS.dim;
-    const fw = ctx.measureText(fStr).width + 12;
-    ctx.fillText(fStr, h.x + 2, 20);
-    ctx.restore();
-    h.x += fw;
-  }
+  h.fixedText(String(_frameCount).padStart(9, '\u2007'), 88, { dim: true });
 
   h.sep();
 
