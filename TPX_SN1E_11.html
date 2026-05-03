@@ -5020,18 +5020,17 @@ function createLabLog({ maxLines = 512, lineH = 15, font = '11px "Courier New", 
 
       ctx.save();
       for(const entry of vis){
-        // Highlight bieżącej klatki schedulera
-        const entryFrame = parseFloat(entry.addr);
-        const isCurrentFrame = bibliaState?.playback
-          && !isNaN(entryFrame)
-          && entryFrame === _frameCount;
-        if(isCurrentFrame){
-          ctx.fillStyle = 'rgba(253,230,138,0.15)';  // żółte tło
+        // Highlight następnego wpisu do wykonania przez scheduler
+        const _visIdx = bibliaLog._entries().indexOf(entry);
+        const isNext = bibliaState?.playback
+          && _visIdx === bibliaState._schedIdx;
+        if(isNext){
+          ctx.fillStyle = 'rgba(253,230,138,0.12)';
           ctx.fillRect(p - 2, ui.y, ui.totalW - p + 2, lineH);
         }
-        // Adres N.M lub @GENESIS (muted, 8 znaków)
+        // Adres
         ctx.font = '10px "Courier New", monospace';
-        ctx.fillStyle = isCurrentFrame ? '#fde68a' : UI_COLORS.dim;
+        ctx.fillStyle = isNext ? '#fde68a' : UI_COLORS.dim;
         const addrStr = entry.addr != null ? String(entry.addr).slice(0, 8).padStart(8, ' ') : '        ';
         ctx.fillText(addrStr, p, ui.y + lineH - 3);
         let x = p + 68;
@@ -7201,10 +7200,17 @@ function drawGasPanel(ui){
 
   if (action === 0) {
     addGasFromMenu();
+    _logBibliaEvent({ gasIdx: null, cardId: null, lineIdx: null,
+      raw: 'DODAJ', source: 'INTERFACE' });
   } else if (action === 1) {
     duplicateSelectedGas();
+    _logBibliaEvent({ gasIdx: null, cardId: null, lineIdx: null,
+      raw: `DUPLIKUJ GAZ ${selectedLayer + 1}`, source: 'INTERFACE' });
   } else if (action === 2) {
+    const _gi = selectedLayer;
     removeSelectedGas();
+    _logBibliaEvent({ gasIdx: null, cardId: null, lineIdx: null,
+      raw: `USUŃ GAZ ${_gi + 1}`, source: 'INTERFACE' });
   }
 
   // 3. Reszta panelu
@@ -8705,19 +8711,9 @@ const _termLabTA = createLabTextArea({
 const termInput = _termLabTA.el;   // kompatybilność z eventami niżej
 
 // ── Autocomplete ──────────────────────────────────────────────────────
-const termSuggestEl = document.createElement('div');
-termSuggestEl.id = 'term-suggest';
-Object.assign(termSuggestEl.style, {
-  position: 'fixed', zIndex: '21', display: 'none',
-  background: 'rgba(10,10,16,0.97)',
-  border: '1px solid rgba(255,255,255,0.15)', borderBottom: 'none',
-  borderRadius: '4px 4px 0 0',
-  fontFamily: '"Courier New", monospace', fontSize: '12px',
-  color: '#e8e8e6', width: '380px',
-  boxShadow: '0 -4px 16px rgba(0,0,0,0.4)',
-  overflow: 'hidden',
-});
-document.body.appendChild(termSuggestEl);
+// Sugestie terminala — canvas, nie DOM
+// Stan rysowany w drawTerminalPanel gdy inputFocused
+const termSuggestEl = { style: { display: 'none' } };  // shim dla kompatybilności
 
 // Zbuduj płaską listę wszystkich możliwych tokenów w kontekście
 function termGetSuggestions(input) {
@@ -8766,31 +8762,51 @@ function termCanonical(dict) {
 let termSugIdx = 0;
 
 function termSyncSuggest() {
-  const win = winManager.get('terminal');
-  if (!win || !win.visible || !termState.inputFocused) {
-    termSuggestEl.style.display = 'none';
-    return;
-  }
-
+  // Synchronizuje tylko termSugIdx — rysowanie w drawTerminalPanel (canvas)
   const sugs = termGetSuggestions(termInput.value);
-  if (!sugs.length) { termSuggestEl.style.display = 'none'; return; }
+  if(sugs.length) termSugIdx = Math.max(0, Math.min(termSugIdx, sugs.length - 1));
+  renderUI();
+}
 
-  termSugIdx = Math.max(0, Math.min(termSugIdx, sugs.length - 1));
+// Rysuje sugestie terminala na canvas — wywołane z drawTerminalPanel
+function termDrawSuggestions(ui, sugs) {
+  if(!sugs.length) return;
+  const ctx  = ui.ctx;
+  const p    = ui.p;
+  const rowH = 18;
+  const sugH = sugs.length * rowH + 6;
 
-  termSuggestEl.innerHTML = sugs.map((s, i) => {
+  // Pozycja: nad inputem (nad dołem okna)
+  // ui.y wskazuje koniec zawartości panelu — rysujemy od tam w górę
+  const sy = ui.y - sugH - 2;
+
+  // Tło
+  ctx.fillStyle = UI_COLORS.paperSolid || '#0a0a10';
+  ctx.beginPath();
+  ctx.roundRect(p - 1, sy, ui.W - p * 2 + 2, sugH, [LAYOUT.btnR, LAYOUT.btnR, 0, 0]);
+  ctx.fill();
+  ctx.strokeStyle = UI_COLORS.lineStrong;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  for(let i = 0; i < sugs.length; i++){
+    const iy     = sy + 3 + i * rowH;
     const active = i === termSugIdx;
-    const bg  = active ? 'rgba(34,197,94,0.15)' : 'transparent';
-    const col = active ? '#22c55e' : 'rgba(232,232,230,0.6)';
-    return `<div style="padding:3px 10px;background:${bg};color:${col};white-space:nowrap">${s}</div>`;
-  }).join('');
 
-  const sugH = sugs.length * 22 + 2;
-  const top  = (win.y + win.visibleH) - sugH;
+    if(active){
+      ctx.fillStyle = 'rgba(34,197,94,0.15)';
+      ctx.fillRect(p, iy, ui.W - p * 2, rowH);
+    }
 
-  termSuggestEl.style.display = 'block';
-  termSuggestEl.style.left    = win.x + 'px';
-  termSuggestEl.style.top     = top + 'px';
-  termSuggestEl.style.width   = win.totalW + 'px';
+    const segs = _bibliaSyntaxSegments(sugs[i], false);
+    let sx = p + 8;
+    for(const seg of segs){
+      ctx.fillStyle = active ? (seg.color || SYNTAX_COLORS.value) : UI_COLORS.dim;
+      ctx.font = seg.bold ? 'bold 11px "Courier New",monospace' : '11px "Courier New",monospace';
+      ctx.fillText(seg.text, sx, iy + rowH - 4);
+      sx += ctx.measureText(seg.text).width;
+    }
+  }
 }
 
 termInput.addEventListener('keydown', e => {
@@ -8882,30 +8898,41 @@ function drawTerminalPanel(ui) {
   ctx.font = `12px "Courier New", monospace`;
 
   for (const entry of lines) {
-    const color = entry.type === 'cmd' ? UI_COLORS.dim
-                : entry.type === 'ok'  ? '#22c55e'
-                : entry.type === 'out' ? '#9bd1ff'
-                : '#f87171';  // err
-
-    ctx.fillStyle = color;
-    ctx.fillText(entry.text, p + 4, ui.y + 11);
-
-    // Przekreślenie dla błędów
-    if (entry.type === 'err') {
-      const tw = ctx.measureText(entry.text).width;
-      ctx.strokeStyle = '#f87171';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(p + 4, ui.y + 6);
-      ctx.lineTo(p + 4 + tw, ui.y + 6);
-      ctx.stroke();
+    if(entry.type === 'cmd'){
+      // Syntax coloring dla komend
+      const segs = entry._segs || (entry._segs = _bibliaSyntaxSegments(entry.text, false));
+      let sx = p + 4;
+      ctx.font = `12px "Courier New", monospace`;
+      for(const seg of segs){
+        ctx.fillStyle = seg.color || UI_COLORS.text;
+        ctx.font = seg.bold ? `bold 12px "Courier New", monospace` : `12px "Courier New", monospace`;
+        ctx.fillText(seg.text, sx, ui.y + 11);
+        sx += ctx.measureText(seg.text).width + (seg.text === ' ' ? 0 : 0);
+      }
+    } else {
+      const color = entry.type === 'ok'  ? '#22c55e'
+                  : entry.type === 'out' ? '#9bd1ff'
+                  : '#f87171';
+      ctx.fillStyle = color;
+      ctx.font = `12px "Courier New", monospace`;
+      ctx.fillText(entry.text, p + 4, ui.y + 11);
+      if (entry.type === 'err') {
+        const tw = ctx.measureText(entry.text).width;
+        ctx.strokeStyle = '#f87171'; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(p+4, ui.y+6); ctx.lineTo(p+4+tw, ui.y+6); ctx.stroke();
+      }
     }
-
     ui.y += lh;
   }
 
   ctx.restore();
   ui.y += 4;
+
+  // Sugestie — canvas, nad inputem
+  if (termState.inputFocused) {
+    const _sugs = termGetSuggestions(termInput.value);
+    if(_sugs.length) termDrawSuggestions(ui, _sugs);
+  }
 
   // Podpowiedź składni
   if (termState.history.length === 0) {
@@ -9871,8 +9898,10 @@ function frame(t){
     bibliaState.playback = true;
     // _frameCount już jest -1 z bibliaLoadForPlayback — nie resetuj ponownie
   }
-  fiszkiTickAll();
-  bibliaSchedulerTick();
+  if(shouldSimStep && (!simState.paused || simState._stepOnce)){
+    fiszkiTickAll();
+    bibliaSchedulerTick();
+  }
   // flush deferred UI actions (called outside drawCanvasUI to avoid re-entrancy)
   if(_uiPending.rebuild){ _uiPending.rebuild=false; rebuild(); }
   if(_uiPending.randomize){ _uiPending.randomize=false; randomizeEmitters(); }
