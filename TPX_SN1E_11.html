@@ -609,8 +609,7 @@ const SPAWN_OPTIONS = [
 ];
 
 const themeState = { dark: false };
-// SYNTAX_COLORS musi być zgodny z domyślnym motywem (light)
-SYNTAX_COLORS = SYNTAX_THEMES.light;
+// SYNTAX_COLORS inicjalizowane po definicji SYNTAX_THEMES (linia ~5200)
 
 const simState = {
   paused: false,         // zatrzymanie symulacji (UI żyje)
@@ -5197,7 +5196,7 @@ const SYNTAX_THEMES = {
   },
 };
 // Aktualny zestaw — aktualizowany przez applyTheme() i przy starcie
-let SYNTAX_COLORS = SYNTAX_THEMES.dark;  // default dark; applyTheme podmieni
+let SYNTAX_COLORS = SYNTAX_THEMES.light;  // default: light motyw (themeState.dark = false)
 
 const TERM_VERBS_SET = new Set(['USTAW','SET','DODAJ','ADD','CZYTAJ','GET',
   'LOSUJ','TASUJ','PRZEBUDUJ','GRAJ','PAUZA','WYWOŁAJ','WYWOLAJ','CALL',
