@@ -384,10 +384,80 @@ function removeSelectedGas(){
 // Re-running from seed + replaying log to step T reconstructs deterministic
 // portions of any past state; stochastic steps diverge naturally (intended).
 let SESSION_SEED = Math.floor(Math.random() * 0xFFFFFFFF);
+
+// ══════════════════════════════════════════════════════════════════════
+// POLSKIHEX — 32-znakowy alfabet, 5 bitów na literę, 8 liter = 40 bitów
+// = 32 bity seeda + 8 bitów checksum (XOR 4 bajtów)
+//
+// Alfabet: A Ą B C Ć D E Ę F G H I J K L Ł M N Ń O Ó P R S Ś T U W Y Z Ź Ż
+// Indeks:  0 1 2 3 4 5 6 7 8 9 ...                                        31
+//
+// AAAAAAAA = 0x00000000, ŻŻŻŻŻŻŻŻ = 0xFFFFFFFF (izoformiczne)
+// ══════════════════════════════════════════════════════════════════════
+
+const POLSKIHEX_ABC = ['A','Ą','B','C','Ć','D','E','Ę','F','G','H','I','J','K','L','Ł','M','N','Ń','O','Ó','P','R','S','Ś','T','U','W','Y','Z','Ź','Ż'];
+// Odwrotny lookup: znak → indeks (0–31)
+const POLSKIHEX_IDX = Object.fromEntries(POLSKIHEX_ABC.map((c, i) => [c, i]));
+
+function seedToPolski(seed){
+  seed = seed >>> 0;
+  const bits = new Array(40).fill(0);
+  // 32 bity seeda
+  for(let i = 0; i < 32; i++) bits[31 - i] = (seed >>> i) & 1;
+  // 8 bitów checksum = XOR 4 bajtów seeda
+  const chk = ((seed >>> 24) ^ (seed >>> 16) ^ (seed >>> 8) ^ seed) & 0xFF;
+  for(let i = 0; i < 8; i++) bits[39 - i] = (chk >>> i) & 1;
+  // 40 bitów → 8 liter × 5 bitów
+  let result = '';
+  for(let l = 0; l < 8; l++){
+    let idx = 0;
+    for(let b = 0; b < 5; b++) idx = (idx << 1) | bits[l * 5 + b];
+    result += POLSKIHEX_ABC[idx];
+  }
+  return result;
+}
+
+function polskiToSeed(word){
+  word = word.toUpperCase().trim();
+  if(word.length !== 8) return null;
+  let bits = [];
+  for(const ch of word){
+    const idx = POLSKIHEX_IDX[ch];
+    if(idx === undefined) return null;
+    for(let b = 4; b >= 0; b--) bits.push((idx >>> b) & 1);
+  }
+  // Pierwsze 32 bity = seed
+  let seed = 0;
+  for(let i = 0; i < 32; i++) seed = (seed << 1) | bits[i];
+  seed = seed >>> 0;
+  // Ostatnie 8 bitów = checksum — walidacja
+  let chkIn = 0;
+  for(let i = 0; i < 8; i++) chkIn = (chkIn << 1) | bits[32 + i];
+  const chkExp = ((seed >>> 24) ^ (seed >>> 16) ^ (seed >>> 8) ^ seed) & 0xFF;
+  if(chkIn !== chkExp) return null;  // błąd — zwróć null
+  return seed;
+}
+
+function sessionSeedPolski(){ return seedToPolski(SESSION_SEED); }
 function sessionSeedHex(){ return SESSION_SEED.toString(16).toUpperCase().padStart(8, '0'); }
-function setSessionSeed(hex){
-  const n = parseInt(String(hex).replace(/^0x/i,''), 16);
-  if(!isNaN(n)) SESSION_SEED = n >>> 0;
+function sessionSeedBits(){ return SESSION_SEED.toString(2).padStart(32, '0'); }
+
+function setSessionSeed(val){
+  let n;
+  const s = String(val).trim();
+  if(/^[0-9A-Fa-f]{8}$/.test(s)){          // hex 8 znaków
+    n = parseInt(s, 16);
+  } else if(/^[01]{32}$/.test(s)){           // 32 bity
+    n = parseInt(s, 2);
+  } else if(s.length === 8){                 // polskihex — spróbuj
+    n = polskiToSeed(s);
+    if(n === null){ setStatus(`SEED · błąd checksum: "${s}"`); return; }
+  } else {                                   // decimal lub hex z 0x
+    n = parseInt(s.replace(/^0x/i,''), 16);
+    if(isNaN(n)) n = parseInt(s, 10);
+  }
+  if(isNaN(n) || n === null) return;
+  SESSION_SEED = n >>> 0;
   _rng = makeSeededRNG(SESSION_SEED);
 }
 
@@ -3669,7 +3739,7 @@ regParam({id:'sim.substeps',label:'Substepy / klatka',type:'number',min:1,max:32
   get:()=>simState.simSubsteps||1,
   set:v=>{simState.simSubsteps=clamp(Math.round(v),1,32); renderUI();}});
 regParam({id:'sim.seed',label:'Seed sesji',type:'number',min:0,max:0xFFFFFFFF,step:0x1000000,
-  fmt: ()=> '#' + sessionSeedHex(),
+  fmt: ()=> sessionSeedPolski() + '  #' + sessionSeedHex(),
   get: ()=> SESSION_SEED,
   set: v => { setSessionSeed(Math.round(v)); _logSeedEvent('EDYCJA'); }});
 regParam({id:'sim.simFps',label:'Prędkość sym.',type:'number',min:1,max:60,step:1,
@@ -4971,9 +5041,11 @@ function _bibliaGasColor(gi){
 
 // Loguje seed jako specjalny wpis w biblii
 function _logSeedEvent(context){
+  const pl  = sessionSeedPolski();
   const hex = sessionSeedHex();
+  const bit = sessionSeedBits();
   _logBibliaEvent({ gasIdx: null, cardId: null, lineIdx: null,
-    raw: `SEED #${hex}  ← ${context}`, source: 'SEED' });
+    raw: `${bit}  ${pl}  #${hex}  ← ${context}`, source: 'SEED' });
 }
 
 // ── @GENESIS — dump wszystkich parametrów jako USTAW ─────────────────
@@ -4982,12 +5054,17 @@ function bibliaGenesis(){
   if(bibliaLog._entries().some(e => e.addr === '0.0')) return;
   _bibliaGenesis = true;
   let sub = 0;
-  // 0.0 = seed — specjalny pierwszy wpis, zawsze, format: #HEX
-  const _genSH = sessionSeedHex();
+  // 0.0 = rozeta seeda — bits · polski · hex
+  const _genSH  = sessionSeedHex();
+  const _genPL  = sessionSeedPolski();
+  const _genBIT = sessionSeedBits();
   bibliaLog.push([
-    { text: '#' + _genSH, color: UI_COLORS.acc, bold: true },
+    { text: _genBIT, color: UI_COLORS.dim   },
+    { text: '  ', },
+    { text: _genPL,  color: UI_COLORS.acc,  bold: true },
+    { text: '  #' + _genSH, color: UI_COLORS.text },
   ], '0.0');
-  { const _gs = bibliaLog._entries()[bibliaLog._entries().length-1]; if(_gs) _gs._raw = `USTAW ZIARNO ${parseInt(_genSH,16)}`; }
+  { const _gs = bibliaLog._entries()[bibliaLog._entries().length-1]; if(_gs) _gs._raw = `USTAW ZIARNO ${SESSION_SEED}`; }
   const skip = new Set(['audio.seek', 'sim.seed']);
   for(const [id, reg] of Object.entries(REG.params)){
     if(skip.has(id) || typeof reg.get !== 'function') continue;
@@ -5210,14 +5287,16 @@ function bibliaLoadForPlayback(text){
   bibliaState._schedIdx  = 0;
   bibliaState.playback   = false;
 
-  // 5. Wyciągnij SEED z 0.0 (musi być przed rebuild)
-  // Format: "0.0       #8CE17613" lub "0.0   GLOBAL  #8CE17613"
+  // 5. Wyciągnij SEED z 0.0 — obsługuje bits (32 zera/jedynki), polski (8 liter), hex (#XXXXXXXX)
   const seedLine = lines.find(l => /^\s*0\.0\b/.test(l));
   if(seedLine){
-    const seedMatch = seedLine.match(/#([0-9A-Fa-f]{1,8})/);
-    if(seedMatch){
-      setSessionSeed(parseInt(seedMatch[1], 16));
-    }
+    // Próbuj kolejno: 32 bity, polskihex 8 liter, hex
+    const bitsMatch  = seedLine.match(/\b([01]{32})\b/);
+    const polskiMatch= seedLine.match(/\b([A-ZĄĆĘŁŃÓŚŹŻ]{8})\b/);
+    const hexMatch   = seedLine.match(/#([0-9A-Fa-f]{8})/);
+    if(bitsMatch)        setSessionSeed(bitsMatch[1]);
+    else if(polskiMatch) setSessionSeed(polskiMatch[1]);
+    else if(hexMatch)    setSessionSeed(hexMatch[1]);
   }
 
   // Cały import pod _bibliaReplay = true — readout nie trafia do Biblii (krok 10)
