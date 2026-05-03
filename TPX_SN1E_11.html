@@ -4812,31 +4812,29 @@ function createLabTextArea({ id, winId, lines = 1, placeholder = '', theme = 'li
 // ══════════════════════════════════════════════════════════════════════
 
 function createLabLog({ maxLines = 512, lineH = 15, font = '11px "Courier New", monospace', fontBold = 'bold 11px "Courier New", monospace' } = {}){
-  const entries = [];  // { n, segments: [{text,color?,bold?,dim?}] }
-  let   counter = 0;
+  const entries = [];  // { addr, segments: [{text,color?,bold?,dim?}], _raw }
 
   return {
     get length(){ return entries.length; },
 
-    push(segmentsOrString){
+    // addr — string adresu (np. '120.3', '@GENESIS', null)
+    push(segmentsOrString, addr){
       const segments = typeof segmentsOrString === 'string'
         ? [{ text: segmentsOrString }]
         : segmentsOrString;
-      entries.push({ n: ++counter, segments });
+      entries.push({ addr: addr ?? null, segments, _raw: null });
       if(entries.length > maxLines) entries.shift();
     },
 
-    // Prosta notatka — dla komunikatów do użytkownika
-    pushNote(text, color){
-      entries.push({ n: ++counter, segments:[{ text, color: color ?? UI_COLORS.dim, italic: true }] });
+    pushNote(text, color, addr){
+      entries.push({ addr: addr ?? null, segments:[{ text, color: color ?? UI_COLORS.dim, italic: true }], _raw: null });
       if(entries.length > maxLines) entries.shift();
     },
 
     clear(){ entries.length = 0; },
 
-    _entries(){ return entries; },  // dostęp do surowych wpisów dla terminala
+    _entries(){ return entries; },
 
-    // Rysuje linie wewnątrz LabUI — szanuje ui.y, nie clipuje (FloatWin to robi)
     draw(ui, opts = {}){
       if(entries.length === 0 && opts.empty){
         const ctx = ui.ctx;
@@ -4849,28 +4847,22 @@ function createLabLog({ maxLines = 512, lineH = 15, font = '11px "Courier New", 
 
       const ctx    = ui.ctx;
       const p      = ui.p;
-      const maxVis = opts.maxVisible ?? Math.floor((ui.maxH ?? 400) / lineH);
-      const vis    = entries.slice(-maxVis);
+      const maxVis = opts.maxVisible ?? Math.floor(((ui.maxH ?? 400) - ui.y) / lineH);
+      const vis    = entries.slice(-Math.max(1, maxVis));
 
       ctx.save();
       for(const entry of vis){
-        // Numer linii (muted)
+        // Adres N.M lub @GENESIS (muted, 8 znaków)
         ctx.font = '10px "Courier New", monospace';
         ctx.fillStyle = UI_COLORS.dim;
-        const nStr = String(entry.n).padStart(4,' ');
-        ctx.fillText(nStr, p, ui.y + lineH - 3);
-        let x = p + 34;
+        const addrStr = entry.addr != null ? String(entry.addr).slice(0, 8).padStart(8, ' ') : '        ';
+        ctx.fillText(addrStr, p, ui.y + lineH - 3);
+        let x = p + 68;
 
-        // Segmenty
         for(const seg of entry.segments){
           ctx.font = seg.bold ? fontBold : font;
-          ctx.fillStyle = seg.dim
-            ? UI_COLORS.dim
-            : (seg.color ?? UI_COLORS.text);
-          if(seg.italic){
-            // canvas nie ma italic dla Courier — symulujemy lekkim dim
-            ctx.fillStyle = seg.color ?? UI_COLORS.dim;
-          }
+          ctx.fillStyle = seg.dim ? UI_COLORS.dim : (seg.color ?? UI_COLORS.text);
+          if(seg.italic) ctx.fillStyle = seg.color ?? UI_COLORS.dim;
           const clipped = _labLogClip(ctx, seg.text, ui.totalW - x - p - 4);
           ctx.fillText(clipped, x, ui.y + lineH - 3);
           x += ctx.measureText(clipped).width + 4;
@@ -4910,19 +4902,21 @@ function _bibliaGasColor(gi){
 
 // ── @GENESIS — dump wszystkich parametrów jako USTAW ─────────────────
 function bibliaGenesis(){
-  bibliaLog.pushNote('@GENESIS', UI_COLORS.acc);
   const skip = new Set(['audio.seek']);
+  let sub = 0;
+  bibliaLog.pushNote('@GENESIS', UI_COLORS.acc, '0.0');
   for(const [id, reg] of Object.entries(REG.params)){
     if(skip.has(id) || typeof reg.get !== 'function') continue;
     const val = reg.get();
     if(val === undefined || val === null) continue;
     const cmd = _bibliaParamToCmd(id, val);
     if(!cmd) continue;
-    const e = { addr: '@GENESIS', segments:[{ text: cmd, color: UI_COLORS.text }], _raw: cmd };
-    bibliaLog._entries().push(e);
-    if(bibliaLog._entries().length > 1024) bibliaLog._entries().shift();
+    sub++;
+    bibliaLog.push([{ text: cmd, color: UI_COLORS.text }], `0.${sub}`);
+    const last = bibliaLog._entries()[bibliaLog._entries().length - 1];
+    if(last) last._raw = cmd;
   }
-  bibliaLog.pushNote('---', UI_COLORS.dim);
+  bibliaLog.pushNote('---', UI_COLORS.dim, null);
 }
 
 function _bibliaParamToCmd(id, val){
@@ -6263,9 +6257,9 @@ function fiszkiTickAll(){
     if(!fiszkFire) continue;
 
     // ── GAZ-JEŻELI — per przypisany gaz ───────────────────────────────
-    const targets = card.gases.length > 0
-      ? card.gases
-      : Array.from({length: simState.layerCount}, (_, i) => i);
+    // Fiszka bez przypisanych gazów nie odpala się automatycznie
+    if(card.gases.length === 0) continue;
+    const targets = card.gases;
 
     for(const gi of targets){
       const cond = (card.gasConditions && card.gasConditions[gi]) ?? { trigger: 'always' };
