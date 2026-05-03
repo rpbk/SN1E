@@ -8756,28 +8756,6 @@ function drawBottomBarContent(ui){
 
   h.sep();
 
-  // Frame counter — 9 cyfr szerokości, zaraz po Krok
-  {
-    const ctx = ui.ctx;
-    const fStr = String(_frameCount).padStart(9, ' ');
-    ctx.save();
-    ctx.font = '11px "Courier New", monospace';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = UI_COLORS.dim;
-    const fw = ctx.measureText(fStr).width + 12;
-    ctx.fillText(fStr, h.x + 2, 20);
-    ctx.restore();
-    h.x += fw;
-  }
-
-  h.sep();
-
-  // Snapshot
-  const pngW = 86;
-  if(h.pill(ICONS.camera, tx('Zdjęcie'), pngW, false, h.hovAt(pngW))) exportPng();
-
-  h.sep();
-
   // Biblia save/load
   const svW = 96;
   if(h.pill(ICONS.zapisz, tx('Zapisz'), svW, false, h.hovAt(svW))) bibliaExportTxt();
