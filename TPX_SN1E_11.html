@@ -4989,6 +4989,8 @@ function bibliaGenesis(){
   ], `0.${sub}`);
   { const _ge = bibliaLog._entries()[bibliaLog._entries().length-1]; if(_ge) _ge._raw = `USTAW ZIARNO ${parseInt(_genSH,16)}`; }
   const skip = new Set(['audio.seek', 'sim.seed']);  // seed written above
+  for(const [id, reg] of Object.entries(REG.params)){
+    if(skip.has(id) || typeof reg.get !== 'function') continue;
     // Pomiń gazy których nie ma w symulacji
     const gm = id.match(/^g(\d+)\./);
     if(gm && parseInt(gm[1]) >= simState.layerCount) continue;
