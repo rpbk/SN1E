@@ -4845,10 +4845,11 @@ function createLabLog({ maxLines = 512, lineH = 15, font = '11px "Courier New", 
         return;
       }
 
-      const ctx    = ui.ctx;
-      const p      = ui.p;
-      const maxVis = opts.maxVisible ?? Math.floor(((ui.maxH ?? 400) - ui.y) / lineH);
-      const vis    = entries.slice(-Math.max(1, maxVis));
+      const ctx = ui.ctx;
+      const p   = ui.p;
+      // Renderujemy wszystkie wpisy — LabUI scroll (targetScrollY) obsługuje widoczność.
+      // Clip przez FloatWin save/restore, kółko myszy przez isTopmost guard w beginFrame.
+      const vis = entries;
 
       ctx.save();
       for(const entry of vis){
@@ -4907,6 +4908,9 @@ function bibliaGenesis(){
   bibliaLog.pushNote('@GENESIS', UI_COLORS.acc, '0.0');
   for(const [id, reg] of Object.entries(REG.params)){
     if(skip.has(id) || typeof reg.get !== 'function') continue;
+    // Pomiń gazy których nie ma w symulacji
+    const gm = id.match(/^g(\d+)\./);
+    if(gm && parseInt(gm[1]) >= simState.layerCount) continue;
     const val = reg.get();
     if(val === undefined || val === null) continue;
     const cmd = _bibliaParamToCmd(id, val);
