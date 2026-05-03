@@ -5121,6 +5121,9 @@ function _bibliaFmtVal(val){
 // Metadane zapisywane na wpisie (_meta), segmenty generowane dynamicznie
 // w draw() na podstawie aktualnego bibliaState.verbose.
 function _logBibliaEvent({ gasIdx, cardId, lineIdx, cond = 'PRAWDA', raw, source } = {}){
+  // Replay/odczyt Biblii nigdy nie może sam dopisywać do Biblii.
+  // Inaczej po dojściu do końca pliku odczyt zaczyna karmić własny log.
+  if(_bibliaReplay) return;
   if(bibliaState.paused) return;
   if(!raw || !raw.trim() || raw.trim().startsWith('//')) return;
 
@@ -5279,6 +5282,28 @@ function bibliaExportTxt(){
   setStatus(`Biblia · zapisano ${lines.length} wpisów`);
 }
 
+
+function _bibliaExtractCommandFromLine(raw){
+  // Format exportu bywa:
+  //   123.1      USTAW ...
+  //   123.1      INTERFACE  USTAW ...
+  //   123.1      GAZ 1  FISZKA #0A L3  USTAW ...
+  // Interesuje nas wyłącznie właściwa komenda, nie adres ani źródło wpisu.
+  let s = String(raw).replace(/^\s*\S+\s+/, '').trim();
+  if(!s) return '';
+
+  // Źródła globalne.
+  s = s.replace(/^(GLOBAL|INTERFACE|SEED)\s+/i, '').trim();
+
+  // Źródło gazowe + opcjonalna fiszka/linia. Nie mylić z komendą "USTAW GAZ N...",
+  // bo prawdziwa komenda zaczyna się od czasownika, a źródło od samego "GAZ N".
+  s = s.replace(/^GAZ\s+\d+\s+/i, '').trim();
+  s = s.replace(/^FISZKA\s+#[0-9A-Fa-f]+\s*/i, '').trim();
+  s = s.replace(/^L\d+\s*/i, '').trim();
+
+  return s.trim();
+}
+
 function bibliaImportTxt(text){
   const lines = text.split('\n');
   let genesisMode = false;
@@ -5298,12 +5323,7 @@ function bibliaImportTxt(text){
     // Nagłówki @NAZWA
     if(trimmed.startsWith('@')){ genesisMode = trimmed === '@GENESIS'; continue; }
 
-    // Odetnij adres
-    const withoutAddr = raw.replace(/^\s*[\d@][^\s]*\s+/, '').trim();
-    if(!withoutAddr) continue;
-
-    // Odetnij prefix źródła: GLOBAL / INTERFACE / GAZ N
-    const cmd = withoutAddr.replace(/^(GLOBAL|INTERFACE|GAZ\s+\d+)\s+/i, '').trim();
+    const cmd = _bibliaExtractCommandFromLine(raw);
     if(!cmd) continue;
 
     try { termExecute(cmd); executed++; }
@@ -5429,12 +5449,7 @@ function bibliaLoadForPlayback(text){
     const frameN = parseFloat(addr);
     const isGenesis = !isNaN(frameN) && frameN === 0;
 
-    // Odetnij adres i prefix źródła
-    const withoutAddr = raw.replace(/^\s*\S+\s+/, '').trim();
-    // Strip source prefix: GLOBAL / INTERFACE / SEED / GAZ N
-    // Handle multiple prefixes e.g. "GLOBAL  USTAW ..."
-    let cmd = withoutAddr;
-    cmd = cmd.replace(/^(GLOBAL|INTERFACE|SEED)\s+/i, '').trim();
+    const cmd = _bibliaExtractCommandFromLine(raw);
     if(!cmd) continue;
 
     bibliaLog.push(_bibliaSyntaxSegments(cmd, isGenesis), addr);
@@ -6716,6 +6731,10 @@ function _fiszkiGetParamVal(param, gi){
 }
 
 function fiszkiTickAll(){
+  // Podczas odczytu Biblii fiszki nie mogą odpalać się automatycznie,
+  // bo scheduler ma być jedynym źródłem komend w trybie replay.
+  if(_bibliaReplay || bibliaState.playback) return;
+
   for(const card of fiszkiState.cards){
     if(!card.enabled || card.trigger === 'manual') continue;
 
