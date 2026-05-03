@@ -3760,6 +3760,20 @@ regParam({id:'sim.seed',label:'Seed',type:'list',
   },
   _seedParam: true  // marker dla renderowania
 });
+regParam({id:'sim.frame',label:'Klatka',type:'number',min:0,max:9999999,step:1,
+  fmt: v => String(Math.round(v)),
+  get: () => _frameCount,
+  set: v => {
+    _frameCount = Math.max(0, Math.round(v));
+    // Przesuń scheduler do właściwej pozycji
+    if(bibliaState.playback){
+      bibliaState._schedIdx = bibliaLog._entries().findIndex(e => {
+        const f = parseFloat(e.addr); return !isNaN(f) && f >= _frameCount;
+      });
+      if(bibliaState._schedIdx < 0) bibliaState._schedIdx = bibliaLog._entries().length;
+    }
+  }
+});
 regParam({id:'sim.simFps',label:'Prędkość sym.',type:'number',min:1,max:60,step:1,
   fmt: v => v >= 60 ? '60 fps · max' : v === 1 ? '1 fps · krok/s' : v + ' fps',
   get: () => simState.simFps ?? 60,
@@ -5006,9 +5020,18 @@ function createLabLog({ maxLines = 512, lineH = 15, font = '11px "Courier New", 
 
       ctx.save();
       for(const entry of vis){
+        // Highlight bieżącej klatki schedulera
+        const entryFrame = parseFloat(entry.addr);
+        const isCurrentFrame = bibliaState?.playback
+          && !isNaN(entryFrame)
+          && entryFrame === _frameCount;
+        if(isCurrentFrame){
+          ctx.fillStyle = 'rgba(253,230,138,0.15)';  // żółte tło
+          ctx.fillRect(p - 2, ui.y, ui.totalW - p + 2, lineH);
+        }
         // Adres N.M lub @GENESIS (muted, 8 znaków)
         ctx.font = '10px "Courier New", monospace';
-        ctx.fillStyle = UI_COLORS.dim;
+        ctx.fillStyle = isCurrentFrame ? '#fde68a' : UI_COLORS.dim;
         const addrStr = entry.addr != null ? String(entry.addr).slice(0, 8).padStart(8, ' ') : '        ';
         ctx.fillText(addrStr, p, ui.y + lineH - 3);
         let x = p + 68;
@@ -8313,6 +8336,7 @@ const TERM_GLOBAL = {
   'WYSOKOŚĆ':'sim.projH','WYSOKOSC':'sim.projH',
   'SUBSTEPY':'sim.substeps',
   'SEED':'sim.seed','ZIARNO':'sim.seed',
+  'KLATKA':'sim.frame','FRAME':'sim.frame',
   'PRĘDKOŚĆ SIM':'sim.simFps','PREDKOSC SIM':'sim.simFps','FPS':'sim.simFps',
   'TŁO KOLOR':'sim.bgColor','TLO KOLOR':'sim.bgColor',
   'TŁO ALFA':'sim.bgAlpha','TLO ALFA':'sim.bgAlpha',
@@ -8410,8 +8434,9 @@ function termExecute(rawLine) {
   const tokens = upper.split(/\s+/);
 
   // ── JEŻELI ────────────────────────────────────────────────────────
-  // Składnia: JEŻELI [GAZ N] PARAM OPERATOR WARTOŚĆ RESZTA_KOMENDY
+  // Składnia: JEŻELI [GAZ N] PARAM [% MOD] OPERATOR WARTOŚĆ RESZTA_KOMENDY
   // Operatory: > < = >= <= !=
+  // Modulo: JEŻELI KLATKA % 60 = 0 USTAW DNA +1
   if (tokens[0] === 'JEŻELI' || tokens[0] === 'JEZELI' || tokens[0] === 'IF') {
     const rest = tokens.slice(1);
 
