@@ -5059,6 +5059,7 @@ function _logSeedEvent(context){
 // ── @GENESIS — dump wszystkich parametrów jako USTAW ─────────────────
 function bibliaGenesis(){
   // Nie duplikuj — jeśli już mamy wpisy genesis, skip
+  // Nie uruchamiaj ponownie jeśli już mamy genesis w tej sesji
   if(bibliaLog._entries().some(e => e.addr === '0.0')) return;
   _bibliaGenesis = true;
   let sub = 0;
@@ -5121,9 +5122,6 @@ function _bibliaFmtVal(val){
 // Metadane zapisywane na wpisie (_meta), segmenty generowane dynamicznie
 // w draw() na podstawie aktualnego bibliaState.verbose.
 function _logBibliaEvent({ gasIdx, cardId, lineIdx, cond = 'PRAWDA', raw, source } = {}){
-  // Replay/import GENESIS nigdy nie może sam dopisywać do Biblii.
-  // Inaczej odczyt albo inicjalizacja pliku zaczyna karmić własny log.
-  if(_bibliaReplay || _bibliaGenesis) return;
   if(bibliaState.paused) return;
   if(!raw || !raw.trim() || raw.trim().startsWith('//')) return;
 
@@ -5133,50 +5131,47 @@ function _logBibliaEvent({ gasIdx, cardId, lineIdx, cond = 'PRAWDA', raw, source
   const addr = `${frame}.${bibliaState._subIdx}`;
 
   const gasCol   = _bibliaGasColor(gasIdx);
+  const hexId    = cardId !== null && cardId !== undefined
+    ? '#' + cardId.toString(16).toUpperCase().padStart(2,'00') : 'TERMINAL';
   const lineRef  = lineIdx !== null && lineIdx !== undefined ? ` L${lineIdx + 1}` : '';
-  const gasLabel = gasIdx !== null && gasIdx !== undefined ? `GAZ ${gasIdx + 1}` : 'GLOBAL';
-  const eventSrc = cardId !== null && cardId !== undefined
-    ? `FISZKA #${cardId.toString(16).toUpperCase().padStart(2,'0')}${lineRef}`
-    : (source || 'TERMINAL');
+  const gasLabel = source ?? (gasIdx !== null && gasIdx !== undefined ? `GAZ ${gasIdx + 1}` : 'GLOBAL');
 
   const cmdSegs = _bibliaSyntaxSegments(raw, false);
+  // W verbose: prefix źródła + kolorowa komenda
   const segs = bibliaState.verbose ? [
     { text: gasLabel + ' ', color: gasCol, bold: true },
-    { text: eventSrc + '  ', color: UI_COLORS.acc },
+    { text: `FISZKA ${hexId}${lineRef}  `, color: UI_COLORS.acc },
     ...cmdSegs,
   ] : cmdSegs;
   bibliaLog.push(segs, addr);
   const last = bibliaLog._entries()[bibliaLog._entries().length - 1];
   if(last){
     last._raw  = raw;
-    last._meta = { gasLabel, gasCol, source: eventSrc, cond };
+    last._meta = { gasLabel, gasCol, source: `FISZKA ${hexId}${lineRef}`, cond };
   }
 }
 
 // Generuje segmenty wpisu na podstawie aktualnego verbose mode
 function _bibliaRenderEntry(entry){
-  if(!entry || !entry._raw) return;
-
-  // Skrócona = czysta komenda. Pełna = kontekst + czysta komenda.
-  // Importowane wpisy z GENESIS nie mają _meta, więc zostają czystą komendą.
-  const isGenesis = String(entry.addr ?? '').startsWith('0.');
-  const cmdSegs = _bibliaSyntaxSegments(entry._raw, isGenesis);
-
-  if(!bibliaState.verbose || !entry._meta){
-    entry.segments = cmdSegs;
-    return;
-  }
-
+  if(!entry._meta) return;  // genesis/notki — bez meta, segmenty statyczne
   const m = entry._meta;
-  entry.segments = [
-    { text: m.gasLabel + ' ', color: m.gasCol, bold: true },
-    { text: m.source + '  ', color: UI_COLORS.acc },
-    ...cmdSegs,
-  ];
-}
-
-function _bibliaRefreshAllEntries(){
-  for(const e of bibliaLog._entries()) _bibliaRenderEntry(e);
+  if(bibliaState.verbose){
+    entry.segments = [
+      { text: m.gasLabel,  color: m.gasCol,  bold: true },
+      { text: ' WOŁA ',    color: UI_COLORS.dim },
+      { text: m.source,    color: UI_COLORS.acc },
+      { text: ' JEŻELI ',  color: UI_COLORS.dim },
+      { text: m.cond, color: m.cond === 'PRAWDA' ? '#22c55e' : '#f87171' },
+      { text: '  ' },
+      { text: entry._raw,  color: UI_COLORS.text },
+    ];
+  } else {
+    entry.segments = [
+      { text: m.gasLabel, color: m.gasCol, bold: true },
+      { text: '  ', dim: true },
+      { text: entry._raw, color: UI_COLORS.text },
+    ];
+  }
 }
 
 // ── Kolory składni Biblii — theme-aware ──────────────────────────────
@@ -5266,9 +5261,12 @@ function _bibliaSyntaxSegments(cmd, isGenesis){
 function bibliaExportTxt(){
   const lines = bibliaLog._entries().map(e => {
     const addr = e.addr != null ? String(e.addr).padEnd(10) : '          ';
-    const cmd  = (e._raw || e.segments.map(s => s.text).join('')).trim();
-    if(!cmd) return null;
-    return addr + cmd;
+    const segs  = e.segments.filter(s => !s._verboseOnly).map(s => s.text).join('').trim();
+    if(!segs) return null;
+    const src = e._meta ? (e._meta.source.startsWith('FISZKA') ? e._meta.gasLabel + '  ' + e._meta.source
+                          : e._meta.gasLabel) : '';
+    const srcPad = src ? src.padEnd(12) : '';
+    return addr + (srcPad ? srcPad + '  ' + segs : segs);
   }).filter(Boolean);
 
   const txt  = lines.join('\n');
@@ -5280,28 +5278,6 @@ function bibliaExportTxt(){
   a.click();
   URL.revokeObjectURL(url);
   setStatus(`Biblia · zapisano ${lines.length} wpisów`);
-}
-
-
-function _bibliaExtractCommandFromLine(raw){
-  // Format exportu bywa:
-  //   123.1      USTAW ...
-  //   123.1      INTERFACE  USTAW ...
-  //   123.1      GAZ 1  FISZKA #0A L3  USTAW ...
-  // Interesuje nas wyłącznie właściwa komenda, nie adres ani źródło wpisu.
-  let s = String(raw).replace(/^\s*\S+\s+/, '').trim();
-  if(!s) return '';
-
-  // Źródła globalne.
-  s = s.replace(/^(GLOBAL|INTERFACE|SEED)\s+/i, '').trim();
-
-  // Źródło gazowe + opcjonalna fiszka/linia. Nie mylić z komendą "USTAW GAZ N...",
-  // bo prawdziwa komenda zaczyna się od czasownika, a źródło od samego "GAZ N".
-  s = s.replace(/^GAZ\s+\d+\s+/i, '').trim();
-  s = s.replace(/^FISZKA\s+#[0-9A-Fa-f]+\s*/i, '').trim();
-  s = s.replace(/^L\d+\s*/i, '').trim();
-
-  return s.trim();
 }
 
 function bibliaImportTxt(text){
@@ -5323,7 +5299,12 @@ function bibliaImportTxt(text){
     // Nagłówki @NAZWA
     if(trimmed.startsWith('@')){ genesisMode = trimmed === '@GENESIS'; continue; }
 
-    const cmd = _bibliaExtractCommandFromLine(raw);
+    // Odetnij adres
+    const withoutAddr = raw.replace(/^\s*[\d@][^\s]*\s+/, '').trim();
+    if(!withoutAddr) continue;
+
+    // Odetnij prefix źródła: GLOBAL / INTERFACE / GAZ N
+    const cmd = withoutAddr.replace(/^(GLOBAL|INTERFACE|GAZ\s+\d+)\s+/i, '').trim();
     if(!cmd) continue;
 
     try { termExecute(cmd); executed++; }
@@ -5346,8 +5327,8 @@ function bibliaSchedulerTick(){
   while(bibliaState._schedIdx < entries.length){
     const e = entries[bibliaState._schedIdx];
 
-    // Pomiń nagłówki i wpisy bez komendy
-    if(!e._raw || !e.addr || e.addr === '@GENESIS' || e.addr === null){
+    // Pomiń: brak komendy, seed entry (0.0), legacy nagłówki
+    if(!e._raw || !e.addr || e.addr === '0.0' || e.addr === '@GENESIS' || e.addr === null){
       bibliaState._schedIdx++; continue;
     }
 
@@ -5445,17 +5426,40 @@ function bibliaLoadForPlayback(text){
     const addr = addrMatch ? addrMatch[1] : null;
     if(!addr) continue;
 
-    // Czy to wpis z klatki 0? (genesis)
+    // 0.0 = seed — już wyciągnięty, nie wrzucamy do schedulera
+    if(addr === '0.0') continue;
+
     const frameN = parseFloat(addr);
     const isGenesis = !isNaN(frameN) && frameN === 0;
 
-    const cmd = _bibliaExtractCommandFromLine(raw);
+    const withoutAddr = raw.replace(/^\s*\S+\s+/, '').trim();
+    let cmd = withoutAddr.replace(/^(GLOBAL|INTERFACE|SEED)\s+/i, '').trim();
     if(!cmd) continue;
 
     bibliaLog.push(_bibliaSyntaxSegments(cmd, isGenesis), addr);
     const last = bibliaLog._entries()[bibliaLog._entries().length - 1];
     if(last) last._raw = cmd;
   }
+
+  // Wrzuć 0.0 seed entry ręcznie (z właściwymi segmentami, niewykonywalna)
+  const _impSH = sessionSeedHex();
+  const _impPL = sessionSeedPolski();
+  const _impBIT = sessionSeedBits();
+  bibliaLog._entries().unshift({
+    addr: '0.0',
+    segments: [
+      { text: _impPL,  color: UI_COLORS.acc, bold: true },
+      { text: '  #' + _impSH, color: UI_COLORS.text },
+      { text: '  ' + _impBIT, color: UI_COLORS.dim, _verboseOnly: true },
+    ],
+    _raw: null,  // null = nie wykonuj w schedulerze
+    _meta: null,
+  });
+  bibliaLog._entries().sort((a, b) => {
+    const na = parseFloat(a.addr) || 0;
+    const nb = parseFloat(b.addr) || 0;
+    return na - nb;
+  });
 
   _bibliaReplay  = prevReplay;
   _fromScript    = prevFS;
@@ -5525,8 +5529,21 @@ function drawBibliaPanel(ui){
   if(act === 0) bibliaState.paused  = !bibliaState.paused;
   if(act === 1){
     bibliaState.verbose = !bibliaState.verbose;
-    _bibliaRefreshAllEntries();
-    renderUI();
+    // Re-render: verbose dodaje prefix źródła, skrócona tylko komenda
+    for(const e of bibliaLog._entries()){
+      if(!e._raw || !e._meta) continue;
+      const m = e._meta;
+      const cmdSegs = _bibliaSyntaxSegments(e._raw, false);
+      if(bibliaState.verbose){
+        e.segments = [
+          { text: m.gasLabel + ' ', color: m.gasCol, bold: true },
+          { text: m.source + '  ', color: UI_COLORS.acc },
+          ...cmdSegs,
+        ];
+      } else {
+        e.segments = cmdSegs;
+      }
+    }
   }
   if(act === 2) bibliaExportTxt();
   if(act === 3){
@@ -6718,10 +6735,6 @@ function _fiszkiGetParamVal(param, gi){
 }
 
 function fiszkiTickAll(){
-  // Podczas odczytu Biblii fiszki nie mogą odpalać się automatycznie,
-  // bo scheduler ma być jedynym źródłem komend w trybie replay.
-  if(_bibliaReplay || bibliaState.playback) return;
-
   for(const card of fiszkiState.cards){
     if(!card.enabled || card.trigger === 'manual') continue;
 
@@ -8364,10 +8377,13 @@ function termExecute(rawLine) {
   // _fromScript — sygnalizuje logParamChange że zmiana pochodzi ze skryptu, nie UI
   const prevFromScript = _fromScript;
   _fromScript = true;
-  _lastLogKey = null;  // reset dedup — skrypt może ustawiać tę samą wartość co UI
+  _lastLogKey = null;
 
-  // Loguj do Biblii tylko komendy z terminala (nie rekurencyjne wywołania z fiszek)
-  if(_fiszkCurrentGas === null && _fiszkCallDepth === 0){
+  // Cleanup _fromScript przy każdym wyjściu z funkcji
+  const _termDone = () => { _fromScript = prevFromScript; };
+
+  // Loguj do Biblii tylko komendy z terminala (nie z fiszek/schedulera)
+  if(_fiszkCurrentGas === null && _fiszkCallDepth === 0 && !_bibliaReplay){
     _logBibliaEvent({ gasIdx: null, cardId: null, lineIdx: null, raw: line });
   }
 
@@ -8429,13 +8445,13 @@ function termExecute(rawLine) {
       const actionLine = origTokens.slice(skip).join(' ');
       if (actionLine.trim()) termExecute(actionLine);
     }
-    return;
+    _termDone(); return;
   }
 
   const verb = TERM_VERBS[tokens[0]];
   if (!verb) {
     termPush(`✗ "${tokens[0]}"`, 'err');
-    return;
+    _termDone(); return;
   }
   // DEF — reserved for future use
   if (verb === 'def') { termPush(`✗ DEF — jeszcze nieimplementowane`, 'err'); return; }
@@ -8458,7 +8474,7 @@ function termExecute(rawLine) {
       simState.paused = false;
       termPush('✓ Graj', 'ok');
     }
-    return;
+    _termDone(); return;
   }
   if (verb === 'call') {
     // WYWOŁAJ BIBLIA N.M — replay wpisu z Biblii po adresie
@@ -8504,11 +8520,11 @@ function termExecute(rawLine) {
     }
     _fiszkCallDepth--;
     termPush(`→ #${id.toString(16).toUpperCase().padStart(2,'0')} "${card.name}"`, 'out');
-    return;
+    _termDone(); return;
   }
   if (verb === 'reset') {
     termPush(`✗ USUŃ — nieimplementowane`, 'err');
-    return;
+    _termDone(); return;
   }
 
   // Rozpoznaj kontekst GAZ N
@@ -8534,7 +8550,7 @@ function termExecute(rawLine) {
       gazCmd[2] = String(_gi + 1);
       termExecute(gazCmd.join(' '));
     }
-    return;
+    _termDone(); return;
   }
 
   // Kontekst gazowy fiszki — gdy brak explicit GAZ N, defaultuj do wywołującego gazu
@@ -8566,18 +8582,18 @@ function termExecute(rawLine) {
 
   if (!paramId) {
     termPush(`✗ "${nameTokens.join(' ')}"`, 'err');
-    return;
+    _termDone(); return;
   }
 
   const reg = REG.params[paramId];
   if (!reg) {
     termPush(`✗ brak w rejestrze: ${paramId}`, 'err');
-    return;
+    _termDone(); return;
   }
 
   if (verb === 'get') {
     termPush(`${paramId} = ${reg.get()}`, 'out');
-    return;
+    _termDone(); return;
   }
 
   // set / add — zamień wartość
@@ -8618,6 +8634,7 @@ function termExecute(rawLine) {
   } catch(e) {
     termPush(`✗ błąd: ${e.message}`, 'err');
   }
+  _termDone();
 }
 
 // ── DOM input ─────────────────────────────────────────────────────────
@@ -9794,7 +9811,7 @@ function frame(t){
   if(bibliaState._pendingPlaybackStart){
     bibliaState._pendingPlaybackStart = false;
     bibliaState.playback = true;
-    _frameCount = -1;  // reset — scheduler będzie od 0
+    // _frameCount już jest -1 z bibliaLoadForPlayback — nie resetuj ponownie
   }
   fiszkiTickAll();
   bibliaSchedulerTick();
