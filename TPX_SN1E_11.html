@@ -384,6 +384,19 @@ function removeSelectedGas(){
 // Re-running from seed + replaying log to step T reconstructs deterministic
 // portions of any past state; stochastic steps diverge naturally (intended).
 const SESSION_SEED = Math.floor(Math.random() * 0xFFFFFFFF);
+
+// ── Deterministyczny PRNG — xorshift32 seedowany z SESSION_SEED ────────
+// Używany do inicjalizacji cząstek i emiterów, żeby ta sama Biblia
+// (z tym samym SESSION_SEED w genesis) dała te same wyniki startowe.
+function makeSeededRNG(seed){
+  let s = (seed >>> 0) || 1;
+  return function seededRand(){
+    s ^= s << 13; s ^= s >>> 17; s ^= s << 5;
+    return (s >>> 0) / 0x100000000;
+  };
+}
+// Globalny RNG — resetowany przy każdym buildParticles/randomizeEmitters
+let _rng = makeSeededRNG(SESSION_SEED);
 let _simStep = 0;  // incremented each frame
 
 // ── Observation system ─────────────────────────────────────────────────────
@@ -2229,6 +2242,8 @@ function writePresetBuffers(){
 }
 
 function buildParticles(count, layers) {
+  // Reset RNG do deterministycznego stanu przed każdą inicjalizacją
+  _rng = makeSeededRNG(SESSION_SEED ^ (layers * 0x9e3779b9));
   const out = new Float32Array(count * PARTICLE_FLOATS);
   let idx = 0;
   
@@ -2238,19 +2253,19 @@ function buildParticles(count, layers) {
     
     for (let k = 0; k < gasCount && idx < count; k++, idx++) {
       const base = idx * PARTICLE_FLOATS;
-      const a = Math.random() * Math.PI * 2;
+      const a = _rng() * Math.PI * 2;
       
       // 1. CHAOS - wszędzie
       if (g.lc.mode === 'chaos') {
         // circular world: spawn w kole żeby uniknąć rogowych artefaktów
         if ((simState.particleTopology || 0) >= 1) {
           const cr = simState.circleRadius ?? 0.45;
-          const r2 = Math.sqrt(Math.random()) * cr * 0.98;
+          const r2 = Math.sqrt(_rng()) * cr * 0.98;
           out[base+0] = 0.5 + Math.cos(a) * r2;
           out[base+1] = 0.5 + Math.sin(a) * r2;
         } else {
-          out[base+0] = Math.random() * 0.9999;
-          out[base+1] = Math.random() * 0.9999;
+          out[base+0] = _rng() * 0.9999;
+          out[base+1] = _rng() * 0.9999;
         }
       } 
       // 2. SENSORY - na pozycjach czułków lub na emiterze
@@ -2261,7 +2276,7 @@ function buildParticles(count, layers) {
         let ey = g.emitter.y;
         
         // Losujemy punkt: ilość czułków + 1 (dodatkowa szansa na spawn w głównym centrum emitera)
-        const sIdx = Math.floor(Math.random() * (preset.samples.length + 1));
+        const sIdx = Math.floor(_rng() * (preset.samples.length + 1));
         
         if (sIdx < preset.samples.length) {
           const s = preset.samples[sIdx];
@@ -2291,13 +2306,13 @@ function buildParticles(count, layers) {
           ey += dy * scaledDist;
         }
         
-        const r = Math.random() * 0.01;
+        const r = _rng() * 0.01;
         out[base+0] = clamp(ex + Math.cos(a)*r, 0, 0.9999);
         out[base+1] = clamp(ey + Math.sin(a)*r, 0, 0.9999);
       } 
       // 3. PUNKT - bazowy emiter (domyślny)
       else {
-        const r = Math.random() * 0.04;
+        const r = _rng() * 0.04;
         out[base+0] = clamp(g.emitter.x + Math.cos(a)*r, 0, 0.9999);
         out[base+1] = clamp(g.emitter.y + Math.sin(a)*r, 0, 0.9999);
       }
@@ -2313,12 +2328,12 @@ function buildParticles(count, layers) {
       }
       
       out[base+4]  = 1.0;                        // life
-      out[base+5]  = Math.random() * 1000;       // seed
+      out[base+5]  = _rng() * 1000;              // seed
       out[base+6]  = li;                         // layer
       out[base+7]  = 0;                          // _pad (reserved)
-      out[base+8]  = 0.5 + Math.random() * 0.5;  // energy [0,1] — nasycenie, zaczyna pełne
+      out[base+8]  = 0.5 + _rng() * 0.5;         // energy
       out[base+9]  = 0;                          // age — 0 przy narodzinach
-      out[base+10] = (Math.random()*2)-1;        // character [-1,+1] — kybalion gender, losowy na start
+      out[base+10] = (_rng()*2)-1;               // character [-1,+1]
       out[base+11] = 0;                          // memory — ostatnia wartość sensora
     }
   }
@@ -2334,8 +2349,8 @@ function writeLayerData(randomize=false){
     if(randomize && i < simState.layerCount){
       const t=(i+0.5)/Math.max(1,simState.layerCount); const a=t*Math.PI*2; const rad=0.18 + (i%3)*0.08;
       const _rrad1 = (simState.emitterTopology||0)>=1 ? Math.min(rad, (simState.circleRadius??0.45)*0.9) : rad;
-      g.emitter.x = 0.5 + Math.cos(a + Math.random()*0.8)*_rrad1;
-      g.emitter.y = 0.5 + Math.sin(a + Math.random()*0.8)*_rrad1;
+      g.emitter.x = 0.5 + Math.cos(a + _rng()*0.8)*_rrad1;
+      g.emitter.y = 0.5 + Math.sin(a + _rng()*0.8)*_rrad1;
     }
     const [r,gc,b]=hexToRgb01(g.color);
     layerData[base+0]=g.emitter.x; layerData[base+1]=g.emitter.y;
@@ -3833,12 +3848,12 @@ function applyHudVisibility(){
     const snap = winManager._hiddenSnapshot;
     if(snap){
       for(const win of winManager._wins){
-        win.visible = snap[win.id] !== undefined ? snap[win.id] : true;
+        win.visible = snap[win.id] !== undefined ? snap[win.id] : false;
       }
       winManager._hiddenSnapshot = null;
-    } else {
-      for(const win of winManager._wins) win.visible = true;
     }
+    // Brak snapshotu = HUD nie był schowany przez H (np. genesis USTAW HUD 0)
+    // → nie ruszamy widoczności okien
   }
 }
 
@@ -9467,6 +9482,8 @@ function resetParticles(){
 }
 
 function randomizeEmitters(){
+  // Reset RNG deterministycznie — ta sama sesja = te same wyniki LOSUJ
+  _rng = makeSeededRNG(SESSION_SEED ^ (_frameCount * 0x45d9f3b));
   const archetypes = [
     {selfBias: 1.0, otherBias: -0.4, emptyBias: -0.1},
     {selfBias: -0.5, otherBias: 1.0, emptyBias: -0.2},
@@ -9476,35 +9493,35 @@ function randomizeEmitters(){
   ];
   for(let i=0; i<simState.layerCount; i++){
     const g = simState.gases[i];
-    const arch = archetypes[(Math.random()*archetypes.length)|0];
-    g.field.dna = Math.floor(Math.random() * DNA_OPTIONS.length);
-    g.field.bits = 2 + Math.floor(Math.random() * 20);
-    g.sampler.preset = SENSOR_PRESETS[Math.floor(Math.random() * SENSOR_PRESETS.length)].id;
-    g.dec.behavior = Math.floor(Math.random() * BEH_OPTIONS.length);
-    g.color = '#' + [0,1,2].map(()=>Math.floor(Math.random()*155+80).toString(16).padStart(2,'0')).join('');
-    g.lc.mode = Math.random() > 0.42 ? 'point' : 'chaos';
-    g.sampler.wDna = [25,50,75,100,125,150][(Math.random()*6)|0];
-    g.sampler.wTrail = [0,25,50,75,100,125,150][(Math.random()*7)|0];
-    g.sampler.sensorScale = 0.5 + Math.random() * 2.0;
-    g.sampler.zeroSense = Math.random() > 0.55 ? 'inertia' : 'raw';
-    g.sampler.selfBias = arch.selfBias + (Math.random()*0.3-0.15);
-    g.sampler.otherBias = arch.otherBias + (Math.random()*0.3-0.15);
-    g.sampler.emptyBias = arch.emptyBias + (Math.random()*0.3-0.15);
-    g.motion.lifespan = Math.random() > 0.72 ? 0 : Math.floor(Math.random() * 2400);
-    applyLifePreset(g, LIFE_PRESETS[(Math.random()*LIFE_PRESETS.length)|0].id);
+    const arch = archetypes[(_rng()*archetypes.length)|0];
+    g.field.dna = Math.floor(_rng() * DNA_OPTIONS.length);
+    g.field.bits = 2 + Math.floor(_rng() * 20);
+    g.sampler.preset = SENSOR_PRESETS[Math.floor(_rng() * SENSOR_PRESETS.length)].id;
+    g.dec.behavior = Math.floor(_rng() * BEH_OPTIONS.length);
+    g.color = '#' + [0,1,2].map(()=>Math.floor(_rng()*155+80).toString(16).padStart(2,'0')).join('');
+    g.lc.mode = _rng() > 0.42 ? 'point' : 'chaos';
+    g.sampler.wDna = [25,50,75,100,125,150][(_rng()*6)|0];
+    g.sampler.wTrail = [0,25,50,75,100,125,150][(_rng()*7)|0];
+    g.sampler.sensorScale = 0.5 + _rng() * 2.0;
+    g.sampler.zeroSense = _rng() > 0.55 ? 'inertia' : 'raw';
+    g.sampler.selfBias = arch.selfBias + (_rng()*0.3-0.15);
+    g.sampler.otherBias = arch.otherBias + (_rng()*0.3-0.15);
+    g.sampler.emptyBias = arch.emptyBias + (_rng()*0.3-0.15);
+    g.motion.lifespan = _rng() > 0.72 ? 0 : Math.floor(_rng() * 2400);
+    applyLifePreset(g, LIFE_PRESETS[(_rng()*LIFE_PRESETS.length)|0].id);
     g.life.spawnRate = Math.round(g.life.spawnRate * 1000) / 1000;
-    g.body.bodyRange = Math.floor(Math.random() * 121);
-    g.body.stepFraction = 0.25 + Math.random() * 2.0;
-    g.body.threshold = Math.random() > 0.6 ? 0 : Math.round(Math.random() * 80) / 4;
-    g.motion.speed = Math.round(20 + Math.random() * 280);  // 20–300%
-    g.body.ageFade = Math.random() > 0.6 ? 0 : Math.round((Math.random()*2-1) * 80) / 100;
+    g.body.bodyRange = Math.floor(_rng() * 121);
+    g.body.stepFraction = 0.25 + _rng() * 2.0;
+    g.body.threshold = _rng() > 0.6 ? 0 : Math.round(_rng() * 80) / 4;
+    g.motion.speed = Math.round(20 + _rng() * 280);
+    g.body.ageFade = _rng() > 0.6 ? 0 : Math.round((_rng()*2-1) * 80) / 100;
     const a = (i / Math.max(1, simState.layerCount)) * Math.PI * 2;
-    const rad = 0.18 + Math.random() * 0.2;
+    const rad = 0.18 + _rng() * 0.2;
     const _rrad2 = (simState.emitterTopology||0)>=1 ? Math.min(rad, (simState.circleRadius??0.45)*0.9) : rad;
-    g.emitter.x = 0.5 + Math.cos(a + Math.random()*1.2)*_rrad2;
-    g.emitter.y = 0.5 + Math.sin(a + Math.random()*1.2)*_rrad2;
-    g.emitter.vx = (Math.random()*2-1) * 0.004;
-    g.emitter.vy = (Math.random()*2-1) * 0.004;
+    g.emitter.x = 0.5 + Math.cos(a + _rng()*1.2)*_rrad2;
+    g.emitter.y = 0.5 + Math.sin(a + _rng()*1.2)*_rrad2;
+    g.emitter.vx = (_rng()*2-1) * 0.004;
+    g.emitter.vy = (_rng()*2-1) * 0.004;
   }
   writeLayerData(true);
   if(device && particleBuffer){ device.queue.writeBuffer(particleBuffer, 0, buildParticles(particleCount, simState.layerCount)); }
