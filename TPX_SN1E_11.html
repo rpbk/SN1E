@@ -383,7 +383,13 @@ function removeSelectedGas(){
 // Lightweight sparse log: seed + timestamped param changes only.
 // Re-running from seed + replaying log to step T reconstructs deterministic
 // portions of any past state; stochastic steps diverge naturally (intended).
-const SESSION_SEED = Math.floor(Math.random() * 0xFFFFFFFF);
+let SESSION_SEED = Math.floor(Math.random() * 0xFFFFFFFF);
+function sessionSeedHex(){ return SESSION_SEED.toString(16).toUpperCase().padStart(8, '0'); }
+function setSessionSeed(hex){
+  const n = parseInt(String(hex).replace(/^0x/i,''), 16);
+  if(!isNaN(n)) SESSION_SEED = n >>> 0;
+  _rng = makeSeededRNG(SESSION_SEED);
+}
 
 // ── Deterministyczny PRNG — xorshift32 seedowany z SESSION_SEED ────────
 // Używany do inicjalizacji cząstek i emiterów, żeby ta sama Biblia
@@ -3661,6 +3667,10 @@ regParam({id:'sim.substeps',label:'Substepy / klatka',type:'number',min:1,max:32
   fmt:v=>`${Math.round(v)}× sim`,
   get:()=>simState.simSubsteps||1,
   set:v=>{simState.simSubsteps=clamp(Math.round(v),1,32); renderUI();}});
+regParam({id:'sim.seed',label:'Seed sesji',type:'number',min:0,max:0xFFFFFFFF,step:1,
+  fmt: ()=> '#' + sessionSeedHex(),
+  get: ()=> SESSION_SEED,
+  set: v => { setSessionSeed(v); _logSeedEvent('EDYCJA'); }});
 regParam({id:'sim.simFps',label:'Prędkość sym.',type:'number',min:1,max:60,step:1,
   fmt: v => v >= 60 ? '60 fps · max' : v === 1 ? '1 fps · krok/s' : v + ' fps',
   get: () => simState.simFps ?? 60,
@@ -4958,12 +4968,28 @@ function _bibliaGasColor(gi){
   return simState.gases[gi]?.color || UI_COLORS.gas;
 }
 
+// Loguje seed jako specjalny wpis w biblii
+function _logSeedEvent(context){
+  const hex = sessionSeedHex();
+  _logBibliaEvent({ gasIdx: null, cardId: null, lineIdx: null,
+    raw: `SEED #${hex}  ← ${context}`, source: 'SEED' });
+}
+
 // ── @GENESIS — dump wszystkich parametrów jako USTAW ─────────────────
 function bibliaGenesis(){
   _bibliaGenesis = true;
   const skip = new Set(['audio.seek']);
   let sub = 0;
   bibliaLog.pushNote('@GENESIS', UI_COLORS.acc, '0.0');
+  // Seed — wyróżniony jako pierwszy wpis genesis
+  const _genSH = sessionSeedHex();
+  sub++;
+  bibliaLog.push([
+    { text: 'SEED', color: UI_COLORS.acc, bold: true },
+    { text: '  #' + _genSH, color: UI_COLORS.text },
+  ], `0.${sub}`);
+  { const _ge = bibliaLog._entries()[bibliaLog._entries().length-1]; if(_ge) _ge._raw = `USTAW ZIARNO ${parseInt(_genSH,16)}`; }
+  const skip = new Set(['audio.seek', 'sim.seed']);
   for(const [id, reg] of Object.entries(REG.params)){
     if(skip.has(id) || typeof reg.get !== 'function') continue;
     // Pomiń gazy których nie ma w symulacji
@@ -6316,13 +6342,14 @@ function drawSimPanel(ui){
   if(action === 0){ rebuild();
     _logBibliaEvent({ gasIdx: null, cardId: null, lineIdx: null, raw: 'PRZEBUDUJ', source: 'INTERFACE' }); }
   if(action === 1){ writeLayerData(true); randomizeEmitters();
-    _logBibliaEvent({ gasIdx: null, cardId: null, lineIdx: null, raw: 'LOSUJ', source: 'INTERFACE' }); }
+    _logBibliaEvent({ gasIdx: null, cardId: null, lineIdx: null, raw: `LOSUJ #${sessionSeedHex()}`, source: 'INTERFACE' }); }
   if(action === 2){ resetParticles();
     _logBibliaEvent({ gasIdx: null, cardId: null, lineIdx: null, raw: 'TASUJ', source: 'INTERFACE' }); }
 
   if(ui.section('sim','Symulacja',UI_COLORS.simulator)){
     ui.row('sim.substeps', REG.params['sim.substeps']);
     ui.row('sim.simFps',   REG.params['sim.simFps']);
+    ui.row('sim.seed',     REG.params['sim.seed']);
   }
   if(ui.section('proj','Projekcja',UI_COLORS.simulator)){
     ui.row('sim.projPreset', REG.params['sim.projPreset']);
@@ -8108,6 +8135,7 @@ const TERM_GLOBAL = {
   'FORMAT':'sim.projPreset','SZEROKOŚĆ':'sim.projW','SZEROKOSC':'sim.projW',
   'WYSOKOŚĆ':'sim.projH','WYSOKOSC':'sim.projH',
   'SUBSTEPY':'sim.substeps',
+  'SEED':'sim.seed','ZIARNO':'sim.seed',
   'PRĘDKOŚĆ SIM':'sim.simFps','PREDKOSC SIM':'sim.simFps','FPS':'sim.simFps',
   'TŁO KOLOR':'sim.bgColor','TLO KOLOR':'sim.bgColor',
   'TŁO ALFA':'sim.bgAlpha','TLO ALFA':'sim.bgAlpha',
@@ -8272,7 +8300,8 @@ function termExecute(rawLine) {
     const t = tokens[0];
     if(t === 'LOSUJ' || t === 'RANDOMIZE'){
       writeLayerData(true); randomizeEmitters();
-      termPush('✓ Losuj — nowe DNA i emittery', 'ok');
+      termPush(`✓ Losuj — SEED #${sessionSeedHex()} · klatka ${_frameCount}`, 'ok');
+      _logSeedEvent(`LOSUJ klatka ${_frameCount}`);
     } else if(t === 'TASUJ' || t === 'SHUFFLE'){
       resetParticles();
       termPush('✓ Tasuj — cząstki przetasowane', 'ok');
