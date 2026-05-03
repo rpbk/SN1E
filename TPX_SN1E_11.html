@@ -4795,6 +4795,179 @@ function createLabTextArea({ id, winId, lines = 1, placeholder = '', theme = 'li
 }
 
 // ══════════════════════════════════════════════════════════════════════
+// LabLog — komponet canvas do wyświetlania kolorowanych linii tekstu
+//
+// Wielokrotnego użytku: Biblia, notatki do użytkownika, debug output.
+//
+// API:
+//   log.push(segments)   — dodaj linię. Segment: { text, color?, bold?, dim? }
+//   log.pushNote(text)   — prosta notatka (dim, italic)
+//   log.clear()          — wyczyść
+//   log.draw(ui)         — wywołaj wewnątrz drawXxxPanel(ui)
+//
+// Kolorowanie przez segmenty — każda linia to tablica:
+//   [{ text:'GAZ 1', color:'#ff4444' }, { text:' WOŁA ' }, { text:'DNA XOR', bold:true }]
+//
+// Skrót — push ze stringiem: log.push('prosta linia') → jednosegmentowe
+// ══════════════════════════════════════════════════════════════════════
+
+function createLabLog({ maxLines = 512, lineH = 15, font = '11px "Courier New", monospace', fontBold = 'bold 11px "Courier New", monospace' } = {}){
+  const entries = [];  // { n, segments: [{text,color?,bold?,dim?}] }
+  let   counter = 0;
+
+  return {
+    get length(){ return entries.length; },
+
+    push(segmentsOrString){
+      const segments = typeof segmentsOrString === 'string'
+        ? [{ text: segmentsOrString }]
+        : segmentsOrString;
+      entries.push({ n: ++counter, segments });
+      if(entries.length > maxLines) entries.shift();
+    },
+
+    // Prosta notatka — dla komunikatów do użytkownika
+    pushNote(text, color){
+      entries.push({ n: ++counter, segments:[{ text, color: color ?? UI_COLORS.dim, italic: true }] });
+      if(entries.length > maxLines) entries.shift();
+    },
+
+    clear(){ entries.length = 0; },
+
+    // Rysuje linie wewnątrz LabUI — szanuje ui.y, nie clipuje (FloatWin to robi)
+    draw(ui, opts = {}){
+      if(entries.length === 0 && opts.empty){
+        const ctx = ui.ctx;
+        ctx.fillStyle = UI_COLORS.dim;
+        ctx.font = '11px "Inter",system-ui,sans-serif';
+        ctx.fillText(opts.empty, ui.p + 4, ui.y + 14);
+        ui.y += lineH + 2;
+        return;
+      }
+
+      const ctx    = ui.ctx;
+      const p      = ui.p;
+      const maxVis = opts.maxVisible ?? Math.floor((ui.maxH ?? 400) / lineH);
+      const vis    = entries.slice(-maxVis);
+
+      ctx.save();
+      for(const entry of vis){
+        // Numer linii (muted)
+        ctx.font = '10px "Courier New", monospace';
+        ctx.fillStyle = UI_COLORS.dim;
+        const nStr = String(entry.n).padStart(4,' ');
+        ctx.fillText(nStr, p, ui.y + lineH - 3);
+        let x = p + 34;
+
+        // Segmenty
+        for(const seg of entry.segments){
+          ctx.font = seg.bold ? fontBold : font;
+          ctx.fillStyle = seg.dim
+            ? UI_COLORS.dim
+            : (seg.color ?? UI_COLORS.text);
+          if(seg.italic){
+            // canvas nie ma italic dla Courier — symulujemy lekkim dim
+            ctx.fillStyle = seg.color ?? UI_COLORS.dim;
+          }
+          const clipped = _labLogClip(ctx, seg.text, ui.totalW - x - p - 4);
+          ctx.fillText(clipped, x, ui.y + lineH - 3);
+          x += ctx.measureText(clipped).width + 4;
+          if(x > ui.totalW - p - 4) break;
+        }
+        ui.y += lineH;
+      }
+      ctx.restore();
+    },
+  };
+}
+
+function _labLogClip(ctx, text, maxW){
+  if(ctx.measureText(text).width <= maxW) return text;
+  while(text.length > 1 && ctx.measureText(text + '…').width > maxW)
+    text = text.slice(0, -1);
+  return text + '…';
+}
+
+// ══════════════════════════════════════════════════════════════════════
+// BIBLIA — log przyczynowy zdarzeń skryptowych
+// ══════════════════════════════════════════════════════════════════════
+
+const bibliaLog = createLabLog({ maxLines: 512, lineH: 15 });
+
+const bibliaState = {
+  paused:  false,   // zatrzymaj logowanie (czytelność)
+  verbose: false,   // pełna forma vs skrócona
+};
+
+// Kolor podmiotu (gazu) — z palety symulacji lub neutralny
+function _bibliaGasColor(gi){
+  if(gi === null || gi === undefined) return UI_COLORS.dim;
+  return simState.gases[gi]?.color || UI_COLORS.gas;
+}
+
+// Produkuje zdarzenie i wpisuje je do bibliaLog.
+// Wywołuje się z fiszkiRunCard i _fiszkiRunCardForGas.
+function _logBibliaEvent({ gasIdx, cardId, lineIdx, cond = 'PRAWDA', raw }){
+  if(bibliaState.paused) return;
+  if(!raw || !raw.trim() || raw.trim().startsWith('//')) return;
+
+  const gasCol = _bibliaGasColor(gasIdx);
+  const hexId  = cardId !== null && cardId !== undefined
+    ? '#' + cardId.toString(16).toUpperCase().padStart(2,'0')
+    : 'TERMINAL';
+
+  const lineRef = lineIdx !== null && lineIdx !== undefined
+    ? ` L${lineIdx + 1}`
+    : '';
+
+  const source = `FISZKA ${hexId}${lineRef}`;
+  const gasLabel = gasIdx !== null && gasIdx !== undefined
+    ? `GAZ ${gasIdx + 1}`
+    : 'GLOBAL';
+
+  if(bibliaState.verbose){
+    // Pełna forma — każdy element osobnym segmentem
+    bibliaLog.push([
+      { text: gasLabel,  color: gasCol,          bold: true  },
+      { text: ' WOŁA ',  color: UI_COLORS.dim                },
+      { text: source,    color: UI_COLORS.acc                },
+      { text: ' JEŻELI ', color: UI_COLORS.dim               },
+      { text: cond,      color: cond === 'PRAWDA' ? '#22c55e' : '#f87171' },
+      { text: '  ',      color: UI_COLORS.dim                },
+      { text: raw,       color: UI_COLORS.text               },
+    ]);
+  } else {
+    // Skrócona — podmiot + akcja
+    bibliaLog.push([
+      { text: gasLabel,  color: gasCol, bold: true },
+      { text: '  ',      dim: true                 },
+      { text: raw,       color: UI_COLORS.text     },
+    ]);
+  }
+}
+
+function drawBibliaPanel(ui){
+  // Kontrolki
+  const act = ui.buttonGroup([
+    { label: bibliaState.paused  ? 'Wznów'   : 'Pauza',
+      active: bibliaState.paused, icon: bibliaState.paused ? ICONS.play : ICONS.pause },
+    { label: bibliaState.verbose ? 'Pełna'   : 'Skrócona',
+      active: bibliaState.verbose },
+    { label: 'Wyczyść', icon: ICONS.usun, danger: true,
+      disabled: bibliaLog.length === 0 },
+  ]);
+  if(act === 0) bibliaState.paused  = !bibliaState.paused;
+  if(act === 1) bibliaState.verbose = !bibliaState.verbose;
+  if(act === 2) bibliaLog.clear();
+
+  ui.display('Zdarzeń', bibliaLog.length, UI_COLORS.dim);
+
+  bibliaLog.draw(ui, {
+    empty: 'Brak zdarzeń — uruchom fiszki lub wpisz komendę',
+  });
+}
+
+// ══════════════════════════════════════════════════════════════════════
 // FloatWin — draggable, collapsible window that wraps a LabUI panel.
 // Content is defined as a callback:  fn(ui: LabUI) => void
 // ══════════════════════════════════════════════════════════════════════
@@ -5982,11 +6155,14 @@ function fiszkiRunCard(id){
   const card = fiszkiState.cards.find(c => c.id === id);
   if(!card) return;
   const prev = _fiszkCurrentGas;
-  _fiszkCurrentGas = null;   // manual run — bez kontekstu gazu
+  _fiszkCurrentGas = null;
   const lines = card.text.split('\n');
-  for(const line of lines){
-    const t = line.trim();
-    if(t && !t.startsWith('//') && !t.startsWith('#')) termExecute(t);
+  for(let li = 0; li < lines.length; li++){
+    const t = lines[li].trim();
+    if(t && !t.startsWith('//') && !t.startsWith('#')){
+      _logBibliaEvent({ gasIdx: null, cardId: id, lineIdx: li, raw: t });
+      termExecute(t);
+    }
   }
   _fiszkCurrentGas = prev;
   setStatus(`Fiszka #${id.toString(16).toUpperCase().padStart(2,'0')} "${card.name}" · odpalona`);
@@ -6000,9 +6176,12 @@ function _fiszkiRunCardForGas(id, gi){
   const prev = _fiszkCurrentGas;
   _fiszkCurrentGas = gi;
   const lines = card.text.split('\n');
-  for(const line of lines){
-    const t = line.trim();
-    if(t && !t.startsWith('//') && !t.startsWith('#')) termExecute(t);
+  for(let li = 0; li < lines.length; li++){
+    const t = lines[li].trim();
+    if(t && !t.startsWith('//') && !t.startsWith('#')){
+      _logBibliaEvent({ gasIdx: gi, cardId: id, lineIdx: li, raw: t });
+      termExecute(t);
+    }
   }
   _fiszkCurrentGas = prev;
 }
@@ -6976,6 +7155,19 @@ function ensureWins(){
     w:       LAYOUT.winW,
     maxH:    400,
     content: drawTerminalPanel,
+    visible: false,
+    collapsed: false,
+  }));
+
+  winManager.add(new FloatWin({
+    id:      'biblia',
+    x:       MID_X,
+    y:       WINDOW_Y + 60,
+    title:   'Biblia',
+    icon:    ICONS.zapisz,
+    color:   '#f5c842',
+    maxH:    520,
+    content: drawBibliaPanel,
     visible: false,
     collapsed: false,
   }));
