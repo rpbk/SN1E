@@ -609,6 +609,8 @@ const SPAWN_OPTIONS = [
 ];
 
 const themeState = { dark: false };
+// SYNTAX_COLORS musi być zgodny z domyślnym motywem (light)
+SYNTAX_COLORS = SYNTAX_THEMES.light;
 
 const simState = {
   paused: false,         // zatrzymanie symulacji (UI żyje)
@@ -5085,7 +5087,7 @@ function bibliaGenesis(){
     const cmd = _bibliaParamToCmd(id, val);
     if(!cmd) continue;
     sub++;
-    bibliaLog.push([{ text: cmd, color: UI_COLORS.text }], `0.${sub}`);
+    bibliaLog.push(_bibliaSyntaxSegments(cmd, true), `0.${sub}`);
     const last = bibliaLog._entries()[bibliaLog._entries().length - 1];
     if(last) last._raw = cmd;
   }
@@ -5194,10 +5196,8 @@ const SYNTAX_THEMES = {
     keyword: '#6d28d9',  // ciemny fiolet
   },
 };
-// Aktualny zestaw — aktualizowany przez applyTheme()
-let SYNTAX_COLORS = SYNTAX_THEMES.dark;
-// Hook applyTheme żeby zmieniał kolory składni
-const _origApplyTheme_syntax = typeof applyTheme === 'function' ? applyTheme : null;
+// Aktualny zestaw — aktualizowany przez applyTheme() i przy starcie
+let SYNTAX_COLORS = SYNTAX_THEMES.dark;  // default dark; applyTheme podmieni
 
 const TERM_VERBS_SET = new Set(['USTAW','SET','DODAJ','ADD','CZYTAJ','GET',
   'LOSUJ','TASUJ','PRZEBUDUJ','GRAJ','PAUZA','WYWOŁAJ','WYWOLAJ','CALL',
@@ -5260,13 +5260,15 @@ function _bibliaSyntaxSegments(cmd, isGenesis){
 // ── bibliaExportTxt — bez linii "---" ────────────────────────────────
 function bibliaExportTxt(){
   const lines = bibliaLog._entries().map(e => {
-    const addr = e.addr != null ? String(e.addr).padEnd(10) : '          ';
-    const segs  = e.segments.filter(s => !s._verboseOnly).map(s => s.text).join('').trim();
-    if(!segs) return null;
-    const src = e._meta ? (e._meta.source.startsWith('FISZKA') ? e._meta.gasLabel + '  ' + e._meta.source
-                          : e._meta.gasLabel) : '';
-    const srcPad = src ? src.padEnd(12) : '';
-    return addr + (srcPad ? srcPad + '  ' + segs : segs);
+    if(!e.addr) return null;
+    const addr = String(e.addr).padEnd(10);
+    // Eksportujemy TYLKO _raw — plik musi być re-wykonywalny
+    if(e._raw == null){
+      // Wpis specjalny (0.0 seed) — eksportuj segmenty bez _verboseOnly
+      const segs = e.segments.filter(s => !s._verboseOnly).map(s => s.text).join('').trim();
+      return segs ? addr + segs : null;
+    }
+    return addr + e._raw;
   }).filter(Boolean);
 
   const txt  = lines.join('\n');
@@ -5456,9 +5458,13 @@ function bibliaLoadForPlayback(text){
     _meta: null,
   });
   bibliaLog._entries().sort((a, b) => {
-    const na = parseFloat(a.addr) || 0;
-    const nb = parseFloat(b.addr) || 0;
-    return na - nb;
+    const parseAddr = s => {
+      const p = String(s ?? '').split('.');
+      return [parseInt(p[0]) || 0, parseInt(p[1]) || 0];
+    };
+    const [af, as] = parseAddr(a.addr);
+    const [bf, bs] = parseAddr(b.addr);
+    return af !== bf ? af - bf : as - bs;
   });
 
   _bibliaReplay  = prevReplay;
