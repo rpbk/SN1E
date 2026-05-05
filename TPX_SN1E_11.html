@@ -125,7 +125,7 @@ const MAX_LAYERS = 32;
 const MAX_SAMPLES = 64;
 const MAX_PRESETS = 16;
 const PARTICLE_FLOATS = 12;
-const TARGET_WORKGROUP = 256;
+const TARGET_WORKGROUP = 1024;
 let WORKGROUP = TARGET_WORKGROUP;
 let adapterLimits = null;
 let maxParticlesByApi = 1048576;
@@ -1981,6 +1981,91 @@ function evaluateEmitterSamplerJS(gi, pos, heading, seed, timeSec){
   if(!fallbackAngle) fallbackAngle = Math.PI/8;
   return {bestDir, hasAny, fallbackAngle};
 }
+
+// Rysuje mini-symulację gazu gi na podanym canvas (Canvas2D).
+// Używa istniejącej logiki JS: sampleFieldAnyJS + evaluateEmitterSamplerJS.
+// wTrail tymczasowo=0 bo CPU preview nie ma danych trail.
+// Bezpieczne do wywołania w dowolnym momencie — nie dotyka GPU.
+function renderGasPreviewCPU(gi, targetCanvas) {
+  const g = simState.gases[gi];
+  if (!g || !targetCanvas) return;
+ 
+  const ctx = targetCanvas.getContext('2d');
+  const W = targetCanvas.width;
+  const H = targetCanvas.height;
+ 
+  // Tło
+  const isDark = bgLuma() < 0.5;
+  ctx.fillStyle = isDark ? '#111' : '#f5f5f3';
+  ctx.fillRect(0, 0, W, H);
+ 
+  const N     = 220;    // liczba cząstek
+  const STEPS = 600;    // kroków symulacji
+  const SPD   = (g.motion.speed || 100) / 100 * 0.0025;
+ 
+  // Kolor gazu z alpha
+  const [r, gC, b] = hexToRgb01(g.color);
+  const colStr = isDark
+    ? `rgba(${Math.round(r*255)},${Math.round(gC*255)},${Math.round(b*255)},0.18)`
+    : `rgba(${Math.round(r*255)},${Math.round(gC*255)},${Math.round(b*255)},0.22)`;
+  ctx.strokeStyle = colStr;
+  ctx.lineWidth = 0.7;
+ 
+  // Inicjalizacja cząstek wokół emitera gazu
+  const px  = new Float32Array(N);
+  const py  = new Float32Array(N);
+  const hdx = new Float32Array(N);
+  const hdy = new Float32Array(N);
+ 
+  for (let i = 0; i < N; i++) {
+    px[i]  = g.emitter.x + (Math.random() - 0.5) * 0.12;
+    py[i]  = g.emitter.y + (Math.random() - 0.5) * 0.12;
+    const a = Math.random() * Math.PI * 2;
+    hdx[i] = Math.cos(a);
+    hdy[i] = Math.sin(a);
+  }
+ 
+  // Tymczasowo wyzeruj wTrail — brak danych trail w CPU preview
+  const savedWTrail = g.sampler.wTrail;
+  g.sampler.wTrail = 0;
+ 
+  const seed = Math.random() * 1000;
+ 
+  for (let step = 0; step < STEPS; step++) {
+    const t = step / 60;
+    for (let i = 0; i < N; i++) {
+      const pos = { x: px[i], y: py[i] };
+      const hd  = { x: hdx[i], y: hdy[i] };
+      const res = evaluateEmitterSamplerJS(gi, pos, hd, seed, t);
+      const dir = res.bestDir;
+ 
+      const nx = wrap01js(px[i] + dir.x * SPD);
+      const ny = wrap01js(py[i] + dir.y * SPD);
+ 
+      // Rysuj segment (skip teleportacji przy wrap)
+      if (Math.abs(nx - px[i]) < 0.1 && Math.abs(ny - py[i]) < 0.1) {
+        ctx.beginPath();
+        ctx.moveTo(px[i] * W, py[i] * H);
+        ctx.lineTo(nx * W, ny * H);
+        ctx.stroke();
+      }
+ 
+      px[i]  = nx;
+      py[i]  = ny;
+      hdx[i] = dir.x;
+      hdy[i] = dir.y;
+    }
+  }
+ 
+  // Przywróć wTrail
+  g.sampler.wTrail = savedWTrail;
+ 
+  // Ramka w kolorze gazu
+  ctx.strokeStyle = `rgba(${Math.round(r*255)},${Math.round(gC*255)},${Math.round(b*255)},0.5)`;
+  ctx.lineWidth = 1;
+  ctx.strokeRect(0.5, 0.5, W - 1, H - 1);
+}
+
 // COLONY: sort per-layer sensors by emitter heading each frame
 function updateBrownSensors(){
   if(simState.brownMode !== 'colony') return;
@@ -6773,6 +6858,7 @@ function _fiszkiGetParamVal(param, gi){
 }
 
 function fiszkiTickAll(){
+  if(fiszkiState.cards.length === 0) return; 
   for(const card of fiszkiState.cards){
     if(!card.enabled || card.trigger === 'manual') continue;
 
@@ -9625,7 +9711,15 @@ async function init(){
     maxBufferSize: adapterLimits.maxBufferSize,
     maxComputeWorkgroupsPerDimension: adapterLimits.maxComputeWorkgroupsPerDimension
   };
-  device = await adapter.requestDevice({requiredLimits});
+  device = await adapter.requestDevice({
+    requiredLimits: {
+      maxComputeInvocationsPerWorkgroup: adapterLimits.maxComputeInvocationsPerWorkgroup ?? 256,
+      maxComputeWorkgroupSizeX:          adapterLimits.maxComputeWorkgroupSizeX          ?? 1024,
+      maxStorageBufferBindingSize:       adapterLimits.maxStorageBufferBindingSize        ?? 134217728,
+      maxBufferSize:                     adapterLimits.maxBufferSize                      ?? 268435456,
+      maxComputeWorkgroupsPerDimension:  adapterLimits.maxComputeWorkgroupsPerDimension   ?? 65535,
+    }
+  });
   context = canvas.getContext('webgpu');
   format = navigator.gpu.getPreferredCanvasFormat();
   resize();  // ← najpierw poprawny rozmiar, potem configure
