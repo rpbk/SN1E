@@ -99,6 +99,7 @@ canvas#uiCanvas{
   <canvas id="dnaMini" width="100" height="100"></canvas>
   <canvas id="sensorMini" width="180" height="180"></canvas>
   <canvas id="commonMini" width="100" height="100"></canvas>
+  <canvas id="probkaMini" width="120" height="120"></canvas>
 </div>
 <input type="color" id="col-proxy" style="position:fixed;opacity:0;pointer-events:none;top:0;left:0">
 <script type="module">
@@ -113,6 +114,7 @@ const dnaMini = document.getElementById('dnaMini');
 const sensorBig = document.getElementById('sensorBig');
 const sensorBigWrap = document.getElementById('sensorBigWrap');
 const commonMini = document.getElementById('commonMini');
+const probkaMini = document.getElementById('probkaMini');
 // Debug stats — trzymane w JS, wyświetlane przez FloatWin Debug
 const debugStats = { particles:'–', fps:'0', ms:'0', seed:'–', log:0, status:'booting…', zoom:'1.00×' };
 // Kompat: setStatus i textContent ops teraz zapisują do debugStats
@@ -3724,7 +3726,11 @@ function getBrownPresetOrders(presetId){
 
 
 function getPreviewLayer(){ return selectedLayer; }
-function updateSensorViz(){ const gi=selectedLayer; drawDnaVizInto(dnaMini, gi, 100, 'toroid'); drawSensorVizInto(sensorMini, gi, 100); drawSensorVizInto(sensorBig, gi, 210); drawCommonVizInto(commonMini, 100); sensorBigWrap.classList.toggle('show', showBigSensor); }
+let _probkaDebounce = null;
+function updateSensorViz(){ const gi=selectedLayer; drawDnaVizInto(dnaMini, gi, 100, 'toroid'); drawSensorVizInto(sensorMini, gi, 100); drawSensorVizInto(sensorBig, gi, 210); drawCommonVizInto(commonMini, 100); sensorBigWrap.classList.toggle('show', showBigSensor);
+  clearTimeout(_probkaDebounce);
+  _probkaDebounce = setTimeout(()=>{ if(probkaMini) renderGasPreviewCPU(gi, probkaMini); }, 150);
+}
 function mountPreviewCanvases(){} // IMGUI handles previews directly
 
 const REG = {params:{}};
@@ -7305,7 +7311,8 @@ function drawGasPanel(ui){
   }
 
   if(ui.section('g.id','Tożsamość', gasColor)){
-    ui.previewsRow([{label:'Dna',cvEl:dnaMini},{label:'Sensor',cvEl:sensorMini,onClick:openBigSensorWindow},{label:'Wspólna',cvEl:commonMini}]);
+    const _mapPrev = (simState.gases[gi]?.mapMode === 'bitmap') ? {label:'Mapa',cvEl:commonMini} : {label:'Dna',cvEl:dnaMini};
+    ui.previewsRow([_mapPrev,{label:'Sensor',cvEl:sensorMini,onClick:openBigSensorWindow},{label:'Próbka',cvEl:probkaMini}]);
     ui.row(`g${gi}.color`,         REG.params[`g${gi}.color`]);
     ui.row(`g${gi}.particleCount`, REG.params[`g${gi}.particleCount`]);
     ui.row(`g${gi}.f.dna`,         REG.params[`g${gi}.f.dna`]);
