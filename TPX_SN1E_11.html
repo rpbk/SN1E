@@ -6745,14 +6745,12 @@ function drawSimPanel(ui){
     ui.row('sim.bgAlpha', REG.params['sim.bgAlpha']);
   }
   if(ui.section('modes','Tryby',UI_COLORS.amanda)){
-    ui.row('sim.bitmapEnabled', REG.params['sim.bitmapEnabled']);
-    if(simState.bitmapEnabled){
-      ui.row('sim.bitmapMidpoint', REG.params['sim.bitmapMidpoint']);
-      ui.row('sim.bitmapPreset',   REG.params['sim.bitmapPreset']);
-      const bmpAct = ui.buttonGroup([{label:'↑ Wgraj plik'},{label:'✕ Czyść'}]);
-      if(bmpAct === 0) loadBitmapFromFile();
-      if(bmpAct === 1) clearBitmap();
-    }
+    ui.row('sim.bitmapMidpoint', REG.params['sim.bitmapMidpoint']);
+    ui.row('sim.bitmapPreset',   REG.params['sim.bitmapPreset']);
+    const bmpAct = ui.buttonGroup([{label:'↑ Wgraj plik'},{label:'✕ Czyść'}]);
+    if(bmpAct === 0) loadBitmapFromFile();
+    if(bmpAct === 1) clearBitmap();
+    if(bitmapPreviewData) ui.row('sim.bitmapEnabled', REG.params['sim.bitmapEnabled']);
     ui.row('sim.brownMode',   REG.params['sim.brownMode']);
     ui.row('sim.observerLink',REG.params['sim.observerLink']);
     ui.row('sim.reversed',    REG.params['sim.reversed']);
