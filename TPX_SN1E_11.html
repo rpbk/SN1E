@@ -9697,7 +9697,8 @@ function rebuildCommonMapBindGroup(){
   ]});
 }
 function ensureCommonMapCache(encoder){
-  if((simState.commonMapMode||'off')==='off' || !commonMapDirty || !commonMapPipeline || !commonMapBindGroup) return;
+  const _needsCommon = simState.bitmapEnabled || simState.gases.slice(0, simState.layerCount).some(g => g.wspolnota);
+  if(!_needsCommon || !commonMapDirty || !commonMapPipeline || !commonMapBindGroup) return;
   const ss = getSimSize();
   const pass = encoder.beginComputePass();
   pass.setPipeline(commonMapPipeline);
