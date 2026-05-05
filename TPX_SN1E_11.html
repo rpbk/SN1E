@@ -7351,14 +7351,17 @@ function drawGasPanel(ui){
 
   if(ui.section('g.id','Tożsamość', gasColor)){
     const _gMapMode = simState.gases[gi]?.wspolnota;
-    const _mapPrev = _gMapMode
-      ? {label:'Wspólna', cvEl:commonMini}
-      : {label:'Dna', cvEl:dnaMini};
+    const _mapPrev = simState.bitmapEnabled
+      ? {label:'Bitmap', cvEl:commonMini}
+      : _gMapMode
+        ? {label:'Wspólna', cvEl:commonMini}
+        : {label:'Dna', cvEl:dnaMini};
     ui.previewsRow([_mapPrev,{label:'Sensor',cvEl:sensorMini,onClick:openBigSensorWindow},{label:'Próbka',cvEl:probkaMini}]);
     ui.row(`g${gi}.color`,         REG.params[`g${gi}.color`]);
     ui.row(`g${gi}.particleCount`, REG.params[`g${gi}.particleCount`]);
     ui.row(`g${gi}.f.dna`,         REG.params[`g${gi}.f.dna`]);
     ui.row(`g${gi}.f.bits`,        REG.params[`g${gi}.f.bits`]);
+    ui.row(`g${gi}.wspolnota`,     REG.params[`g${gi}.wspolnota`]);
     ui.row(`g${gi}.s.preset`,      REG.params[`g${gi}.s.preset`]);
     ui.row(`g${gi}.s.scale`,       REG.params[`g${gi}.s.scale`]);
   }
@@ -7372,7 +7375,6 @@ function drawGasPanel(ui){
   if(ui.section('g.rel','Decyzja',UI_COLORS.particle)){
     ui.row(`g${gi}.d.beh`,          REG.params[`g${gi}.d.beh`]);
     ui.row(`g${gi}.reversed`,       REG.params[`g${gi}.reversed`]);
-    ui.row(`g${gi}.wspolnota`,        REG.params[`g${gi}.wspolnota`]);
     ui.row(`g${gi}.s.selfBias`,     REG.params[`g${gi}.s.selfBias`]);
     ui.row(`g${gi}.s.otherBias`,    REG.params[`g${gi}.s.otherBias`]);
     ui.row(`g${gi}.s.emptyBias`,    REG.params[`g${gi}.s.emptyBias`]);
