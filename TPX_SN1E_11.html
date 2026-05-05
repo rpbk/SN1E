@@ -3690,7 +3690,7 @@ function drawCommonVizInto(canvasEl, size=48){
   // Bitmap mode — rysuj z bitmapPreviewData
   if(bitmapMode){
     const mid = simState.bitmapMidpoint ?? 0.5;
-    const key = JSON.stringify({W,H,mode,bitmapVersion,mid});
+    const key = JSON.stringify({W,H,bitmapMode,bitmapVersion,mid});
     if(commonVizCache.key === key && commonVizCache.image){ ctx.putImageData(commonVizCache.image,0,0); return; }
     const img = ctx.createImageData(W,H);
     if(bitmapPreviewData){
