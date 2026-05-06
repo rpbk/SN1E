@@ -5008,7 +5008,7 @@ const _LABTA = {
 // Rejestr — odświeżany przez globalny applyTheme()
 const _labTextAreas = [];
 
-function createLabTextArea({ id, winId, lines = 1, placeholder = '', theme = 'light', onChange = null }){
+function createLabTextArea({ id, winId, lines = 1, placeholder = '', theme = 'light', onChange = null, noScroll = false }){
   const ta = document.createElement('textarea');
   ta.id           = id;
   ta.spellcheck   = false;
@@ -5028,9 +5028,11 @@ function createLabTextArea({ id, winId, lines = 1, placeholder = '', theme = 'li
     padding:      `${Math.floor(_LABTA.PAD_V / 2)}px ${Math.floor(_LABTA.PAD_H / 2)}px`,
     resize:       'none',
     outline:      'none',
-    overflowY:    lines > 4 ? 'auto' : 'hidden',
-    borderTop:    'none',
-    borderRadius: `0 0 ${LAYOUT.borderR}px ${LAYOUT.borderR}px`,
+    overflowY:    noScroll ? 'hidden' : (lines > 4 ? 'auto' : 'hidden'),
+    borderTop:    lines === 1 ? '' : 'none',
+    borderRadius: lines === 1
+      ? LAYOUT.borderR + 'px'
+      : `0 0 ${LAYOUT.borderR}px ${LAYOUT.borderR}px`,
     boxSizing:    'border-box',
   });
 
@@ -5087,10 +5089,11 @@ function createLabTextArea({ id, winId, lines = 1, placeholder = '', theme = 'li
         ta.style.display = 'none';
         return;
       }
+      const pad = lines === 1 ? (LAYOUT.p || 8) : 0;
       ta.style.display  = 'block';
-      ta.style.left     = win.x + 'px';
+      ta.style.left     = (win.x + pad) + 'px';
       ta.style.top      = (win.y + win.titleH + offsetY) + 'px';
-      ta.style.width    = win.totalW + 'px';
+      ta.style.width    = (win.totalW - pad * 2) + 'px';
     },
 
     getValue(){ return ta.value; },
@@ -7011,6 +7014,7 @@ const _fiszkEditLabTA = createLabTextArea({
   id:          'fiszk-edit-ta',
   winId:       'fiszka-edit',
   lines:       16,
+  noScroll:    true,
   theme:       'auto',
   placeholder: Array(16).fill('// komenda lub puste').join('\n'),
   onChange:    v => {
