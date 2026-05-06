@@ -5377,11 +5377,18 @@ const SYNTAX_THEMES = {
 // Aktualny zestaw — aktualizowany przez applyTheme() i przy starcie
 let SYNTAX_COLORS = SYNTAX_THEMES.light;  // default: light motyw (themeState.dark = false)
 
-// TERM_VERBS_SET — mirror of TERM_VERBS keys, used by syntax highlighter
-// Aktualizuj razem z TERM_VERBS powyżej gdy dodajesz nowe słowa kluczowe
-const TERM_VERBS_SET = new Set(Object.keys(TERM_VERBS).concat([
+// TERM_VERBS_SET — używany przez syntax highlighter (musi być przed _bibliaSyntaxSegments)
+// Zsynchronizowany z TERM_VERBS (~linia 8467)
+const TERM_VERBS_SET = new Set([
+  'USTAW','SET','CZYTAJ','GET',
+  'DODAJ','ADD','DUPLIKUJ','DUPLICATE',
+  'USUŃ','USUN','RESET','DEF','ZDEFINIUJ',
+  'WYWOŁAJ','WYWOLAJ','CALL',
+  'LOSUJ','RANDOMIZE','TASUJ','SHUFFLE',
+  'PRZEBUDUJ','REBUILD','GRAJ','PLAY','PAUZA','PAUSE',
+  'OKNO',
   'JEŻELI','JEZELI','IF','INACZEJ','ELSE',
-]));
+]);
 const DNA_WORDS = new Set(['XOR','AND','OR','NAND','NOR','XNOR','ZERO','JEDEN',
   'A','B','IMPL','NOT-A','NOT-B','B>A','A>B']);
 
@@ -7056,6 +7063,9 @@ const _fiszkCondLabTA = createLabTextArea({
     if(card) card.condition = v.trim();
   },
 });
+
+// ── LabTextArea — editor fiszki w oknie fiszka-edit ────────────────────
+const _fiszkEditLabTA = createLabTextArea({
   id:          'fiszk-edit-ta',
   winId:       'fiszka-edit',
   lines:       16,
