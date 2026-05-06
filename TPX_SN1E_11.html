@@ -4527,16 +4527,6 @@ class LabUI {
     if(!Input.isDown) this.activeId = null;
   }
 
-  // scrollBarrier() — wywołaj po narysowaniu "przyklejonych" headerów.
-  // Wszystko powyżej nie scrolluje. Wszystko poniżej scrolluje normalnie.
-  scrollBarrier(){
-    this._headerH = this.y - Math.round(this.scrollY);  // pikselowa wysokość headera
-    // Przesuwamy punkt startowy tak żeby scroll nie ruszał headera
-    const barY = this.y;
-    this.targetScrollY = Math.min(0, Math.max(this.targetScrollY, -(this._panelH - this.H + 40)));
-    this._barrierY = barY;
-  }
-
   _inDD(){
     if(!this.dropdown) return false;
     const d = this.dropdown;
@@ -5212,9 +5202,9 @@ const bibliaState = {
   verbose:    false,
   _lastFrame: -1,
   _subIdx:    0,
-  // Playback scheduler
-  playback:   false,   // czy scheduler jest aktywny
-  _schedIdx:  0,       // indeks w entries[] do którego dotarliśmy
+  playback:   false,
+  _schedIdx:  0,
+  notes:      '',   // notatnik — swobodny tekst
 };
 
 function _bibliaGasColor(gi){
@@ -5387,7 +5377,7 @@ const TERM_VERBS_SET = new Set([
   'LOSUJ','RANDOMIZE','TASUJ','SHUFFLE',
   'PRZEBUDUJ','REBUILD','GRAJ','PLAY','PAUZA','PAUSE',
   'OKNO',
-  'JEŻELI','JEZELI','IF','INACZEJ','ELSE',
+  'JEŻELI','JEZELI','IF',
 ]);
 const DNA_WORDS = new Set(['XOR','AND','OR','NAND','NOR','XNOR','ZERO','JEDEN',
   'A','B','IMPL','NOT-A','NOT-B','B>A','A>B']);
@@ -5435,12 +5425,6 @@ function _bibliaSyntaxSegments(cmd, isGenesis){
         if(i < tokens.length){ segs.push({ text: ' ' }); push(tokens.slice(i).join(' '), SYNTAX_COLORS.keyword, true); }
       }
     }
-    return segs.length ? segs : [{ text: cmd }];
-  }
-
-  // INACZEJ — tylko keyword
-  if(verb === 'INACZEJ' || verb === 'ELSE'){
-    if(i < tokens.length) push(tokens.slice(i).join(' '), SYNTAX_COLORS.keyword, true);
     return segs.length ? segs : [{ text: cmd }];
   }
 
@@ -5741,62 +5725,37 @@ function drawChaosynPanel(ui){
 
 function drawBibliaPanel(ui){
   const act = ui.buttonGroup([
-    { label: bibliaState.paused  ? 'Wznów'  : 'Pauza',
-      active: bibliaState.paused, icon: bibliaState.paused ? ICONS.play : ICONS.pause },
-    { label: bibliaState.verbose ? 'Pełna'  : 'Skrócona',
-      active: bibliaState.verbose },
-    { label: 'Zapisz .txt', icon: ICONS.zapisz,
-      disabled: bibliaLog.length === 0 },
+    { label: 'Zapisz .txt', icon: ICONS.zapisz },
     { label: 'Wczytaj .txt', icon: ICONS.wczytaj },
   ]);
-  if(act === 0) bibliaState.paused  = !bibliaState.paused;
-  if(act === 1){
-    bibliaState.verbose = !bibliaState.verbose;
-    for(const e of bibliaLog._entries()){
-      if(!e._raw || !e._meta) continue;
-      const m = e._meta;
-      const cmdSegs = _bibliaSyntaxSegments(e._raw, false);
-      if(bibliaState.verbose){
-        e.segments = [
-          { text: m.gasLabel + ' ', color: m.gasCol, bold: true },
-          { text: m.source + '  ', color: UI_COLORS.acc },
-          ...cmdSegs,
-        ];
-      } else {
-        e.segments = cmdSegs;
-      }
-    }
+  if(act === 0){
+    // Eksport notatek
+    const blob = new Blob([bibliaState.notes], { type: 'text/plain' });
+    const url  = URL.createObjectURL(blob);
+    Object.assign(document.createElement('a'), {
+      href: url, download: `biblia_${Date.now()}.txt`
+    }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
   }
-  if(act === 2) bibliaExportTxt();
-  if(act === 3){
+  if(act === 1){
     const inp = document.createElement('input');
     inp.type   = 'file';
     inp.accept = '.txt,text/plain';
     inp.onchange = e => {
       const f = e.target.files[0]; if(!f) return;
       const r = new FileReader();
-      r.onload = ev => bibliaLoadForPlayback(ev.target.result);
+      r.onload = ev => {
+        bibliaState.notes = ev.target.result;
+        _bibliaNoteLabTA.setValue(bibliaState.notes);
+      };
       r.readAsText(f, 'utf-8');
     };
     inp.click();
   }
 
-  const act2 = ui.buttonGroup([
-    { label: 'Wyczyść', icon: ICONS.usun, danger: true,
-      disabled: bibliaLog.length === 0 },
-  ]);
-  if(act2 === 0) bibliaLog.clear();
-
-  ui.display('Wpisów', bibliaLog.length, UI_COLORS.dim);
-
-  // ── Edytowalny input — dodaj komendę do biblii ──────────────────────
-  _bibliaEditLabTA.sync(true);
-  ui.y += _bibliaEditLabTA.el.offsetHeight || 26;
-
-  // ── SCROLL BARRIER — wszystko powyżej jest przyklejone ──────────────
-  ui.scrollBarrier();
-
-  bibliaLog.draw(ui, { empty: 'Brak wpisów — uruchom fiszki lub wpisz komendę' });
+  _bibliaNoteLabTA.setValue(bibliaState.notes);
+  _bibliaNoteLabTA.sync(true);
+  ui.y += (_bibliaNoteLabTA.el.offsetHeight || 18 * 16);
 }
 
 // ══════════════════════════════════════════════════════════════════════
@@ -7040,6 +6999,8 @@ function fiszkiTickAll(){
 
       if(cond.trigger === 'always'){
         gazFire = true;
+      } else if(cond.trigger === 'cond'){
+        gazFire = _fiszkiEvalCondition(cond.condition ?? '', gi);
       } else {
         const val = _fiszkiGetParamVal(cond.param ?? 'rms', gi);
         gazFire = cond.trigger === 'gt' ? val > (cond.threshold ?? 0)
@@ -7098,14 +7059,17 @@ const _GAZJEZ_PARAMS = [
   { label: 'Napięcie',  id: 'sim.voltageScale' },
 ];
 
+// Cache LabTextArea per (cardId, gasIndex) dla gaz-warunków JEŻELI
+const _fiszkGasCondTAs = {};
+
 function _drawGasConditions(ui, card){
   if(!card.gasConditions) card.gasConditions = {};
 
   const ctx = ui.ctx;
   ctx.fillStyle = ui.T.dim;
-  ctx.font = '11px "Inter",system-ui,sans-serif';
-  ctx.fillText('GAZ-JEŻELI', ui.p + 4, ui.y + 14);
-  ui.y += 18;
+  ctx.font = 'bold 10px "Inter",system-ui,sans-serif';
+  ctx.fillText('GAZ-JEŻELI', ui.p + 4, ui.y + 12);
+  ui.y += 16;
 
   for(const gi of card.gases){
     const col  = simState.gases[gi]?.color || UI_COLORS.gas;
@@ -7118,19 +7082,25 @@ function _drawGasConditions(ui, card){
     ctx.font = 'bold 10px "Inter",system-ui,sans-serif';
     ctx.textAlign = 'center'; ctx.fillText('G'+(gi+1), ui.p+13, ui.y+14); ctx.textAlign = 'left';
 
-    // Trigger switch (always / gt / lt)
-    const swOpts = ['ZAWSZE', '>', '<'];
+    // Trigger switch: ZAWSZE / > / < / JEŻELI…
+    const swOpts = ['ZAWSZE', '> próg', '< próg', 'JEŻELI…'];
+    const triggers = ['always','gt','lt','cond'];
     const swX = ui.p + 30;
-    const swW = Math.floor((ui.W - swX - ui.p) / 3);
-    for(let si = 0; si < 3; si++){
+    const swW = Math.floor((ui.W - swX - ui.p) / 4);
+    for(let si = 0; si < 4; si++){
       const bx  = swX + si * (swW + 2);
-      const active = cond.trigger === ['always','gt','lt'][si];
+      const active = cond.trigger === triggers[si];
       const hov = ui.isHov(bx, ui.y, swW, 20);
       if(hov && Input.clicked && !ui.dropdown){
-        cond.trigger = ['always','gt','lt'][si];
-        if(!cond.param)     cond.param     = 'rms';
-        if(cond.threshold === undefined) cond.threshold = 0;
-        card.gasConditions[gi] = cond;
+        if(triggers[si] === 'cond'){
+          const v = window.prompt('GAZ-JEŻELI:\n\nnp.  KLATKA %10 == 0\n     RMS > 0.5', cond.condition ?? 'KLATKA %10 == 0');
+          if(v !== null){ cond.trigger = 'cond'; cond.condition = v.trim() || 'KLATKA %10 == 0'; card.gasConditions[gi] = cond; }
+        } else {
+          cond.trigger = triggers[si];
+          if(cond.trigger !== 'always' && !cond.param) cond.param = 'rms';
+          if(cond.threshold === undefined) cond.threshold = 0;
+          card.gasConditions[gi] = cond;
+        }
       }
       ctx.fillStyle = active ? col : (hov ? UI_COLORS.blockHover : 'transparent');
       ctx.beginPath(); ctx.roundRect(bx, ui.y, swW, 20, LAYOUT.btnR); ctx.fill();
@@ -7141,14 +7111,12 @@ function _drawGasConditions(ui, card){
     }
     ui.y += 24;
 
-    // Param + threshold (tylko gdy nie 'always')
-    if(cond.trigger !== 'always'){
+    if(cond.trigger === 'gt' || cond.trigger === 'lt'){
       if(!card.gasConditions[gi]) card.gasConditions[gi] = cond;
-
       ui.row(`fiszk.${card.id}.gc.${gi}.param`, {
         label: '  Param', type: 'list',
         opts:  _GAZJEZ_PARAMS.map(p => p.label),
-        get:   () => { const i = _GAZJEZ_PARAMS.findIndex(p => p.id === cond.param); return i >= 0 ? i : 0; },
+        get:   () => { const idx = _GAZJEZ_PARAMS.findIndex(p => p.id === cond.param); return idx >= 0 ? idx : 0; },
         set:   v  => { cond.param = _GAZJEZ_PARAMS[v].id; card.gasConditions[gi] = cond; },
       });
       ui.row(`fiszk.${card.id}.gc.${gi}.threshold`, {
@@ -7157,6 +7125,13 @@ function _drawGasConditions(ui, card){
         get:   () => cond.threshold ?? 0,
         set:   v  => { cond.threshold = v; card.gasConditions[gi] = cond; },
       });
+    }
+    if(cond.trigger === 'cond'){
+      const condStr = cond.condition ?? 'KLATKA %10 == 0';
+      ctx.fillStyle = SYNTAX_COLORS.param;
+      ctx.font = '10px "Courier New", monospace';
+      ctx.fillText('  ' + (condStr.length > 28 ? condStr.slice(0,26)+'…' : condStr), ui.p + 4, ui.y + 11);
+      ui.y += 16;
     }
   }
   ui.y += 4;
@@ -7316,29 +7291,24 @@ function drawFiszkaEditPanel(ui){
   // Przypisanie gazów
   _drawGasAssignRow(ui, card);
 
+  // Warunek globalny JEŻELI — labelka + edytowalny wiersz
+  {
+    const cond = card.condition ?? FISZKA_DEFAULT_CONDITION;
+    const condDisplay = cond.length > 32 ? cond.slice(0,30)+'…' : cond;
+    ui.row(`fiszk.${card.id}.cond`, {
+      label: 'JEŻELI',
+      type:  'list',
+      opts:  [condDisplay || '(kliknij aby edytować)'],
+      get:   () => 0,
+      set:   () => {
+        const v = window.prompt('Warunek odpalenia:\n\nnp.  KLATKA %60 == 0\n     KLATKA %1 == 0  (co klatkę)\n     MANUAL  (tylko ręcznie)', cond);
+        if(v !== null) card.condition = v.trim() || FISZKA_DEFAULT_CONDITION;
+      },
+    });
+  }
+
   // GAZ-JEŻELI — warunek per gaz (tylko dla przypisanych)
   if(card.gases.length > 0) _drawGasConditions(ui, card);
-
-  // Warunek globalny — edytowalny string JEŻELI
-  // Specjalna wartość: "MANUAL" = tylko ręczne wywołanie
-  {
-    const condCtx = ui.ctx;
-    condCtx.fillStyle = ui.T.dim;
-    condCtx.font = '10px "Inter",system-ui,sans-serif';
-    condCtx.fillText('JEŻELI (globalny warunek):', ui.p + 4, ui.y + 12);
-    ui.y += 16;
-
-    // Single-line LabTextArea dla warunku
-    _fiszkCondLabTA.setValue(card.condition ?? FISZKA_DEFAULT_CONDITION);
-    _fiszkCondLabTA.sync(true);
-    ui.y += _fiszkCondLabTA.el.offsetHeight || 24;
-
-    // Hint
-    condCtx.fillStyle = ui.T.dim;
-    condCtx.font = '9px "Inter",system-ui,sans-serif';
-    condCtx.fillText('np. KLATKA %60 == 0  |  MANUAL = tylko ręcznie', ui.p + 4, ui.y + 10);
-    ui.y += 14;
-  }
 
   // Aktywna
   ui.row(`fiszk.${card.id}.enabled`, {
@@ -7744,28 +7714,6 @@ function drawSessionPanel(ui){
   const mode      = sessionRec.mode;
   const hasStates = sessionRec.states.length > 0;
   const isRec     = mode === 'recording';
-
-  // ── Biblia — primary save format ─────────────────────────────────────
-  ui.header('Biblia');
-  const actB = ui.buttonGroup([
-    { label: 'Zapisz .txt', icon: ICONS.zapisz,
-      disabled: bibliaLog.length === 0 },
-    { label: 'Wczytaj .txt', icon: ICONS.wczytaj },
-  ]);
-  if(actB === 0) bibliaExportTxt();
-  if(actB === 1){
-    const inp = document.createElement('input');
-    inp.type = 'file'; inp.accept = '.txt,text/plain';
-    inp.onchange = e => {
-      const f = e.target.files[0]; if(!f) return;
-      const r = new FileReader();
-      r.onload = ev => bibliaLoadForPlayback(ev.target.result);
-      r.readAsText(f, 'utf-8');
-    };
-    inp.click();
-  }
-  ui.display('Wpisów', bibliaLog.length, UI_COLORS.dim);
-  ui.display('Klatka', _frameCount, UI_COLORS.dim);
 
   // ── Pełnia — ciemna materia, pełny stan GPU ───────────────────────────
   if(ui.section('ses.dark', '🌑 Pełnia .dark', UI_COLORS.text)){
@@ -8970,20 +8918,14 @@ function termExecute(rawLine) {
 
 // ── DOM input ─────────────────────────────────────────────────────────
 // ── Biblia — edytowalny input (Enter = wykonaj i loguj do biblii) ─────
-const _bibliaEditLabTA = createLabTextArea({
-  id:          'biblia-edit-ta',
+// Biblia — notatnik (swobodny tekst, persystuje w bibliaState.notes)
+const _bibliaNoteLabTA = createLabTextArea({
+  id:          'biblia-note-ta',
   winId:       'biblia',
-  lines:       1,
+  lines:       18,
   theme:       'auto',
-  placeholder: '> wpisz komendę i naciśnij Enter',
-  onChange:    () => {},
-});
-_bibliaEditLabTA.el.addEventListener('keydown', e => {
-  if(e.key === 'Enter' && !e.shiftKey){
-    e.preventDefault();
-    const raw = _bibliaEditLabTA.el.value.trim();
-    if(raw){ termExecute(raw); _bibliaEditLabTA.setValue(''); }
-  }
+  placeholder: '// notatki, obserwacje, pomysły…',
+  onChange:    v => { bibliaState.notes = v; },
 });
 
 const _termLabTA = createLabTextArea({
