@@ -7813,15 +7813,17 @@ function ensureWins(){
   const TOP_BAR_Y = 16;
   const BOT_BAR_Y = TOP_BAR_Y + 40 + 8;
 
+  const SIDEBAR_W = 48;
+
   winManager.add(new FloatWin({
-    id: '__topbar__',
-    x: 0, y: TOP_BAR_Y,
+    id: '__sidebar__',
+    x: 0, y: 0,
     title: '',
     color: UI_COLORS.paperSolid,
     headerVisible: false,
-    autoWidth: true,
-    autoCenterX: true,
-    content: drawTopBarContent,
+    w: SIDEBAR_W,
+    maxH: H,
+    content: drawSidebarContent,
   }));
 
   winManager.add(new FloatWin({
@@ -7835,10 +7837,9 @@ function ensureWins(){
     content: drawBottomBarContent,
   }));
 
-  const WINDOW_Y = BOT_BAR_Y + 40;
+  const WINDOW_Y = 16;
+  const LEFT_X   = SIDEBAR_W + 16;
 
-  // pozycje bazowe jak na screenie:
-  const LEFT_X  = 24;
   const RIGHT_X = W - PW - 24;
   const MID_X   = Math.floor((W - PW) / 2);
 
@@ -9356,54 +9357,81 @@ function _barPillHelper(ui){
 }
 
 // ── Top bar content: pigułki okien ON/OFF ────────────────────────────
-function drawTopBarContent(ui){
-  const h = _barPillHelper(ui);
+function drawSidebarContent(ui){
+  const ctx = ui.ctx;
+  const SIDEBAR_W = 48;
+  const ITEM_H    = 44;
+  const ICON_SIZE = 20;
+  const PAD_X     = (SIDEBAR_W - ICON_SIZE) / 2;
+
   const wins = [
-    {id:'sim',       label:'Symulator',     icon: ICONS.symulator},
-    {id:'gas',       label:'Gazy',          icon: ICONS.gazy},
-    {id:'particles', label:'Cząstka',       icon: ICONS.czasteczka},
-    {id:'amanda',    label:'Amanda Turing', icon: ICONS.amanda},
-    {id:'audio',     label:'Audio',         icon: ICONS.icoAudio},
-    {id:'session',   label:'Sesja',         icon: ICONS.sesja},
-    {id:'camera',    label:'Kamera',        icon: ICONS.camera},
-    {id:'debug',     label:'Debug',         icon: ICONS.debog},
-    {id:'controls',  label:'Sterowanie',    icon: ICONS.sterowanie},
-    { id:'cymagics', label:'Cymagics',  icon: ICONS.icoCymagics },
-    { id:'terminal', label:'Terminal',  icon: ICONS.icoTerminal },
-    { id:'fiszki',   label:'Fiszki',    icon: ICONS.icoProgramy },
-    { id:'biblia',   label:'Biblia',    icon: ICONS.icoBiblia },
-    { id:'chaosy',   label:'Chaosy',    icon: ICONS.icoChaosy  },
+    {id:'sim',       icon: ICONS.symulator},
+    {id:'gas',       icon: ICONS.gazy},
+    {id:'particles', icon: ICONS.czasteczka},
+    {id:'amanda',    icon: ICONS.amanda},
+    null, // separator
+    {id:'audio',     icon: ICONS.icoAudio},
+    {id:'session',   icon: ICONS.sesja},
+    {id:'camera',    icon: ICONS.camera},
+    {id:'debug',     icon: ICONS.debog},
+    {id:'controls',  icon: ICONS.sterowanie},
+    null,
+    {id:'cymagics',  icon: ICONS.icoCymagics},
+    {id:'terminal',  icon: ICONS.icoTerminal},
+    {id:'fiszki',    icon: ICONS.icoProgramy},
+    {id:'biblia',    icon: ICONS.icoBiblia},
+    {id:'chaosy',    icon: ICONS.icoChaosy},
   ];
+
+  let cy = 8;
   for(const w of wins){
+    if(!w){ cy += 8; continue; } // separator — mały gap
     const win = winManager.get(w.id);
     if(!win) continue;
     const active = win.visible;
-    const btnW = 52 + ui.ctx.measureText(tx(w.label)).width;
-    if(h.pill(w.icon, tx(w.label), btnW, active, h.hovAt(btnW), win.color)) win.visible = !win.visible;
+    const hov = Input.x >= ui._winX && Input.x <= ui._winX + SIDEBAR_W
+             && Input.y >= ui._winY + cy && Input.y <= ui._winY + cy + ITEM_H;
+    if(active){
+      ctx.fillStyle = win.color || UI_COLORS.lineStrong;
+      ctx.beginPath(); ctx.roundRect(4, cy, SIDEBAR_W - 8, ITEM_H, LAYOUT.btnR); ctx.fill();
+    } else if(hov){
+      ctx.fillStyle = UI_COLORS.blockHover;
+      ctx.beginPath(); ctx.roundRect(4, cy, SIDEBAR_W - 8, ITEM_H, LAYOUT.btnR); ctx.fill();
+    }
+    const col = active ? readableTextOn(win.color || UI_COLORS.lineStrong) : ui.T.text;
+    drawIcon(ctx, w.icon, PAD_X, cy + (ITEM_H - ICON_SIZE) / 2, ICON_SIZE, col);
+    if(hov && Input.clicked) win.visible = !win.visible;
+    cy += ITEM_H + 2;
   }
 
-  // Separator przed theme toggle
-  h.sep();
+  // Separator przed theme/lang
+  cy += 4;
+  ctx.fillStyle = UI_COLORS.line;
+  ctx.fillRect(8, cy, SIDEBAR_W - 16, 1);
+  cy += 8;
 
-  // Theme toggle — light/dark
+  // Theme toggle
   const themeIcon = themeState.dark ? ICONS.dark : ICONS.light;
-  const themeLabel = themeState.dark ? 'Light' : 'Dark';
-  const themeW = 52 + ui.ctx.measureText(themeLabel).width;
-  if(h.pill(themeIcon, themeLabel, themeW, themeState.dark, h.hovAt(themeW), '#555555')){
-    themeState.dark = !themeState.dark;
-    applyTheme(themeState.dark ? 'dark' : 'light');
-  }
+  const thHov = Input.x >= ui._winX && Input.x <= ui._winX + SIDEBAR_W
+             && Input.y >= ui._winY + cy && Input.y <= ui._winY + cy + ITEM_H;
+  if(thHov){ ctx.fillStyle = UI_COLORS.blockHover; ctx.beginPath(); ctx.roundRect(4, cy, SIDEBAR_W - 8, ITEM_H, LAYOUT.btnR); ctx.fill(); }
+  drawIcon(ctx, themeIcon, PAD_X, cy + (ITEM_H - ICON_SIZE) / 2, ICON_SIZE, ui.T.text);
+  if(thHov && Input.clicked){ themeState.dark = !themeState.dark; applyTheme(themeState.dark ? 'dark' : 'light'); }
+  cy += ITEM_H + 2;
 
-  // Lang toggle — PL / EN
-  const langW = 44;
-  const langActive = langState.lang === 'en';
-  if(h.pill(null, langState.lang.toUpperCase(), langW, langActive, h.hovAt(langW), '#555555')){
-    langState.lang = langState.lang === 'pl' ? 'en' : 'pl';
-    renderUI();
-  }
+  // Lang toggle — tekst
+  const langHov = Input.x >= ui._winX && Input.x <= ui._winX + SIDEBAR_W
+               && Input.y >= ui._winY + cy && Input.y <= ui._winY + cy + ITEM_H;
+  if(langHov){ ctx.fillStyle = UI_COLORS.blockHover; ctx.beginPath(); ctx.roundRect(4, cy, SIDEBAR_W - 8, ITEM_H, LAYOUT.btnR); ctx.fill(); }
+  ctx.fillStyle = langState.lang === 'en' ? (UI_COLORS.acc || '#3b82f6') : ui.T.text;
+  ctx.font = 'bold 10px "Inter",system-ui,sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(langState.lang.toUpperCase(), SIDEBAR_W / 2, cy + ITEM_H / 2 + 4);
+  ctx.textAlign = 'left';
+  if(langHov && Input.clicked){ langState.lang = langState.lang === 'pl' ? 'en' : 'pl'; renderUI(); }
+  cy += ITEM_H + 2;
 
-  ui.contentW = h.getTotalWidth();
-  ui.y = 40;
+  ui.y = cy + 8;
 }
 
 function drawBottomBarContent(ui){
