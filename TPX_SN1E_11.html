@@ -5736,58 +5736,9 @@ function drawChaosynPanel(ui){
 }
 
 function drawBibliaPanel(ui){
-  const act = ui.buttonGroup([
-    { label: bibliaState.paused  ? 'Wznów'  : 'Pauza',
-      active: bibliaState.paused, icon: bibliaState.paused ? ICONS.play : ICONS.pause },
-    { label: bibliaState.verbose ? 'Pełna'  : 'Skrócona',
-      active: bibliaState.verbose },
-    { label: 'Zapisz .txt', icon: ICONS.zapisz,
-      disabled: bibliaLog.length === 0 },
-    { label: 'Wczytaj .txt', icon: ICONS.wczytaj },
-  ]);
-  if(act === 0) bibliaState.paused  = !bibliaState.paused;
-  if(act === 1){
-    bibliaState.verbose = !bibliaState.verbose;
-    for(const e of bibliaLog._entries()){
-      if(!e._raw || !e._meta) continue;
-      const m = e._meta;
-      const cmdSegs = _bibliaSyntaxSegments(e._raw, false);
-      if(bibliaState.verbose){
-        e.segments = [
-          { text: m.gasLabel + ' ', color: m.gasCol, bold: true },
-          { text: m.source + '  ', color: UI_COLORS.acc },
-          ...cmdSegs,
-        ];
-      } else {
-        e.segments = cmdSegs;
-      }
-    }
-  }
-  if(act === 2) bibliaExportTxt();
-  if(act === 3){
-    const inp = document.createElement('input');
-    inp.type   = 'file';
-    inp.accept = '.txt,text/plain';
-    inp.onchange = e => {
-      const f = e.target.files[0]; if(!f) return;
-      const r = new FileReader();
-      r.onload = ev => bibliaLoadForPlayback(ev.target.result);
-      r.readAsText(f, 'utf-8');
-    };
-    inp.click();
-  }
-
-  const act2 = ui.buttonGroup([
-    { label: 'Wyczyść', icon: ICONS.usun, danger: true,
-      disabled: bibliaLog.length === 0 },
-  ]);
-  if(act2 === 0) bibliaLog.clear();
-
   ui.display('Wpisów', bibliaLog.length, UI_COLORS.dim);
   bibliaLog.draw(ui, { empty: 'Brak wpisów — wczytaj .txt lub wykonaj komendy' });
-
-  // Textarea notatnika — ukryta, tylko persystuje bibliaState.notes
-  _bibliaNoteLabTA.sync(false);
+  _bibliaNoteLabTA.sync(false); // notatnik ukryty
 }
 
 // ══════════════════════════════════════════════════════════════════════
@@ -7323,7 +7274,7 @@ function drawFiszkaEditPanel(ui){
   // Przypisanie gazów
   _drawGasAssignRow(ui, card);
 
-  // Warunek globalny JEŻELI — edytowalna linia
+  // Warunek globalny JEŻELI — edytowalna linia (1-line textarea, inside window)
   {
     const ctx2 = ui.ctx;
     ctx2.fillStyle = ui.T.dim;
@@ -7335,7 +7286,7 @@ function drawFiszkaEditPanel(ui){
     if(document.activeElement !== _fiszkCondLabTA.el){
       _fiszkCondLabTA.setValue(card.condition ?? FISZKA_DEFAULT_CONDITION);
     }
-    _fiszkCondLabTA.sync(true);
+    _fiszkCondLabTA.syncInside(true, ui.y);
     ui.y += 28;
   }
 
@@ -7428,7 +7379,7 @@ function drawFiszkaSection(ui, gi){
     const curCond = card.gasConditions[gi];
     const curStr = !curCond || curCond.trigger === 'always' ? '' : (curCond.condition ?? '');
     if(document.activeElement !== ta.el) ta.setValue(curStr);
-    ta.sync(true);
+    ta.syncInside(true, ui.y);
     ui.y += 26;
 
     const act2 = ui.buttonGroup([
