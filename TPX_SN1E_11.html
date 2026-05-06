@@ -4527,6 +4527,16 @@ class LabUI {
     if(!Input.isDown) this.activeId = null;
   }
 
+  // scrollBarrier() — wywołaj po narysowaniu "przyklejonych" headerów.
+  // Wszystko powyżej nie scrolluje. Wszystko poniżej scrolluje normalnie.
+  scrollBarrier(){
+    this._headerH = this.y - Math.round(this.scrollY);  // pikselowa wysokość headera
+    // Przesuwamy punkt startowy tak żeby scroll nie ruszał headera
+    const barY = this.y;
+    this.targetScrollY = Math.min(0, Math.max(this.targetScrollY, -(this._panelH - this.H + 40)));
+    this._barrierY = barY;
+  }
+
   _inDD(){
     if(!this.dropdown) return false;
     const d = this.dropdown;
@@ -5367,9 +5377,11 @@ const SYNTAX_THEMES = {
 // Aktualny zestaw — aktualizowany przez applyTheme() i przy starcie
 let SYNTAX_COLORS = SYNTAX_THEMES.light;  // default: light motyw (themeState.dark = false)
 
-const TERM_VERBS_SET = new Set(['USTAW','SET','DODAJ','ADD','CZYTAJ','GET',
-  'LOSUJ','TASUJ','PRZEBUDUJ','GRAJ','PAUZA','WYWOŁAJ','WYWOLAJ','CALL',
-  'JEŻELI','JEZELI','IF']);
+// TERM_VERBS_SET — mirror of TERM_VERBS keys, used by syntax highlighter
+// Aktualizuj razem z TERM_VERBS powyżej gdy dodajesz nowe słowa kluczowe
+const TERM_VERBS_SET = new Set(Object.keys(TERM_VERBS).concat([
+  'JEŻELI','JEZELI','IF','INACZEJ','ELSE',
+]));
 const DNA_WORDS = new Set(['XOR','AND','OR','NAND','NOR','XNOR','ZERO','JEDEN',
   'A','B','IMPL','NOT-A','NOT-B','B>A','A>B']);
 
@@ -5377,31 +5389,65 @@ function _bibliaSyntaxSegments(cmd, isGenesis){
   const tokens = cmd.trim().split(/\s+/);
   if(!tokens.length) return [{ text: cmd }];
 
-  // Genesis i live entries mają te same kolory — adres 0.x już je odróżnia
-  // Różnica: genesis bez bold
-
   const segs = [];
   let i = 0;
+  const B = !isGenesis;
+
+  const push = (text, color, bold) => {
+    if(color) segs.push({ text, color, bold: bold && B });
+    else       segs.push({ text });
+  };
 
   // Czasownik
   const verb = tokens[0].toUpperCase();
   if(TERM_VERBS_SET.has(verb)){
-    segs.push({ text: tokens[i++], color: SYNTAX_COLORS.verb, bold: !isGenesis });
+    push(tokens[i++], SYNTAX_COLORS.verb, true);
     if(i < tokens.length) segs.push({ text: ' ' });
+  }
+
+  // JEŻELI — koloruj warunek osobno: PARAM OP WARTOŚĆ reszta
+  if(verb === 'JEŻELI' || verb === 'JEZELI' || verb === 'IF'){
+    // GAZ N
+    if(i < tokens.length && tokens[i].toUpperCase() === 'GAZ' && tokens[i+1]){
+      push(tokens[i]+' '+tokens[i+1], SYNTAX_COLORS.subject, true);
+      segs.push({ text: ' ' }); i += 2;
+    }
+    const OPS = new Set(['>=','<=','!=','==','>','<','=']);
+    // Tokeny do operatora = param
+    const opIdx = tokens.findIndex((t, j) => j >= i && OPS.has(t));
+    if(opIdx > i){
+      push(tokens.slice(i, opIdx).join(' '), SYNTAX_COLORS.param, false);
+      segs.push({ text: ' ' });
+    }
+    if(opIdx >= 0){
+      push(tokens[opIdx], SYNTAX_COLORS.verb, true);   // operator = kolor czasownika
+      segs.push({ text: ' ' });
+      if(tokens[opIdx+1]){
+        push(tokens[opIdx+1], SYNTAX_COLORS.value, false);
+        i = opIdx + 2;
+        if(i < tokens.length){ segs.push({ text: ' ' }); push(tokens.slice(i).join(' '), SYNTAX_COLORS.keyword, true); }
+      }
+    }
+    return segs.length ? segs : [{ text: cmd }];
+  }
+
+  // INACZEJ — tylko keyword
+  if(verb === 'INACZEJ' || verb === 'ELSE'){
+    if(i < tokens.length) push(tokens.slice(i).join(' '), SYNTAX_COLORS.keyword, true);
+    return segs.length ? segs : [{ text: cmd }];
   }
 
   // GAZ N — stały kolor podmiotu
   if(i < tokens.length && tokens[i].toUpperCase() === 'GAZ' && tokens[i+1]){
-    segs.push({ text: tokens[i] + ' ' + tokens[i+1], color: SYNTAX_COLORS.subject, bold: !isGenesis });
-    segs.push({ text: ' ' });
-    i += 2;
+    push(tokens[i]+' '+tokens[i+1], SYNTAX_COLORS.subject, true);
+    segs.push({ text: ' ' }); i += 2;
   }
 
   // Parametr + wartość
   if(i < tokens.length){
     const rest = tokens.slice(i);
     const lastT = rest[rest.length - 1];
-    const isValue = /^-?[\d.]+$/.test(lastT)
+    const isValue = /^[+\-]?[\d.]+$/.test(lastT)
                  || /^#[0-9A-Fa-f]{3,8}$/.test(lastT)
                  || DNA_WORDS.has(lastT.toUpperCase())
                  || ['ON','OFF','TAK','NIE','PRZÓD','WSTECZ'].includes(lastT.toUpperCase());
@@ -5410,11 +5456,11 @@ function _bibliaSyntaxSegments(cmd, isGenesis){
       const valColor = /^#/.test(lastT)                   ? SYNTAX_COLORS.hexcol
                      : DNA_WORDS.has(lastT.toUpperCase()) ? SYNTAX_COLORS.keyword
                      : SYNTAX_COLORS.value;
-      segs.push({ text: rest.slice(0, -1).join(' '), color: SYNTAX_COLORS.param });
+      push(rest.slice(0, -1).join(' '), SYNTAX_COLORS.param, false);
       segs.push({ text: ' ' });
-      segs.push({ text: lastT, color: valColor });
+      push(lastT, valColor, false);
     } else {
-      segs.push({ text: rest.join(' '), color: SYNTAX_COLORS.param });
+      push(rest.join(' '), SYNTAX_COLORS.param, false);
     }
   }
 
@@ -5699,7 +5745,6 @@ function drawBibliaPanel(ui){
   if(act === 0) bibliaState.paused  = !bibliaState.paused;
   if(act === 1){
     bibliaState.verbose = !bibliaState.verbose;
-    // Re-render: verbose dodaje prefix źródła, skrócona tylko komenda
     for(const e of bibliaLog._entries()){
       if(!e._raw || !e._meta) continue;
       const m = e._meta;
@@ -5736,6 +5781,14 @@ function drawBibliaPanel(ui){
   if(act2 === 0) bibliaLog.clear();
 
   ui.display('Wpisów', bibliaLog.length, UI_COLORS.dim);
+
+  // ── Edytowalny input — dodaj komendę do biblii ──────────────────────
+  _bibliaEditLabTA.sync(true);
+  ui.y += _bibliaEditLabTA.el.offsetHeight || 26;
+
+  // ── SCROLL BARRIER — wszystko powyżej jest przyklejone ──────────────
+  ui.scrollBarrier();
+
   bibliaLog.draw(ui, { empty: 'Brak wpisów — uruchom fiszki lub wpisz komendę' });
 }
 
@@ -6519,8 +6572,10 @@ function sessionExportDark(){
     states:     JSON.parse(JSON.stringify(sessionRec.states)),
     fiszki:     fiszkiState.cards.map(c => ({
       id: c.id, name: c.name, text: c.text, gases: c.gases,
-      enabled: c.enabled, trigger: c.trigger,
-      tickN: c.tickN, param: c.param, threshold: c.threshold,
+      enabled: c.enabled,
+      condition: c.condition ?? FISZKA_DEFAULT_CONDITION,
+      // compat: stare pola zachowane żeby dało się wczytać stare .light
+      trigger: c.trigger, tickN: c.tickN, param: c.param, threshold: c.threshold,
       gasConditions: c.gasConditions ?? {},
     })),
   };
@@ -6604,19 +6659,26 @@ function sessionImportDark(){
 
       // Wczytaj fiszki jeśli są w cassette
       if(Array.isArray(cassette.fiszki) && cassette.fiszki.length > 0){
-        fiszkiState.cards = cassette.fiszki.map(f => ({
-          id:        f.id        ?? 0,
-          name:      f.name      ?? `Fiszka #${(f.id ?? 0).toString(16).toUpperCase().padStart(2,'0')}`,
-          text:      f.text      ?? '',
-          gases:     Array.isArray(f.gases) ? f.gases : [],
-          enabled:   !!f.enabled,
-          trigger:   f.trigger   ?? 'tick',
-          tickN:     f.tickN     ?? 60,
-          param:     f.param     ?? 'g0.particleCount',
-          threshold: f.threshold ?? 0,
-          gasConditions: f.gasConditions ?? {},
-          _counter:  0,
-        }));
+        fiszkiState.cards = cassette.fiszki.map(f => {
+          // Migracja: stary format trigger/tickN/param → condition string
+          let condition = f.condition;
+          if(!condition){
+            if(f.trigger === 'tick')    condition = `KLATKA %${f.tickN ?? 60} == 0`;
+            else if(f.trigger === 'gt') condition = `${f.param ?? 'sim.voltageScale'} > ${f.threshold ?? 0}`;
+            else if(f.trigger === 'lt') condition = `${f.param ?? 'sim.voltageScale'} < ${f.threshold ?? 0}`;
+            else                        condition = 'MANUAL';
+          }
+          return {
+            id:            f.id        ?? 0,
+            name:          f.name      ?? `Fiszka #${(f.id ?? 0).toString(16).toUpperCase().padStart(2,'0')}`,
+            text:          f.text      ?? '',
+            gases:         Array.isArray(f.gases) ? f.gases : [],
+            enabled:       !!f.enabled,
+            condition,
+            gasConditions: f.gasConditions ?? {},
+            _counter:      0,
+          };
+        });
         fiszkiState._nextId = (Math.max(...fiszkiState.cards.map(c => c.id)) + 1) % 256;
       }
 
@@ -6765,18 +6827,22 @@ function drawSimPanel(ui){
 
 // ══════════════════════════════════════════════════════════════════════
 // FISZKI — named command cards, many-to-many gas assignment
-// FiszkaCard: { id, name, text, gases[], enabled, trigger,
-//               tickN, param, threshold, _counter }
+// FiszkaCard: { id, name, text, gases[], enabled,
+//               condition: string  — JEŻELI globalny (wyrażenie tekstowe)
+//               gasConditions: {}  — per-gaz warunek }
 //
-// id = 0-255 (8-bit address in memory tree, displays as #XX hex)
-// gases = number[]  — [] means unassigned, [0,2] means gas 0 and 2
-// trigger = 'tick' | 'gt' | 'lt' | 'manual'
+// id = 0-255 (8-bit address, displays as #XX hex)
+// gases = number[]  — [] means unassigned
+// condition = string — np. "KLATKA %60 == 0" (domyślny)
+//             pusta = zawsze odpala
 // ══════════════════════════════════════════════════════════════════════
+
+const FISZKA_DEFAULT_CONDITION = 'KLATKA %60 == 0';
 
 const fiszkiState = {
   cards:   [],
-  _editId: null,    // id card currently open in fiszka-edit window
-  _nextId: 0,       // next candidate id (cycles 0-255)
+  _editId: null,
+  _nextId: 0,
 };
 
 function _fiszkiNextId(){
@@ -6787,7 +6853,7 @@ function _fiszkiNextId(){
       return id;
     }
   }
-  return null;  // all 256 slots taken
+  return null;
 }
 
 function fiszkiNewCard(opts = {}){
@@ -6795,15 +6861,13 @@ function fiszkiNewCard(opts = {}){
   if(id === null){ setStatus('Fiszki · brak miejsca (max 256)'); return null; }
   const card = {
     id,
-    name:      opts.name      ?? `Fiszka #${id.toString(16).toUpperCase().padStart(2,'0')}`,
-    text:      opts.text      ?? '',
-    gases:     opts.gases     ? [...opts.gases] : [],
-    enabled:   opts.enabled   ?? false,
-    trigger:   opts.trigger   ?? 'tick',
-    tickN:     opts.tickN     ?? 60,
-    param:     opts.param     ?? 'g0.particleCount',
-    threshold: opts.threshold ?? 0,
-    _counter:  0,
+    name:          opts.name          ?? `Fiszka #${id.toString(16).toUpperCase().padStart(2,'0')}`,
+    text:          opts.text          ?? '',
+    gases:         opts.gases         ? [...opts.gases] : [],
+    enabled:       opts.enabled       ?? false,
+    condition:     opts.condition     ?? FISZKA_DEFAULT_CONDITION,
+    gasConditions: opts.gasConditions ?? {},
+    _counter:      0,
   };
   fiszkiState.cards.push(card);
   return card;
@@ -6902,31 +6966,68 @@ function _fiszkiGetParamVal(param, gi){
   return 0;
 }
 
+// ── _fiszkiEvalCondition — ewaluacja stringa JEŻELI dla fiszki ─────────
+// Zwraca true jeśli warunek spełniony (lub string pusty = zawsze).
+// Parsuje: [GAZ N] PARAM OP WARTOŚĆ
+function _fiszkiEvalCondition(condStr, gi){
+  const s = (condStr ?? '').trim();
+  if(!s) return true;  // pusta = zawsze
+
+  const tokens = s.toUpperCase().split(/\s+/);
+  let rr = tokens;
+  let gasForCond = gi >= 0 ? gi : -1;
+
+  if(rr[0] === 'GAZ'){ gasForCond = parseInt(rr[1]) - 1; rr = rr.slice(2); }
+
+  const OPS = ['>=','<=','!=','==','>','<','='];
+  let opIdx = -1, op = null;
+  for(let i = 0; i < rr.length; i++){
+    const f = OPS.find(o => rr[i] === o);
+    if(f){ opIdx = i; op = f; break; }
+  }
+  if(!op) return true;  // unparseable = pass
+
+  const nameTokens = rr.slice(0, opIdx);
+  const lookup = gasForCond >= 0 ? TERM_GAS : TERM_GLOBAL;
+  const found  = termLookupParam(nameTokens, lookup);
+  const paramId = found ? (gasForCond >= 0 ? `g${gasForCond}.${found.id}` : found.id)
+                        : (nameTokens.length === 1 && REG.params[nameTokens[0].toLowerCase()] ? nameTokens[0].toLowerCase() : null);
+  if(!paramId || !REG.params[paramId]) return true;
+
+  const rawThresh = rr[opIdx + 1];
+  const thresh = TERM_VALUES[rawThresh] !== undefined ? TERM_VALUES[rawThresh] : parseFloat(rawThresh);
+  if(isNaN(thresh)) return true;
+
+  const current = Number(REG.params[paramId].get()) || 0;
+  return op === '>'  ? current >  thresh
+       : op === '<'  ? current <  thresh
+       : op === '>=' ? current >= thresh
+       : op === '<=' ? current <= thresh
+       : op === '!=' ? current !== thresh
+       :               current === thresh;
+}
+
 function fiszkiTickAll(){
-  if(fiszkiState.cards.length === 0) return; 
+  if(fiszkiState.cards.length === 0) return;
   for(const card of fiszkiState.cards){
-    if(!card.enabled || card.trigger === 'manual') continue;
+    if(!card.enabled) continue;
 
-    // ── FISZKA-JEŻELI ─────────────────────────────────────────────────
-    let fiszkFire = false;
-    if(card.trigger === 'tick'){
-      card._counter++;
-      if(card._counter >= card.tickN){ card._counter = 0; fiszkFire = true; }
-    } else {
-      const reg = REG.params[card.param];
-      if(reg){
-        const val = Number(reg.get()) || 0;
-        fiszkFire = card.trigger === 'gt' ? val > card.threshold : val < card.threshold;
-      }
+    // Warunek globalny fiszki (JEŻELI string)
+    // Manual = brak auto-tick, tylko ręczne wywołanie
+    const condStr = card.condition ?? FISZKA_DEFAULT_CONDITION;
+    const isManual = condStr.trim().toUpperCase() === 'MANUAL';
+    if(isManual) continue;
+
+    if(!_fiszkiEvalCondition(condStr, -1)) continue;
+
+    // Fiszka bez przypisanych gazów — odpala globalnie
+    if(card.gases.length === 0){
+      _fiszkiRunCardForGas(card.id, null);
+      continue;
     }
-    if(!fiszkFire) continue;
 
-    // ── GAZ-JEŻELI — per przypisany gaz ───────────────────────────────
-    // Fiszka bez przypisanych gazów nie odpala się automatycznie
-    if(card.gases.length === 0) continue;
-    const targets = card.gases;
-
-    for(const gi of targets){
+    // Per-gaz: sprawdź GAZ-JEŻELI (gasConditions)
+    for(const gi of card.gases){
       const cond = (card.gasConditions && card.gasConditions[gi]) ?? { trigger: 'always' };
       let gazFire = false;
 
@@ -6943,8 +7044,18 @@ function fiszkiTickAll(){
   }
 }
 
-// ── LabTextArea — editor fiszki w oknie fiszka-edit ────────────────────
-const _fiszkEditLabTA = createLabTextArea({
+// LabTextArea dla warunku globalnego fiszki (1 linia)
+const _fiszkCondLabTA = createLabTextArea({
+  id:          'fiszk-cond-ta',
+  winId:       'fiszka-edit',
+  lines:       1,
+  theme:       'auto',
+  placeholder: FISZKA_DEFAULT_CONDITION,
+  onChange:    v => {
+    const card = fiszkiGetCard(fiszkiState._editId);
+    if(card) card.condition = v.trim();
+  },
+});
   id:          'fiszk-edit-ta',
   winId:       'fiszka-edit',
   lines:       16,
@@ -7198,44 +7309,32 @@ function drawFiszkaEditPanel(ui){
   // GAZ-JEŻELI — warunek per gaz (tylko dla przypisanych)
   if(card.gases.length > 0) _drawGasConditions(ui, card);
 
-  // Trigger
-  ui.row(`fiszk.${card.id}.trigger`, {
-    label: 'Trigger', type: 'list',
-    opts: ['ON_TICK', 'ON_PARAM >', 'ON_PARAM <', 'MANUAL'],
-    get: () => ['tick','gt','lt','manual'].indexOf(card.trigger),
-    set: v => { card.trigger = ['tick','gt','lt','manual'][v]; card._counter = 0; },
-  });
-  if(card.trigger === 'tick'){
-    ui.row(`fiszk.${card.id}.tickN`, {
-      label: 'Co N klatek', type: 'number', min: 1, max: 3600, step: 1,
-      get: () => card.tickN,
-      set: v => { card.tickN = Math.max(1, Math.round(v)); },
-    });
-  } else if(card.trigger !== 'manual'){
-    ui.row(`fiszk.${card.id}.param`, {
-      label: 'Parametr', type: 'list',
-      opts: ['CZĄSTKI','PRĘDKOŚĆ','ŻYCIE','NAPIĘCIE','ZANIK'],
-      get: () => {
-        const ids = ['g0.particleCount','g0.m.speed','g0.m.lifespan','sim.voltageScale','sim.decay'];
-        return Math.max(0, ids.indexOf(card.param));
-      },
-      set: v => {
-        const ids = ['g0.particleCount','g0.m.speed','g0.m.lifespan','sim.voltageScale','sim.decay'];
-        card.param = ids[v];
-      },
-    });
-    ui.row(`fiszk.${card.id}.threshold`, {
-      label: 'Próg', type: 'number', min: -99999, max: 999999, step: 1,
-      get: () => card.threshold,
-      set: v => { card.threshold = v; },
-    });
+  // Warunek globalny — edytowalny string JEŻELI
+  // Specjalna wartość: "MANUAL" = tylko ręczne wywołanie
+  {
+    const condCtx = ui.ctx;
+    condCtx.fillStyle = ui.T.dim;
+    condCtx.font = '10px "Inter",system-ui,sans-serif';
+    condCtx.fillText('JEŻELI (globalny warunek):', ui.p + 4, ui.y + 12);
+    ui.y += 16;
+
+    // Single-line LabTextArea dla warunku
+    _fiszkCondLabTA.setValue(card.condition ?? FISZKA_DEFAULT_CONDITION);
+    _fiszkCondLabTA.sync(true);
+    ui.y += _fiszkCondLabTA.el.offsetHeight || 24;
+
+    // Hint
+    condCtx.fillStyle = ui.T.dim;
+    condCtx.font = '9px "Inter",system-ui,sans-serif';
+    condCtx.fillText('np. KLATKA %60 == 0  |  MANUAL = tylko ręcznie', ui.p + 4, ui.y + 10);
+    ui.y += 14;
   }
 
   // Aktywna
   ui.row(`fiszk.${card.id}.enabled`, {
     label: 'Aktywna', type: 'list', opts: ['Nie','Tak'],
     get: () => card.enabled ? 1 : 0,
-    set: v => { card.enabled = (v === 1); card._counter = 0; },
+    set: v => { card.enabled = (v === 1); },
   });
 
   // Akcje
@@ -8455,7 +8554,10 @@ const termState = {
 const TERM_VERBS = {
   'USTAW':'set','SET':'set',
   'CZYTAJ':'get','GET':'get',
-  'DODAJ':'add','ADD':'add',
+  // DODAJ — tylko obiekty: gaz, symulator, okno (nie matematyka — użyj +N w USTAW)
+  'DODAJ':'action','ADD':'action',
+  'DUPLIKUJ':'action','DUPLICATE':'action',
+  'USUŃ GAZ':'action','USUN GAZ':'action',
   'USUŃ':'reset','RESET':'reset','USUN':'reset',
   'DEF':'def','ZDEFINIUJ':'def',
   'WYWOŁAJ':'call','CALL':'call','WYWOLAJ':'call',
@@ -8464,9 +8566,6 @@ const TERM_VERBS = {
   'PRZEBUDUJ':'action','REBUILD':'action',
   'PAUZA':'action','PAUSE':'action',
   'GRAJ':'action','PLAY':'action',
-  'DODAJ':'action','ADD GAZ':'action',
-  'DUPLIKUJ':'action','DUPLICATE':'action',
-  'USUŃ GAZ':'action','USUN GAZ':'action',
   'OKNO':'action',
 };
 
@@ -8595,7 +8694,7 @@ function termExecute(rawLine) {
     }
 
     // Znajdź operator (>, <, =, >=, <=, !=)
-    const OPS = ['>=','<=','!=','>','<','='];
+    const OPS = ['>=','<=','!=','==','>','<','='];
     let opIdx = -1, op = null;
     for (let i = 0; i < rr.length; i++) {
       const found = OPS.find(o => rr[i] === o);
@@ -8622,7 +8721,7 @@ function termExecute(rawLine) {
                   : op === '>=' ? current >= thresh
                   : op === '<=' ? current <= thresh
                   : op === '!=' ? current !== thresh
-                  :               current === thresh;
+                  : /* = == */   current === thresh;
 
     if (condMet) {
       // Reszta linii po wartości progu = komenda do wykonania
@@ -8860,6 +8959,23 @@ function termExecute(rawLine) {
 }
 
 // ── DOM input ─────────────────────────────────────────────────────────
+// ── Biblia — edytowalny input (Enter = wykonaj i loguj do biblii) ─────
+const _bibliaEditLabTA = createLabTextArea({
+  id:          'biblia-edit-ta',
+  winId:       'biblia',
+  lines:       1,
+  theme:       'auto',
+  placeholder: '> wpisz komendę i naciśnij Enter',
+  onChange:    () => {},
+});
+_bibliaEditLabTA.el.addEventListener('keydown', e => {
+  if(e.key === 'Enter' && !e.shiftKey){
+    e.preventDefault();
+    const raw = _bibliaEditLabTA.el.value.trim();
+    if(raw){ termExecute(raw); _bibliaEditLabTA.setValue(''); }
+  }
+});
+
 const _termLabTA = createLabTextArea({
   id:          'term-input',
   winId:       'terminal',
