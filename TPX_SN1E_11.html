@@ -5060,9 +5060,7 @@ function createLabTextArea({ id, winId, lines = 1, placeholder = '', theme = 'li
         border:      `1px solid ${T.lineStrong}`,
         borderTop:   'none',
         caretColor:  resolvedName === 'dark' ? '#22c55e' : T.ink,
-        boxShadow:   resolvedName === 'dark'
-          ? '0 8px 24px rgba(0,0,0,0.5)'
-          : '0 4px 16px rgba(0,0,0,0.12)',
+        boxShadow:   'none',
       });
     },
 
@@ -7290,8 +7288,7 @@ function drawFiszkaEditPanel(ui){
     ui.y += 28;
   }
 
-  // GAZ-JEŻELI — warunek per gaz (tylko dla przypisanych)
-  if(card.gases.length > 0) _drawGasConditions(ui, card);
+  // GAZ-JEŻELI — edytowane bezpośrednio w panelu gazu
 
   // Aktywna
   ui.row(`fiszk.${card.id}.enabled`, {
