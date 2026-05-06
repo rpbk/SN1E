@@ -5082,6 +5082,19 @@ function createLabTextArea({ id, winId, lines = 1, placeholder = '', theme = 'li
       ta.style.width   = win.totalW + 'px';
     },
 
+    // syncInside — pozycjonuje textarea wewnątrz okna na podanej y-pozycji
+    syncInside(visible = true, offsetY = 0){
+      const win = winManager.get(api._winId);
+      if(!win || !win.visible || win.collapsed || !visible){
+        ta.style.display = 'none';
+        return;
+      }
+      ta.style.display  = 'block';
+      ta.style.left     = win.x + 'px';
+      ta.style.top      = (win.y + win.titleH + offsetY) + 'px';
+      ta.style.width    = win.totalW + 'px';
+    },
+
     getValue(){ return ta.value; },
     setValue(v){ if(ta.value !== v) ta.value = v; },
     focus(){ setTimeout(() => ta.focus(), 20); },
@@ -5733,12 +5746,12 @@ function drawChaosynPanel(ui){
 }
 
 function drawBibliaPanel(ui){
-  // Tylko notatnik — komendy appendują się automatycznie, user może edytować
+  // Textarea wewnątrz okna od samej góry, wypełnia całą przestrzeń
   if(document.activeElement !== _bibliaNoteLabTA.el){
     _bibliaNoteLabTA.setValue(bibliaState.notes);
   }
-  _bibliaNoteLabTA.sync(true);
-  ui.y += 400; // fixed height — textarea zajmuje całe okno
+  _bibliaNoteLabTA.syncInside(true, 0);
+  ui.y += _bibliaNoteLabTA.el.offsetHeight || (22 * 18 + 8);
 }
 
 // ══════════════════════════════════════════════════════════════════════
@@ -8930,6 +8943,7 @@ function termExecute(rawLine) {
 // ── DOM input ─────────────────────────────────────────────────────────
 // ── Biblia — edytowalny input (Enter = wykonaj i loguj do biblii) ─────
 // Biblia — notatnik (swobodny tekst, persystuje w bibliaState.notes)
+// syncInside = renderuje wewnątrz okna, nie pod nim
 const _bibliaNoteLabTA = createLabTextArea({
   id:          'biblia-note-ta',
   winId:       'biblia',
@@ -8938,6 +8952,9 @@ const _bibliaNoteLabTA = createLabTextArea({
   placeholder: '// tu pojawiają się komendy, możesz pisać notatki',
   onChange:    v => { bibliaState.notes = v; },
 });
+// Override border - ta textarea jest na górze okna, nie pod nim
+_bibliaNoteLabTA.el.style.borderTop = '1px solid transparent';
+_bibliaNoteLabTA.el.style.borderRadius = `0 0 ${LAYOUT.borderR}px ${LAYOUT.borderR}px`;
 
 const _termLabTA = createLabTextArea({
   id:          'term-input',
