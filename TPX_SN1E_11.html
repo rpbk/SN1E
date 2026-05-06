@@ -5313,22 +5313,12 @@ function _logBibliaEvent({ gasIdx, cardId, lineIdx, cond = 'PRAWDA', raw, source
   bibliaState._subIdx++;
   const addr = `${frame}.${bibliaState._subIdx}`;
 
-  // Append to editable notes textarea (source of truth)
-  const line = `${addr.padEnd(10)} ${raw}`;
-  bibliaState.notes = bibliaState.notes
-    ? bibliaState.notes + '\n' + line
-    : line;
-  // Sync textarea if visible
-  if(document.activeElement !== _bibliaNoteLabTA?.el){
-    _bibliaNoteLabTA?.setValue(bibliaState.notes);
-  }
-
-  // Keep internal log for playback/export compat
   const gasCol   = _bibliaGasColor(gasIdx);
   const hexId    = cardId !== null && cardId !== undefined
     ? '#' + cardId.toString(16).toUpperCase().padStart(2,'00') : 'TERMINAL';
   const lineRef  = lineIdx !== null && lineIdx !== undefined ? ` L${lineIdx + 1}` : '';
   const gasLabel = source ?? (gasIdx !== null && gasIdx !== undefined ? `GAZ ${gasIdx + 1}` : 'GLOBAL');
+
   const cmdSegs = _bibliaSyntaxSegments(raw, false);
   const segs = bibliaState.verbose ? [
     { text: gasLabel + ' ', color: gasCol, bold: true },
@@ -5746,12 +5736,58 @@ function drawChaosynPanel(ui){
 }
 
 function drawBibliaPanel(ui){
-  // Textarea wewnątrz okna od samej góry, wypełnia całą przestrzeń
-  if(document.activeElement !== _bibliaNoteLabTA.el){
-    _bibliaNoteLabTA.setValue(bibliaState.notes);
+  const act = ui.buttonGroup([
+    { label: bibliaState.paused  ? 'Wznów'  : 'Pauza',
+      active: bibliaState.paused, icon: bibliaState.paused ? ICONS.play : ICONS.pause },
+    { label: bibliaState.verbose ? 'Pełna'  : 'Skrócona',
+      active: bibliaState.verbose },
+    { label: 'Zapisz .txt', icon: ICONS.zapisz,
+      disabled: bibliaLog.length === 0 },
+    { label: 'Wczytaj .txt', icon: ICONS.wczytaj },
+  ]);
+  if(act === 0) bibliaState.paused  = !bibliaState.paused;
+  if(act === 1){
+    bibliaState.verbose = !bibliaState.verbose;
+    for(const e of bibliaLog._entries()){
+      if(!e._raw || !e._meta) continue;
+      const m = e._meta;
+      const cmdSegs = _bibliaSyntaxSegments(e._raw, false);
+      if(bibliaState.verbose){
+        e.segments = [
+          { text: m.gasLabel + ' ', color: m.gasCol, bold: true },
+          { text: m.source + '  ', color: UI_COLORS.acc },
+          ...cmdSegs,
+        ];
+      } else {
+        e.segments = cmdSegs;
+      }
+    }
   }
-  _bibliaNoteLabTA.syncInside(true, 0);
-  ui.y += _bibliaNoteLabTA.el.offsetHeight || (22 * 18 + 8);
+  if(act === 2) bibliaExportTxt();
+  if(act === 3){
+    const inp = document.createElement('input');
+    inp.type   = 'file';
+    inp.accept = '.txt,text/plain';
+    inp.onchange = e => {
+      const f = e.target.files[0]; if(!f) return;
+      const r = new FileReader();
+      r.onload = ev => bibliaLoadForPlayback(ev.target.result);
+      r.readAsText(f, 'utf-8');
+    };
+    inp.click();
+  }
+
+  const act2 = ui.buttonGroup([
+    { label: 'Wyczyść', icon: ICONS.usun, danger: true,
+      disabled: bibliaLog.length === 0 },
+  ]);
+  if(act2 === 0) bibliaLog.clear();
+
+  ui.display('Wpisów', bibliaLog.length, UI_COLORS.dim);
+  bibliaLog.draw(ui, { empty: 'Brak wpisów — wczytaj .txt lub wykonaj komendy' });
+
+  // Textarea notatnika — ukryta, tylko persystuje bibliaState.notes
+  _bibliaNoteLabTA.sync(false);
 }
 
 // ══════════════════════════════════════════════════════════════════════
