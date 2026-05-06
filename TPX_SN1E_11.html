@@ -5300,14 +5300,23 @@ function _logBibliaEvent({ gasIdx, cardId, lineIdx, cond = 'PRAWDA', raw, source
   bibliaState._subIdx++;
   const addr = `${frame}.${bibliaState._subIdx}`;
 
+  // Append to editable notes textarea (source of truth)
+  const line = `${addr.padEnd(10)} ${raw}`;
+  bibliaState.notes = bibliaState.notes
+    ? bibliaState.notes + '\n' + line
+    : line;
+  // Sync textarea if visible
+  if(document.activeElement !== _bibliaNoteLabTA?.el){
+    _bibliaNoteLabTA?.setValue(bibliaState.notes);
+  }
+
+  // Keep internal log for playback/export compat
   const gasCol   = _bibliaGasColor(gasIdx);
   const hexId    = cardId !== null && cardId !== undefined
     ? '#' + cardId.toString(16).toUpperCase().padStart(2,'00') : 'TERMINAL';
   const lineRef  = lineIdx !== null && lineIdx !== undefined ? ` L${lineIdx + 1}` : '';
   const gasLabel = source ?? (gasIdx !== null && gasIdx !== undefined ? `GAZ ${gasIdx + 1}` : 'GLOBAL');
-
   const cmdSegs = _bibliaSyntaxSegments(raw, false);
-  // W verbose: prefix źródła + kolorowa komenda
   const segs = bibliaState.verbose ? [
     { text: gasLabel + ' ', color: gasCol, bold: true },
     { text: `FISZKA ${hexId}${lineRef}  `, color: UI_COLORS.acc },
@@ -5724,38 +5733,12 @@ function drawChaosynPanel(ui){
 }
 
 function drawBibliaPanel(ui){
-  const act = ui.buttonGroup([
-    { label: 'Zapisz .txt', icon: ICONS.zapisz },
-    { label: 'Wczytaj .txt', icon: ICONS.wczytaj },
-  ]);
-  if(act === 0){
-    // Eksport notatek
-    const blob = new Blob([bibliaState.notes], { type: 'text/plain' });
-    const url  = URL.createObjectURL(blob);
-    Object.assign(document.createElement('a'), {
-      href: url, download: `biblia_${Date.now()}.txt`
-    }).click();
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  // Tylko notatnik — komendy appendują się automatycznie, user może edytować
+  if(document.activeElement !== _bibliaNoteLabTA.el){
+    _bibliaNoteLabTA.setValue(bibliaState.notes);
   }
-  if(act === 1){
-    const inp = document.createElement('input');
-    inp.type   = 'file';
-    inp.accept = '.txt,text/plain';
-    inp.onchange = e => {
-      const f = e.target.files[0]; if(!f) return;
-      const r = new FileReader();
-      r.onload = ev => {
-        bibliaState.notes = ev.target.result;
-        _bibliaNoteLabTA.setValue(bibliaState.notes);
-      };
-      r.readAsText(f, 'utf-8');
-    };
-    inp.click();
-  }
-
-  _bibliaNoteLabTA.setValue(bibliaState.notes);
   _bibliaNoteLabTA.sync(true);
-  ui.y += (_bibliaNoteLabTA.el.offsetHeight || 18 * 16);
+  ui.y += 400; // fixed height — textarea zajmuje całe okno
 }
 
 // ══════════════════════════════════════════════════════════════════════
@@ -7291,20 +7274,20 @@ function drawFiszkaEditPanel(ui){
   // Przypisanie gazów
   _drawGasAssignRow(ui, card);
 
-  // Warunek globalny JEŻELI — labelka + edytowalny wiersz
+  // Warunek globalny JEŻELI — edytowalna linia
   {
-    const cond = card.condition ?? FISZKA_DEFAULT_CONDITION;
-    const condDisplay = cond.length > 32 ? cond.slice(0,30)+'…' : cond;
-    ui.row(`fiszk.${card.id}.cond`, {
-      label: 'JEŻELI',
-      type:  'list',
-      opts:  [condDisplay || '(kliknij aby edytować)'],
-      get:   () => 0,
-      set:   () => {
-        const v = window.prompt('Warunek odpalenia:\n\nnp.  KLATKA %60 == 0\n     KLATKA %1 == 0  (co klatkę)\n     MANUAL  (tylko ręcznie)', cond);
-        if(v !== null) card.condition = v.trim() || FISZKA_DEFAULT_CONDITION;
-      },
-    });
+    const ctx2 = ui.ctx;
+    ctx2.fillStyle = ui.T.dim;
+    ctx2.font = 'bold 10px "Inter",system-ui,sans-serif';
+    ctx2.fillText('JEŻELI', ui.p + 4, ui.y + 12);
+    ctx2.font = '9px "Inter",system-ui,sans-serif';
+    ctx2.fillText('(MANUAL = tylko ręcznie)', ui.p + 52, ui.y + 12);
+    ui.y += 14;
+    if(document.activeElement !== _fiszkCondLabTA.el){
+      _fiszkCondLabTA.setValue(card.condition ?? FISZKA_DEFAULT_CONDITION);
+    }
+    _fiszkCondLabTA.sync(true);
+    ui.y += 28;
   }
 
   // GAZ-JEŻELI — warunek per gaz (tylko dla przypisanych)
@@ -7361,7 +7344,7 @@ function drawFiszkaSection(ui, gi){
     return;
   }
 
-  // Dla każdej przypisanej fiszki: enable toggle + szybkie odpalenie
+  // Dla każdej przypisanej fiszki: enable toggle + JEŻELI linia + odpal/edytuj
   for(const card of assigned){
     const shortName = card.name.length > 16 ? card.name.slice(0,14)+'…' : card.name;
     ui.row(`fiszk.${card.id}.en.g${gi}`, {
@@ -7369,8 +7352,36 @@ function drawFiszkaSection(ui, gi){
       type:   'list',
       opts:   ['Nie','Tak'],
       get:    () => card.enabled ? 1 : 0,
-      set:    v  => { card.enabled = (v === 1); card._counter = 0; },
+      set:    v  => { card.enabled = (v === 1); },
     });
+
+    // Edytowalna linia JEŻELI per gaz-fiszka
+    const taId = `fiszk-gas-cond-${card.id}-${gi}`;
+    if(!_fiszkGasCondTAs[taId]){
+      const gasCondObj = card.gasConditions[gi] ?? { trigger: 'always' };
+      _fiszkGasCondTAs[taId] = createLabTextArea({
+        id:          taId,
+        winId:       `gas`,
+        lines:       1,
+        theme:       'auto',
+        placeholder: 'ZAWSZE  (lub np. RMS > 0.5)',
+        onChange:    v => {
+          const val = v.trim();
+          if(!val || val.toUpperCase() === 'ZAWSZE'){
+            card.gasConditions[gi] = { trigger: 'always' };
+          } else {
+            card.gasConditions[gi] = { trigger: 'cond', condition: val };
+          }
+        },
+      });
+    }
+    const ta = _fiszkGasCondTAs[taId];
+    const curCond = card.gasConditions[gi];
+    const curStr = !curCond || curCond.trigger === 'always' ? '' : (curCond.condition ?? '');
+    if(document.activeElement !== ta.el) ta.setValue(curStr);
+    ta.sync(true);
+    ui.y += 26;
+
     const act2 = ui.buttonGroup([
       { label: 'Odpal teraz', icon: ICONS.play },
       { label: 'Edytuj',      icon: ICONS.duplikuj },
@@ -8922,9 +8933,9 @@ function termExecute(rawLine) {
 const _bibliaNoteLabTA = createLabTextArea({
   id:          'biblia-note-ta',
   winId:       'biblia',
-  lines:       18,
+  lines:       22,
   theme:       'auto',
-  placeholder: '// notatki, obserwacje, pomysły…',
+  placeholder: '// tu pojawiają się komendy, możesz pisać notatki',
   onChange:    v => { bibliaState.notes = v; },
 });
 
