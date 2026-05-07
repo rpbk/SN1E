@@ -9524,9 +9524,8 @@ function drawBottomBarContent(ui){
 function _hideAllDomOverlays(){
   _termLabTA.sync(false);
   termSuggestEl.style.display = 'none';
-  _fiszkLabTA?.sync(false);
-  _fiszkCondLabTA?.sync(false);
   _fiszkEditLabTA?.sync(false);
+  _fiszkCondLabTA?.sync(false);
   _bibliaNoteLabTA?.sync(false);
   for(const ta of Object.values(_fiszkGasCondTAs)) ta.sync(false);
 }
