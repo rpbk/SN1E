@@ -5593,6 +5593,9 @@ function bibliaSchedulerTick(){
     }
 
     const addrStr  = String(e.addr);
+    // .seed adresy = wpisy o seeda, nie do wykonania w schedulerze
+    if(addrStr.endsWith('.seed')){ bibliaState._schedIdx++; continue; }
+
     const dotIdx   = addrStr.indexOf('.');
     const entryFrame = dotIdx >= 0 ? parseInt(addrStr.slice(0, dotIdx)) : NaN;
 
@@ -5693,7 +5696,7 @@ function bibliaLoadForPlayback(text){
     const isGenesis = !isNaN(frameN) && frameN === 0;
 
     const withoutAddr = raw.replace(/^\s*\S+\s+/, '').trim();
-    let cmd = withoutAddr.replace(/^(GLOBAL|INTERFACE|SEED)\s+/i, '').trim();
+    let cmd = withoutAddr.replace(/^(GLOBAL|INTERFACE|SEED|SIM|AUTO)\s+/i, '').trim();
     if(!cmd) continue;
 
     bibliaLog.push(_bibliaSyntaxSegments(cmd, isGenesis), addr);
