@@ -7087,8 +7087,17 @@ const _fiszkEditLabTA = createLabTextArea({
 
 
 function fiszkSyncTA() {
-  // Inline editor w panelu gazu usunięty — edycja przez okno FISZKA
   _fiszkEditLabTA.sync(fiszkiState._editId !== null);
+  // Sync fiszka condition TA — tylko gdy okno edytora jest otwarte
+  const editWin = winManager.get('fiszka-edit');
+  _fiszkCondLabTA.sync(!!(editWin?.visible && !editWin?.collapsed && fiszkiState._editId !== null));
+  // Sync gas condition TAs — ukryj wszystkie których okno 'gas' jest zamknięte
+  const gasWin = winManager.get('gas');
+  const gasVisible = !!(gasWin?.visible && !gasWin?.collapsed);
+  for(const ta of Object.values(_fiszkGasCondTAs)){
+    if(!gasVisible) ta.sync(false);
+    // Pozycjonowanie jest obsługiwane w drawFiszkaInGasPanel przez syncInside
+  }
 }
 
 // ── GAZ-JEŻELI — warunek per para (gaz, fiszka) ─────────────────────
@@ -9512,16 +9521,27 @@ function drawBottomBarContent(ui){
   ui.y = 40; 
 }
 
+function _hideAllDomOverlays(){
+  _termLabTA.sync(false);
+  termSuggestEl.style.display = 'none';
+  _fiszkLabTA?.sync(false);
+  _fiszkCondLabTA?.sync(false);
+  _fiszkEditLabTA?.sync(false);
+  _bibliaNoteLabTA?.sync(false);
+  for(const ta of Object.values(_fiszkGasCondTAs)) ta.sync(false);
+}
+
 function drawCanvasUI(){
   if(_drawingUI) return;
   _drawingUI = true;
   try {
     if(simState.hideHud){
       uiCtx.clearRect(0, 0, uiCanvas.width, uiCanvas.height);
-      // Ukryj wszystkie DOM overlay gdy HUD schowany
-      _termLabTA.sync(false);
-      termSuggestEl.style.display = 'none';
-      _fiszkLabTA.sync(false);
+      _hideAllDomOverlays();
+      // Usuń focus z aktywnego elementu żeby H key docierało do handlera
+      if(document.activeElement && document.activeElement !== document.body){
+        document.activeElement.blur();
+      }
       return;
     }
     ensureWins();
