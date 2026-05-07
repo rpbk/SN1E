@@ -503,14 +503,12 @@ const sessionLog = {
 let _lastLogKey = null;
 function logParamChange(id, v){
   sessionLog.events.push({step: _simStep, t: Date.now() - sessionLog.startedAt, id, v});
-  // Log UI-driven changes to Biblia
-  if(!_fromScript && !_bibliaGenesis && _simReady && typeof _logBibliaEvent === 'function'){
-    // Deduplicate: suwak trzymany na tej samej wartości → tylko jeden wpis
+  if(!_bibliaGenesis && _simReady && typeof _logBibliaEvent === 'function'){
     const key = id + '=' + String(v);
     if(key === _lastLogKey) return;
     _lastLogKey = key;
     const cmd = _bibliaParamToCmd ? _bibliaParamToCmd(id, v) : null;
-    if(cmd) _logBibliaEvent({ gasIdx: null, cardId: null, lineIdx: null, raw: cmd, source: 'INTERFACE' });
+    if(cmd) _logBibliaEvent({ gasIdx: null, cardId: null, lineIdx: null, raw: cmd, source: 'SIM' });
   }
 }
 function exportSessionLog(){
@@ -1238,27 +1236,21 @@ function audioApplyToSim(){
 
   const centroidNorm = clamp((sm.centroid - 200) / (6000 - 200), 0, 1);
 
+  const rp = id => REG.params[id];
+
   for(const gi of indices){
     const gas = simState.gases[gi];
     if(!gas) continue;
 
-    // ── SENSOR BIASES — tylko gdy Amanda nie rządzi ───────────────────
     if(!simState.amandaMode){
-      gas.sampler.selfBias  = clamp((sm.mid    - 0.5) * 2 * str, -1, 1);
-      gas.sampler.otherBias = clamp((sm.treble - 0.5) * 2 * str, -1, 1);
-      gas.sampler.emptyBias = clamp((sm.bass   - 0.5) * 2 * str, -1, 1);
+      rp(`g${gi}.s.selfBias`)?.set(clamp((sm.mid    - 0.5) * 2 * str, -1, 1));
+      rp(`g${gi}.s.otherBias`)?.set(clamp((sm.treble - 0.5) * 2 * str, -1, 1));
+      rp(`g${gi}.s.emptyBias`)?.set(clamp((sm.bass   - 0.5) * 2 * str, -1, 1));
     }
+    rp(`g${gi}.m.speed`)?.set(clamp(Math.round(20 + sm.rms * 1480 * str), 1, 2000));
+    rp(`g${gi}.b.stepFraction`)?.set(clamp(0.2 + sm.treble * 2.8 * str, 0.01, 5.0));
+    rp(`g${gi}.f.bits`)?.set(1 + Math.floor(centroidNorm * 15));
 
-    // ── RMS → PRĘDKOŚĆ ────────────────────────────────────────────────
-    gas.motion.speed = clamp(Math.round(20 + sm.rms * 1480 * str), 1, 2000);
-
-    // ── TREBLE → KROK RUCHU ───────────────────────────────────────────
-    gas.body.stepFraction = clamp(0.2 + sm.treble * 2.8 * str, 0.01, 5.0);
-
-    // ── CENTROID → GŁĘBIA BITOWA ──────────────────────────────────────
-    gas.field.bits = 1 + Math.floor(centroidNorm * 15);
-
-    // ── ONSET TRIGGER — z cooldownem BPM ─────────────────────────────
     if(!simState.amandaMode){
       const noteKeys = ['whole','half','quarter','eighth','sixteenth'];
       const noteKey = noteKeys[audioState.onsetNote ?? 2];
@@ -1268,15 +1260,14 @@ function audioApplyToSim(){
       if(audioState._onsetCooldown > 0){
         audioState._onsetCooldown--;
       } else if(s.onset > 0.35){
-        gas.dec.behavior = (gas.dec.behavior + 1) % BEH_OPTIONS.length;
+        rp(`g${gi}.d.beh`)?.set((gas.dec.behavior + 1) % BEH_OPTIONS.length);
         audioState._onsetCooldown = cooldownFrames;
       }
     }
   }
 
-  // ── GLOBALNE (raz, nie per gaz) ────────────────────────────────────
-  simState.voltageScale = clamp(0.2 + sm.bass * 3.8 * str, 0, 4);
-  simState.blurDecay    = Math.round(clamp(220 - centroidNorm * 200 * str, 0, 255));
+  rp('sim.voltageScale')?.set(clamp(0.2 + sm.bass * 3.8 * str, 0, 4));
+  rp('sim.decay')?.set(Math.round(clamp(220 - centroidNorm * 200 * str, 0, 255)));
 
   layersDirty = true;
 }
