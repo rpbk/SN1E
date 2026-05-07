@@ -1119,6 +1119,7 @@ async function audioLoadFile(file){
     audioState._audioCtx.close().catch(()=>{});
     audioState._audioCtx  = null;
     audioState._audioDest = null;
+    audioState._audioSrc  = null;
   }
 
   const url = URL.createObjectURL(file);
@@ -1166,8 +1167,8 @@ function audioUnloadFile(){
     audioState._audioCtx.close().catch(()=>{});
     audioState._audioCtx  = null;
     audioState._audioDest = null;
+    audioState._audioSrc  = null;
   }
-  audioState.file        = null;
   audioState.buffer      = null;
   audioState.features    = null;
   audioState.isAnalyzed  = false;
@@ -6375,13 +6376,21 @@ function recStart(){
   recState._hasAudio = false;
   if(audioState.audioEl && audioState.isAnalyzed){
     try {
+      // _audioCtx może już istnieć z fazy analizy (BPM, onset) — ale _audioDest może nie
       if(!audioState._audioCtx){
-        const actx = new AudioContext();
-        const dest = actx.createMediaStreamDestination();
-        const src  = actx.createMediaElementSource(audioState.audioEl);
-        src.connect(dest);
-        src.connect(actx.destination);  // głośniki dalej działają
-        audioState._audioCtx  = actx;
+        audioState._audioCtx = new AudioContext();
+      }
+      if(!audioState._audioDest){
+        const dest = audioState._audioCtx.createMediaStreamDestination();
+        // Jeśli source jeszcze nie podłączony, podłącz
+        if(!audioState._audioSrc){
+          const src = audioState._audioCtx.createMediaElementSource(audioState.audioEl);
+          src.connect(dest);
+          src.connect(audioState._audioCtx.destination);
+          audioState._audioSrc = src;
+        } else {
+          audioState._audioSrc.connect(dest);
+        }
         audioState._audioDest = dest;
       }
       const audioTrack = audioState._audioDest.stream.getAudioTracks()[0];
