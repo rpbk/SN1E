@@ -503,7 +503,7 @@ const sessionLog = {
 let _lastLogKey = null;
 function logParamChange(id, v){
   sessionLog.events.push({step: _simStep, t: Date.now() - sessionLog.startedAt, id, v});
-  if(!_bibliaGenesis && _simReady && typeof _logBibliaEvent === 'function'){
+  if(!_bibliaGenesis && !_bibliaReplay && _simReady && typeof _logBibliaEvent === 'function'){
     const key = id + '=' + String(v);
     if(key === _lastLogKey) return;
     _lastLogKey = key;
@@ -3945,13 +3945,11 @@ regParam({id:'sim.frame',label:'Klatka',type:'number',min:0,max:9999999,step:1,
   get: () => _frameCount,
   set: v => {
     _frameCount = Math.max(0, Math.round(v));
-    // Przesuń scheduler do właściwej pozycji
-    if(bibliaState.playback){
-      bibliaState._schedIdx = bibliaLog._entries().findIndex(e => {
-        const f = parseFloat(e.addr); return !isNaN(f) && f >= _frameCount;
-      });
-      if(bibliaState._schedIdx < 0) bibliaState._schedIdx = bibliaLog._entries().length;
-    }
+    // Przesuń scheduler do właściwej pozycji gdy ustawiamy klatkę
+    bibliaState._schedIdx = bibliaLog._entries().findIndex(e => {
+      const f = parseFloat(e.addr); return !isNaN(f) && f >= _frameCount;
+    });
+    if(bibliaState._schedIdx < 0) bibliaState._schedIdx = bibliaLog._entries().length;
   }
 });
 regParam({id:'sim.simFps',label:'Prędkość sym.',type:'number',min:1,max:60,step:1,
@@ -5216,8 +5214,8 @@ function createLabLog({ maxLines = 512, lineH = 15, font = '11px "Courier New", 
       for(const entry of vis){
         // Highlight następnego wpisu do wykonania przez scheduler
         const _visIdx = bibliaLog._entries().indexOf(entry);
-        const isNext = bibliaState?.playback
-          && _visIdx === bibliaState._schedIdx;
+        const isNext = _visIdx === bibliaState._schedIdx
+          && bibliaLog._entries()[bibliaState._schedIdx]?._raw != null;
         if(isNext){
           ctx.fillStyle = 'rgba(253,230,138,0.12)';
           ctx.fillRect(p - 2, ui.y, ui.totalW - p + 2, lineH);
@@ -5264,9 +5262,8 @@ const bibliaState = {
   verbose:    false,
   _lastFrame: -1,
   _subIdx:    0,
-  playback:   false,
   _schedIdx:  0,
-  notes:      '',   // notatnik — swobodny tekst
+  notes:      '',
 };
 
 function _bibliaGasColor(gi){
@@ -5584,43 +5581,32 @@ function bibliaImportTxt(text){
 // Wywołuj każdą klatkę z frame(). Ignoruje wpisy @GENESIS (już wykonane
 // przez rebuild + fresh state przed frame 0).
 function bibliaSchedulerTick(){
-  if(!bibliaState.playback) return;
   const entries = bibliaLog._entries();
-  let fired = 0;
 
   while(bibliaState._schedIdx < entries.length){
     const e = entries[bibliaState._schedIdx];
 
-    // Pomiń: brak komendy, seed entry (0.0), legacy nagłówki
     if(!e._raw || !e.addr || e.addr === '0.0' || e.addr === '@GENESIS' || e.addr === null){
       bibliaState._schedIdx++; continue;
     }
 
-    const addrStr  = String(e.addr);
-    // .seed adresy = wpisy o seeda, nie do wykonania w schedulerze
+    const addrStr = String(e.addr);
     if(addrStr.endsWith('.seed')){ bibliaState._schedIdx++; continue; }
 
-    const dotIdx   = addrStr.indexOf('.');
+    const dotIdx     = addrStr.indexOf('.');
     const entryFrame = dotIdx >= 0 ? parseInt(addrStr.slice(0, dotIdx)) : NaN;
 
     if(isNaN(entryFrame)){  bibliaState._schedIdx++; continue; }
-    if(entryFrame > _frameCount){ break; } // przyszłość — czekamy
+    if(entryFrame > _frameCount){ break; }
 
-    // entryFrame <= _frameCount — czas (catch-up dla genesis i spóźnionych)
     const prevFS  = _fromScript;
     const prevBR  = _bibliaReplay;
     _fromScript   = true;
-    _bibliaReplay = true;   // scheduler = replay, nie loguj ponownie do Biblii
+    _bibliaReplay = true;
     try { termExecute(e._raw); } catch(_){}
     _fromScript   = prevFS;
     _bibliaReplay = prevBR;
     bibliaState._schedIdx++;
-    fired++;
-  }
-
-  if(bibliaState._schedIdx >= entries.length){
-    bibliaState.playback = false;
-    setStatus('Biblia · playback zakończony');
   }
 }
 
@@ -5636,7 +5622,6 @@ function bibliaSchedulerTick(){
 // 9. Scheduler czeka z klatką N aż wszystkie wpisy N wykonane
 // 10. Readout nie loguje (cały import pod _bibliaReplay = true)
 function bibliaLoadForPlayback(text){
-  // 1. Zatrzymaj
   simState.paused = true;
   _frameCount     = -1;
   _gpuFrameCount  = 0;
@@ -5645,32 +5630,28 @@ function bibliaLoadForPlayback(text){
 
   const lines = text.split('\n').map(l => l.trimEnd());
 
-  // 3. Walidacja — nowy format: musi mieć wpis 0.0 (seed)
   if(!lines.some(l => /^\s*0\.0\b/.test(l))){
     setStatus('Biblia · błąd: brak wpisu 0.0 (seed) w pliku');
     simState.paused = false;
     return;
   }
 
-  // 4. Wyczyść biblię i stan
   bibliaLog.clear();
   bibliaState._lastFrame = -1;
   bibliaState._subIdx    = 0;
   bibliaState._schedIdx  = 0;
-  bibliaState.playback   = false;
 
-  // 5. Wyciągnij SEED z 0.0 — bits/polski/hex
+  // Wyciągnij SEED z 0.0
   const seedLine = lines.find(l => /^\s*0\.0\b/.test(l));
   if(seedLine){
-    const bitsMatch  = seedLine.match(/\b([01]{32})\b/);
-    const polskiMatch= seedLine.match(/\b([A-ZĄĆĘŁŃÓŚŹŻ]{8})\b/);
-    const hexMatch   = seedLine.match(/#([0-9A-Fa-f]{8})/);
+    const bitsMatch   = seedLine.match(/\b([01]{32})\b/);
+    const polskiMatch = seedLine.match(/\b([A-ZĄĆĘŁŃÓŚŹŻ]{8})\b/);
+    const hexMatch    = seedLine.match(/#([0-9A-Fa-f]{8})/);
     if(bitsMatch)        setSessionSeed(bitsMatch[1]);
     else if(polskiMatch) setSessionSeed(polskiMatch[1]);
     else if(hexMatch)    setSessionSeed(hexMatch[1]);
   }
 
-  // Cały import cichy (krok 10)
   const prevReplay = _bibliaReplay;
   const prevFS     = _fromScript;
   const prevGen    = _bibliaGenesis;
@@ -5678,29 +5659,24 @@ function bibliaLoadForPlayback(text){
   _fromScript    = true;
   _bibliaGenesis = true;
 
-  // 6. Cleanup — rebuild synchroniczny
   rebuild();
-  // Dajemy GPU jedną klatkę na settled state przed startem schedulera
-  bibliaState._pendingPlaybackStart = true;
 
-  // 7. Parsuj i załaduj wpisy DO BIBLII (bez wykonywania)
+  // Parsuj i załaduj wpisy
   for(const raw of lines){
     const trimmed = raw.trim();
     if(!trimmed || trimmed === '---') continue;
-    if(trimmed.startsWith('@')) continue;  // legacy @GENESIS — skip
+    if(trimmed.startsWith('@')) continue;
 
     const addrMatch = raw.match(/^\s*(\S+)/);
     const addr = addrMatch ? addrMatch[1] : null;
     if(!addr) continue;
-
-    // 0.0 = seed — już wyciągnięty, nie wrzucamy do schedulera
     if(addr === '0.0') continue;
 
     const frameN = parseFloat(addr);
     const isGenesis = !isNaN(frameN) && frameN === 0;
 
     const withoutAddr = raw.replace(/^\s*\S+\s+/, '').trim();
-    let cmd = withoutAddr.replace(/^(GLOBAL|INTERFACE|SEED|SIM|AUTO)\s+/i, '').trim();
+    const cmd = withoutAddr.replace(/^(GLOBAL|INTERFACE|SEED|SIM|AUTO)\s+/i, '').trim();
     if(!cmd) continue;
 
     bibliaLog.push(_bibliaSyntaxSegments(cmd, isGenesis), addr);
@@ -5708,7 +5684,7 @@ function bibliaLoadForPlayback(text){
     if(last) last._raw = cmd;
   }
 
-  // Wrzuć 0.0 seed entry ręcznie (z właściwymi segmentami, niewykonywalna)
+  // Wrzuć seed entry 0.0
   const _impSH = sessionSeedHex();
   const _impPL = sessionSeedPolski();
   const _impBIT = sessionSeedBits();
@@ -5719,28 +5695,22 @@ function bibliaLoadForPlayback(text){
       { text: '  #' + _impSH, color: UI_COLORS.text },
       { text: '  ' + _impBIT, color: UI_COLORS.dim, _verboseOnly: true },
     ],
-    _raw: null,  // null = nie wykonuj w schedulerze
+    _raw: null,
     _meta: null,
   });
   bibliaLog._entries().sort((a, b) => {
-    const parseAddr = s => {
-      const p = String(s ?? '').split('.');
-      return [parseInt(p[0]) || 0, parseInt(p[1]) || 0];
-    };
-    const [af, as] = parseAddr(a.addr);
-    const [bf, bs] = parseAddr(b.addr);
-    return af !== bf ? af - bf : as - bs;
+    const parseAddr = s => { const p = String(s ?? '').split('.'); return [parseInt(p[0])||0, parseInt(p[1])||0]; };
+    const [af, as_] = parseAddr(a.addr);
+    const [bf, bs_] = parseAddr(b.addr);
+    return af !== bf ? af - bf : as_ - bs_;
   });
 
   _bibliaReplay  = prevReplay;
   _fromScript    = prevFS;
   _bibliaGenesis = prevGen;
 
-  // 8. Playback wystartuje w następnej klatce GPU (patrz frame loop)
-  // bibliaState.playback ustawiane przez _pendingPlaybackStart guard
   simState.paused = false;
-
-  setStatus(`Biblia · załadowano ${bibliaLog.length} wpisów · SEED #${sessionSeedHex()} · playback start`);
+  setStatus(`Biblia · załadowano ${bibliaLog.length} wpisów · SEED #${sessionSeedHex()}`);
 }
 
 function drawChaosynPanel(ui){
@@ -10181,7 +10151,8 @@ function frame(t){
   }
 
   if(_frameCount===1){
-    if(!bibliaState.playback) bibliaGenesis();
+    // bibliaGenesis tylko gdy log pusty (wczytana biblia ma już wpisy 0.x)
+    if(!bibliaLog._entries().some(e => e.addr === '0.0')) bibliaGenesis();
     _simReady = true;
     console.log('[frame 1] canvas=',canvas.width+'×'+canvas.height,
       'particles=',particleCount,
@@ -10251,11 +10222,6 @@ function frame(t){
   renderOverlay();
   audioRuntimeTick();
   // Uruchom playback po jednej klatce od rebuild (GPU ready)
-  if(bibliaState._pendingPlaybackStart){
-    bibliaState._pendingPlaybackStart = false;
-    bibliaState.playback = true;
-    // _frameCount już jest -1 z bibliaLoadForPlayback — nie resetuj ponownie
-  }
   if(shouldSimStep && (!simState.paused || simState._stepOnce)){
     fiszkiTickAll();
     bibliaSchedulerTick();
