@@ -2637,16 +2637,16 @@ function writeLayerData(randomize=false){
     layerData[base+35] = (g.particleShape ?? 0) * 100 + Math.max(3, Math.min(12, g.particleSides ?? 6));
     const deathModeIdx   = life.mode    === 'mortal'   ? 1 : 0;
     const respawnModeIdx = life.onDeath === 'emitter'  ? 1 : life.onDeath === 'here' ? 2 : life.onDeath === 'scatter' ? 3 : 0;
-    layerData[base+24] = trailModeIdx;    // rel mode reserved
-    layerData[base+25] = respawnModeIdx;  // 0=none 1=emitter 2=same_pos
-    layerData[base+26] = deathModeIdx;    // 0=none 1=age
+    layerData[base+24] = trailModeIdx;
+    layerData[base+25] = respawnModeIdx;
+    layerData[base+26] = deathModeIdx;
     layerData[base+27] = (g.sampler.zeroSense==='inertia') ? 1 : 0;
-    layerData[base+31] = (g.lc.mode === 'sensors') ? 1.0 : 0.0; // extra.w = sensors mode
+    layerData[base+31] = (g.lc.mode === 'sensors') ? 1.0 : 0.0;
     // perGas (slots 32-35)
-    layerData[base+32] = (g.reversed ?? false) ? 1.0 : 0.0;        // per-gas kierunek czasu
+    layerData[base+32] = (g.reversed ?? false) ? 1.0 : 0.0;
     layerData[base+33] = g.wspolnota ? 1.0 : 0.0;
-    layerData[base+34] = 0.0;
-    layerData[base+35] = 0.0;
+    layerData[base+34] = Math.max(0.5, g.particleSize  ?? 1.0);
+    layerData[base+35] = (g.particleShape ?? 0) * 100 + Math.max(3, Math.min(12, g.particleSides ?? 6));
   }
   if(device && layerBuffer){ device.queue.writeBuffer(layerBuffer, 0, layerData); }
   layersDirty = false;
@@ -4111,7 +4111,7 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     opts:['Własna DNA','Wspólna pula'],
     get:()=>(g().wspolnota ? 1 : 0),
     set:v=>{ g().wspolnota = !!v; layersDirty=true; writeLayerData(false); writeSimData(); updateSensorViz(); renderUI(); }});
-  regParam({id:`g${gi}.particleSize`,label:'Rozmiar cząstki',type:'number',min:0.5,max:8.0,step:0.1,
+  regParam({id:`g${gi}.particleSize`,label:'Rozmiar cząstki',type:'number',min:0.5,max:200,step:0.5,
     fmt:v=>v.toFixed(1)+'×',
     get:()=>g().particleSize??1.0,
     set:v=>{ g().particleSize=clamp(v,0.5,8.0); layersDirty=true; writeLayerData(false); }});
@@ -5205,7 +5205,8 @@ function createLabTextArea({ id, winId, lines = 1, placeholder = '', theme = 'li
 // ══════════════════════════════════════════════════════════════════════
 
 function createLabLog({ maxLines = 512, lineH = 15, font = '11px "Courier New", monospace', fontBold = 'bold 11px "Courier New", monospace' } = {}){
-  const entries = [];  // { addr, segments: [{text,color?,bold?,dim?}], _raw }
+  const entries    = [];
+  const allEntries = [];  // pełny bufor bez limitu — do eksportu  // { addr, segments: [{text,color?,bold?,dim?}], _raw }
 
   return {
     get length(){ return entries.length; },
@@ -5215,18 +5216,23 @@ function createLabLog({ maxLines = 512, lineH = 15, font = '11px "Courier New", 
       const segments = typeof segmentsOrString === 'string'
         ? [{ text: segmentsOrString }]
         : segmentsOrString;
-      entries.push({ addr: addr ?? null, segments, _raw: null });
+      const entry = { addr: addr ?? null, segments, _raw: null };
+      allEntries.push(entry);
+      entries.push(entry);
       if(entries.length > maxLines) entries.shift();
     },
 
     pushNote(text, color, addr){
-      entries.push({ addr: addr ?? null, segments:[{ text, color: color ?? UI_COLORS.dim, italic: true }], _raw: null });
+      const entry = { addr: addr ?? null, segments:[{ text, color: color ?? UI_COLORS.dim, italic: true }], _raw: null };
+      allEntries.push(entry);
+      entries.push(entry);
       if(entries.length > maxLines) entries.shift();
     },
 
-    clear(){ entries.length = 0; },
+    clear(){ entries.length = 0; allEntries.length = 0; },
 
     _entries(){ return entries; },
+    _allEntries(){ return allEntries; },
 
     draw(ui, opts = {}){
       if(entries.length === 0 && opts.empty){
@@ -5552,7 +5558,7 @@ function _bibliaSyntaxSegments(cmd, isGenesis){
 
 // ── bibliaExportTxt — bez linii "---" ────────────────────────────────
 function bibliaExportTxt(){
-  const lines = bibliaLog._entries().map(e => {
+  const lines = bibliaLog._allEntries().map(e => {
     if(!e.addr) return null;
     const addr = String(e.addr).padEnd(10);
     // Eksportujemy TYLKO _raw — plik musi być re-wykonywalny
@@ -5792,7 +5798,7 @@ function drawChaosynPanel(ui){
 }
 
 function drawBibliaPanel(ui){
-  ui.display('Wpisów', bibliaLog.length, UI_COLORS.dim);
+  ui.display('Wpisów', bibliaLog._allEntries().length, UI_COLORS.dim);
   bibliaLog.draw(ui, { empty: 'Brak wpisów — wczytaj .txt lub wykonaj komendy' });
   _bibliaNoteLabTA.sync(false); // notatnik ukryty
 }
@@ -8800,6 +8806,7 @@ function termExecute(rawLine) {
       writeLayerData(true); randomizeEmitters();
       termPush(`✓ Losuj — SEED #${sessionSeedHex()} · klatka ${_frameCount}`, 'ok');
       _logSeedEvent(`LOSUJ klatka ${_frameCount}`);
+      // Nie loguj LOSUJ jako komendy do biblii — seed jest już zapisany w genesis
     } else if(t === 'TASUJ' || t === 'SHUFFLE'){
       resetParticles();
       termPush('✓ Tasuj — cząstki przetasowane', 'ok');
