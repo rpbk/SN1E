@@ -5748,6 +5748,11 @@ function bibliaSchedulerTick(){
     if(isNaN(entryFrame)){  bibliaState._schedIdx++; continue; }
     if(entryFrame > _frameCount){ break; }
 
+    // Akcje strukturalne — logujemy do historii ale nie odtwarzamy
+    // (DODAJ/USUŃ zmienia strukturę gazów, TASUJ/LOSUJ są niereprodukowalne)
+    const _SKIP_ACTIONS = /^\s*(DODAJ|ADD|USUŃ|USUN|TASUJ|SHUFFLE|LOSUJ|RANDOMIZE|DUPLIKUJ|DUPLICATE)\b/i;
+    if(_SKIP_ACTIONS.test(e._raw)){ bibliaState._schedIdx++; continue; }
+
     const prevFS  = _fromScript;
     const prevBR  = _bibliaReplay;
     _fromScript   = true;
