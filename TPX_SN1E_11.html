@@ -178,9 +178,10 @@ function createDefaultGas(index){
     life: { preset: 'immortal', mode:'eternal', onDeath:'vanish', birth:'emitter', spawnRate: 0.0 },
     reversed: false,      // per-gas kierunek czasu
     wspolnota: false,     // per-gas: czy gaz wchodzi do puli wspólnej i z niej czyta
-    particleSize:   1.0,  // skala cząstki (0.5–8.0)
-    particleShape:  0,    // 0=koło 1=kwadrat 2=ngon
-    particleSides:  6,    // 3–12 dla ngon
+    particleSize:   1.0,
+    particleShape:  0,
+    energySizeScale: 0.0,
+    ageSizeScale:    0.0,
   };
 }
 
@@ -877,7 +878,7 @@ let activeUiTouchPointers = new Set();
 let lastUiTouchTs = -1;
 
 const simData = new Float32Array(32);
-const LAYER_FLOATS = 36;  // perGas: x=reversed, y=wspolnota, z=particleSize, w=particleShapePacked
+const LAYER_FLOATS = 40;  // +1 vec4f: sizeInfo (x=energySizeScale y=ageSizeScale z/w=reserved)
 const layerData = new Float32Array(MAX_LAYERS * LAYER_FLOATS);
 const presetsData = new Uint32Array(MAX_PRESETS * 4);
 const sensorData = new Float32Array(MAX_PRESETS * MAX_SAMPLES * 4);
@@ -2653,6 +2654,10 @@ function writeLayerData(randomize=false){
     // perGas: base+32=reversed base+33=wspolnota base+34=particleSize base+35=particleShapePacked
     layerData[base+34] = Math.max(0.5, g.particleSize  ?? 1.0);
     layerData[base+35] = Math.max(0, g.particleShape ?? 0);
+    layerData[base+36] = clamp(g.energySizeScale ?? 0.0, -1, 1);
+    layerData[base+37] = clamp(g.ageSizeScale ?? 0.0, -1, 1);
+    layerData[base+38] = 0.0;
+    layerData[base+39] = 0.0;
     const deathModeIdx   = life.mode    === 'mortal'   ? 1 : 0;
     const respawnModeIdx = life.onDeath === 'emitter'  ? 1 : life.onDeath === 'here' ? 2 : life.onDeath === 'scatter' ? 3 : 0;
     layerData[base+24] = trailModeIdx;
@@ -2665,6 +2670,10 @@ function writeLayerData(randomize=false){
     layerData[base+33] = g.wspolnota ? 1.0 : 0.0;
     layerData[base+34] = Math.max(0.5, g.particleSize  ?? 1.0);
     layerData[base+35] = Math.max(0, g.particleShape ?? 0);
+    layerData[base+36] = clamp(g.energySizeScale ?? 0.0, -1, 1);
+    layerData[base+37] = clamp(g.ageSizeScale ?? 0.0, -1, 1);
+    layerData[base+38] = 0.0;
+    layerData[base+39] = 0.0;
   }
   if(device && layerBuffer){ device.queue.writeBuffer(layerBuffer, 0, layerData); }
   layersDirty = false;
@@ -3571,11 +3580,19 @@ fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) 
   let lp = layers[layerIndex];
   var quad = array<vec2f,6>(vec2f(-1,-1),vec2f(1,-1),vec2f(-1,1),vec2f(-1,1),vec2f(1,-1),vec2f(1,1));
   let q = quad[v];
-  let userSize  = max(0.5, lp.perGas.z);   // particleSize per gaz
+  let userSize  = max(0.5, lp.perGas.z);
   let dense = sim.particleCount > 300000.0;
   let huge  = sim.particleCount > 900000.0;
   let autoBase = select(select(3.5, 2.4, dense), 1.5, huge);
-  let size = autoBase * userSize + select(0.0, 1.2, layerIndex == u32(sim.selectedLayer));
+  // Modulacja rozmiaru przez energię i wiek
+  let eScale = lp.sizeInfo.x;  // energySizeScale −1…1
+  let aScale = lp.sizeInfo.y;  // ageSizeScale −1…1
+  let lifespan2 = max(1.0, lp.motionInfo.z);
+  let ageNorm2  = clamp(p.age * (60.0 / lifespan2), 0.0, 1.0);
+  let energyMod = 1.0 + eScale * (p.energy - 0.5) * 2.0;
+  let ageMod    = 1.0 + aScale * (ageNorm2 - 0.5) * 2.0;
+  let size = autoBase * userSize * max(0.05, energyMod) * max(0.05, ageMod)
+           + select(0.0, 1.2, layerIndex == u32(sim.selectedLayer));
   let px = vec2f(size / sim.canvasSize.x, size / sim.canvasSize.y);
   var out:VSOut;
   let dead = p.pos.x < -0.5;
@@ -4212,14 +4229,22 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     opts:['Własna DNA','Wspólna pula'],
     get:()=>(g().wspolnota ? 1 : 0),
     set:v=>{ g().wspolnota = !!v; layersDirty=true; writeLayerData(false); writeSimData(); updateSensorViz(); renderUI(); }});
-  regParam({id:`g${gi}.particleSize`,label:'Rozmiar cząstki',type:'number',min:0.5,max:200,step:0.5,
-    fmt:v=>v.toFixed(1)+'×',
+  regParam({id:`g${gi}.particleSize`,label:'Rozmiar cząstki',type:'number',min:0.5,max:200,step:1,
+    fmt:v=>v<10?v.toFixed(1)+'×':Math.round(v)+'×',
     get:()=>g().particleSize??1.0,
     set:v=>{ g().particleSize=clamp(v,0.5,8.0); layersDirty=true; writeLayerData(false); }});
   regParam({id:`g${gi}.particleShape`,label:'Kształt',type:'number',min:0,max:12,step:1,
     fmt:v=>v===0?'Koło':v<3?`(${v})`:v+'-gon',
     get:()=>g().particleShape??0,
     set:v=>{ g().particleShape=clamp(Math.round(v),0,12); layersDirty=true; writeLayerData(false); }});
+  regParam({id:`g${gi}.energySizeScale`,label:'Rozmiar × Energia',type:'number',min:-1,max:1,step:0.05,
+    fmt:v=>v===0?'brak':(v>0?'+':'')+v.toFixed(2),
+    get:()=>g().energySizeScale??0,
+    set:v=>{ g().energySizeScale=clamp(v,-1,1); layersDirty=true; writeLayerData(false); }});
+  regParam({id:`g${gi}.ageSizeScale`,label:'Rozmiar × Wiek',type:'number',min:-1,max:1,step:0.05,
+    fmt:v=>v===0?'brak':(v>0?'+':'')+v.toFixed(2),
+    get:()=>g().ageSizeScale??0,
+    set:v=>{ g().ageSizeScale=clamp(v,-1,1); layersDirty=true; writeLayerData(false); }});
   regParam({id:`g${gi}.l.mode`,label:'Tryb spawnu',type:'list',opts:SPAWN_OPTIONS.map(o=>o.lbl),get:()=>SPAWN_OPTIONS.findIndex(o=>o.v===g().lc.mode),set:v=>{g().lc.mode=SPAWN_OPTIONS[v].v; layersDirty=true; rebuild(); updateSensorViz(); renderUI();}});
   regParam({id:`g${gi}.p.x`,label:'Pozycja X',type:'number',min:0,max:1000,step:10,fmt:v=>(v/1000).toFixed(3),get:()=>Math.round(g().emitter.x*1000),set:v=>{
     g().emitter.x=clamp(v/1000,0,1); layersDirty=true; writeLayerData(false);
@@ -7641,8 +7666,10 @@ function drawGasPanel(ui){
     ui.row(`g${gi}.f.dna`,         REG.params[`g${gi}.f.dna`]);
     ui.row(`g${gi}.f.bits`,        REG.params[`g${gi}.f.bits`]);
     ui.row(`g${gi}.wspolnota`,     REG.params[`g${gi}.wspolnota`]);
-    ui.row(`g${gi}.particleSize`,  REG.params[`g${gi}.particleSize`]);
-    ui.row(`g${gi}.particleShape`, REG.params[`g${gi}.particleShape`]);
+    ui.row(`g${gi}.particleSize`,      REG.params[`g${gi}.particleSize`]);
+    ui.row(`g${gi}.particleShape`,     REG.params[`g${gi}.particleShape`]);
+    ui.row(`g${gi}.energySizeScale`,   REG.params[`g${gi}.energySizeScale`]);
+    ui.row(`g${gi}.ageSizeScale`,      REG.params[`g${gi}.ageSizeScale`]);
     if((simState.gases[gi]?.particleShape??0) === 2)
     ui.row(`g${gi}.s.preset`,      REG.params[`g${gi}.s.preset`]);
     ui.row(`g${gi}.s.scale`,       REG.params[`g${gi}.s.scale`]);
@@ -8788,7 +8815,8 @@ const TERM_GAS = {
   'EMITER X':'p.x','EMITER Y':'p.y',
   'KIERUNEK':'reversed','CZAS':'reversed',
   'WSPÓLNOTA':'wspolnota','WSPOLNOTA':'wspolnota',
-  'ROZMIAR':'particleSize','ROZMIAR CZĄSTKI':'particleSize','ROZMIAR CZASTKI':'particleSize',
+  'ROZMIAR ENERGIA':'energySizeScale','ENERGIA ROZMIAR':'energySizeScale',
+  'ROZMIAR WIEK':'ageSizeScale','WIEK ROZMIAR':'ageSizeScale',
   'KSZTAŁT':'particleShape','KSZTALT':'particleShape',
 };
 
