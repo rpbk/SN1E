@@ -4123,8 +4123,14 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     get:()=>g().particleSides??6,
     set:v=>{ g().particleSides=clamp(Math.round(v),3,12); layersDirty=true; writeLayerData(false); }});
   regParam({id:`g${gi}.l.mode`,label:'Tryb spawnu',type:'list',opts:SPAWN_OPTIONS.map(o=>o.lbl),get:()=>SPAWN_OPTIONS.findIndex(o=>o.v===g().lc.mode),set:v=>{g().lc.mode=SPAWN_OPTIONS[v].v; layersDirty=true; rebuild(); updateSensorViz(); renderUI();}});
-  regParam({id:`g${gi}.p.x`,label:'Pozycja X',type:'number',min:0,max:1000,step:10,fmt:v=>(v/1000).toFixed(3),get:()=>Math.round(g().emitter.x*1000),set:v=>{g().emitter.x=v/1000; layersDirty=true; writeLayerData(false); updateSensorViz(); renderOverlay();}});
-  regParam({id:`g${gi}.p.y`,label:'Pozycja Y',type:'number',min:0,max:1000,step:10,fmt:v=>(v/1000).toFixed(3),get:()=>Math.round(g().emitter.y*1000),set:v=>{g().emitter.y=v/1000; layersDirty=true; writeLayerData(false); updateSensorViz(); renderOverlay();}});
+  regParam({id:`g${gi}.p.x`,label:'Pozycja X',type:'number',min:0,max:1000,step:10,fmt:v=>(v/1000).toFixed(3),get:()=>Math.round(g().emitter.x*1000),set:v=>{
+    g().emitter.x=clamp(v/1000,0,1); layersDirty=true; writeLayerData(false);
+    if(device&&particleBuffer) device.queue.writeBuffer(particleBuffer, gi*PARTICLE_FLOATS*4, new Float32Array([g().emitter.x]));
+    updateSensorViz(); renderOverlay();}});
+  regParam({id:`g${gi}.p.y`,label:'Pozycja Y',type:'number',min:0,max:1000,step:10,fmt:v=>(v/1000).toFixed(3),get:()=>Math.round(g().emitter.y*1000),set:v=>{
+    g().emitter.y=clamp(v/1000,0,1); layersDirty=true; writeLayerData(false);
+    if(device&&particleBuffer) device.queue.writeBuffer(particleBuffer, gi*PARTICLE_FLOATS*4+4, new Float32Array([g().emitter.y]));
+    updateSensorViz(); renderOverlay();}});
 }
 
 // ── Audio params ──────────────────────────────────────────────────────
@@ -4452,15 +4458,15 @@ function moveEmitter(e){
   const proj=clientToProjectionCss(e.clientX,e.clientY);
   const ww=projectionCssToWorld(proj.x,proj.y);
   const _cw=clampToWorld(ww.x,ww.y);
-  const g=simState.gases[gi];
-  g.emitter.x=_cw.x; g.emitter.y=_cw.y;
+  // Przez reg.set żeby biblia zalogowała zmianę
+  REG.params[`g${gi}.p.x`]?.set(Math.round(_cw.x*1000));
+  REG.params[`g${gi}.p.y`]?.set(Math.round(_cw.y*1000));
+  // Szybki write do GPU bez pełnego writeLayerData (optymalizacja dla drag)
   const base=gi*LAYER_FLOATS;
-  layerData[base+0]=_cw.x; layerData[base+1]=_cw.y;
   if(device&&layerBuffer){ device.queue.writeBuffer(layerBuffer, base*4, layerData.subarray(base, base+LAYER_FLOATS)); }
   if(device&&particleBuffer){
     device.queue.writeBuffer(particleBuffer, gi*PARTICLE_FLOATS*4, new Float32Array([_cw.x, _cw.y]));
   }
-  layersDirty=false;
   renderOverlay(); updateSensorViz();
 }
 // ══════════════════════════════════════════════════════════════════════════════
@@ -7686,12 +7692,9 @@ function drawParticlesPanel(ui){
   // 2. Logika Akcji
   if(action === 0 && L) { 
     const gi = op.gasLayer % simState.layerCount;
-    const g = simState.gases[gi];
-    const nx = L.x, ny = L.y;
-    g.emitter.x = nx; g.emitter.y = ny;
-    const base = gi*LAYER_FLOATS;
-    layerData[base+0]=nx; layerData[base+1]=ny;
-    if(device&&layerBuffer) device.queue.writeBuffer(layerBuffer, base*4, layerData.subarray(base, base+LAYER_FLOATS));
+    REG.params[`g${gi}.p.x`]?.set(Math.round(L.x*1000));
+    REG.params[`g${gi}.p.y`]?.set(Math.round(L.y*1000));
+    renderOverlay(); updateSensorViz();
     if(device&&particleBuffer) device.queue.writeBuffer(particleBuffer, gi*PARTICLE_FLOATS*4, new Float32Array([nx, ny]));
   }
   if(action === 1) {
