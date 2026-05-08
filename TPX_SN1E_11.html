@@ -3079,6 +3079,7 @@ struct LayerParams {
   deathMode  : f32,    // 0=none 1=age
   zeroSense  : f32,    // 0=raw 1=inertia
   extra      : vec4f,  // x=baseSpeed y=ageFade z=normalizeDna w=sensorsMode
+  sizeInfo   : vec4f,  // x=energySizeScale y=ageSizeScale z/w=reserved
   perGas     : vec4f,  // x=reversed(0/1) y=wspolnota(0/1) z=particleSize w=particleShapePacked(shape*100+sides)
 };
 struct Particle {
@@ -3388,6 +3389,7 @@ struct LayerParams {
   deathMode  : f32,    // 0=none 1=age
   zeroSense  : f32,    // 0=raw 1=inertia
   extra      : vec4f,  // x=baseSpeed y=ageFade z=normalizeDna w=_
+  sizeInfo   : vec4f,  // x=energySizeScale y=ageSizeScale z/w=reserved
   perGas     : vec4f,  // x=reversed y=wspolnota z=particleSize w=particleShapePacked
 };
 @group(0) @binding(0) var<uniform> sim : SimParams;
@@ -3464,6 +3466,7 @@ struct LayerParams {
   deathMode  : f32,    // 0=none 1=age
   zeroSense  : f32,    // 0=raw 1=inertia
   extra      : vec4f,  // x=baseSpeed y=ageFade z=normalizeDna w=_
+  sizeInfo   : vec4f,  // x=energySizeScale y=ageSizeScale z/w=reserved
   perGas     : vec4f,  // x=reversed y=wspolnota z=particleSize w=particleShapePacked
 };
 struct PresetMeta { offset:u32, count:u32, _a:u32, _b:u32, };
@@ -3555,6 +3558,7 @@ struct LayerParams {
   deathMode  : f32,    // 0=none 1=age
   zeroSense  : f32,    // 0=raw 1=inertia
   extra      : vec4f,  // x=baseSpeed y=ageFade z=normalizeDna w=_
+  sizeInfo   : vec4f,  // x=energySizeScale y=ageSizeScale z/w=reserved
   perGas     : vec4f,  // x=reversed y=wspolnota z=particleSize w=particleShapePacked
 };
 struct Particle {
