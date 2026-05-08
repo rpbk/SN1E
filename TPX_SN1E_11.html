@@ -2652,7 +2652,7 @@ function writeLayerData(randomize=false){
     layerData[base+31] = 0;
     // perGas: base+32=reversed base+33=wspolnota base+34=particleSize base+35=particleShapePacked
     layerData[base+34] = Math.max(0.5, g.particleSize  ?? 1.0);
-    layerData[base+35] = (g.particleShape ?? 0) * 100 + Math.max(3, Math.min(12, g.particleSides ?? 6));
+    layerData[base+35] = Math.max(0, g.particleShape ?? 0);
     const deathModeIdx   = life.mode    === 'mortal'   ? 1 : 0;
     const respawnModeIdx = life.onDeath === 'emitter'  ? 1 : life.onDeath === 'here' ? 2 : life.onDeath === 'scatter' ? 3 : 0;
     layerData[base+24] = trailModeIdx;
@@ -2664,7 +2664,7 @@ function writeLayerData(randomize=false){
     layerData[base+32] = (g.reversed ?? false) ? 1.0 : 0.0;
     layerData[base+33] = g.wspolnota ? 1.0 : 0.0;
     layerData[base+34] = Math.max(0.5, g.particleSize  ?? 1.0);
-    layerData[base+35] = (g.particleShape ?? 0) * 100 + Math.max(3, Math.min(12, g.particleSides ?? 6));
+    layerData[base+35] = Math.max(0, g.particleShape ?? 0);
   }
   if(device && layerBuffer){ device.queue.writeBuffer(layerBuffer, 0, layerData); }
   layersDirty = false;
@@ -3596,24 +3596,22 @@ fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) 
 }
 @fragment
 fn fsParticles(in:VSOut) -> @location(0) vec4f {
-  let shape = i32(in.shape / 100.0 + 0.5);  // 0=koło 1=kwadrat 2=ngon
-  let sides = max(3, i32(in.shape - f32(shape) * 100.0 + 0.5));  // 3-12
+  let shape = i32(in.shape + 0.5);  // 0=koło, 3=trójkąt, 4=kwadrat, 5+=ngon
 
   var mask: f32;
-  if(shape == 1) {
-    // Kwadrat — maska po max(abs(x), abs(y))
-    let sq = max(abs(in.local.x), abs(in.local.y));
-    mask = max(0.0, 1.0 - sq * 0.9);
-  } else if(shape == 2) {
-    // Ngon — wzór SDF wielokąta foremnego
-    let a = atan2(in.local.y, in.local.x);
-    let r = length(in.local);
-    let sector = floor(f32(sides) * (a + 3.14159265) / (2.0 * 3.14159265));
-    let angle  = (2.0 * 3.14159265 * sector) / f32(sides);
-    let apothem = cos(3.14159265 / f32(sides));
-    let edge    = cos(a - angle);
-    let inside  = apothem / max(0.001, edge);
-    mask = max(0.0, 1.0 - (r / inside) * 0.9);
+  if(shape == 1 || shape == 2) {
+    // 1,2 zarezerwowane — traktuj jak koło
+    mask = max(0.0, 1.2 - length(in.local) * 0.9);
+  } else if(shape >= 3) {
+    // N-gon (3=trójkąt, 4=kwadrat, 5=pięciokąt...)
+    let n = f32(shape);
+    let p = in.local;
+    let PI = 3.14159265;
+    let a = atan2(p.x, p.y);           // kąt od góry, zgodnie z ruchem wskazówek
+    let r = length(p);
+    let s = 2.0 * PI / n;
+    let d = cos(floor(0.5 + a / s) * s - a) * r - cos(PI / n);
+    mask = max(0.0, -d * 3.0 + 0.1);  // SDF → maska: d<0 = wewnątrz
   } else {
     // Koło (domyślnie)
     mask = max(0.0, 1.2 - length(in.local) * 0.9);
@@ -4218,13 +4216,10 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     fmt:v=>v.toFixed(1)+'×',
     get:()=>g().particleSize??1.0,
     set:v=>{ g().particleSize=clamp(v,0.5,8.0); layersDirty=true; writeLayerData(false); }});
-  regParam({id:`g${gi}.particleShape`,label:'Kształt',type:'list',
-    opts:['Koło','Kwadrat','Ngon'],
+  regParam({id:`g${gi}.particleShape`,label:'Kształt',type:'number',min:0,max:12,step:1,
+    fmt:v=>v===0?'Koło':v<3?`(${v})`:v+'-gon',
     get:()=>g().particleShape??0,
-    set:v=>{ g().particleShape=v; layersDirty=true; writeLayerData(false); renderUI(); }});
-  regParam({id:`g${gi}.particleSides`,label:'Boki',type:'number',min:3,max:12,step:1,
-    get:()=>g().particleSides??6,
-    set:v=>{ g().particleSides=clamp(Math.round(v),3,12); layersDirty=true; writeLayerData(false); }});
+    set:v=>{ g().particleShape=clamp(Math.round(v),0,12); layersDirty=true; writeLayerData(false); }});
   regParam({id:`g${gi}.l.mode`,label:'Tryb spawnu',type:'list',opts:SPAWN_OPTIONS.map(o=>o.lbl),get:()=>SPAWN_OPTIONS.findIndex(o=>o.v===g().lc.mode),set:v=>{g().lc.mode=SPAWN_OPTIONS[v].v; layersDirty=true; rebuild(); updateSensorViz(); renderUI();}});
   regParam({id:`g${gi}.p.x`,label:'Pozycja X',type:'number',min:0,max:1000,step:10,fmt:v=>(v/1000).toFixed(3),get:()=>Math.round(g().emitter.x*1000),set:v=>{
     g().emitter.x=clamp(v/1000,0,1); layersDirty=true; writeLayerData(false);
@@ -7649,7 +7644,6 @@ function drawGasPanel(ui){
     ui.row(`g${gi}.particleSize`,  REG.params[`g${gi}.particleSize`]);
     ui.row(`g${gi}.particleShape`, REG.params[`g${gi}.particleShape`]);
     if((simState.gases[gi]?.particleShape??0) === 2)
-      ui.row(`g${gi}.particleSides`, REG.params[`g${gi}.particleSides`]);
     ui.row(`g${gi}.s.preset`,      REG.params[`g${gi}.s.preset`]);
     ui.row(`g${gi}.s.scale`,       REG.params[`g${gi}.s.scale`]);
   }
@@ -8796,7 +8790,6 @@ const TERM_GAS = {
   'WSPÓLNOTA':'wspolnota','WSPOLNOTA':'wspolnota',
   'ROZMIAR':'particleSize','ROZMIAR CZĄSTKI':'particleSize','ROZMIAR CZASTKI':'particleSize',
   'KSZTAŁT':'particleShape','KSZTALT':'particleShape',
-  'BOKI':'particleSides',
 };
 
 // Aliasy wartości — level 4 operacje + booleans
