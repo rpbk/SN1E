@@ -10174,7 +10174,8 @@ function randomizeEmitters(){
     g.emitter.vy = (_rng()*2-1) * 0.004;
   }
   writeLayerData(true);
-  if(device && particleBuffer){ device.queue.writeBuffer(particleBuffer, 0, buildParticles(particleCount, simState.layerCount)); }
+  // Nie odbudowuj pozycji cząstek — tylko parametry gazów się zmieniają
+  // Cząstki same znajdą nowe wzorce z nowymi parametrami DNA/sensor/behavior
   renderOverlay(); updateSensorViz(); renderUI();
 }
 
