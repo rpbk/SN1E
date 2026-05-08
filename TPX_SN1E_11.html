@@ -178,6 +178,9 @@ function createDefaultGas(index){
     life: { preset: 'immortal', mode:'eternal', onDeath:'vanish', birth:'emitter', spawnRate: 0.0 },
     reversed: false,      // per-gas kierunek czasu
     wspolnota: false,     // per-gas: czy gaz wchodzi do puli wspólnej i z niej czyta
+    particleSize:   1.0,  // skala cząstki (0.5–8.0)
+    particleShape:  0,    // 0=koło 1=kwadrat 2=ngon
+    particleSides:  6,    // 3–12 dla ngon
   };
 }
 
@@ -872,7 +875,7 @@ let activeUiTouchPointers = new Set();
 let lastUiTouchTs = -1;
 
 const simData = new Float32Array(28);
-const LAYER_FLOATS = 36;  // +1 vec4f: perGas (x=reversed, y=mapMode, z/w=reserved)
+const LAYER_FLOATS = 36;  // perGas: x=reversed, y=wspolnota, z=particleSize, w=particleShapePacked
 const layerData = new Float32Array(MAX_LAYERS * LAYER_FLOATS);
 const presetsData = new Uint32Array(MAX_PRESETS * 4);
 const sensorData = new Float32Array(MAX_PRESETS * MAX_SAMPLES * 4);
@@ -2629,6 +2632,9 @@ function writeLayerData(randomize=false){
     layerData[base+29] = clamp(g.body.ageFade ?? 0, -1, 1);
     layerData[base+30] = (g.sampler.normalizeDna) ? 1.0 : 0.0;
     layerData[base+31] = 0;
+    // perGas: base+32=reversed base+33=wspolnota base+34=particleSize base+35=particleShapePacked
+    layerData[base+34] = Math.max(0.5, g.particleSize  ?? 1.0);
+    layerData[base+35] = (g.particleShape ?? 0) * 100 + Math.max(3, Math.min(12, g.particleSides ?? 6));
     const deathModeIdx   = life.mode    === 'mortal'   ? 1 : 0;
     const respawnModeIdx = life.onDeath === 'emitter'  ? 1 : life.onDeath === 'here' ? 2 : life.onDeath === 'scatter' ? 3 : 0;
     layerData[base+24] = trailModeIdx;    // rel mode reserved
@@ -2968,7 +2974,7 @@ struct LayerParams {
   deathMode  : f32,    // 0=none 1=age
   zeroSense  : f32,    // 0=raw 1=inertia
   extra      : vec4f,  // x=baseSpeed y=ageFade z=normalizeDna w=sensorsMode
-  perGas     : vec4f,  // x=reversed(0/1) y=mapMode(0=own 1=commonDNA 2=bitmap) z/w=reserved
+  perGas     : vec4f,  // x=reversed(0/1) y=wspolnota(0/1) z=particleSize w=particleShapePacked(shape*100+sides)
 };
 struct Particle {
   pos       : vec2f,
@@ -3277,7 +3283,7 @@ struct LayerParams {
   deathMode  : f32,    // 0=none 1=age
   zeroSense  : f32,    // 0=raw 1=inertia
   extra      : vec4f,  // x=baseSpeed y=ageFade z=normalizeDna w=_
-  perGas     : vec4f,  // x=reversed y=mapMode z/w=reserved
+  perGas     : vec4f,  // x=reversed y=wspolnota z=particleSize w=particleShapePacked
 };
 @group(0) @binding(0) var<uniform> sim : SimParams;
 @group(0) @binding(1) var<storage, read> layers : array<LayerParams>;
@@ -3353,7 +3359,7 @@ struct LayerParams {
   deathMode  : f32,    // 0=none 1=age
   zeroSense  : f32,    // 0=raw 1=inertia
   extra      : vec4f,  // x=baseSpeed y=ageFade z=normalizeDna w=_
-  perGas     : vec4f,  // x=reversed y=mapMode z/w=reserved
+  perGas     : vec4f,  // x=reversed y=wspolnota z=particleSize w=particleShapePacked
 };
 struct PresetMeta { offset:u32, count:u32, _a:u32, _b:u32, };
 struct SensorSample { dist:f32, angle:f32, relative:f32, _pad:f32, };
@@ -3444,7 +3450,7 @@ struct LayerParams {
   deathMode  : f32,    // 0=none 1=age
   zeroSense  : f32,    // 0=raw 1=inertia
   extra      : vec4f,  // x=baseSpeed y=ageFade z=normalizeDna w=_
-  perGas     : vec4f,  // x=reversed y=mapMode z/w=reserved
+  perGas     : vec4f,  // x=reversed y=wspolnota z=particleSize w=particleShapePacked
 };
 struct Particle {
   pos       : vec2f,
@@ -3461,7 +3467,7 @@ struct Particle {
 @group(0) @binding(0) var<storage, read> particles : array<Particle>;
 @group(0) @binding(1) var<uniform> sim : SimParams;
 @group(0) @binding(2) var<storage, read> layers : array<LayerParams>;
-struct VSOut { @builtin(position) pos:vec4f, @location(0) color:vec4f, @location(1) local:vec2f, @location(2) sel:f32, @location(3) energy:f32, @location(4) character:f32, @location(5) ageFactor:f32 };
+struct VSOut { @builtin(position) pos:vec4f, @location(0) color:vec4f, @location(1) local:vec2f, @location(2) sel:f32, @location(3) energy:f32, @location(4) character:f32, @location(5) ageFactor:f32, @location(6) shape:f32 };
 @vertex
 fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) -> VSOut {
   let p = particles[inst];
@@ -3469,11 +3475,11 @@ fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) 
   let lp = layers[layerIndex];
   var quad = array<vec2f,6>(vec2f(-1,-1),vec2f(1,-1),vec2f(-1,1),vec2f(-1,1),vec2f(1,-1),vec2f(1,1));
   let q = quad[v];
+  let userSize  = max(0.5, lp.perGas.z);   // particleSize per gaz
   let dense = sim.particleCount > 300000.0;
-  let huge = sim.particleCount > 900000.0;
-  let baseSize = select(3.5, 2.4, dense);
-  let finalBase = select(baseSize, 1.5, huge);
-  let size = finalBase + select(0.0, 1.2, layerIndex == u32(sim.selectedLayer));
+  let huge  = sim.particleCount > 900000.0;
+  let autoBase = select(select(3.5, 2.4, dense), 1.5, huge);
+  let size = autoBase * userSize + select(0.0, 1.2, layerIndex == u32(sim.selectedLayer));
   let px = vec2f(size / sim.canvasSize.x, size / sim.canvasSize.y);
   var out:VSOut;
   let dead = p.pos.x < -0.5;
@@ -3484,17 +3490,40 @@ fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) 
   out.sel = select(0.0, 1.0, layerIndex == u32(sim.selectedLayer));
   out.energy    = p.energy;
   out.character = p.character;
-  // ageFade: lifespan-relative age factor for alpha modulation
-  let lifespan    = max(1.0, lp.motionInfo.z);
-  let ageNorm     = clamp(p.age * (60.0 / lifespan), 0.0, 1.0);
-  let ageFade     = lp.extra.y;  // +1=fade out with age, -1=fade in, 0=none
+  let shapePacked = lp.perGas.w;            // shape*100 + sides
+  out.shape = shapePacked;
+  let lifespan = max(1.0, lp.motionInfo.z);
+  let ageNorm  = clamp(p.age * (60.0 / lifespan), 0.0, 1.0);
+  let ageFade  = lp.extra.y;
   out.ageFactor = clamp(1.0 - ageFade * ageNorm, 0.05, 1.0);
   return out;
 }
 @fragment
 fn fsParticles(in:VSOut) -> @location(0) vec4f {
-  let d = length(in.local);
-  let alpha = max(0.0, 1.2 - d*0.9) * in.ageFactor * in.color.w;
+  let shape = i32(in.shape / 100.0 + 0.5);  // 0=koło 1=kwadrat 2=ngon
+  let sides = max(3, i32(in.shape - f32(shape) * 100.0 + 0.5));  // 3-12
+
+  var mask: f32;
+  if(shape == 1) {
+    // Kwadrat — maska po max(abs(x), abs(y))
+    let sq = max(abs(in.local.x), abs(in.local.y));
+    mask = max(0.0, 1.0 - sq * 0.9);
+  } else if(shape == 2) {
+    // Ngon — wzór SDF wielokąta foremnego
+    let a = atan2(in.local.y, in.local.x);
+    let r = length(in.local);
+    let sector = floor(f32(sides) * (a + 3.14159265) / (2.0 * 3.14159265));
+    let angle  = (2.0 * 3.14159265 * sector) / f32(sides);
+    let apothem = cos(3.14159265 / f32(sides));
+    let edge    = cos(a - angle);
+    let inside  = apothem / max(0.001, edge);
+    mask = max(0.0, 1.0 - (r / inside) * 0.9);
+  } else {
+    // Koło (domyślnie)
+    mask = max(0.0, 1.2 - length(in.local) * 0.9);
+  }
+
+  let alpha = mask * in.ageFactor * in.color.w;
   let boost = 1.0 + in.sel * 0.35;
   let energyBright = 0.15 + in.energy * 0.85;
   let charShift = in.character * 0.12;
@@ -3503,21 +3532,15 @@ fn fsParticles(in:VSOut) -> @location(0) vec4f {
     in.color.g,
     clamp(in.color.b - charShift, 0.0, 1.0)
   );
-  // BLACK mode: additive emission — cząstki świecą (jasne na ciemnym)
   let darkAlpha = alpha * 0.72;
   let emitColor = col * alpha * boost * energyBright;
-
-  // WHITE mode: subtractive ink — ciemna wersja koloru na białym papierze
-  // im ciemniejszy kolor warstwy, tym ciemniejszy atrament
-  // energyBright wciąż kontroluje "głód" — głodna cząstka = bladszy ślad
   let inkStrength = alpha * boost * energyBright * 0.55;
-  let inkColor = col * inkStrength;   // barwa atramentu (nie-biała = nie zeruje bieli)
+  let inkColor = col * inkStrength;
   let inkAlpha = alpha * 0.68;
-
   return mix(
     vec4f(emitColor, darkAlpha),
     vec4f(inkColor, inkAlpha),
-    clamp(sim.bgR*0.299 + sim.bgG*0.587 + sim.bgB*0.114, 0.0, 1.0)  // luma(bgColor)
+    clamp(sim.bgR*0.299 + sim.bgG*0.587 + sim.bgB*0.114, 0.0, 1.0)
   );
 }`;
 
@@ -4088,6 +4111,17 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     opts:['Własna DNA','Wspólna pula'],
     get:()=>(g().wspolnota ? 1 : 0),
     set:v=>{ g().wspolnota = !!v; layersDirty=true; writeLayerData(false); writeSimData(); updateSensorViz(); renderUI(); }});
+  regParam({id:`g${gi}.particleSize`,label:'Rozmiar cząstki',type:'number',min:0.5,max:8.0,step:0.1,
+    fmt:v=>v.toFixed(1)+'×',
+    get:()=>g().particleSize??1.0,
+    set:v=>{ g().particleSize=clamp(v,0.5,8.0); layersDirty=true; writeLayerData(false); }});
+  regParam({id:`g${gi}.particleShape`,label:'Kształt',type:'list',
+    opts:['Koło','Kwadrat','Ngon'],
+    get:()=>g().particleShape??0,
+    set:v=>{ g().particleShape=v; layersDirty=true; writeLayerData(false); renderUI(); }});
+  regParam({id:`g${gi}.particleSides`,label:'Boki',type:'number',min:3,max:12,step:1,
+    get:()=>g().particleSides??6,
+    set:v=>{ g().particleSides=clamp(Math.round(v),3,12); layersDirty=true; writeLayerData(false); }});
   regParam({id:`g${gi}.l.mode`,label:'Tryb spawnu',type:'list',opts:SPAWN_OPTIONS.map(o=>o.lbl),get:()=>SPAWN_OPTIONS.findIndex(o=>o.v===g().lc.mode),set:v=>{g().lc.mode=SPAWN_OPTIONS[v].v; layersDirty=true; rebuild(); updateSensorViz(); renderUI();}});
   regParam({id:`g${gi}.p.x`,label:'Pozycja X',type:'number',min:0,max:1000,step:10,fmt:v=>(v/1000).toFixed(3),get:()=>Math.round(g().emitter.x*1000),set:v=>{g().emitter.x=v/1000; layersDirty=true; writeLayerData(false); updateSensorViz(); renderOverlay();}});
   regParam({id:`g${gi}.p.y`,label:'Pozycja Y',type:'number',min:0,max:1000,step:10,fmt:v=>(v/1000).toFixed(3),get:()=>Math.round(g().emitter.y*1000),set:v=>{g().emitter.y=v/1000; layersDirty=true; writeLayerData(false); updateSensorViz(); renderOverlay();}});
@@ -7491,6 +7525,10 @@ function drawGasPanel(ui){
     ui.row(`g${gi}.f.dna`,         REG.params[`g${gi}.f.dna`]);
     ui.row(`g${gi}.f.bits`,        REG.params[`g${gi}.f.bits`]);
     ui.row(`g${gi}.wspolnota`,     REG.params[`g${gi}.wspolnota`]);
+    ui.row(`g${gi}.particleSize`,  REG.params[`g${gi}.particleSize`]);
+    ui.row(`g${gi}.particleShape`, REG.params[`g${gi}.particleShape`]);
+    if((simState.gases[gi]?.particleShape??0) === 2)
+      ui.row(`g${gi}.particleSides`, REG.params[`g${gi}.particleSides`]);
     ui.row(`g${gi}.s.preset`,      REG.params[`g${gi}.s.preset`]);
     ui.row(`g${gi}.s.scale`,       REG.params[`g${gi}.s.scale`]);
   }
@@ -8636,6 +8674,9 @@ const TERM_GAS = {
   'EMITER X':'p.x','EMITER Y':'p.y',
   'KIERUNEK':'reversed','CZAS':'reversed',
   'WSPÓLNOTA':'wspolnota','WSPOLNOTA':'wspolnota',
+  'ROZMIAR':'particleSize','ROZMIAR CZĄSTKI':'particleSize','ROZMIAR CZASTKI':'particleSize',
+  'KSZTAŁT':'particleShape','KSZTALT':'particleShape',
+  'BOKI':'particleSides',
 };
 
 // Aliasy wartości — level 4 operacje + booleans
