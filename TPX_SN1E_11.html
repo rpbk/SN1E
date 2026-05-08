@@ -7674,9 +7674,8 @@ function drawGasPanel(ui){
     ui.row(`g${gi}.particleShape`,     REG.params[`g${gi}.particleShape`]);
     ui.row(`g${gi}.energySizeScale`,   REG.params[`g${gi}.energySizeScale`]);
     ui.row(`g${gi}.ageSizeScale`,      REG.params[`g${gi}.ageSizeScale`]);
-    if((simState.gases[gi]?.particleShape??0) === 2)
-    ui.row(`g${gi}.s.preset`,      REG.params[`g${gi}.s.preset`]);
-    ui.row(`g${gi}.s.scale`,       REG.params[`g${gi}.s.scale`]);
+    ui.row(`g${gi}.s.preset`,          REG.params[`g${gi}.s.preset`]);
+    ui.row(`g${gi}.s.scale`,           REG.params[`g${gi}.s.scale`]);
   }
   if(ui.section('g.perc','Obserwacja',UI_COLORS.camera)){
     ui.row(`g${gi}.s.wDna`,      REG.params[`g${gi}.s.wDna`]);
