@@ -2902,11 +2902,11 @@ fn applyTopologyFull(pos:vec2f, vel:vec2f) -> vec2f {
     }
 
     if (inner >= 1 && sim.wormholeR > 0.0 && dist < sim.wormholeR) {
-      let dir = normalize(select(nd, vel, length(vel) > 0.00001));
+      // Używamy nd (kierunek od środka) dla obu trybów — konsystentna dziura
       if (inner == 2) {
-        return clamp(vec2f(0.5) - dir * (cr - 0.001), vec2f(0.001), vec2f(0.999));
+        return clamp(vec2f(0.5) - nd * (cr - 0.001), vec2f(0.001), vec2f(0.999));
       } else {
-        return clamp(vec2f(0.5) + dir * (cr - 0.001), vec2f(0.001), vec2f(0.999));
+        return clamp(vec2f(0.5) + nd * (cr - 0.001), vec2f(0.001), vec2f(0.999));
       }
     }
     return pos;
@@ -9700,7 +9700,7 @@ function renderOverlay(){
     overlayCtx.lineWidth = 1;
     overlayCtx.setLineDash([4,8]);
     overlayCtx.beginPath(); overlayCtx.arc(c.x, c.y, px, 0, Math.PI*2); overlayCtx.stroke();
-    if((simState.worldShape||0) === 2 || (simState.worldShape||0) === 2 || (simState.emitterTopology||0) === 2){
+    if((simState.innerType||0) >= 1){
       const wr = simState.wormholeR ?? 0.04;
       const wx = wr * Math.min(overlayCanvas.width, overlayCanvas.height);
       overlayCtx.strokeStyle = 'rgba(239, 68, 68, 0.25)';
