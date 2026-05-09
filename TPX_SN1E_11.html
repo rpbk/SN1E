@@ -4236,7 +4236,7 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
   regParam({id:`g${gi}.particleSize`,label:'Rozmiar cząstki',type:'number',min:0.5,max:200,step:1,
     fmt:v=>v<10?v.toFixed(1)+'×':Math.round(v)+'×',
     get:()=>g().particleSize??1.0,
-    set:v=>{ g().particleSize=clamp(v,0.5,8.0); layersDirty=true; writeLayerData(false); }});
+    set:v=>{ g().particleSize=clamp(v,0.5,200); layersDirty=true; writeLayerData(false); }});
   regParam({id:`g${gi}.particleShape`,label:'Kształt',type:'number',min:0,max:12,step:1,
     fmt:v=>v===0?'Koło':v<3?`(${v})`:v+'-gon',
     get:()=>g().particleShape??0,
@@ -7828,7 +7828,6 @@ function drawParticlesPanel(ui){
     REG.params[`g${gi}.p.x`]?.set(Math.round(L.x*1000));
     REG.params[`g${gi}.p.y`]?.set(Math.round(L.y*1000));
     renderOverlay(); updateSensorViz();
-    if(device&&particleBuffer) device.queue.writeBuffer(particleBuffer, gi*PARTICLE_FLOATS*4, new Float32Array([nx, ny]));
   }
   if(action === 1) {
     observed.remove(op.idx);
@@ -8818,6 +8817,7 @@ const TERM_GAS = {
   'EMITER X':'p.x','EMITER Y':'p.y',
   'KIERUNEK':'reversed','CZAS':'reversed',
   'WSPÓLNOTA':'wspolnota','WSPOLNOTA':'wspolnota',
+  'ROZMIAR':'particleSize','ROZMIAR CZĄSTKI':'particleSize','ROZMIAR CZASTKI':'particleSize',
   'ROZMIAR ENERGIA':'energySizeScale','ENERGIA ROZMIAR':'energySizeScale',
   'ROZMIAR WIEK':'ageSizeScale','WIEK ROZMIAR':'ageSizeScale',
   'KSZTAŁT':'particleShape','KSZTALT':'particleShape',
@@ -10303,6 +10303,11 @@ function randomizeEmitters(){
     g.body.threshold = _rng() > 0.6 ? 0 : Math.round(_rng() * 80) / 4;
     g.motion.speed = Math.round(20 + _rng() * 280);
     g.body.ageFade = _rng() > 0.6 ? 0 : Math.round((_rng()*2-1) * 80) / 100;
+    // Nowe parametry cząstki
+    g.particleShape = (_rng() > 0.6) ? Math.floor(_rng() * 10) + 3 : 0;  // 60% koło, 40% ngon 3-12
+    g.particleSize  = 0.5 + _rng() * 2.5;  // 0.5–3× (subtelnie, nie za duże)
+    g.energySizeScale = (_rng() > 0.5) ? Math.round((_rng()*2-1) * 100) / 100 : 0;
+    g.ageSizeScale    = (_rng() > 0.5) ? Math.round((_rng()*2-1) * 100) / 100 : 0;
     const a = (i / Math.max(1, simState.layerCount)) * Math.PI * 2;
     const rad = 0.18 + _rng() * 0.2;
     const _rrad2 = (simState.worldShape||0)>=1 ? Math.min(rad, (simState.circleRadius??0.45)*0.9) : rad;
