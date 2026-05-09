@@ -888,6 +888,7 @@ const sensorData = new Float32Array(MAX_PRESETS * MAX_SAMPLES * 4);
 const brownSensorData = new Float32Array(MAX_LAYERS * MAX_SAMPLES * 4);
 let layersDirty = true;
 
+function hexToRgb01(hex){const h=hex.replace('#','');return [parseInt(h.slice(0,2),16)/255,parseInt(h.slice(2,4),16)/255,parseInt(h.slice(4,6),16)/255];}
 function addHexColor(base, delta){
   const b = hexToRgb01(base);
   const d = hexToRgb01(delta);
@@ -3291,7 +3292,7 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
   p.pos = applyTopologyFull(p.pos, p.vel);
 
   // Odbicie prędkości gdy bounce (outer=1)
-  if (outerMode == 1 && p.pos != prevPos) {
+  if (outerMode == 1 && any(p.pos != prevPos)) {
     if (worldShp == 1) {
       // Koło: odbij składową radialną
       let nd = normalize(p.pos - vec2f(0.5));
