@@ -3305,6 +3305,7 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
     }
   }
 
+  let emitterIndex = u32(max(lp.rel.w, 0.0));
   let isEmitter = i == emitterIndex;
 
   // ── despawn z rozmiaru ───────────────────────────────────────────────────────
