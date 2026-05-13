@@ -2757,8 +2757,9 @@ function writeSimData(dt=1/60){
   simData[26] = simState.worldH;
   simData[27] = simState.outerSensors|0;     // 0=wrap 1=odbicie 2=ściana
   simData[28] = simState.innerType|0;
-  simData[29] = clamp(simState.isoZ     ?? 0.0, 0, 1);    // 0=płaski 1=pełna izometria
-  simData[30] = clamp(simState.isoScale ?? 1.0, 0.1, 5);  // mnożnik wysokości
+  simData[29] = clamp(simState.isoZ     ?? 0.0, 0, 1);
+  simData[30] = clamp(simState.isoScale ?? 1.0, 0.1, 5);
+  simData[31] = simState.isoHeight ?? 0;
   // update canvas bg
   const a = simState.bgAlpha ?? 1.0;
   cvWrap.style.background = a < 0.01 ? 'transparent'
@@ -2799,9 +2800,9 @@ struct SimParams {
   worldH       : f32,     // slot 26
   outerSensors : f32,     // slot 27 — 0=wrap 1=odbicie 2=ściana
   innerType    : f32,     // slot 28 — 0=brak 1=wormhole-same 2=wormhole-flip
-  isoZ         : f32,     // slot 29 — 0=płaski 1=pełna izometria
-  isoScale     : f32,     // slot 30 — mnożnik wysokości
-  pad31        : f32,     // slot 31
+  isoZ         : f32,     // slot 29
+  isoScale     : f32,     // slot 30
+  isoHeight    : f32,     // slot 31 — źródło Z: 0=energy 1=trail 2=character 3=terrain
 };`;
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -3638,6 +3639,8 @@ struct Particle {
 @group(0) @binding(0) var<storage, read> particles : array<Particle>;
 @group(0) @binding(1) var<uniform> sim : SimParams;
 @group(0) @binding(2) var<storage, read> layers : array<LayerParams>;
+@group(0) @binding(3) var trailSamp : sampler;
+@group(0) @binding(4) var trailTex  : texture_2d<f32>;
 struct VSOut { @builtin(position) pos:vec4f, @location(0) color:vec4f, @location(1) local:vec2f, @location(2) sel:f32, @location(3) energy:f32, @location(4) character:f32, @location(5) ageFactor:f32, @location(6) shape:f32 };
 @vertex
 fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) -> VSOut {
@@ -3663,18 +3666,34 @@ fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) 
   var out:VSOut;
   let dead = p.pos.x < -0.5;
 
-  // Centered world coords (-0.5..+0.5)
+  // Źródło wysokości Z wg sim.isoHeight (slot 31):
+  // 0=energy  1=trail texture  2=character  3=terrain(trail grayscale)
+  let hMode = i32(sim.isoHeight + 0.5);
+  var zRaw: f32;
+  if (hMode == 1) {
+    // Trail texture — brightność pola jako teren
+    let tv = textureSampleLevel(trailTex, trailSamp, p.pos, 0.0);
+    zRaw = (tv.r * 0.299 + tv.g * 0.587 + tv.b * 0.114) - 0.5;
+  } else if (hMode == 2) {
+    // Character — spin cząstki (-1..1)
+    zRaw = p.character;
+  } else if (hMode == 3) {
+    // Terrain — trail R kanał minus średnia
+    let tv2 = textureSampleLevel(trailTex, trailSamp, p.pos, 0.0);
+    zRaw = tv2.r - 0.5;
+  } else {
+    // Energy (domyślny)
+    zRaw = p.energy - 0.5;
+  }
+  let z = zRaw * sim.isoZ * sim.isoScale * 0.5;
+
+  // Centered world coords
   let cx = p.pos.x - 0.5;
   let cy = p.pos.y - 0.5;
 
-  // Z centrowane wokół 0: bez net-shiftu całości przy zmianie skali
-  let z = (p.energy - 0.5) * sim.isoZ * sim.isoScale * 0.5;
-
-  // Flat view (t=0)
   let flatX =  cx;
   let flatY = -cy;
 
-  // Izometria (t=1): diamond, s=1/sqrt(2) żeby się mieścił
   let s    = 0.707;
   let isoX =  (cx - cy) * s;
   let isoY = -(cx + cy) * s * 0.5 + z;
@@ -4111,6 +4130,10 @@ regParam({id:'sim.isoScale',label:'Skala wysokości',type:'number',min:10,max:50
   fmt:v=>(v/100).toFixed(2)+'×',
   get:()=>Math.round((simState.isoScale??1.0)*100),
   set:v=>{simState.isoScale=Math.max(0.1,v/100); writeSimData();}});
+regParam({id:'sim.isoHeight',label:'Źródło wysokości',type:'list',
+  opts:['Energia','Trail · pole','Charakter','Teren · R'],
+  get:()=>simState.isoHeight??0,
+  set:v=>{simState.isoHeight=v; writeSimData();}});
 regParam({id:'sim.simRes',label:'Rozdzielczość symulacji',type:'list',
   opts:['Auto · ekran','1K · 1024px','2K · 2048px','4K · 4096px','8K · 8192px'],
   get:()=>['auto','1K','2K','4K','8K'].indexOf(simState.simRes||'auto'),
@@ -7082,8 +7105,10 @@ function drawSimPanel(ui){
     ui.row('sim.worldScale',      REG.params['sim.worldScale']);
     ui.row('sim.voltageScale',    REG.params['sim.voltageScale']);
     ui.row('sim.isoZ',            REG.params['sim.isoZ']);
-    if((simState.isoZ??0) > 0)
+    if((simState.isoZ??0) > 0){
       ui.row('sim.isoScale',      REG.params['sim.isoScale']);
+      ui.row('sim.isoHeight',     REG.params['sim.isoHeight']);
+    }
     ui.row('sim.worldShape',       REG.params['sim.worldShape']);
     ui.row('sim.outerParticles',   REG.params['sim.outerParticles']);
     ui.row('sim.outerSensors',     REG.params['sim.outerSensors']);
@@ -8912,6 +8937,7 @@ const TERM_GLOBAL = {
   'CZAS':'sim.reversed','HUD':'sim.hideHud',
   'IZOMETRIA':'sim.isoZ','ISO':'sim.isoZ','ISO Z':'sim.isoZ',
   'SKALA WYSOKOŚCI':'sim.isoScale','SKALA WYSOKOSCI':'sim.isoScale','ISO SKALA':'sim.isoScale',
+  'WYSOKOŚĆ':'sim.isoHeight','WYSOKOSC':'sim.isoHeight','ISO WYSOKOŚĆ':'sim.isoHeight',
   'GRANICA CZĄSTKI':'sim.outerParticles','GRANICA SENSORY':'sim.outerSensors',
   'ŚRODEK':'sim.innerType','SRODEK':'sim.innerType','WORMHOLE TRYB':'sim.innerType',
   'TOPOLOGIA CZĄSTKI':'sim.outerParticles','TOPOLOGIA CZASTKI':'sim.outerParticles',
@@ -10522,7 +10548,11 @@ function rebuild(){
   writeSimData();
   device.queue.writeBuffer(particleBuffer, 0, buildParticles(particleCount, simState.layerCount));
   renderBindGroup = device.createBindGroup({layout: pointPipeline.getBindGroupLayout(0), entries:[
-    {binding:0, resource:{buffer:particleBuffer}}, {binding:1, resource:{buffer:simBuffer}}, {binding:2, resource:{buffer:layerBuffer}}
+    {binding:0, resource:{buffer:particleBuffer}},
+    {binding:1, resource:{buffer:simBuffer}},
+    {binding:2, resource:{buffer:layerBuffer}},
+    {binding:3, resource:trailSampler},
+    {binding:4, resource:trailViews[0]},
   ]});
   createTrailTargets();
   rebuildTrailBindGroups();
