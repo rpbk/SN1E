@@ -5476,29 +5476,73 @@ function createLabTextArea({ id, winId, lines = 1, placeholder = '', theme = 'li
 // Skrót — push ze stringiem: log.push('prosta linia') → jednosegmentowe
 // ══════════════════════════════════════════════════════════════════════
 
+// Resync scheduler cursor po zmianie tablicy wpisów
+function _resyncSchedIdx(){
+  if(typeof bibliaState === 'undefined' || typeof _frameCount === 'undefined') return;
+  const entries = bibliaLog?._entries?.();
+  if(!entries) return;
+  // Znajdź pierwszy wpis z klatką > _frameCount
+  let i = 0;
+  while(i < entries.length){
+    const e = entries[i];
+    if(!e.addr || e.addr === '0.0' || e.addr === '@GENESIS'){ i++; continue; }
+    const f = parseFloat(String(e.addr));
+    if(!isNaN(f) && f > _frameCount) break;
+    i++;
+  }
+  bibliaState._schedIdx = i;
+}
+
 function createLabLog({ maxLines = 512, lineH = 15, font = '11px "Courier New", monospace', fontBold = 'bold 11px "Courier New", monospace' } = {}){
   const entries    = [];
-  const allEntries = [];  // pełny bufor bez limitu — do eksportu  // { addr, segments: [{text,color?,bold?,dim?}], _raw }
+  const allEntries = [];
+
+  // Parsuje addr "klatka.subindex" → [klatka, subindex] dla sortowania
+  function _addrKey(addr){
+    if(!addr || addr === '0.0' || addr === '@GENESIS') return [0, 0];
+    const p = String(addr).split('.');
+    return [parseFloat(p[0]) || 0, parseInt(p[1]) || 0];
+  }
+
+  // Binary search — zwraca indeks gdzie wstawić entry zachowując sort
+  function _findInsertIdx(arr, entry){
+    const [ef, es] = _addrKey(entry.addr);
+    let lo = 0, hi = arr.length;
+    while(lo < hi){
+      const mid = (lo + hi) >> 1;
+      const [mf, ms] = _addrKey(arr[mid].addr);
+      if(mf < ef || (mf === ef && ms < es)) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+
+  function _insertSorted(arr, entry, cap){
+    const idx = _findInsertIdx(arr, entry);
+    arr.splice(idx, 0, entry);
+    if(cap && arr.length > cap) arr.shift();
+    return idx;
+  }
 
   return {
-    get length(){ return entries.length; },
+    get length(){ return allEntries.length; },
 
-    // addr — string adresu (np. '120.3', '@GENESIS', null)
     push(segmentsOrString, addr){
       const segments = typeof segmentsOrString === 'string'
         ? [{ text: segmentsOrString }]
         : segmentsOrString;
       const entry = { addr: addr ?? null, segments, _raw: null };
-      allEntries.push(entry);
-      entries.push(entry);
-      if(entries.length > maxLines) entries.shift();
+      _insertSorted(allEntries, entry, 0);
+      _insertSorted(entries, entry, maxLines);
+      // Przesuń kursor schedulera jeśli nowy wpis wpadł przed aktualną pozycją
+      _resyncSchedIdx();
     },
 
     pushNote(text, color, addr){
       const entry = { addr: addr ?? null, segments:[{ text, color: color ?? UI_COLORS.dim, italic: true }], _raw: null };
-      allEntries.push(entry);
-      entries.push(entry);
-      if(entries.length > maxLines) entries.shift();
+      _insertSorted(allEntries, entry, 0);
+      _insertSorted(entries, entry, maxLines);
+      _resyncSchedIdx();
     },
 
     clear(){ entries.length = 0; allEntries.length = 0; },
