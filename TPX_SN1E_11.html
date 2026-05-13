@@ -2756,7 +2756,9 @@ function writeSimData(dt=1/60){
   simData[25] = simState.worldW;
   simData[26] = simState.worldH;
   simData[27] = simState.outerSensors|0;     // 0=wrap 1=odbicie 2=ściana
-  simData[28] = simState.innerType|0;        // 0=brak 1=wormhole-same 2=wormhole-flip
+  simData[28] = simState.innerType|0;
+  simData[29] = clamp(simState.isoZ     ?? 0.0, 0, 1);    // 0=płaski 1=pełna izometria
+  simData[30] = clamp(simState.isoScale ?? 1.0, 0.1, 5);  // mnożnik wysokości
   // update canvas bg
   const a = simState.bgAlpha ?? 1.0;
   cvWrap.style.background = a < 0.01 ? 'transparent'
@@ -2797,8 +2799,8 @@ struct SimParams {
   worldH       : f32,     // slot 26
   outerSensors : f32,     // slot 27 — 0=wrap 1=odbicie 2=ściana
   innerType    : f32,     // slot 28 — 0=brak 1=wormhole-same 2=wormhole-flip
-  pad29        : f32,     // slot 29
-  pad30        : f32,     // slot 30
+  isoZ         : f32,     // slot 29 — 0=płaski 1=pełna izometria
+  isoScale     : f32,     // slot 30 — mnożnik wysokości
   pad31        : f32,     // slot 31
 };`;
 
@@ -3660,7 +3662,16 @@ fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) 
   let px = vec2f(size / sim.canvasSize.x, size / sim.canvasSize.y);
   var out:VSOut;
   let dead = p.pos.x < -0.5;
-  let ndc = select(vec2f(p.pos.x * 2.0 - 1.0, 1.0 - p.pos.y * 2.0), vec2f(-4.0, -4.0), dead);
+  // Izometria: p.energy jako wysokość Z
+  let isoZ     = sim.isoZ;
+  let isoScale = sim.isoScale;
+  let z        = p.energy * isoZ * isoScale * 0.35;
+  // Izometryczna projekcja: płaskie gdy isoZ=0, pełna gdy isoZ=1
+  let wx = p.pos.x;
+  let wy = p.pos.y;
+  let ndcX = select((wx - wy * 0.5 * isoZ) * 2.0 - 1.0,    -4.0, dead);
+  let ndcY = select((wy * (1.0 - isoZ * 0.134) - z) * 2.0 - 1.0, -4.0, dead);
+  let ndc  = vec2f(ndcX, ndcY);
   out.pos = vec4f(ndc + q * vec2f(px.x, -px.y), 0, 1);
   out.color = lp.color;
   out.local = q;
@@ -4079,6 +4090,14 @@ regParam({id:'sim.voltageScale',label:'Siła napięć',type:'number',min:0,max:2
   fmt:v=>(v/100).toFixed(2)+'×',
   get:()=>Math.round((simState.voltageScale??1.0)*100),
   set:v=>{simState.voltageScale=Math.max(0, v/100);}});
+regParam({id:'sim.isoZ',label:'Izometria',type:'number',min:0,max:100,step:1,
+  fmt:v=>v===0?'OFF · 2D':v+'%',
+  get:()=>Math.round((simState.isoZ??0)*100),
+  set:v=>{simState.isoZ=v/100; writeSimData();}});
+regParam({id:'sim.isoScale',label:'Skala wysokości',type:'number',min:10,max:500,step:5,
+  fmt:v=>(v/100).toFixed(2)+'×',
+  get:()=>Math.round((simState.isoScale??1.0)*100),
+  set:v=>{simState.isoScale=Math.max(0.1,v/100); writeSimData();}});
 regParam({id:'sim.simRes',label:'Rozdzielczość symulacji',type:'list',
   opts:['Auto · ekran','1K · 1024px','2K · 2048px','4K · 4096px','8K · 8192px'],
   get:()=>['auto','1K','2K','4K','8K'].indexOf(simState.simRes||'auto'),
@@ -7049,6 +7068,9 @@ function drawSimPanel(ui){
     ui.row('sim.simRes',          REG.params['sim.simRes']);
     ui.row('sim.worldScale',      REG.params['sim.worldScale']);
     ui.row('sim.voltageScale',    REG.params['sim.voltageScale']);
+    ui.row('sim.isoZ',            REG.params['sim.isoZ']);
+    if((simState.isoZ??0) > 0)
+      ui.row('sim.isoScale',      REG.params['sim.isoScale']);
     ui.row('sim.worldShape',       REG.params['sim.worldShape']);
     ui.row('sim.outerParticles',   REG.params['sim.outerParticles']);
     ui.row('sim.outerSensors',     REG.params['sim.outerSensors']);
@@ -8875,7 +8897,8 @@ const TERM_GLOBAL = {
   'TŁO KOLOR':'sim.bgColor','TLO KOLOR':'sim.bgColor',
   'TŁO ALFA':'sim.bgAlpha','TLO ALFA':'sim.bgAlpha',
   'CZAS':'sim.reversed','HUD':'sim.hideHud',
-  'KSZTAŁT ŚWIATA':'sim.worldShape','KSZTALT SWIATA':'sim.worldShape','KSZTAŁT':'sim.worldShape',
+  'IZOMETRIA':'sim.isoZ','ISO':'sim.isoZ','ISO Z':'sim.isoZ',
+  'SKALA WYSOKOŚCI':'sim.isoScale','SKALA WYSOKOSCI':'sim.isoScale','ISO SKALA':'sim.isoScale',
   'GRANICA CZĄSTKI':'sim.outerParticles','GRANICA SENSORY':'sim.outerSensors',
   'ŚRODEK':'sim.innerType','SRODEK':'sim.innerType','WORMHOLE TRYB':'sim.innerType',
   'TOPOLOGIA CZĄSTKI':'sim.outerParticles','TOPOLOGIA CZASTKI':'sim.outerParticles',
