@@ -3662,17 +3662,30 @@ fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) 
   let px = vec2f(size / sim.canvasSize.x, size / sim.canvasSize.y);
   var out:VSOut;
   let dead = p.pos.x < -0.5;
-  // Izometria: p.energy jako wysokość Z
-  let isoZ     = sim.isoZ;
-  let isoScale = sim.isoScale;
-  let z        = p.energy * isoZ * isoScale * 0.35;
-  // Izometryczna projekcja: płaskie gdy isoZ=0, pełna gdy isoZ=1
-  let wx = p.pos.x;
-  let wy = p.pos.y;
-  let ndcX = select((wx - wy * 0.5 * isoZ) * 2.0 - 1.0,    -4.0, dead);
-  let ndcY = select((wy * (1.0 - isoZ * 0.134) - z) * 2.0 - 1.0, -4.0, dead);
-  let ndc  = vec2f(ndcX, ndcY);
-  out.pos = vec4f(ndc + q * vec2f(px.x, -px.y), 0, 1);
+
+  // Centered world coords (-0.5..+0.5)
+  let cx = p.pos.x - 0.5;
+  let cy = p.pos.y - 0.5;
+
+  // Z centrowane wokół 0: bez net-shiftu całości przy zmianie skali
+  let z = (p.energy - 0.5) * sim.isoZ * sim.isoScale * 0.5;
+
+  // Flat view (t=0)
+  let flatX =  cx;
+  let flatY = -cy;
+
+  // Izometria (t=1): diamond, s=1/sqrt(2) żeby się mieścił
+  let s    = 0.707;
+  let isoX =  (cx - cy) * s;
+  let isoY = -(cx + cy) * s * 0.5 + z;
+
+  let t   = sim.isoZ;
+  let fx  = mix(flatX, isoX, t);
+  let fy  = mix(flatY, isoY, t);
+
+  let ndcX = select(fx * 2.0, -4.0, dead);
+  let ndcY = select(fy * 2.0, -4.0, dead);
+  out.pos = vec4f(ndcX + q.x * px.x, ndcY - q.y * px.y, 0, 1);
   out.color = lp.color;
   out.local = q;
   out.sel = select(0.0, 1.0, layerIndex == u32(sim.selectedLayer));
