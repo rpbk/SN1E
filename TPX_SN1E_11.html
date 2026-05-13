@@ -3686,29 +3686,15 @@ fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) 
     zRaw = p.energy - 0.5;
   }
 
-  // Centered world coords
-  let cx = p.pos.x - 0.5;
-  let cy = p.pos.y - 0.5;
-  let z  = zRaw * sim.isoZ * sim.isoScale * 0.5;
+  // Prosty lift pionowy - bez rotacji, bez diamentu
+  // Cząstka unosi się w górę/dół proporcjonalnie do wartości pola
+  let lift = zRaw * sim.isoZ * sim.isoScale * 0.8;
 
-  // Flat: bezpośrednie mapowanie, range ±0.5
-  let flatX =  cx;
-  let flatY = -cy;
+  let flatX = p.pos.x * 2.0 - 1.0;
+  let flatY = 1.0 - p.pos.y * 2.0 + lift;
 
-  // Iso: diamond, znormalizowany do tego samego ±0.5 co flat (s=0.707 → *1/0.707=1.414 → *0.5 = 0.707)
-  // Ale Y w iso ma range ±0.5*0.5 = ±0.25 — skalujemy *2 żeby wypełnić ±0.5
-  let isoX =  (cx - cy) * 0.707;          // range ±0.707 → zostaje
-  let isoY = -(cx + cy) * 0.707 * 0.5 + z; // range ±0.354 + z
-
-  // Skalujemy iso żeby przy t=1 widok był takiego samego "rozmiaru" jak flat
-  // flat wypełnia ±0.5, iso X wypełnia ±0.707 → scale = 0.5/0.707 = 0.707
-  let isoScale2 = 0.667; // trochę mniej żeby było miejsce na Z
-  let t  = sim.isoZ;
-  let fx = mix(flatX, isoX * isoScale2, t);
-  let fy = mix(flatY, isoY * isoScale2, t);
-
-  let ndcX = select(fx * 2.0, -4.0, dead);
-  let ndcY = select(fy * 2.0, -4.0, dead);
+  let ndcX = select(flatX, -4.0, dead);
+  let ndcY = select(flatY, -4.0, dead);
   out.pos = vec4f(ndcX + q.x * px.x, ndcY - q.y * px.y, 0, 1);
   out.color = lp.color;
   out.local = q;
@@ -4127,8 +4113,8 @@ regParam({id:'sim.voltageScale',label:'Siła napięć',type:'number',min:0,max:2
   fmt:v=>(v/100).toFixed(2)+'×',
   get:()=>Math.round((simState.voltageScale??1.0)*100),
   set:v=>{simState.voltageScale=Math.max(0, v/100);}});
-regParam({id:'sim.isoZ',label:'Izometria',type:'number',min:0,max:100,step:1,
-  fmt:v=>v===0?'OFF · 2D':v+'%',
+regParam({id:'sim.isoZ',label:'Płaskorzeźba',type:'number',min:0,max:100,step:1,
+  fmt:v=>v===0?'OFF':v+'%',
   get:()=>Math.round((simState.isoZ??0)*100),
   set:v=>{simState.isoZ=v/100; writeSimData();}});
 regParam({id:'sim.isoScale',label:'Skala wysokości',type:'number',min:10,max:500,step:5,
