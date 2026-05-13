@@ -1261,12 +1261,33 @@ function audioApplyToSim(){
   sm.treble   += alpha * (s.treble   - sm.treble);
   sm.centroid += alpha * (s.centroid - sm.centroid);
 
+  // Running min/max per kanał — normalizuje do pełnego zakresu 0-1
+  // Powolny leak w kierunku centrum żeby reagować na zmiany dynamiki
+  const leak = 0.0002;
+  const norm = audioState._norm ?? (audioState._norm = {
+    rmsMin:0, rmsMax:0.01, bassMin:0, bassMax:0.01,
+    midMin:0, midMax:0.01, trebleMin:0, trebleMax:0.01
+  });
+  norm.rmsMin    = Math.min(norm.rmsMin,    sm.rms)    + leak;
+  norm.rmsMax    = Math.max(norm.rmsMax,    sm.rms)    - leak * 0.1;
+  norm.bassMin   = Math.min(norm.bassMin,   sm.bass)   + leak;
+  norm.bassMax   = Math.max(norm.bassMax,   sm.bass)   - leak * 0.1;
+  norm.midMin    = Math.min(norm.midMin,    sm.mid)    + leak;
+  norm.midMax    = Math.max(norm.midMax,    sm.mid)    - leak * 0.1;
+  norm.trebleMin = Math.min(norm.trebleMin, sm.treble) + leak;
+  norm.trebleMax = Math.max(norm.trebleMax, sm.treble) - leak * 0.1;
+
+  const nrm = (v, mn, mx) => clamp((v - mn) / Math.max(0.001, mx - mn), 0, 1);
+  const rmsN    = nrm(sm.rms,    norm.rmsMin,    norm.rmsMax);
+  const bassN   = nrm(sm.bass,   norm.bassMin,   norm.bassMax);
+  const midN    = nrm(sm.mid,    norm.midMin,    norm.midMax);
+  const trebleN = nrm(sm.treble, norm.trebleMin, norm.trebleMax);
+  const centroidNorm = clamp((sm.centroid - 200) / (6000 - 200), 0, 1);
+
   const all = audioState.targetGas === 6;
   const indices = all
     ? Array.from({length: simState.layerCount}, (_, i) => i)
     : [clamp(audioState.targetGas, 0, simState.layerCount - 1)];
-
-  const centroidNorm = clamp((sm.centroid - 200) / (6000 - 200), 0, 1);
 
   const rp = id => REG.params[id];
 
@@ -1275,20 +1296,23 @@ function audioApplyToSim(){
     if(!gas) continue;
 
     if(!simState.amandaMode){
-      rp(`g${gi}.s.selfBias`)?.set(clamp((sm.mid    - 0.5) * 2 * str, -1, 1));
-      rp(`g${gi}.s.otherBias`)?.set(clamp((sm.treble - 0.5) * 2 * str, -1, 1));
-      rp(`g${gi}.s.emptyBias`)?.set(clamp((sm.bass   - 0.5) * 2 * str, -1, 1));
+      // Biasy: znormalizowane → pełny zakres -1..1
+      rp(`g${gi}.s.selfBias`)?.set(clamp((midN    * 2 - 1) * str, -1, 1));
+      rp(`g${gi}.s.otherBias`)?.set(clamp((trebleN * 2 - 1) * str, -1, 1));
+      rp(`g${gi}.s.emptyBias`)?.set(clamp((bassN   * 2 - 1) * str, -1, 1));
     }
-    rp(`g${gi}.m.speed`)?.set(clamp(Math.round(20 + sm.rms * 1480 * str), 1, 2000));
-    rp(`g${gi}.b.stepFraction`)?.set(clamp(0.2 + sm.treble * 2.8 * str, 0.01, 5.0));
-    rp(`g${gi}.f.bits`)?.set(1 + Math.floor(centroidNorm * 15));
+    // Prędkość: RMS znormalizowany → pełny zakres 1-2000
+    rp(`g${gi}.m.speed`)?.set(clamp(Math.round(1 + rmsN * 1999 * str), 1, 2000));
+    // Krok: treble znormalizowany → 0.01-5.0
+    rp(`g${gi}.b.stepFraction`)?.set(clamp(trebleN * 5.0 * str, 0.01, 5.0));
+    // Bity: centroid → 1-16
+    rp(`g${gi}.f.bits`)?.set(clamp(1 + Math.floor(centroidNorm * 15), 1, 16));
 
     if(!simState.amandaMode){
       const noteKeys = ['whole','half','quarter','eighth','sixteenth'];
       const noteKey = noteKeys[audioState.onsetNote ?? 2];
       const cooldownFrames = audioState.noteFrames
-        ? (audioState.noteFrames[noteKey] || 18)
-        : 18;
+        ? (audioState.noteFrames[noteKey] || 18) : 18;
       if(audioState._onsetCooldown > 0){
         audioState._onsetCooldown--;
       } else if(s.onset > 0.35){
@@ -1298,8 +1322,8 @@ function audioApplyToSim(){
     }
   }
 
-  rp('sim.voltageScale')?.set(clamp(0.2 + sm.bass * 3.8 * str, 0, 4));
-  rp('sim.decay')?.set(Math.round(clamp(220 - centroidNorm * 200 * str, 0, 255)));
+  // Napięcie: bass znormalizowany → 0-4× (bez zanikania śladu)
+  rp('sim.voltageScale')?.set(clamp(bassN * 4 * str, 0, 4));
 
   layersDirty = true;
 }
@@ -6717,13 +6741,15 @@ function recStart(){
   recState._hasAudio = false;
   if(audioState.audioEl && audioState.isAnalyzed){
     try {
-      // _audioCtx może już istnieć z fazy analizy (BPM, onset) — ale _audioDest może nie
       if(!audioState._audioCtx){
         audioState._audioCtx = new AudioContext();
       }
+      // Chrome zawiesza AudioContext bez user gesture — wznawiamy
+      if(audioState._audioCtx.state === 'suspended'){
+        audioState._audioCtx.resume();
+      }
       if(!audioState._audioDest){
         const dest = audioState._audioCtx.createMediaStreamDestination();
-        // Jeśli source jeszcze nie podłączony, podłącz
         if(!audioState._audioSrc){
           const src = audioState._audioCtx.createMediaElementSource(audioState.audioEl);
           src.connect(dest);
@@ -6734,15 +6760,23 @@ function recStart(){
         }
         audioState._audioDest = dest;
       }
+      // Upewnij się że dest jest połączony
+      if(audioState._audioSrc && audioState._audioDest){
+        try { audioState._audioSrc.connect(audioState._audioDest); } catch(_){}
+      }
       const audioTrack = audioState._audioDest.stream.getAudioTracks()[0];
       if(audioTrack){
         recState._stream.addTrack(audioTrack);
         recState._hasAudio = true;
-        console.log('[rec] Audio track added to stream');
+        console.log('[rec] Audio track added:', audioTrack.label);
+      } else {
+        console.warn('[rec] No audio tracks in dest stream');
       }
     } catch(e){
       console.warn('[rec] Audio capture setup failed:', e);
     }
+  } else {
+    console.log('[rec] No audio — audioEl:', !!audioState.audioEl, 'isAnalyzed:', audioState.isAnalyzed);
   }
 
   // MIME — z opus gdy jest audio
