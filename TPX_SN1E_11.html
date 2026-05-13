@@ -3685,22 +3685,27 @@ fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) 
   } else {
     zRaw = p.energy - 0.5;
   }
-  let z = zRaw * sim.isoZ * sim.isoScale * 0.5;
 
   // Centered world coords
   let cx = p.pos.x - 0.5;
   let cy = p.pos.y - 0.5;
+  let z  = zRaw * sim.isoZ * sim.isoScale * 0.5;
 
+  // Flat: bezpośrednie mapowanie, range ±0.5
   let flatX =  cx;
   let flatY = -cy;
 
-  let s    = 0.707;
-  let isoX =  (cx - cy) * s;
-  let isoY = -(cx + cy) * s * 0.5 + z;
+  // Iso: diamond, znormalizowany do tego samego ±0.5 co flat (s=0.707 → *1/0.707=1.414 → *0.5 = 0.707)
+  // Ale Y w iso ma range ±0.5*0.5 = ±0.25 — skalujemy *2 żeby wypełnić ±0.5
+  let isoX =  (cx - cy) * 0.707;          // range ±0.707 → zostaje
+  let isoY = -(cx + cy) * 0.707 * 0.5 + z; // range ±0.354 + z
 
-  let t   = sim.isoZ;
-  let fx  = mix(flatX, isoX, t);
-  let fy  = mix(flatY, isoY, t);
+  // Skalujemy iso żeby przy t=1 widok był takiego samego "rozmiaru" jak flat
+  // flat wypełnia ±0.5, iso X wypełnia ±0.707 → scale = 0.5/0.707 = 0.707
+  let isoScale2 = 0.667; // trochę mniej żeby było miejsce na Z
+  let t  = sim.isoZ;
+  let fx = mix(flatX, isoX * isoScale2, t);
+  let fy = mix(flatY, isoY * isoScale2, t);
 
   let ndcX = select(fx * 2.0, -4.0, dead);
   let ndcY = select(fy * 2.0, -4.0, dead);
