@@ -887,7 +887,7 @@ function syncBigSensorWindow(){
 let activeUiTouchPointers = new Set();
 let lastUiTouchTs = -1;
 
-const simData = new Float32Array(32);
+const simData = new Float32Array(36);
 const LAYER_FLOATS = 40;  // +1 vec4f: sizeInfo (x=energySizeScale y=ageSizeScale z/w=reserved)
 const layerData = new Float32Array(MAX_LAYERS * LAYER_FLOATS);
 const presetsData = new Uint32Array(MAX_PRESETS * 4);
@@ -2760,6 +2760,7 @@ function writeSimData(dt=1/60){
   simData[29] = clamp(simState.isoZ     ?? 0.0, 0, 1);
   simData[30] = clamp(simState.isoScale ?? 1.0, 0.1, 5);
   simData[31] = simState.isoHeight ?? 0;
+  simData[32] = clamp((audioState.smooth?.rms ?? 0) - 0.5, -0.5, 0.5); // audio RMS centered
   // update canvas bg
   const a = simState.bgAlpha ?? 1.0;
   cvWrap.style.background = a < 0.01 ? 'transparent'
@@ -2802,7 +2803,11 @@ struct SimParams {
   innerType    : f32,     // slot 28 — 0=brak 1=wormhole-same 2=wormhole-flip
   isoZ         : f32,     // slot 29
   isoScale     : f32,     // slot 30
-  isoHeight    : f32,     // slot 31 — źródło Z: 0=energy 1=trail 2=character 3=terrain
+  isoHeight    : f32,     // slot 31
+  audioRms     : f32,     // slot 32 — audio RMS centered (-0.5..0.5)
+  pad33        : f32,
+  pad34        : f32,
+  pad35        : f32,
 };`;
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -3682,6 +3687,8 @@ fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) 
     }
   } else if (hMode == 2) {
     zRaw = p.character;
+  } else if (hMode == 4) {
+    zRaw = sim.audioRms;
   } else {
     zRaw = p.energy - 0.5;
   }
@@ -4122,7 +4129,7 @@ regParam({id:'sim.isoScale',label:'Skala wysokości',type:'number',min:10,max:50
   get:()=>Math.round((simState.isoScale??1.0)*100),
   set:v=>{simState.isoScale=Math.max(0.1,v/100); writeSimData();}});
 regParam({id:'sim.isoHeight',label:'Źródło wysokości',type:'list',
-  opts:['Energia','Trail · pole','Charakter','Teren · R'],
+  opts:['Energia','Trail · pole','Charakter','Teren · R','Audio · RMS'],
   get:()=>simState.isoHeight??0,
   set:v=>{simState.isoHeight=v; writeSimData();}});
 regParam({id:'sim.simRes',label:'Rozdzielczość symulacji',type:'list',
