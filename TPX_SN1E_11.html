@@ -3639,8 +3639,7 @@ struct Particle {
 @group(0) @binding(0) var<storage, read> particles : array<Particle>;
 @group(0) @binding(1) var<uniform> sim : SimParams;
 @group(0) @binding(2) var<storage, read> layers : array<LayerParams>;
-@group(0) @binding(3) var trailSamp : sampler;
-@group(0) @binding(4) var trailTex  : texture_2d<f32>;
+@group(0) @binding(3) var trailTex  : texture_2d<f32>;
 struct VSOut { @builtin(position) pos:vec4f, @location(0) color:vec4f, @location(1) local:vec2f, @location(2) sel:f32, @location(3) energy:f32, @location(4) character:f32, @location(5) ageFactor:f32, @location(6) shape:f32 };
 @vertex
 fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) -> VSOut {
@@ -3670,19 +3669,20 @@ fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) 
   // 0=energy  1=trail texture  2=character  3=terrain(trail grayscale)
   let hMode = i32(sim.isoHeight + 0.5);
   var zRaw: f32;
-  if (hMode == 1) {
-    // Trail texture — brightność pola jako teren
-    let tv = textureSampleLevel(trailTex, trailSamp, p.pos, 0.0);
-    zRaw = (tv.r * 0.299 + tv.g * 0.587 + tv.b * 0.114) - 0.5;
+  if (hMode == 1 || hMode == 3) {
+    // Trail texture via textureLoad (integer coords, no sampler needed)
+    let dim = textureDimensions(trailTex);
+    let tx  = i32(clamp(p.pos.x, 0.0, 0.9999) * f32(dim.x));
+    let ty  = i32(clamp(p.pos.y, 0.0, 0.9999) * f32(dim.y));
+    let tv  = textureLoad(trailTex, vec2i(tx, ty), 0);
+    if (hMode == 1) {
+      zRaw = (tv.r * 0.299 + tv.g * 0.587 + tv.b * 0.114) - 0.5;
+    } else {
+      zRaw = tv.r - 0.5;
+    }
   } else if (hMode == 2) {
-    // Character — spin cząstki (-1..1)
     zRaw = p.character;
-  } else if (hMode == 3) {
-    // Terrain — trail R kanał minus średnia
-    let tv2 = textureSampleLevel(trailTex, trailSamp, p.pos, 0.0);
-    zRaw = tv2.r - 0.5;
   } else {
-    // Energy (domyślny)
     zRaw = p.energy - 0.5;
   }
   let z = zRaw * sim.isoZ * sim.isoScale * 0.5;
@@ -10551,8 +10551,7 @@ function rebuild(){
     {binding:0, resource:{buffer:particleBuffer}},
     {binding:1, resource:{buffer:simBuffer}},
     {binding:2, resource:{buffer:layerBuffer}},
-    {binding:3, resource:trailSampler},
-    {binding:4, resource:trailViews[0]},
+    {binding:3, resource:trailViews[0]},
   ]});
   createTrailTargets();
   rebuildTrailBindGroups();
