@@ -3476,7 +3476,7 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
     if (mTarget >= 0.0 && mTarget < sim.layerCount) {
       let mParam = i32(lp.migrate.x + 0.5);
       let mVal   = select(select(p.character, p.age * 0.001, mParam == 1), p.energy, mParam == 0);
-      let doMig  = select(mVal < lp.migrate.y, mVal > lp.migrate.y, i32(lp.migrate.z + 0.5) == 1);
+      let doMig  = select(mVal < lp.migrate.y, mVal > lp.migrate.y, (i32(lp.migrate.z + 0.5) == 1));
       if (doMig) { p.layer = mTarget; }
     }
   }
@@ -7951,7 +7951,7 @@ function drawGasPanel(ui){
     ui.row(`g${gi}.sizeDeathMin`,      REG.params[`g${gi}.sizeDeathMin`]);
     ui.row(`g${gi}.sizeDeathMax`,      REG.params[`g${gi}.sizeDeathMax`]);
     ui.row(`g${gi}.migration.target`,  REG.params[`g${gi}.migration.target`]);
-    if((g().migration?.target??-1) >= 0){
+    if((simState.gases[gi]?.migration?.target??-1) >= 0){
       ui.row(`g${gi}.migration.param`,     REG.params[`g${gi}.migration.param`]);
       ui.row(`g${gi}.migration.op`,        REG.params[`g${gi}.migration.op`]);
       ui.row(`g${gi}.migration.threshold`, REG.params[`g${gi}.migration.threshold`]);
