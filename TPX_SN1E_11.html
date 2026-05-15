@@ -3476,7 +3476,10 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
     if (mTarget >= 0.0 && mTarget < sim.layerCount) {
       let mParam = i32(lp.migrate.x + 0.5);
       let mVal   = select(select(p.character, p.age * 0.001, mParam == 1), p.energy, mParam == 0);
-      let doMig  = select(mVal < lp.migrate.y, mVal > lp.migrate.y, (i32(lp.migrate.z + 0.5) == 1));
+      let mLess  = mVal < lp.migrate.y;
+      let mMore  = mVal > lp.migrate.y;
+      let mOpGt  = (i32(lp.migrate.z + 0.5) == 1);
+      let doMig  = select(mLess, mMore, mOpGt);
       if (doMig) { p.layer = mTarget; }
     }
   }
