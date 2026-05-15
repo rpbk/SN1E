@@ -719,6 +719,13 @@ let amandaStateBuffer = null;        // [vx,vy,active,pad] × MAX_LAYERS — CPU
 let amandaOutBuffer   = null;        // [dirX,dirY,metric,flags] × MAX_LAYERS — GPU→CPU
 let amandaReadBuf     = null;        // staging MAP_READ
 let observeStagingBuf = null;        // MAX_OBSERVED particles per-frame readback
+// ── Layer count sampler ──────────────────────────────────────────────────────
+const LAYER_SAMPLE_N  = 512;         // ile cząstek samplujemy
+let   layerSampleBuf  = null;        // staging buffer
+let   layerSamplePend = false;       // czy czeka na GPU
+let   layerSampleTick = 0;           // co ile klatek
+const LAYER_SAMPLE_INTERVAL = 60;   // raz na sekundę
+let   _layerCounts = {};             // { gasIdx: szacunkowy_procent }
 let observePickBuf    = null;        // one-time full readback for click-pick (lazy)
 let amandaPipeline    = null;
 let amandaBindGroups  = [];
@@ -2337,7 +2344,41 @@ function observeStartMapAsync(){
   }).catch(()=>{ observeGPU.readPending = false; });
 }
 
-// Pick nearest particle to screen click — one-time async full readback
+// ── Layer count sampling ─────────────────────────────────────────────────────
+function layerSampleSchedule(encoder){
+  if(!layerSampleBuf || layerSamplePend || layerSampleBuf.mapState !== 'unmapped') return;
+  if((++layerSampleTick % LAYER_SAMPLE_INTERVAL) !== 0) return;
+  // Kopiujemy LAYER_SAMPLE_N losowych cząstek — tylko float `layer` (offset 6*4 w Particle)
+  const stride = PARTICLE_FLOATS * 4;
+  const layerOffset = 6 * 4;  // p.layer = float na pozycji 6
+  const step = Math.max(1, Math.floor(particleCount / LAYER_SAMPLE_N));
+  for(let i = 0; i < LAYER_SAMPLE_N; i++){
+    const pIdx = Math.min((i * step) % particleCount, particleCount - 1);
+    encoder.copyBufferToBuffer(particleBuffer, pIdx * stride + layerOffset, layerSampleBuf, i * 4, 4);
+  }
+  layerSamplePend = true;
+}
+
+function layerSampleMapAsync(){
+  if(!layerSamplePend || !layerSampleBuf || layerSampleBuf.mapState !== 'unmapped') return;
+  layerSamplePend = false;
+  layerSampleBuf.mapAsync(GPUMapMode.READ).then(()=>{
+    const raw = new Float32Array(layerSampleBuf.getMappedRange().slice(0));
+    layerSampleBuf.unmap();
+    const counts = {};
+    for(let i = 0; i < raw.length; i++){
+      const g = Math.round(raw[i]);
+      counts[g] = (counts[g] ?? 0) + 1;
+    }
+    // Przelicz na szacunkowe liczby
+    const total = raw.length;
+    const result = {};
+    for(const [g, cnt] of Object.entries(counts)){
+      result[parseInt(g)] = Math.round(cnt / total * particleCount);
+    }
+    _layerCounts = result;
+  }).catch(()=>{});
+}
 function pickParticle(clientX, clientY){
   if(!device || !particleBuffer || particleCount === 0) return;
   const dpr = Math.min(devicePixelRatio||1, 2);
@@ -7202,7 +7243,7 @@ function drawSimPanel(ui){
     {label: 'Tasuj',     icon: ICONS.losuj},
   ]);
   
-  if(action === 0){ rebuild();
+  if(action === 0){ rebuildDebounced(0);
     _logBibliaEvent({ gasIdx: null, cardId: null, lineIdx: null, raw: 'PRZEBUDUJ', source: 'INTERFACE' }); }
   if(action === 1){ writeLayerData(true); randomizeEmitters();
     _logBibliaEvent({ gasIdx: null, cardId: null, lineIdx: null, raw: `LOSUJ #${sessionSeedHex()}`, source: 'INTERFACE' }); }
@@ -7944,6 +7985,15 @@ function drawGasPanel(ui){
     ui.previewsRow([_mapPrev,{label:'Sensor',cvEl:sensorMini,onClick:openBigSensorWindow},{label:'Próbka',cvEl:probkaMini}]);
     ui.row(`g${gi}.color`,         REG.params[`g${gi}.color`]);
     ui.row(`g${gi}.particleCount`, REG.params[`g${gi}.particleCount`]);
+    // Rzeczywista liczba cząstek w GPU (z samplingu, aktualizowana co sekundę)
+    const _actualCount = _layerCounts[gi];
+    if(_actualCount !== undefined){
+      const _target = simState.gases[gi].particleCount ?? 0;
+      const _diff = _actualCount - _target;
+      const _diffStr = _diff > 0 ? `+${_diff.toLocaleString()}` : _diff.toLocaleString();
+      const _col = Math.abs(_diff) > _target * 0.05 ? UI_COLORS.negative : UI_COLORS.dim;
+      ui.display(`GPU teraz: ~${_actualCount.toLocaleString()}  (${_diffStr})`, _col);
+    }
     ui.row(`g${gi}.f.dna`,         REG.params[`g${gi}.f.dna`]);
     ui.row(`g${gi}.f.bits`,        REG.params[`g${gi}.f.bits`]);
     ui.row(`g${gi}.wspolnota`,     REG.params[`g${gi}.wspolnota`]);
@@ -10561,6 +10611,7 @@ async function init(){
   amandaReadBuf     = device.createBuffer({size: 6 * 2 * 4 * 4, usage: GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
   if(observeStagingBuf) observeStagingBuf.destroy();
   observeStagingBuf = device.createBuffer({size: MAX_OBSERVED * PARTICLE_FLOATS * 4, usage: GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
+  layerSampleBuf    = device.createBuffer({size: LAYER_SAMPLE_N * 4, usage: GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
 
   const computeModule = device.createShaderModule({code: makeComputeShader(WORKGROUP)});
   computeModule.getCompilationInfo().then(info=>{
@@ -10835,12 +10886,14 @@ function frame(t){
     displayPass.setPipeline(displayPipeline); displayPass.setBindGroup(0, displayBindGroups[currentRead]); displayPass.draw(3,1,0,0); displayPass.end();
     if(hasPointLayers && amandaOutBuffer) amandaScheduleReadback(encoder);
     observeScheduleReadback(encoder);
+    layerSampleSchedule(encoder);
     device.queue.submit([encoder.finish()]);
     recCopyFrame(t); // tylko po submicie — gotowa klatka GPU
     sessionRecTick(); // snapshot simState/view jeśli SESSION RECORDER aktywny
     readTrailIndex = currentRead;
     if(hasPointLayers) amandaStartMapAsync();
     observeStartMapAsync();
+    layerSampleMapAsync();
   }
 
   if(simState.amandaMode) updateDnaDots();
