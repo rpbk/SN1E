@@ -165,7 +165,7 @@ function createDefaultGas(index){
   return {
     color: palette[index%palette.length],
     particleCount: 200000,
-    field: { dna: DEFAULT_GAS_DNA[index%DEFAULT_GAS_DNA.length], bits: 8 },
+    field: { dna: DEFAULT_GAS_DNA[index%DEFAULT_GAS_DNA.length], bits: 8, coordMode: 'standard' },
     sampler: {
       preset: DEFAULT_GAS_PRESET[index%DEFAULT_GAS_PRESET.length],
       wDna: 100,
@@ -218,7 +218,7 @@ function applyStartupPreset(presetIndex = 0){
     simState.layerCount = 1;
     simState.gases[0] = makeGasPatch(0, {
       particleCount: 220000,
-      field: { dna: 6, bits: 8 }, // XOR
+      field: { dna: 6, bits: 8, coordMode: 'standard' }, // XOR
       sampler: {
         preset: 'mandala',
         wDna: 100,
@@ -244,7 +244,7 @@ function applyStartupPreset(presetIndex = 0){
 
     simState.gases[0] = makeGasPatch(0, {
       particleCount: 180000,
-      field: { dna: 6, bits: 8 }, // XOR
+      field: { dna: 6, bits: 8, coordMode: 'standard' }, // XOR
       sampler: {
         preset: 'radar',
         wDna: 100,
@@ -263,7 +263,7 @@ function applyStartupPreset(presetIndex = 0){
 
     simState.gases[1] = makeGasPatch(1, {
       particleCount: 180000,
-      field: { dna: 14, bits: 8 }, // OR
+      field: { dna: 14, bits: 8, coordMode: 'standard' }, // OR
       sampler: {
         preset: 'v_wide',
         wDna: 100,
@@ -285,7 +285,7 @@ function applyStartupPreset(presetIndex = 0){
 
     simState.gases[0] = makeGasPatch(0, {
       particleCount: 140000,
-      field: { dna: 6, bits: 8 },
+      field: { dna: 6, bits: 8, coordMode: 'standard' },
       sampler: {
         preset: 'radar',
         wDna: 100,
@@ -304,7 +304,7 @@ function applyStartupPreset(presetIndex = 0){
 
     simState.gases[1] = makeGasPatch(1, {
       particleCount: 140000,
-      field: { dna: 8, bits: 8 },
+      field: { dna: 8, bits: 8, coordMode: 'standard' },
       sampler: {
         preset: 'blob8',
         wDna: 100,
@@ -323,7 +323,7 @@ function applyStartupPreset(presetIndex = 0){
 
     simState.gases[2] = makeGasPatch(2, {
       particleCount: 140000,
-      field: { dna: 14, bits: 8 },
+      field: { dna: 14, bits: 8, coordMode: 'standard' },
       sampler: {
         preset: 'fwd_wide',
         wDna: 100,
@@ -896,7 +896,7 @@ let activeUiTouchPointers = new Set();
 let lastUiTouchTs = -1;
 
 const simData = new Float32Array(36);
-const LAYER_FLOATS = 44;  // +migracja: param/threshold/op/target
+const LAYER_FLOATS = 48;  // +coordInfo + migracja: param/threshold/op/target
 const layerData = new Float32Array(MAX_LAYERS * LAYER_FLOATS);
 const presetsData = new Uint32Array(MAX_PRESETS * 4);
 const sensorData = new Float32Array(MAX_PRESETS * MAX_SAMPLES * 4);
@@ -1966,6 +1966,7 @@ function fieldValueForMode(x,y,mode,bits){
   return Math.imul(a,b)&m;
 }
 function spinFromValue(v,bits){ let pc=0, x=v>>>0; while(x){ x&=x-1; pc++; } return pc-(bits-pc); }
+function popcount32(v){ let pc=0, x=v>>>0; while(x){ x&=x-1; pc++; } return pc; }
 function wrap01js(v){ return ((v % 1) + 1) % 1; }
 
 function applyTopologyJS(x, y, vx, vy, _unused) {
@@ -2038,8 +2039,12 @@ function sampleFieldNormJS(pos, layerIndex){
   const g = simState.gases[layerIndex];
   const bits = Math.max(1, g.field.bits|0);
   const p = 1 << bits;
-  const wx = Math.min(p-1, Math.floor(wrap01js(pos.x) * p));
-  const wy = Math.min(p-1, Math.floor(wrap01js(pos.y) * p));
+  let wx = Math.min(p-1, Math.floor(wrap01js(pos.x) * p));
+  let wy = Math.min(p-1, Math.floor(wrap01js(pos.y) * p));
+  if((g.field.coordMode || 'standard') === 'hamming'){
+    wx = popcount32(wx);
+    wy = popcount32(wy);
+  }
   return spinFromValue(fieldValueForMode(wx, wy, g.field.dna|0, bits), bits) / bits;
 }
 function sampleFieldAnyJS(pos, layerIndex){
@@ -2064,8 +2069,12 @@ function sampleFieldAnyJS(pos, layerIndex){
 
   // własne DNA gazu
   const p = 1 << bits;
-  const wx = Math.min(p-1, Math.floor(wrap01js(pos.x) * p));
-  const wy = Math.min(p-1, Math.floor(wrap01js(pos.y) * p));
+  let wx = Math.min(p-1, Math.floor(wrap01js(pos.x) * p));
+  let wy = Math.min(p-1, Math.floor(wrap01js(pos.y) * p));
+  if((g.field.coordMode || 'standard') === 'hamming'){
+    wx = popcount32(wx);
+    wy = popcount32(wy);
+  }
   return spinFromValue(fieldValueForMode(wx, wy, g.field.dna|0, bits), bits);
 }
 function evaluateEmitterSamplerJS(gi, pos, heading, seed, timeSec){
@@ -2750,11 +2759,15 @@ function writeLayerData(randomize=false){
     layerData[base+37] = clamp(g.ageSizeScale ?? 0.0, -1, 1);
     layerData[base+38] = Math.max(0, g.sizeDeathMin ?? 0.0);  // 0=wyłączony
     layerData[base+39] = Math.max(0, g.sizeDeathMax ?? 0.0);
+    layerData[base+40] = ((g.field.coordMode || 'standard') === 'hamming') ? 1.0 : 0.0;
+    layerData[base+41] = 0.0;
+    layerData[base+42] = 0.0;
+    layerData[base+43] = 0.0;
     const mg = g.migration ?? {};
-    layerData[base+40] = mg.param     ?? 0;
-    layerData[base+41] = clamp(mg.threshold ?? 0.5, 0, 1);
-    layerData[base+42] = mg.op        ?? 1;
-    layerData[base+43] = (mg.target   ?? -1);
+    layerData[base+44] = mg.param     ?? 0;
+    layerData[base+45] = clamp(mg.threshold ?? 0.5, 0, 1);
+    layerData[base+46] = mg.op        ?? 1;
+    layerData[base+47] = (mg.target   ?? -1);
     const deathModeIdx   = life.mode    === 'mortal'   ? 1 : 0;
     const respawnModeIdx = life.onDeath === 'emitter'  ? 1 : life.onDeath === 'here' ? 2 : life.onDeath === 'scatter' ? 3 : 0;
     layerData[base+24] = trailModeIdx;
@@ -2771,11 +2784,15 @@ function writeLayerData(randomize=false){
     layerData[base+37] = clamp(g.ageSizeScale ?? 0.0, -1, 1);
     layerData[base+38] = Math.max(0, g.sizeDeathMin ?? 0.0);  // 0=wyłączony
     layerData[base+39] = Math.max(0, g.sizeDeathMax ?? 0.0);
+    layerData[base+40] = ((g.field.coordMode || 'standard') === 'hamming') ? 1.0 : 0.0;
+    layerData[base+41] = 0.0;
+    layerData[base+42] = 0.0;
+    layerData[base+43] = 0.0;
     const mg2 = g.migration ?? {};
-    layerData[base+40] = mg2.param     ?? 0;
-    layerData[base+41] = clamp(mg2.threshold ?? 0.5, 0, 1);
-    layerData[base+42] = mg2.op        ?? 1;
-    layerData[base+43] = (mg2.target   ?? -1);
+    layerData[base+44] = mg2.param     ?? 0;
+    layerData[base+45] = clamp(mg2.threshold ?? 0.5, 0, 1);
+    layerData[base+46] = mg2.op        ?? 1;
+    layerData[base+47] = (mg2.target   ?? -1);
   }
   if(device && layerBuffer){ device.queue.writeBuffer(layerBuffer, 0, layerData); }
   layersDirty = false;
@@ -3055,8 +3072,12 @@ fn sampleFieldDNA(pos:vec2f, layerIndex:u32) -> f32 {
   let zoomBias = i32(round(log2(max(0.01, sim.observerZoom))));
   let bits     = u32(clamp(i32(rawBits) + zoomBias, 1, 28));
   let p = 1u << bits; let mask = p - 1u;
-  let wx = min(u32(wrap01(pos.x) * f32(p)), p - 1u);
-  let wy = min(u32(wrap01(pos.y) * f32(p)), p - 1u);
+  var wx = min(u32(wrap01(pos.x) * f32(p)), p - 1u);
+  var wy = min(u32(wrap01(pos.y) * f32(p)), p - 1u);
+  if (lp.coordInfo.x > 0.5) {
+    wx = countOneBits(wx);
+    wy = countOneBits(wy);
+  }
   let mode = u32(lp.fieldInfo.y);
   var res:u32 = 0u;
   if      (mode <= 15u) { res = applyLogicTurbo(wx, wy, mode, bits); }
@@ -3190,7 +3211,8 @@ struct LayerParams {
   zeroSense  : f32,    // 0=raw 1=inertia
   extra      : vec4f,  // x=baseSpeed y=ageFade z=normalizeDna w=sensorsMode
   perGas     : vec4f,  // x=reversed(0/1) y=wspolnota(0/1) z=particleSize w=particleShape
-  sizeInfo   : vec4f,  // x=energySizeScale y=ageSizeScale z/w=reserved
+  sizeInfo   : vec4f,  // x=energySizeScale y=ageSizeScale z=sizeDeathMin w=sizeDeathMax
+  coordInfo  : vec4f,  // x=0 standard, 1 hamming
   migrate    : vec4f,  // x=param(0=energia 1=wiek 2=charakter) y=próg z=op(0=< 1=>) w=targetGas(-1=off)
 };
 struct Particle {
@@ -3548,7 +3570,8 @@ struct LayerParams {
   zeroSense  : f32,    // 0=raw 1=inertia
   extra      : vec4f,  // x=baseSpeed y=ageFade z=normalizeDna w=_
   perGas     : vec4f,  // x=reversed y=wspolnota z=particleSize w=particleShape
-  sizeInfo   : vec4f,  // x=energySizeScale y=ageSizeScale z/w=reserved
+  sizeInfo   : vec4f,  // x=energySizeScale y=ageSizeScale z=sizeDeathMin w=sizeDeathMax
+  coordInfo  : vec4f,  // x=0 standard, 1 hamming
   migrate    : vec4f,  // x=param(0=energia 1=wiek 2=charakter) y=próg z=op(0=< 1=>) w=targetGas(-1=off)
 };
 @group(0) @binding(0) var<uniform> sim : SimParams;
@@ -3570,8 +3593,12 @@ fn sampleFieldNorm(pos:vec2f, layerIndex:u32) -> f32 {
   let bits = u32(clamp(i32(rawBits) + zoomBias, 1, 28));
   let p = 1u << bits;
   let mask = p - 1u;
-  let wx = min(u32(wrap01(pos.x) * f32(p)), p - 1u);
-  let wy = min(u32(wrap01(pos.y) * f32(p)), p - 1u);
+  var wx = min(u32(wrap01(pos.x) * f32(p)), p - 1u);
+  var wy = min(u32(wrap01(pos.y) * f32(p)), p - 1u);
+  if (lp.coordInfo.x > 0.5) {
+    wx = countOneBits(wx);
+    wy = countOneBits(wy);
+  }
   let mode = u32(lp.fieldInfo.y);
   var res:u32 = 0u;
   if(mode <= 15u){ res = applyLogicTurbo(wx, wy, mode, bits); }
@@ -3626,7 +3653,8 @@ struct LayerParams {
   zeroSense  : f32,    // 0=raw 1=inertia
   extra      : vec4f,  // x=baseSpeed y=ageFade z=normalizeDna w=_
   perGas     : vec4f,  // x=reversed y=wspolnota z=particleSize w=particleShape
-  sizeInfo   : vec4f,  // x=energySizeScale y=ageSizeScale z/w=reserved
+  sizeInfo   : vec4f,  // x=energySizeScale y=ageSizeScale z=sizeDeathMin w=sizeDeathMax
+  coordInfo  : vec4f,  // x=0 standard, 1 hamming
   migrate    : vec4f,  // x=param(0=energia 1=wiek 2=charakter) y=próg z=op(0=< 1=>) w=targetGas(-1=off)
 };
 struct PresetMeta { offset:u32, count:u32, _a:u32, _b:u32, };
@@ -3719,7 +3747,8 @@ struct LayerParams {
   zeroSense  : f32,    // 0=raw 1=inertia
   extra      : vec4f,  // x=baseSpeed y=ageFade z=normalizeDna w=_
   perGas     : vec4f,  // x=reversed y=wspolnota z=particleSize w=particleShape
-  sizeInfo   : vec4f,  // x=energySizeScale y=ageSizeScale z/w=reserved
+  sizeInfo   : vec4f,  // x=energySizeScale y=ageSizeScale z=sizeDeathMin w=sizeDeathMax
+  coordInfo  : vec4f,  // x=0 standard, 1 hamming
   migrate    : vec4f,  // x=param(0=energia 1=wiek 2=charakter) y=próg z=op(0=< 1=>) w=targetGas(-1=off)
 };
 struct Particle {
@@ -4349,6 +4378,10 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
   regParam({id:`g${gi}.f.dna`,label:'Reguła DNA',type:'list',opts:DNA_OPTIONS.map(o=>o.lbl),get:()=>g().field.dna,set:v=>{g().field.dna=v; layersDirty=true; writeLayerData(false); invalidateCommonGpuCache(); updateSensorViz();}});
   regParam({id:`g${gi}.particleCount`,label:'Cząstki',type:'number',min:1,max:()=>getGasParticleBudget(gi),step:1000,get:()=>g().particleCount||1,set:v=>{g().particleCount=clamp(Math.round(v)||1,1,getGasParticleBudget(gi)); sanitizeGasParticleCounts(); rebuildDebounced(120); renderUI();}});
   regParam({id:`g${gi}.f.bits`,label:'Głębia bitowa',type:'number',min:1,max:28,step:1,get:()=>g().field.bits,set:v=>{g().field.bits=v; layersDirty=true; writeLayerData(false); invalidateCommonGpuCache(); updateSensorViz();}});
+  regParam({id:`g${gi}.f.coords`,label:'Koordynaty',type:'list',
+    opts:['Standard','Hamming'],
+    get:()=>((g().field.coordMode || 'standard') === 'hamming' ? 1 : 0),
+    set:v=>{g().field.coordMode = v===1 ? 'hamming' : 'standard'; layersDirty=true; writeLayerData(false); invalidateCommonGpuCache(); updateSensorViz(); renderUI();}});
   regParam({id:`g${gi}.s.preset`,label:'Preset sensora',type:'list',opts:SENSOR_PRESETS.map(p=>p.lbl),get:()=>SENSOR_PRESETS.findIndex(p=>p.id===g().sampler.preset),set:v=>{g().sampler.preset=SENSOR_PRESETS[v].id; layersDirty=true; writeLayerData(false); updateSensorViz(); renderUI();}});
   regParam({id:`g${gi}.s.wDna`,label:'Waga DNA',type:'number',min:0,max:500,step:5,get:()=>g().sampler.wDna,set:v=>{g().sampler.wDna=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
   regParam({id:`g${gi}.s.normDna`,label:'Normalizuj DNA',type:'list',opts:['OFF · surowy','ON · [-1,+1]'],
