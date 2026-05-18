@@ -2814,7 +2814,7 @@ function buildParticles(count, layers) {
     
     for (let k = 0; k < gasCount && idx < count; k++, idx++) {
       const base = idx * PARTICLE_FLOATS;
-      const a = _rng() * Math.PI * 2;
+      let a = _rng() * Math.PI * 2;
       
       // 1. CHAOS - wszędzie
       if (g.lc.mode === 'chaos') {
@@ -4189,6 +4189,58 @@ function drawSensorVizInto(canvasEl, gi, size=64){
     ctx.fillStyle = 'rgba(255,210,60,0.36)';
     const ar = Math.max(3, size/26);
     ctx.beginPath(); ctx.moveTo(CX+outerR,CY); ctx.lineTo(CX+outerR-ar, CY-ar*0.5); ctx.lineTo(CX+outerR-ar, CY+ar*0.5); ctx.closePath(); ctx.fill();
+  }
+
+  // ── DRZEWO: skeleton (gałęzie + nieaktywne węzły) ─────────────────────
+  // Rysujemy ZANIM iterujemy aktywne próbki, żeby aktywne były na wierzchu.
+  if(useTree){
+    const tree = g.sampler.tree;
+    const depth = Math.max(0, Math.min(TREE_MAX_DEPTH, tree.depth|0));
+    const total = (1 << (depth+1)) - 1;
+    const mask = expandTreeMask(tree.mask, total);
+    const spreadRad = ((tree.spread ?? 90) || 0) * DEG;
+    const rotRad    = ((tree.rotation ?? 0) || 0) * DEG;
+    const baseLen   = Math.max(0, (tree.length ?? 1)) * SENSOR_UNIT_PX;
+    const treeScale = (tree.scale    ?? 1);
+    const subA      = (tree.subAngle ?? 1);
+    // pozycje + kąt branchu — tak jak w generateTreeSamples
+    const tx = new Float64Array(total);
+    const ty = new Float64Array(total);
+    const bA = new Float64Array(total);
+    bA[0] = rotRad;
+    for(let i=0;i<total;i++){
+      const l = 2*i+1, r2 = 2*i+2;
+      if(l >= total) continue;
+      const md = Math.floor(Math.log2(i+1));
+      const cl = baseLen   * Math.pow(treeScale, md);
+      const cs = spreadRad * Math.pow(subA,     md);
+      const aL = bA[i] - cs*0.5, aR = bA[i] + cs*0.5;
+      tx[l] = tx[i] + Math.cos(aL)*cl; ty[l] = ty[i] + Math.sin(aL)*cl; bA[l] = aL;
+      tx[r2]= tx[i] + Math.cos(aR)*cl; ty[r2]= ty[i] + Math.sin(aR)*cl; bA[r2]= aR;
+    }
+    // pixelizacja: te same `sc` i `sensorScale` co dla próbek
+    const px = (i)=>CX + tx[i]*sensorScale*sc;
+    const py = (i)=>CY + ty[i]*sensorScale*sc;
+    // gałęzie — wszystkie, faint
+    ctx.lineWidth = Math.max(0.6, size/220);
+    for(let i=0;i<total;i++){
+      const l = 2*i+1, r2 = 2*i+2;
+      if(l >= total) break;
+      // gałąź żyje tylko jeśli OBA końce są dostępne (parent w drzewie zawsze jest)
+      // kolor zależy od aktywności dziecka
+      const both = mask[i] && mask[l];
+      ctx.strokeStyle = both ? 'rgba(255,210,60,0.28)' : 'rgba(255,255,255,0.10)';
+      ctx.beginPath(); ctx.moveTo(px(i), py(i)); ctx.lineTo(px(l), py(l)); ctx.stroke();
+      const both2 = mask[i] && mask[r2];
+      ctx.strokeStyle = both2 ? 'rgba(255,210,60,0.28)' : 'rgba(255,255,255,0.10)';
+      ctx.beginPath(); ctx.moveTo(px(i), py(i)); ctx.lineTo(px(r2), py(r2)); ctx.stroke();
+    }
+    // nieaktywne węzły jako szare kropki (poza rootem, który nie pokazuje się jako "off")
+    for(let i=1;i<total;i++){
+      if(mask[i]) continue;
+      ctx.fillStyle = 'rgba(180,180,180,0.22)';
+      ctx.beginPath(); ctx.arc(px(i), py(i), Math.max(1.4, size/55), 0, Math.PI*2); ctx.fill();
+    }
   }
 
   for(let si=0; si<preset.samples.length; si++){
