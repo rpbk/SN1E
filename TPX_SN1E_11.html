@@ -849,7 +849,7 @@ let   _layerCounts = {};             // { gasIdx: szacunkowy_procent }
 let observePickBuf    = null;        // one-time full readback for click-pick (lazy)
 let amandaPipeline    = null;
 let amandaBindGroups  = [];
-const amandaStateData = new Float32Array(6 * 4); // MAX_LAYERS=6, 4 floats each
+const amandaStateData = new Float32Array(MAX_LAYERS * 4);
 const AMANDA_READBACK_EVERY = 4;
 const commonVizCache = { key:'', image:null };
 function invalidateCommonCache(){ commonVizCache.key=''; commonVizCache.image=null; }
@@ -972,7 +972,7 @@ function clearBitmap(){
   renderUI();
   setStatus('Bitmap DNA · wyczyszczono');
 }
-const amandaGPU = { readPending: false, lastOut: null, pending: null, copyScheduled: false, dnaChangedAt: new Array(6).fill(0), lastChangeStep: new Array(32).fill(0) };
+const amandaGPU = { readPending: false, lastOut: null, pending: null, copyScheduled: false, dnaChangedAt: new Array(MAX_LAYERS).fill(0), lastChangeStep: new Array(MAX_LAYERS).fill(0) };
 let trailSampler, trailTextures = [], trailViews = [];
 let computePipeline, pointPipeline, pointPipelineWhite, fadePipeline, displayPipeline;
 let computeBindGroups = [], renderBindGroup, fadeBindGroups = [], displayBindGroups = [];
@@ -2202,7 +2202,7 @@ function sampleFieldAnyJS(pos, layerIndex){
 }
 function evaluateEmitterSamplerJS(gi, pos, heading, seed, timeSec){
   const g = simState.gases[gi];
-  const preset = SENSOR_PRESETS.find(p=>p.id===g.sampler.preset) || SENSOR_PRESETS[0];
+  const samples = getActiveSensorSamples(g);
   const len = Math.hypot(heading.x, heading.y);
   const hd = len > 1e-6 ? {x: heading.x/len, y: heading.y/len} : {x:1, y:0};
   const beh = g.dec.behavior|0;
@@ -2219,7 +2219,7 @@ function evaluateEmitterSamplerJS(gi, pos, heading, seed, timeSec){
   const own = (beh===3 || beh===5) ? sampleFieldAnyJS(pos, gi) * wDna : 0;
   let bestMetric = -1e9, bestDir = {x:0,y:0}, hasAny = false, fallbackAngle = 0;
   
-  for(const ss of preset.samples){
+  for(const ss of samples){
     const ang = ss[1], rel = ss[2] > 0.5;
     const aa = Math.abs(ang);
     if(aa > 1e-4 && (!fallbackAngle || aa < fallbackAngle)) fallbackAngle = aa;
@@ -2269,7 +2269,7 @@ function renderGasPreviewCPU(gi, targetCanvas) {
   const dnaMode = g.field.dna | 0;
   const beh    = g.dec.behavior | 0;
   const sensorScale = Math.max(0.05, g.sampler.sensorScale || 1);
-  const preset = SENSOR_PRESETS.find(pr => pr.id === g.sampler.preset) || SENSOR_PRESETS[0];
+  const previewSamples = getActiveSensorSamples(g);
 
   // ── własny trail buffer (float, rozmiar canvasu) ────────────────
   const trail = new Float32Array(W * H);
@@ -2318,7 +2318,7 @@ function renderGasPreviewCPU(gi, targetCanvas) {
 
       let bestMetric = -1e9, bx = hx, by = hy;
 
-      for (const ss of preset.samples) {
+      for (const ss of previewSamples) {
         const ang = ss[1], rel = ss[2] > 0.5;
         const ca = Math.cos(ang), sa = Math.sin(ang);
         const dx = rel ? hx*ca - hy*sa : ca;
@@ -2412,7 +2412,7 @@ function updateBrownSensors(){
 function amandaScheduleReadback(encoder){
   if((_frameCount % AMANDA_READBACK_EVERY)!==0) return;
   if(!amandaReadBuf || amandaGPU.readPending || amandaReadBuf.mapState !== 'unmapped') return;
-  encoder.copyBufferToBuffer(amandaOutBuffer, 0, amandaReadBuf, 0, 6 * 2 * 4 * 4);
+  encoder.copyBufferToBuffer(amandaOutBuffer, 0, amandaReadBuf, 0, MAX_LAYERS * 2 * 4 * 4);
   amandaGPU.copyScheduled = true;
 }
 
@@ -2626,7 +2626,7 @@ function amandaApplyPending(){
   // sync JS overlay positions from GPU particle actual pos
   for(let li=0; li<simState.layerCount; li++){
     const g = simState.gases[li];
-    const base2 = (6 + li) * 4;
+    const base2 = (MAX_LAYERS + li) * 4;
     if(raw[base2] !== undefined){
       const _gs = clampToWorld(raw[base2+0], raw[base2+1]); g.emitter.x = _gs.x; g.emitter.y = _gs.y;
     }
@@ -3932,7 +3932,7 @@ fn amandaStep(@builtin(global_invocation_id) gid: vec3u) {
   let heading = emitter.vel;
   let result  = evaluateSampler(pos, heading, li, f32(li) * 17.123);
   amandaOut[li] = result;
-  amandaOut[li + 6u] = vec4f(pos.x, pos.y, 0.0, 0.0);  // actual emitter pos for overlay sync
+  amandaOut[li + ${MAX_LAYERS}u] = vec4f(pos.x, pos.y, 0.0, 0.0);  // actual emitter pos for overlay sync
 
 }
 `; }
@@ -4329,7 +4329,7 @@ function drawDnaVizInto(canvasEl, gi, size=48, domain='toroid'){
 const BROWN_BUCKETS = 64;
 const brownPresetCache = new Map();
 function getSensorPresetById(id){ return SENSOR_PRESETS.find(p=>p.id===id) || SENSOR_PRESETS[0]; }
-function getSensorSampleCount(gi){ return getSensorPresetById(simState.gases[gi].sampler.preset).samples.length; }
+function getSensorSampleCount(gi){ return getActiveSensorSamples(simState.gases[gi]).length; }
 function layerComplexityBreakdown(gi){
   const g = simState.gases[gi];
   const sampleCount = getSensorSampleCount(gi);
@@ -10589,12 +10589,12 @@ function renderOverlay(){
 
     // Sensor arms — tylko dla wybranej warstwy
     if(gi === selectedLayer){
-      const preset      = SENSOR_PRESETS.find(p=>p.id===g.sampler.preset) || SENSOR_PRESETS[0];
+      const overlaySamples = getActiveSensorSamples(g);
       const sensorScale = Math.max(0.05, g.sampler.sensorScale || 1);
       const hx = g.emitter.vx || 0.001, hy = g.emitter.vy || 0;
       const hlen = Math.hypot(hx, hy) || 1;
       const hdx = hx/hlen, hdy = hy/hlen;
-      for(const s of preset.samples){
+      for(const s of overlaySamples){
         const dist = s[0], ang = s[1], rel = s[2] > 0.5;
         const ca = Math.cos(ang), sa = Math.sin(ang);
         const dx = rel ? hdx*ca - hdy*sa : ca;
@@ -10987,9 +10987,10 @@ async function init(){
   brownSensorBuffer = device.createBuffer({size: brownSensorData.byteLength, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
 
   // ── AMANDA GPU buffers ────────────────────────────────────────────────
-  amandaStateBuffer = device.createBuffer({size: 6 * 4 * 4, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
-  amandaOutBuffer   = device.createBuffer({size: 6 * 2 * 4 * 4, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC});
-  amandaReadBuf     = device.createBuffer({size: 6 * 2 * 4 * 4, usage: GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
+  // amandaOut layout: [0..MAX_LAYERS-1] = sampler result vec4f, [MAX_LAYERS..2*MAX_LAYERS-1] = emitter pos vec4f
+  amandaStateBuffer = device.createBuffer({size: MAX_LAYERS * 4 * 4, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
+  amandaOutBuffer   = device.createBuffer({size: MAX_LAYERS * 2 * 4 * 4, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC});
+  amandaReadBuf     = device.createBuffer({size: MAX_LAYERS * 2 * 4 * 4, usage: GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
   if(observeStagingBuf) observeStagingBuf.destroy();
   observeStagingBuf = device.createBuffer({size: MAX_OBSERVED * PARTICLE_FLOATS * 4, usage: GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
   layerSampleBuf    = device.createBuffer({size: LAYER_SAMPLE_N * 4, usage: GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
