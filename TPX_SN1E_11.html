@@ -779,8 +779,9 @@ const simState = {
   reversed: false,       // cofanie czasu
   simFps:   60,          // prędkość symulacji w klatkach/s (1–60)
   worldShape:     0,   // 0=prostokąt 1=koło
-  outerParticles: 0,   // 0=wrap 1=odbicie 2=ściana
-  outerSensors:   0,   // 0=wrap 1=odbicie 2=ściana
+  outer: 0,            // 0=wrap 1=odbicie 2=ściana — wspólne dla cząstek i sensorów
+  outerParticles: 0,   // DEPRECATED alias — czytane przy imporcie .light
+  outerSensors:   0,   // DEPRECATED alias — czytane przy imporcie .light
   innerType:      0,   // 0=brak 1=wormhole-same 2=wormhole-flip
   emitterTopology: 0,    // 0=toroid, 1=circle, 2=circle+wormhole (JS only)
   circleRadius: 0.45,    // promień świata
@@ -2098,7 +2099,7 @@ function wrap01js(v){ return ((v % 1) + 1) % 1; }
 
 function applyTopologyJS(x, y, vx, vy, _unused) {
   const shape = simState.worldShape ?? 0;
-  const outer = simState.outerSensors ?? 0;
+  const outer = simState.outer ?? simState.outerSensors ?? 0;
   const inner = simState.innerType ?? 0;
   const cr = simState.circleRadius ?? 0.45;
   const wr = simState.wormholeR ?? 0.04;
@@ -3029,7 +3030,7 @@ function writeSimData(dt=1/60){
   simData[17] = simState.reversed ? 1 : 0;
   simData[18] = simState.worldShape|0;       // 0=prostokąt 1=koło
   simData[19] = clamp(simState.wormholeR ?? 0.04, 0.005, 0.49);
-  simData[20] = simState.outerParticles|0;   // 0=wrap 1=odbicie 2=ściana
+  simData[20] = (simState.outer ?? simState.outerParticles ?? 0)|0;   // 0=wrap 1=odbicie 2=ściana — UNIFIED
   simData[21] = clamp(simState.circleRadius ?? 0.45, 0.1, 0.499);
   simData[22] = Math.max(0.0, simState.voltageScale ?? 1.0);
   simData[23] = _bitmapOn ? 1.0 : 0.0;
@@ -3042,7 +3043,7 @@ function writeSimData(dt=1/60){
   }
   simData[25] = simState.worldW;
   simData[26] = simState.worldH;
-  simData[27] = simState.outerSensors|0;     // 0=wrap 1=odbicie 2=ściana
+  simData[27] = (simState.outer ?? simState.outerSensors ?? 0)|0;     // 0=wrap 1=odbicie 2=ściana — UNIFIED (mirror of slot 20)
   simData[28] = simState.innerType|0;
   simData[29] = clamp(simState.isoZ     ?? 0.0, 0, 1);
   simData[30] = clamp(simState.isoScale ?? 1.0, 0.1, 5);
@@ -3079,14 +3080,14 @@ struct SimParams {
   reversed     : f32,     // slot 17
   worldShape   : f32,     // slot 18 — 0=prostokąt 1=koło
   wormholeR    : f32,     // slot 19
-  outerParticles:f32,     // slot 20 — 0=wrap 1=odbicie 2=ściana
+  outer        : f32,     // slot 20 — 0=wrap 1=odbicie 2=ściana — UNIFIED (cząstki + sensory)
   circleRadius : f32,     // slot 21
   voltageScale : f32,     // slot 22
   bitmapEnabled: f32,     // slot 23
   bitmapMidpoint:f32,     // slot 24
   worldW       : f32,     // slot 25
   worldH       : f32,     // slot 26
-  outerSensors : f32,     // slot 27 — 0=wrap 1=odbicie 2=ściana
+  outerSensors : f32,     // slot 27 — DEPRECATED alias (mirror of outer); kept for layout
   innerType    : f32,     // slot 28 — 0=brak 1=wormhole-same 2=wormhole-flip
   isoZ         : f32,     // slot 29
   isoScale     : f32,     // slot 30
@@ -3153,7 +3154,7 @@ fn wrap01(v:f32) -> f32 { return fract(fract(v) + 1.0); }
 // ── Topologia sensorów ────────────────────────────────────────────────────────
 fn applyTopologyPos(pos:vec2f) -> vec2f {
   let shape = i32(sim.worldShape + 0.5);
-  let outer = i32(sim.outerSensors + 0.5);
+  let outer = i32(sim.outer + 0.5);
   let inner = i32(sim.innerType + 0.5);
 
   if (shape == 1) {
@@ -3171,8 +3172,9 @@ fn applyTopologyPos(pos:vec2f) -> vec2f {
         let bounce_dist = cr - (dist - cr);
         return vec2f(0.5) - nd * max(0.001, bounce_dist);
       } else if (outer == 1) {
-        // Odbicie: symetria radialna przy granicy
-        return vec2f(0.5) + nd * (cr - 0.001);
+        // Odbicie: prawdziwe radialne — (θ, cr+δ) → (θ, cr-δ)
+        let bounce_dist = cr - (dist - cr);
+        return vec2f(0.5) + nd * max(0.001, bounce_dist);
       } else {
         // Ściana: clamp do krawędzi
         return vec2f(0.5) + nd * (cr - 0.001);
@@ -3209,7 +3211,7 @@ fn applyTopologyPos(pos:vec2f) -> vec2f {
 // ── Topologia cząstek (ruch) ──────────────────────────────────────────────────
 fn applyTopologyFull(pos:vec2f, vel:vec2f) -> vec2f {
   let shape = i32(sim.worldShape + 0.5);
-  let outer = i32(sim.outerParticles + 0.5);
+  let outer = i32(sim.outer + 0.5);
   let inner = i32(sim.innerType + 0.5);
 
   if (shape == 1) {
@@ -3225,8 +3227,9 @@ fn applyTopologyFull(pos:vec2f, vel:vec2f) -> vec2f {
         let bounce_dist = cr - (dist - cr);
         return clamp(vec2f(0.5) - nd * max(0.001, bounce_dist), vec2f(0.001), vec2f(0.999));
       } else if (outer == 1) {
-        // Odbicie: push z powrotem, GPU odwróci vel przez layerData velocity reflection
-        return clamp(vec2f(0.5) + nd * (cr - 0.002), vec2f(0.001), vec2f(0.999));
+        // Odbicie: prawdziwe radialne — (θ, cr+δ) → (θ, cr-δ), vel odwrócony niżej
+        let bounce_dist = cr - (dist - cr);
+        return clamp(vec2f(0.5) + nd * max(0.002, bounce_dist), vec2f(0.001), vec2f(0.999));
       } else {
         return clamp(vec2f(0.5) + nd * (cr - 0.002), vec2f(0.001), vec2f(0.999));
       }
@@ -3600,7 +3603,7 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
     p.life -= sim.dt * (60.0 / lifespan);
   }
   // ── granica świata — przez applyTopologyFull ─────────────────────────
-  let outerMode = i32(sim.outerParticles + 0.5);
+  let outerMode = i32(sim.outer + 0.5);
   let worldShp  = i32(sim.worldShape + 0.5);
   let prevPos   = p.pos;
   p.pos = applyTopologyFull(p.pos, p.vel);
@@ -4337,7 +4340,7 @@ function layerComplexityBreakdown(gi){
   const g = simState.gases[gi];
   const sampleCount = getSensorSampleCount(gi);
   const commonFactor = simState.gases.slice(0, simState.layerCount).some(g => g.wspolnota) ? 1.35 : 1;
-  const topoFactor = 1 + 0.08*((simState.worldShape||0)!==0) + 0.06*((simState.outerParticles||0)!==0 || (simState.innerType||0)!==0);
+  const topoFactor = 1 + 0.08*((simState.worldShape||0)!==0) + 0.06*((simState.outer||0)!==0 || (simState.innerType||0)!==0);
   const behFactor = [1.0, 1.05, 1.15, 1.1][g.dec.behavior|0] || 1.0;
   const brownFactor = simState.brownMode==='colony' ? 1.12 : simState.brownMode==='individual' ? 1.06 : 1.0;
   const amandaFactor = (simState.amandaMode && g.lc.mode==='point') ? 1.18 : 1.0;
@@ -4615,14 +4618,10 @@ regParam({id:'sim.worldShape',label:'Kształt świata',type:'list',
   opts:['Prostokąt','Koło'],
   get:()=>simState.worldShape||0,
   set:v=>{simState.worldShape=v; writeSimData(); renderUI(); renderOverlay();}});
-regParam({id:'sim.outerParticles',label:'Granica zewn. · cząstki',type:'list',
+regParam({id:'sim.outer',label:'Granica zewn.',type:'list',
   opts:['Wrap','Odbicie','Ściana'],
-  get:()=>simState.outerParticles||0,
-  set:v=>{simState.outerParticles=v; writeSimData();}});
-regParam({id:'sim.outerSensors',label:'Granica zewn. · sensory',type:'list',
-  opts:['Wrap','Odbicie','Ściana'],
-  get:()=>simState.outerSensors||0,
-  set:v=>{simState.outerSensors=v; writeSimData();}});
+  get:()=>simState.outer ?? simState.outerParticles ?? 0,
+  set:v=>{ simState.outer = v|0; simState.outerParticles = v|0; simState.outerSensors = v|0; writeSimData(); }});
 regParam({id:'sim.innerType',label:'Środek',type:'list',
   opts:['Brak','Wormhole same','Wormhole flip'],
   get:()=>simState.innerType||0,
@@ -4890,7 +4889,7 @@ function buildList(){
     push([{type:'title',label:'LATENT SPACE WEBGPU'}]);
     pushSection('root','global','global',[
       pRow('sim.layers'), pRow('sim.perLayer'), pRow('sim.decay'), pRow('sim.bgColor'), pRow('sim.bgAlpha'), pRow('sim.hideHud'), pRow('sim.reversed'),
-      pRow('sim.worldShape'), pRow('sim.outerParticles'), pRow('sim.outerSensors'), pRow('sim.innerType'), pRow('sim.circleRadius'), pRow('sim.wormholeR'),
+      pRow('sim.worldShape'), pRow('sim.outer'), pRow('sim.innerType'), pRow('sim.circleRadius'), pRow('sim.wormholeR'),
       pRow('sim.bitmapEnabled'), pRow('sim.amanda'), pRow('sim.brownMode'), pRow('sim.brownFirst'), pRow('sim.observerLink'), pRow('sim.worldScale'), pRow('sim.simRes'), pRow('sim.substeps')
     ]);
     pushSection('root','common','commonmind · wspólny pałac',[
@@ -7446,6 +7445,15 @@ function sessionImportDark(){
       // twarde podstawienie pełnego stanu 1.0
       Object.assign(simState, JSON.parse(JSON.stringify(first.sim)));
 
+      // ── migracja: stare .light miały outerParticles + outerSensors osobno ──
+      // Jeśli plik nie ma `outer`, użyj outerParticles (fizyka cząstek była nadrzędna).
+      if (typeof simState.outer !== 'number' || !Number.isFinite(simState.outer)) {
+        simState.outer = (simState.outerParticles ?? simState.outerSensors ?? 0)|0;
+      }
+      // I tak ustaw oba aliasy do tej samej wartości — żeby cokolwiek pisze do nich nie psuło niczego
+      simState.outerParticles = simState.outer;
+      simState.outerSensors   = simState.outer;
+
       // sanity dla bieżącej appki 1.0
       if(!Array.isArray(simState.gases)) throw new Error('sim.gases must be an array');
       if(simState.gases.length !== MAX_LAYERS){
@@ -7612,8 +7620,7 @@ function drawSimPanel(ui){
       ui.row('sim.isoHeight',     REG.params['sim.isoHeight']);
     }
     ui.row('sim.worldShape',       REG.params['sim.worldShape']);
-    ui.row('sim.outerParticles',   REG.params['sim.outerParticles']);
-    ui.row('sim.outerSensors',     REG.params['sim.outerSensors']);
+    ui.row('sim.outer',            REG.params['sim.outer']);
     ui.row('sim.innerType',        REG.params['sim.innerType']);
     const _sh = simState.worldShape || 0;
     if(_sh >= 1) ui.row('sim.circleRadius', REG.params['sim.circleRadius']);
@@ -9482,10 +9489,12 @@ const TERM_GLOBAL = {
   'IZOMETRIA':'sim.isoZ','ISO':'sim.isoZ','ISO Z':'sim.isoZ',
   'SKALA WYSOKOŚCI':'sim.isoScale','SKALA WYSOKOSCI':'sim.isoScale','ISO SKALA':'sim.isoScale',
   'WYSOKOŚĆ':'sim.isoHeight','WYSOKOSC':'sim.isoHeight','ISO WYSOKOŚĆ':'sim.isoHeight',
-  'GRANICA CZĄSTKI':'sim.outerParticles','GRANICA SENSORY':'sim.outerSensors',
+  'GRANICA':'sim.outer',
+  'GRANICA CZĄSTKI':'sim.outer','GRANICA SENSORY':'sim.outer',
+  'TOPOLOGIA':'sim.outer',
+  'TOPOLOGIA CZĄSTKI':'sim.outer','TOPOLOGIA CZASTKI':'sim.outer',
+  'TOPOLOGIA SENSORY':'sim.outer',
   'ŚRODEK':'sim.innerType','SRODEK':'sim.innerType','WORMHOLE TRYB':'sim.innerType',
-  'TOPOLOGIA CZĄSTKI':'sim.outerParticles','TOPOLOGIA CZASTKI':'sim.outerParticles',
-  'TOPOLOGIA SENSORY':'sim.outerSensors',
   'PROMIEŃ':'sim.circleRadius','PROMIEN':'sim.circleRadius',
   'WORMHOLE':'sim.wormholeR',
   'BROWN':'sim.brownMode','BROWN NOGA':'sim.brownFirst',
