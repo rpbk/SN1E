@@ -2131,8 +2131,10 @@ function applyTopologyJS(x, y, vx, vy, _unused) {
 
   // Prostokąt
   if (outer === 1) {
-    const fx = Math.abs(((x % 1 + 1) % 1 * 0.5 % 1) * 2 - 1);  // fold
-    const fy = Math.abs(((y % 1 + 1) % 1 * 0.5 % 1) * 2 - 1);
+    // Odbicie: triangle wave po [0,1]. Wewnątrz [0,1] tożsamość; poza — odbija od krawędzi.
+    const fract = v => ((v % 1) + 1) % 1;
+    const fx = 1 - Math.abs(fract(x * 0.5) * 2 - 1);
+    const fy = 1 - Math.abs(fract(y * 0.5) * 2 - 1);
     return { x: fx, y: fy };
   } else if (outer === 2) {
     return { x: Math.max(0.001, Math.min(0.999, x)), y: Math.max(0.001, Math.min(0.999, y)) };
@@ -3192,9 +3194,10 @@ fn applyTopologyPos(pos:vec2f) -> vec2f {
 
   // Prostokąt
   if (outer == 1) {
-    // Odbicie: fold — abs(fract(x/2)*2 - 1) per oś
-    let fx = abs(fract((pos.x) * 0.5) * 2.0 - 1.0);
-    let fy = abs(fract((pos.y) * 0.5) * 2.0 - 1.0);
+    // Odbicie: triangle wave po [0,1]. Punkty WEWNĄTRZ pola zostają nieruszone,
+    // punkty POZA polem odbijają się od najbliższej krawędzi.
+    let fx = 1.0 - abs(fract(pos.x * 0.5) * 2.0 - 1.0);
+    let fy = 1.0 - abs(fract(pos.y * 0.5) * 2.0 - 1.0);
     return vec2f(fx, fy);
   } else if (outer == 2) {
     return clamp(pos, vec2f(0.001), vec2f(0.999));
@@ -3242,8 +3245,8 @@ fn applyTopologyFull(pos:vec2f, vel:vec2f) -> vec2f {
 
   // Prostokąt
   if (outer == 1) {
-    let fx = abs(fract((pos.x) * 0.5) * 2.0 - 1.0);
-    let fy = abs(fract((pos.y) * 0.5) * 2.0 - 1.0);
+    let fx = 1.0 - abs(fract(pos.x * 0.5) * 2.0 - 1.0);
+    let fy = 1.0 - abs(fract(pos.y * 0.5) * 2.0 - 1.0);
     return vec2f(fx, fy);
   } else if (outer == 2) {
     return clamp(pos, vec2f(0.001), vec2f(0.999));
