@@ -2104,43 +2104,93 @@ function applyTopologyJS(x, y, vx, vy, _unused) {
   const cr = simState.circleRadius ?? 0.45;
   const wr = simState.wormholeR ?? 0.04;
 
+  const fract = v => ((v % 1) + 1) % 1;
+  const wrap01 = v => fract(v);
+
   if (shape === 1) {
+    // ── KOŁO ──────────────────────────────────────────────────────
     const dx = x - 0.5, dy = y - 0.5;
     const dist = Math.hypot(dx, dy);
     if (dist < 0.0001) return { x, y };
     const ndx = dx/dist, ndy = dy/dist;
 
     if (dist > cr) {
-      if (outer === 0) {
-        // Wrap antipodal
+      if (outer === 1 || outer === 6) {
+        const bd = cr - (dist - cr);
+        return { x: 0.5 + ndx * Math.max(0.001, bd), y: 0.5 + ndy * Math.max(0.001, bd) };
+      } else if (outer === 2) {
+        return { x: 0.5 + ndx * (cr - 0.001), y: 0.5 + ndy * (cr - 0.001) };
+      } else {
+        // Wrap (0/3/4 fallback) i Death (5 — sensor side, traktujemy jak wrap)
         const bd = cr - (dist - cr);
         return { x: 0.5 - ndx * Math.max(0.001, bd), y: 0.5 - ndy * Math.max(0.001, bd) };
-      } else {
-        // Odbicie lub ściana — clamp do granicy
-        return { x: 0.5 + ndx * (cr - 0.001), y: 0.5 + ndy * (cr - 0.001) };
       }
     }
     if (inner >= 1 && wr > 0 && dist < wr && dist > 0.0001) {
-      if (inner === 2) {
-        return { x: 0.5 - ndx * (cr - 0.001), y: 0.5 - ndy * (cr - 0.001) };
-      } else {
-        return { x: 0.5 + ndx * (cr - 0.001), y: 0.5 + ndy * (cr - 0.001) };
+      if (inner === 1) return { x: 0.5 + ndx * (cr - 0.001), y: 0.5 + ndy * (cr - 0.001) };
+      if (inner === 2) return { x: 0.5 - ndx * (cr - 0.001), y: 0.5 - ndy * (cr - 0.001) };
+      if (inner === 3 || inner === 6) {
+        const bd = wr + (wr - dist);
+        return { x: 0.5 + ndx * bd, y: 0.5 + ndy * bd };
       }
+      if (inner === 4) return { x: 0.5 + ndx * (wr + 0.001), y: 0.5 + ndy * (wr + 0.001) };
+      if (inner === 5) return { x: 0.5 + ndx * (cr - 0.001), y: 0.5 + ndy * (cr - 0.001) };
     }
     return { x, y };
   }
 
-  // Prostokąt
-  if (outer === 1) {
-    // Odbicie: triangle wave po [0,1]. Wewnątrz [0,1] tożsamość; poza — odbija od krawędzi.
-    const fract = v => ((v % 1) + 1) % 1;
+  // ── PROSTOKĄT ────────────────────────────────────────────────────
+  // Wewnętrzna granica (kwadrat o pół-boku wr)
+  const ddx = x - 0.5, ddy = y - 0.5;
+  const adx = Math.abs(ddx), ady = Math.abs(ddy);
+  const insideInner = inner >= 1 && wr > 0 && adx < wr && ady < wr;
+  if (insideInner) {
+    const xAxisCloser = adx > ady;
+    const sx = Math.sign(ddx) || 1, sy = Math.sign(ddy) || 1;
+    if (inner === 1) {
+      const s = 0.499 / Math.max(adx, ady, 0.0001);
+      return { x: 0.5 + ddx * s, y: 0.5 + ddy * s };
+    }
+    if (inner === 2) {
+      const s = 0.499 / Math.max(adx, ady, 0.0001);
+      return { x: 0.5 - ddx * s, y: 0.5 - ddy * s };
+    }
+    if (inner === 3 || inner === 6) {
+      if (xAxisCloser) return { x: 0.5 + sx * (2*wr - adx), y };
+      else             return { x, y: 0.5 + sy * (2*wr - ady) };
+    }
+    if (inner === 4) {
+      if (xAxisCloser) return { x: 0.5 + sx * (wr + 0.001), y };
+      else             return { x, y: 0.5 + sy * (wr + 0.001) };
+    }
+    if (inner === 5) {
+      const s = 0.499 / Math.max(adx, ady, 0.0001);
+      return { x: 0.5 + ddx * s, y: 0.5 + ddy * s };
+    }
+  }
+
+  if (outer === 1 || outer === 6) {
     const fx = 1 - Math.abs(fract(x * 0.5) * 2 - 1);
     const fy = 1 - Math.abs(fract(y * 0.5) * 2 - 1);
     return { x: fx, y: fy };
   } else if (outer === 2) {
     return { x: Math.max(0.001, Math.min(0.999, x)), y: Math.max(0.001, Math.min(0.999, y)) };
+  } else if (outer === 3) {
+    const nx = Math.floor(x);
+    const wx = x - nx;
+    const wy_ = wrap01(y);
+    const flipY = (Math.abs(nx) & 1) === 1;
+    return { x: wx, y: flipY ? 1 - wy_ : wy_ };
+  } else if (outer === 4) {
+    const nx = Math.floor(x), ny = Math.floor(y);
+    const wx = x - nx, wy_ = y - ny;
+    const flipY = (Math.abs(nx) & 1) === 1;
+    const flipX = (Math.abs(ny) & 1) === 1;
+    return { x: flipX ? 1 - wx : wx, y: flipY ? 1 - wy_ : wy_ };
+  } else if (outer === 5) {
+    return { x: wrap01(x), y: wrap01(y) };
   }
-  return { x: wrap01js(x), y: wrap01js(y) };
+  return { x: wrap01(x), y: wrap01(y) };
 }
 
 function clampToWorld(x, y) {
@@ -2162,7 +2212,18 @@ function clampToWorld(x, y) {
       return { x: 0.5 + (wr + 0.002), y: 0.5 };
     return { x, y };
   }
-  return { x: clamp(x, 0, 1), y: clamp(y, 0, 1) };
+  // Prostokąt — clamp do [0,1] plus push z wewnętrznego kwadratu jeśli włączony
+  const cx = clamp(x, 0, 1), cy = clamp(y, 0, 1);
+  if (inner >= 1 && wr > 0) {
+    const ddx = cx - 0.5, ddy = cy - 0.5;
+    const adx = Math.abs(ddx), ady = Math.abs(ddy);
+    if (adx < wr && ady < wr) {
+      const sx = Math.sign(ddx) || 1, sy = Math.sign(ddy) || 1;
+      if (adx > ady) return { x: 0.5 + sx * (wr + 0.002), y: cy };
+      else           return { x: cx, y: 0.5 + sy * (wr + 0.002) };
+    }
+  }
+  return { x: cx, y: cy };
 }
 
 function sampleFieldNormJS(pos, layerIndex){
@@ -3147,18 +3208,30 @@ fn applyLogicTurbo(a:u32, b:u32, mask:u32, bits:u32) -> u32 {
 fn wrap01(v:f32) -> f32 { return fract(fract(v) + 1.0); }
 
 // ── Topologia przestrzeni ─────────────────────────────────────────────────────
-// Topologia: worldShape (kształt) + outerParticles/outerSensors (granica zewn.) + innerType (środek)
-//   0 = Toroid       — zawijanie (krawędź lewa = prawa)
-//   1 = Koło         — odbicia od okrągłej granicy
-//   2 = Koło+Wormhole — plus teleport środek→krawędź
-// ── Topologia sensorów ────────────────────────────────────────────────────────
+// Topologia: worldShape (kształt) + outer (granica zewn.) + innerType (środek)
+//   shape: 0=Prostokąt, 1=Koło
+//   outer: 0=Wrap, 1=Odbicie, 2=Ściana, 3=Mobius, 4=Klein, 5=Śmierć, 6=Tłumienie
+//   inner: 0=Brak, 1=Wrap-same, 2=Wrap-flip, 3=Odbicie, 4=Ściana, 5=Śmierć, 6=Tłumienie
+//
+// Co dotyczy applyTopology* (tylko POZYCJA):
+//   Wrap/Odbicie/Ściana/Mobius/Klein → modyfikują pos. Death/Friction → pos jak wrap/odbicie,
+//   konsekwencje (życie, prędkość) obsługiwane w update.wgsl.
+//
+// Czego NIE dodaję:
+//   • Mobius/Klein dla koła — geometrycznie to byłaby płaszczyzna rzutowa (RP²), parametry inne
+//     niż dla prostokąta i dziwnie się czyta przy okrągłej granicy. Fallback: outer 3/4 w kole
+//     działa jak Wrap (antypodalne utożsamienie).
+//   • Mobius/Klein dla granicy wewnętrznej — nie ma czytelnej geometrii.
+//   • "Twist wormhole" (wychodzisz pod kątem θ+α) — interesujące, ale wymaga dodatkowego parametru;
+//     mogę dodać osobno gdy będzie potrzebny.
+
 fn applyTopologyPos(pos:vec2f) -> vec2f {
   let shape = i32(sim.worldShape + 0.5);
   let outer = i32(sim.outer + 0.5);
   let inner = i32(sim.innerType + 0.5);
 
   if (shape == 1) {
-    // Koło
+    // ── KOŁO ────────────────────────────────────────────────────────
     let cr = sim.circleRadius;
     let d = pos - vec2f(0.5);
     let dist = length(d);
@@ -3167,44 +3240,118 @@ fn applyTopologyPos(pos:vec2f) -> vec2f {
 
     // Granica zewnętrzna
     if (dist > cr) {
-      if (outer == 0) {
-        // Wrap: antipodalne utożsamienie — punkt (θ, cr+δ) → (θ+π, cr-δ)
-        let bounce_dist = cr - (dist - cr);
-        return vec2f(0.5) - nd * max(0.001, bounce_dist);
-      } else if (outer == 1) {
-        // Odbicie: prawdziwe radialne — (θ, cr+δ) → (θ, cr-δ)
+      if (outer == 1 || outer == 6) {
+        // Odbicie (i Tłumienie — to samo dla pozycji, vel skalowane w update)
         let bounce_dist = cr - (dist - cr);
         return vec2f(0.5) + nd * max(0.001, bounce_dist);
-      } else {
-        // Ściana: clamp do krawędzi
+      } else if (outer == 2) {
+        // Ściana
         return vec2f(0.5) + nd * (cr - 0.001);
+      } else if (outer == 5) {
+        // Śmierć — pos wrapuje (safety), zabicie w update
+        let bounce_dist = cr - (dist - cr);
+        return vec2f(0.5) - nd * max(0.001, bounce_dist);
       }
+      // Wrap (outer == 0, 3, 4 — Mobius/Klein w kole fallback do Wrap)
+      let bounce_dist = cr - (dist - cr);
+      return vec2f(0.5) - nd * max(0.001, bounce_dist);
     }
 
-    // Granica wewnętrzna (wormhole)
+    // Granica wewnętrzna (kołowa, promień wormholeR)
     if (inner >= 1 && sim.wormholeR > 0.0 && dist < sim.wormholeR && dist > 0.0001) {
-      if (inner == 2) {
-        // Wormhole-flip: wchodzisz przy θ → wychodzisz przy θ+π na zewnętrznej
+      if (inner == 1) {
+        // Wrap-same: teleport na zewnętrzną w tym samym kącie
+        return vec2f(0.5) + nd * (cr - 0.001);
+      } else if (inner == 2) {
+        // Wrap-flip: teleport antypodalnie
         return vec2f(0.5) - nd * (cr - 0.001);
-      } else {
-        // Wormhole-same: wchodzisz przy θ → wychodzisz przy θ na zewnętrznej
+      } else if (inner == 3 || inner == 6) {
+        // Odbicie (i Tłumienie): (θ, wr-δ) → (θ, wr+δ)
+        let bounce_dist = sim.wormholeR + (sim.wormholeR - dist);
+        return vec2f(0.5) + nd * bounce_dist;
+      } else if (inner == 4) {
+        // Ściana: clamp na zewnątrz wewnętrznego okręgu
+        return vec2f(0.5) + nd * (sim.wormholeR + 0.001);
+      } else if (inner == 5) {
+        // Śmierć — pozycja jak wrap-same dla safety, zabicie w update
         return vec2f(0.5) + nd * (cr - 0.001);
       }
     }
     return pos;
   }
 
-  // Prostokąt
-  if (outer == 1) {
-    // Odbicie: triangle wave po [0,1]. Punkty WEWNĄTRZ pola zostają nieruszone,
-    // punkty POZA polem odbijają się od najbliższej krawędzi.
+  // ── PROSTOKĄT ────────────────────────────────────────────────────
+  // Granica wewnętrzna (kwadrat o pół-boku wormholeR centered at (0.5,0.5))
+  let d2 = pos - vec2f(0.5);
+  let ad = abs(d2);
+  let wr = sim.wormholeR;
+  let insideInner = inner >= 1 && wr > 0.0 && ad.x < wr && ad.y < wr;
+  if (insideInner) {
+    // Która oś jest bliższa wewn. krawędzi
+    let xAxisCloser = ad.x > ad.y;
+    let sx = sign(d2.x); let sy = sign(d2.y);
+    if (inner == 1) {
+      // Wrap-same: teleport na zewn. krawędź w kierunku od środka
+      // Skala by ray (od 0.5 w kierunku d2) trafił w |x|=0.499 lub |y|=0.499
+      let s = 0.499 / max(ad.x, max(ad.y, 0.0001));
+      return vec2f(0.5) + d2 * s;
+    } else if (inner == 2) {
+      // Wrap-flip: teleport antypodalnie
+      let s = 0.499 / max(ad.x, max(ad.y, 0.0001));
+      return vec2f(0.5) - d2 * s;
+    } else if (inner == 3 || inner == 6) {
+      // Odbicie / Tłumienie: wyrzuć po osi która była bliżej krawędzi
+      if (xAxisCloser) {
+        let newX = 0.5 + sx * (2.0 * wr - ad.x);
+        return vec2f(newX, pos.y);
+      } else {
+        let newY = 0.5 + sy * (2.0 * wr - ad.y);
+        return vec2f(pos.x, newY);
+      }
+    } else if (inner == 4) {
+      // Ściana: wepchnij do najbliższej krawędzi wewnętrznej
+      if (xAxisCloser) {
+        return vec2f(0.5 + sx * (wr + 0.001), pos.y);
+      } else {
+        return vec2f(pos.x, 0.5 + sy * (wr + 0.001));
+      }
+    }
+    // inner == 5 (Śmierć) — pozycja jak wrap-same dla safety, zabicie w update
+    if (inner == 5) {
+      let s = 0.499 / max(ad.x, max(ad.y, 0.0001));
+      return vec2f(0.5) + d2 * s;
+    }
+  }
+
+  // Granica zewnętrzna
+  if (outer == 1 || outer == 6) {
+    // Odbicie i Tłumienie (vel scaling w update)
     let fx = 1.0 - abs(fract(pos.x * 0.5) * 2.0 - 1.0);
     let fy = 1.0 - abs(fract(pos.y * 0.5) * 2.0 - 1.0);
     return vec2f(fx, fy);
   } else if (outer == 2) {
     return clamp(pos, vec2f(0.001), vec2f(0.999));
+  } else if (outer == 3) {
+    // Mobius: wrap X z flipem Y dla nieparzystego przekroczenia w X
+    let nx = i32(floor(pos.x));
+    let wx = pos.x - f32(nx);
+    let wy = wrap01(pos.y);
+    let flipY = (u32(abs(nx)) & 1u) == 1u;
+    return vec2f(wx, select(wy, 1.0 - wy, flipY));
+  } else if (outer == 4) {
+    // Klein: oba wrappingi z krzyżowym flipem
+    let nx = i32(floor(pos.x));
+    let ny = i32(floor(pos.y));
+    let wx = pos.x - f32(nx);
+    let wy = pos.y - f32(ny);
+    let flipY = (u32(abs(nx)) & 1u) == 1u;
+    let flipX = (u32(abs(ny)) & 1u) == 1u;
+    return vec2f(select(wx, 1.0 - wx, flipX), select(wy, 1.0 - wy, flipY));
+  } else if (outer == 5) {
+    // Śmierć — wrap dla safety, zabicie w update
+    return vec2f(wrap01(pos.x), wrap01(pos.y));
   }
-  // Wrap (toroid)
+  // Wrap (outer == 0)
   return vec2f(wrap01(pos.x), wrap01(pos.y));
 }
 
@@ -3222,37 +3369,91 @@ fn applyTopologyFull(pos:vec2f, vel:vec2f) -> vec2f {
     let nd = normalize(d);
 
     if (dist > cr) {
-      if (outer == 0) {
-        // Wrap: cząstka wychodząca przy (θ, cr+δ) → pojawia się przy (θ+π, cr-δ)
-        let bounce_dist = cr - (dist - cr);
-        return clamp(vec2f(0.5) - nd * max(0.001, bounce_dist), vec2f(0.001), vec2f(0.999));
-      } else if (outer == 1) {
-        // Odbicie: prawdziwe radialne — (θ, cr+δ) → (θ, cr-δ), vel odwrócony niżej
+      if (outer == 1 || outer == 6) {
         let bounce_dist = cr - (dist - cr);
         return clamp(vec2f(0.5) + nd * max(0.002, bounce_dist), vec2f(0.001), vec2f(0.999));
-      } else {
+      } else if (outer == 2) {
         return clamp(vec2f(0.5) + nd * (cr - 0.002), vec2f(0.001), vec2f(0.999));
+      } else if (outer == 5) {
+        let bounce_dist = cr - (dist - cr);
+        return clamp(vec2f(0.5) - nd * max(0.001, bounce_dist), vec2f(0.001), vec2f(0.999));
       }
+      // Wrap (outer 0/3/4 w kole = antypodalne)
+      let bounce_dist = cr - (dist - cr);
+      return clamp(vec2f(0.5) - nd * max(0.001, bounce_dist), vec2f(0.001), vec2f(0.999));
     }
 
     if (inner >= 1 && sim.wormholeR > 0.0 && dist < sim.wormholeR) {
-      // Używamy nd (kierunek od środka) dla obu trybów — konsystentna dziura
-      if (inner == 2) {
+      if (inner == 1) {
+        return clamp(vec2f(0.5) + nd * (cr - 0.001), vec2f(0.001), vec2f(0.999));
+      } else if (inner == 2) {
         return clamp(vec2f(0.5) - nd * (cr - 0.001), vec2f(0.001), vec2f(0.999));
-      } else {
+      } else if (inner == 3 || inner == 6) {
+        let bounce_dist = sim.wormholeR + (sim.wormholeR - dist);
+        return clamp(vec2f(0.5) + nd * bounce_dist, vec2f(0.001), vec2f(0.999));
+      } else if (inner == 4) {
+        return clamp(vec2f(0.5) + nd * (sim.wormholeR + 0.002), vec2f(0.001), vec2f(0.999));
+      } else if (inner == 5) {
         return clamp(vec2f(0.5) + nd * (cr - 0.001), vec2f(0.001), vec2f(0.999));
       }
     }
     return pos;
   }
 
-  // Prostokąt
-  if (outer == 1) {
+  // ── PROSTOKĄT ────────────────────────────────────────────────────
+  let d2 = pos - vec2f(0.5);
+  let ad = abs(d2);
+  let wr = sim.wormholeR;
+  let insideInner = inner >= 1 && wr > 0.0 && ad.x < wr && ad.y < wr;
+  if (insideInner) {
+    let xAxisCloser = ad.x > ad.y;
+    let sx = sign(d2.x); let sy = sign(d2.y);
+    if (inner == 1) {
+      let s = 0.499 / max(ad.x, max(ad.y, 0.0001));
+      return clamp(vec2f(0.5) + d2 * s, vec2f(0.001), vec2f(0.999));
+    } else if (inner == 2) {
+      let s = 0.499 / max(ad.x, max(ad.y, 0.0001));
+      return clamp(vec2f(0.5) - d2 * s, vec2f(0.001), vec2f(0.999));
+    } else if (inner == 3 || inner == 6) {
+      if (xAxisCloser) {
+        return clamp(vec2f(0.5 + sx * (2.0 * wr - ad.x), pos.y), vec2f(0.001), vec2f(0.999));
+      } else {
+        return clamp(vec2f(pos.x, 0.5 + sy * (2.0 * wr - ad.y)), vec2f(0.001), vec2f(0.999));
+      }
+    } else if (inner == 4) {
+      if (xAxisCloser) {
+        return clamp(vec2f(0.5 + sx * (wr + 0.002), pos.y), vec2f(0.001), vec2f(0.999));
+      } else {
+        return clamp(vec2f(pos.x, 0.5 + sy * (wr + 0.002)), vec2f(0.001), vec2f(0.999));
+      }
+    } else if (inner == 5) {
+      let s = 0.499 / max(ad.x, max(ad.y, 0.0001));
+      return clamp(vec2f(0.5) + d2 * s, vec2f(0.001), vec2f(0.999));
+    }
+  }
+
+  if (outer == 1 || outer == 6) {
     let fx = 1.0 - abs(fract(pos.x * 0.5) * 2.0 - 1.0);
     let fy = 1.0 - abs(fract(pos.y * 0.5) * 2.0 - 1.0);
     return vec2f(fx, fy);
   } else if (outer == 2) {
     return clamp(pos, vec2f(0.001), vec2f(0.999));
+  } else if (outer == 3) {
+    let nx = i32(floor(pos.x));
+    let wx = pos.x - f32(nx);
+    let wy = wrap01(pos.y);
+    let flipY = (u32(abs(nx)) & 1u) == 1u;
+    return vec2f(wx, select(wy, 1.0 - wy, flipY));
+  } else if (outer == 4) {
+    let nx = i32(floor(pos.x));
+    let ny = i32(floor(pos.y));
+    let wx = pos.x - f32(nx);
+    let wy = pos.y - f32(ny);
+    let flipY = (u32(abs(nx)) & 1u) == 1u;
+    let flipX = (u32(abs(ny)) & 1u) == 1u;
+    return vec2f(select(wx, 1.0 - wx, flipX), select(wy, 1.0 - wy, flipY));
+  } else if (outer == 5) {
+    return vec2f(wrap01(pos.x), wrap01(pos.y));
   }
   return vec2f(wrap01(pos.x), wrap01(pos.y));
 }
@@ -3604,21 +3805,62 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
   }
   // ── granica świata — przez applyTopologyFull ─────────────────────────
   let outerMode = i32(sim.outer + 0.5);
+  let innerMode = i32(sim.innerType + 0.5);
   let worldShp  = i32(sim.worldShape + 0.5);
   let prevPos   = p.pos;
+
+  let emitterIdx_early = u32(max(lp.rel.w, 0.0));
+  let isEmitter_early  = i == emitterIdx_early;
+
+  // ── Śmierć: cząstka która właśnie wyszła poza zewn. lub weszła w wewn. ────
+  if (!isDead && !isEmitter_early) {
+    if (outerMode == 5) {
+      let outsideRect   = p.pos.x < 0.0 || p.pos.x > 1.0 || p.pos.y < 0.0 || p.pos.y > 1.0;
+      let outsideCircle = (worldShp == 1) && (length(p.pos - vec2f(0.5)) > sim.circleRadius);
+      if (outsideRect || outsideCircle) { p.life = -1.0; isDead = true; }
+    }
+    if (!isDead && innerMode == 5 && sim.wormholeR > 0.0) {
+      let d = p.pos - vec2f(0.5);
+      let insideInnerCircle = (worldShp == 1) && (length(d) < sim.wormholeR);
+      let insideInnerRect   = (worldShp != 1) && abs(d.x) < sim.wormholeR && abs(d.y) < sim.wormholeR;
+      if (insideInnerCircle || insideInnerRect) { p.life = -1.0; isDead = true; }
+    }
+  }
+
   p.pos = applyTopologyFull(p.pos, p.vel);
 
-  // Odbicie prędkości gdy bounce (outer=1)
-  if (outerMode == 1 && any(p.pos != prevPos)) {
+  // Odbicie / Tłumienie prędkości (zewn. granica)
+  let needsOuterReflect = (outerMode == 1 || outerMode == 6);
+  let outerVelScale     = select(1.0, 0.7, outerMode == 6);
+  if (needsOuterReflect && any(p.pos != prevPos)) {
     if (worldShp == 1) {
       // Koło: odbij składową radialną
       let nd = normalize(p.pos - vec2f(0.5));
       let vDotN = dot(p.vel, nd);
-      if (vDotN > 0.0) { p.vel = p.vel - 2.0 * vDotN * nd; }
+      if (vDotN > 0.0) { p.vel = (p.vel - 2.0 * vDotN * nd) * outerVelScale; }
     } else {
       // Prostokąt: odbij oś która się zmieniła
-      if (abs(p.pos.x - prevPos.x) > 0.0001 && sign(p.vel.x) == sign(p.pos.x - 0.5)) { p.vel.x = -p.vel.x; }
-      if (abs(p.pos.y - prevPos.y) > 0.0001 && sign(p.vel.y) == sign(p.pos.y - 0.5)) { p.vel.y = -p.vel.y; }
+      if (abs(p.pos.x - prevPos.x) > 0.0001 && sign(p.vel.x) == sign(p.pos.x - 0.5)) { p.vel.x = -p.vel.x * outerVelScale; }
+      if (abs(p.pos.y - prevPos.y) > 0.0001 && sign(p.vel.y) == sign(p.pos.y - 0.5)) { p.vel.y = -p.vel.y * outerVelScale; }
+    }
+  }
+
+  // Odbicie / Tłumienie prędkości (wewn. granica) — tylko gdy applyTopologyFull
+  // faktycznie zmieniła pozycję w obrębie wewnętrznej (czyli cząstka była w środku)
+  let needsInnerReflect = (innerMode == 3 || innerMode == 6);
+  let innerVelScale     = select(1.0, 0.7, innerMode == 6);
+  if (needsInnerReflect && sim.wormholeR > 0.0 && any(p.pos != prevPos)) {
+    let d_inner = p.pos - vec2f(0.5);
+    if (worldShp == 1) {
+      // Koło: odbij składową radialną OD środka (chcemy żeby vel "uciekała na zewnątrz")
+      let nd = normalize(d_inner);
+      let vDotN = dot(p.vel, nd);
+      if (vDotN < 0.0) { p.vel = (p.vel - 2.0 * vDotN * nd) * innerVelScale; }
+    } else {
+      // Prostokąt: odbij komponenta która "uciekała ze środka"
+      let prevD = prevPos - vec2f(0.5);
+      if (abs(p.pos.x - prevPos.x) > 0.0001 && sign(p.vel.x) != sign(prevD.x)) { p.vel.x = -p.vel.x * innerVelScale; }
+      if (abs(p.pos.y - prevPos.y) > 0.0001 && sign(p.vel.y) != sign(prevD.y)) { p.vel.y = -p.vel.y * innerVelScale; }
     }
   }
 
@@ -4619,18 +4861,18 @@ regParam({id:'sim.worldShape',label:'Kształt świata',type:'list',
   get:()=>simState.worldShape||0,
   set:v=>{simState.worldShape=v; writeSimData(); renderUI(); renderOverlay();}});
 regParam({id:'sim.outer',label:'Granica zewn.',type:'list',
-  opts:['Wrap','Odbicie','Ściana'],
+  opts:['Wrap','Odbicie','Ściana','Mobius','Klein','Śmierć','Tłumienie'],
   get:()=>simState.outer ?? simState.outerParticles ?? 0,
   set:v=>{ simState.outer = v|0; simState.outerParticles = v|0; simState.outerSensors = v|0; writeSimData(); }});
-regParam({id:'sim.innerType',label:'Środek',type:'list',
-  opts:['Brak','Wormhole same','Wormhole flip'],
+regParam({id:'sim.innerType',label:'Granica wewn.',type:'list',
+  opts:['Brak','Wrap same','Wrap flip','Odbicie','Ściana','Śmierć','Tłumienie'],
   get:()=>simState.innerType||0,
   set:v=>{simState.innerType=v; writeSimData(); renderUI(); renderOverlay();}});
 regParam({id:'sim.circleRadius',label:'Promień świata',type:'number',min:10,max:49,step:1,
   fmt:v=>(v/100).toFixed(2),
   get:()=>Math.round((simState.circleRadius??0.45)*100),
   set:v=>{simState.circleRadius=v/100;}});
-regParam({id:'sim.wormholeR',label:'Promień wormhole',type:'number',min:1,max:49,step:1,
+regParam({id:'sim.wormholeR',label:'Promień wewn.',type:'number',min:1,max:49,step:1,
   fmt:v=>(v/100).toFixed(2),
   get:()=>Math.round((simState.wormholeR??0.04)*100),
   set:v=>{simState.wormholeR=v/100;}});
@@ -10564,7 +10806,8 @@ function renderOverlay(){
   const dpr=Math.min(devicePixelRatio||1,2);
 
   // ── Granice topologii ──────────────────────────────────────────────────────
-  if((simState.worldShape||0) >= 1 || (simState.worldShape||0) >= 1 || (simState.emitterTopology||0) >= 1){
+  const _wShape = (simState.worldShape||0);
+  if(_wShape >= 1){
     const r  = simState.circleRadius ?? 0.45;
     const c  = worldToScreen(0.5, 0.5);
     const px = r * Math.min(overlayCanvas.width, overlayCanvas.height);
@@ -10579,6 +10822,20 @@ function renderOverlay(){
       overlayCtx.strokeStyle = 'rgba(239, 68, 68, 0.25)';
       overlayCtx.beginPath(); overlayCtx.arc(c.x, c.y, wx, 0, Math.PI*2); overlayCtx.stroke();
     }
+    overlayCtx.restore();
+  } else if((simState.innerType||0) >= 1){
+    // Prostokąt: rysuj tylko wewnętrzny kwadrat (zewnętrzny to brzeg canvasu)
+    const wr = simState.wormholeR ?? 0.04;
+    const c  = worldToScreen(0.5, 0.5);
+    const sx = wr * overlayCanvas.width;
+    const sy = wr * overlayCanvas.height;
+    overlayCtx.save();
+    overlayCtx.strokeStyle = 'rgba(239, 68, 68, 0.25)';
+    overlayCtx.lineWidth = 1;
+    overlayCtx.setLineDash([4,8]);
+    overlayCtx.beginPath();
+    overlayCtx.rect(c.x - sx, c.y - sy, 2*sx, 2*sy);
+    overlayCtx.stroke();
     overlayCtx.restore();
   }
 
