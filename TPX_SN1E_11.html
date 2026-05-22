@@ -3896,8 +3896,8 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
     let velLen = length(p.vel);
     if(gvl2 > 0.0001 && velLen > 0.000001){
       let align = dot(p.vel / velLen, gv2 / gvl2);   // [-1,1]
-      let target = (1.0 - align) * 0.5;              // [0,1]
-      p.anxiety = mix(p.anxiety, target, 0.05);
+      let alignTarget = (1.0 - align) * 0.5;          // [0,1]
+      p.anxiety = mix(p.anxiety, alignTarget, 0.05);
     } else {
       p.anxiety = mix(p.anxiety, 0.0, 0.02);
     }
