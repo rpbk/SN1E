@@ -138,6 +138,7 @@ const TREE_PRESET_OFFSET  = STATIC_PRESET_COUNT;   // sloty 16..(16+MAX_LAYERS-1
 const MAX_PRESETS = STATIC_PRESET_COUNT + MAX_LAYERS;
 const TREE_MAX_DEPTH = 5;                // 2^(5+1)-1 = 63 ≤ MAX_SAMPLES (64)
 const PARTICLE_FLOATS = 12;
+const MAX_GOALS = 32;                    // cele — XY w world space [0,1]² + waga per gaz
 const TARGET_WORKGROUP = 1024;
 let WORKGROUP = TARGET_WORKGROUP;
 let adapterLimits = null;
@@ -743,6 +744,31 @@ const SPAWN_OPTIONS = [
   {v:'sensors', lbl:'Sensory'},
 ];
 
+// ─── CELE ──────────────────────────────────────────────────────────────
+// Cel = punkt XY w world space [0,1]² z wagą per gaz w [-1,1].
+// +waga = dążenie, -waga = strach. Waga 0 = gaz ignoruje cel.
+function createDefaultGoal(x=0.5, y=0.5){
+  return { x, y, w: new Float32Array(MAX_LAYERS) };
+}
+// Czy cel jest aktywny dla jakiegokolwiek gazu (do renderu/skip)
+function goalHasAnyWeight(goal){
+  if(!goal || !goal.w) return false;
+  for(let i=0;i<MAX_LAYERS;i++){ if(Math.abs(goal.w[i]) > 0.0001) return true; }
+  return false;
+}
+// Sanityzacja po imporcie .light (w może przyjść jako zwykła tablica/obiekt)
+function sanitizeGoals(){
+  if(!Array.isArray(simState.goals)) { simState.goals = []; return; }
+  simState.goals = simState.goals.slice(0, MAX_GOALS).map(g=>{
+    const x = Number.isFinite(g?.x) ? g.x : 0.5;
+    const y = Number.isFinite(g?.y) ? g.y : 0.5;
+    const w = new Float32Array(MAX_LAYERS);
+    const src = g?.w;
+    if(src){ for(let i=0;i<MAX_LAYERS;i++){ const v = Number(src[i]); w[i] = Number.isFinite(v) ? Math.max(-1,Math.min(1,v)) : 0; } }
+    return { x, y, w };
+  });
+}
+
 const themeState = { dark: false };
 // SYNTAX_COLORS inicjalizowane po definicji SYNTAX_THEMES (linia ~5200)
 
@@ -791,6 +817,8 @@ const simState = {
   recSaveMeta: false,   // czy zapisywać plik .json z metadanymi obok eksportu wideo
   bitmapMidpoint: 0.5,  // punkt neutralny bitmapy (0-1); 0.5 = mid-grey = 0 pola
   startupPreset: 0,
+  goalStrength: 1.0,     // globalny mnożnik wpływu celów na decyzję sensora
+  goals: [],             // [{x, y, w:Float32Array(MAX_LAYERS)}] — XY w [0,1]², waga per gaz [-1,1]
   gases: Array.from({length:MAX_LAYERS}, (_,i)=>createDefaultGas(i)),
 };
 ensureGasStorage();
@@ -835,6 +863,9 @@ const audioState = {
 
 let device, context, format;
 let simBuffer, layerBuffer, particleBuffer, sensorBuffer, presetBuffer, brownSensorBuffer;
+let goalPosBuffer, goalWeightBuffer;
+const goalPosData    = new Float32Array(MAX_GOALS * 4);
+const goalWeightData = new Float32Array(MAX_GOALS * MAX_LAYERS);
 // ── AMANDA GPU buffers ──────────────────────────────────────────────────
 let amandaStateBuffer = null;        // [vx,vy,active,pad] × MAX_LAYERS — CPU→GPU
 let amandaOutBuffer   = null;        // [dirX,dirY,metric,flags] × MAX_LAYERS — GPU→CPU
@@ -984,7 +1015,7 @@ let lastTime = 0, fpsSmooth = 0, _frameCount = 0;
 let _simReady = false;  // true po klatce 1 — blokuje logowanie przed inicjalizacją
 let _gpuFrameCount = 0;   // zawsze rośnie — niezależny od pauzy i simFps
 let _simAccum = 0;        // akumulator dt dla simFps throttle
-let scale=1, panX=0, panY=0, rotation=0, dragMode='none', dragSX=0, dragSY=0, dragEmitGi=-1;
+let scale=1, panX=0, panY=0, rotation=0, dragMode='none', dragSX=0, dragSY=0, dragEmitGi=-1, dragGoalGi=-1;
 let cameraInited=false;
 let showBigSensor=false;
 const WINDOW_TOGGLE_ORDER = ['sim','gas','particles','amanda','session','camera','debug','controls'];
@@ -3069,6 +3100,28 @@ function getSimSize(){
 function bgLuma(){ const [r,g,b]=simState.bgColor; return 0.299*r+0.587*g+0.114*b; }
 function bgHex(){ return '#'+simState.bgColor.map(v=>Math.round(v*255).toString(16).padStart(2,'0')).join(''); }
 
+// Wpisuje cele do GPU. Wołane przy każdej zmianie celów (dodanie/usunięcie/XY/waga).
+function writeGoalData(){
+  const goals = simState.goals || [];
+  const n = Math.min(MAX_GOALS, goals.length);
+  for(let g=0; g<MAX_GOALS; g++){
+    const goal = goals[g];
+    goalPosData[g*4+0] = goal ? goal.x : 0;
+    goalPosData[g*4+1] = goal ? goal.y : 0;
+    goalPosData[g*4+2] = 0;
+    goalPosData[g*4+3] = 0;
+    for(let l=0; l<MAX_LAYERS; l++){
+      goalWeightData[g*MAX_LAYERS + l] = (goal && goal.w) ? (goal.w[l]||0) : 0;
+    }
+  }
+  if(device && goalPosBuffer && goalWeightBuffer){
+    device.queue.writeBuffer(goalPosBuffer, 0, goalPosData);
+    device.queue.writeBuffer(goalWeightBuffer, 0, goalWeightData);
+  }
+  // goalCount zmienia się → odśwież sim uniform też
+  if(typeof writeSimData === 'function' && device && simBuffer) writeSimData();
+}
+
 function writeSimData(dt=1/60){
   const ss = getSimSize();
   const realDt = simState.reversed ? -Math.abs(dt) : Math.abs(dt);
@@ -3110,6 +3163,8 @@ function writeSimData(dt=1/60){
   simData[30] = clamp(simState.isoScale ?? 1.0, 0.1, 5);
   simData[31] = simState.isoHeight ?? 0;
   simData[32] = clamp((audioState.smooth?.rms ?? 0) - 0.5, -0.5, 0.5); // audio RMS centered
+  simData[33] = clamp(simState.goalStrength ?? 1.0, 0, 8);
+  simData[34] = Math.min(MAX_GOALS, (simState.goals?.length || 0));
   // update canvas bg
   const a = simState.bgAlpha ?? 1.0;
   cvWrap.style.background = a < 0.01 ? 'transparent'
@@ -3154,8 +3209,8 @@ struct SimParams {
   isoScale     : f32,     // slot 30
   isoHeight    : f32,     // slot 31
   audioRms     : f32,     // slot 32 — audio RMS centered (-0.5..0.5)
-  pad33        : f32,
-  pad34        : f32,
+  goalStrength : f32,     // slot 33 — globalny mnożnik wpływu celów
+  goalCount    : f32,     // slot 34 — liczba aktywnych celów
   pad35        : f32,
 };`;
 
@@ -3624,7 +3679,7 @@ struct Particle {
   life      : f32,
   seed      : f32,
   layer     : f32,
-  _pad      : f32,
+  anxiety   : f32,   // [0,1] EMA niezgodności ruchu z celem; 0=do celu, 1=ucieka
   energy    : f32,   // nasycenie [0,1] — głód/sytość
   age       : f32,   // czas życia od narodzin
   character : f32,   // biegunowość [-1,+1] kybalion gender
@@ -3641,7 +3696,28 @@ struct SensorSample { dist:f32, angle:f32, relative:f32, _pad:f32, };
 // Colony brown: per-layer sorted sensor copies (MAX_LAYERS × MAX_SAMPLES)
 @group(0) @binding(6) var<storage, read> brownSensors : array<SensorSample>;
 @group(0) @binding(7) var commonMapTex : texture_2d<f32>;
+@group(0) @binding(8) var<storage, read> goalPos : array<vec4f>;        // MAX_GOALS × (x,y,_,_)
+@group(0) @binding(9) var<storage, read> goalWeights : array<f32>;      // MAX_GOALS × MAX_LAYERS
 ${SHARED_WGSL}
+// Sumaryczny wektor "ciągnięcia do celów" dla cząstki danego gazu, w world space.
+// goalVec = Σ (waga_i × kierunekDoCelu_i). Strach (waga<0) odwraca kierunek.
+// Zwraca vec2f (kierunek×siła). Długość 0 = brak aktywnych celów.
+fn computeGoalVec(pos:vec2f, layerIndex:u32) -> vec2f {
+  let gc = u32(sim.goalCount + 0.5);
+  if(gc == 0u){ return vec2f(0.0, 0.0); }
+  var acc = vec2f(0.0, 0.0);
+  for(var g:u32=0u; g<gc; g=g+1u){
+    let w = goalWeights[g * ${MAX_LAYERS}u + layerIndex];
+    if(abs(w) < 0.0001){ continue; }
+    let gp = goalPos[g].xy;
+    let d = gp - pos;
+    let dl = length(d);
+    if(dl < 0.0001){ continue; }
+    acc = acc + (d / dl) * w;
+  }
+  return acc;
+}
+
 fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32)->vec4f{
   let lp = layers[layerIndex];
   let preset = presets[u32(lp.fieldInfo.w)];
@@ -3727,6 +3803,26 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32)->vec4f{
       }
     }
   }
+  // ── CELE: sensor najlepiej dopasowany do goalVec konkuruje o decyzję ──
+  // gvl×goalStrength to "metryka ciągnięcia"; jeśli przebije najlepszy sygnał
+  // pola, cząstka idzie wzdłuż tego sensora. Tie-break: wcześniejszy sensor (>).
+  let gv = computeGoalVec(pos, layerIndex);
+  let gvl = length(gv);
+  if(gvl > 0.0001 && sim.goalStrength > 0.0001){
+    let gdir = gv / gvl;
+    var bestAlign = -2.0;
+    var goalDir = hd;
+    for(var k:u32=0u; k<n; k=k+1u){
+      let ss = sensorSamples[preset.offset + k];
+      let ca = cos(ss.angle); let sa = sin(ss.angle);
+      let dir = select(vec2f(ca,sa), vec2f(hd.x*ca-hd.y*sa, hd.x*sa+hd.y*ca), ss.relative>0.5);
+      let align = dot(dir, gdir);
+      if(align > bestAlign){ bestAlign = align; goalDir = dir; }
+    }
+    let goalMetric = gvl * sim.goalStrength;
+    if(goalMetric > bestMindMetric){ bestMindMetric = goalMetric; bestMindDir = goalDir; hasMind = true; }
+  }
+
   let flags = select(0.0,1.0,hasBody) + select(0.0,2.0,hasMind) + fallbackAngle*0.0001;
   if(hasBody)  { return vec4f(bestBodyPos, 1.0, flags); }
   if(hasMind)  { return vec4f(bestMindDir, 0.0, flags); }
@@ -3790,6 +3886,22 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
 
   // Wiek rośnie każdą klatkę
   p.age = p.age + sim.dt;
+
+  // ── ANXIETY: EMA niezgodności bieżącego ruchu z kierunkiem do celów ──
+  // alignment = dot(ruch, goalDir); anxiety→(1-align)/2: 0=do celu, 1=ucieka.
+  // Bez aktywnych celów: decay do 0 (spokój).
+  {
+    let gv2 = computeGoalVec(p.pos, layerIndex);
+    let gvl2 = length(gv2);
+    let velLen = length(p.vel);
+    if(gvl2 > 0.0001 && velLen > 0.000001){
+      let align = dot(p.vel / velLen, gv2 / gvl2);   // [-1,1]
+      let target = (1.0 - align) * 0.5;              // [0,1]
+      p.anxiety = mix(p.anxiety, target, 0.05);
+    } else {
+      p.anxiety = mix(p.anxiety, 0.0, 0.02);
+    }
+  }
 
   // FORWARD: normalna fizyka, energia, życie
   p.energy = max(0.0, p.energy - sim.dt * 0.008);
@@ -4212,7 +4324,7 @@ struct Particle {
   life      : f32,
   seed      : f32,
   layer     : f32,
-  _pad      : f32,
+  anxiety   : f32,   // [0,1] EMA niezgodności ruchu z celem; 0=do celu, 1=ucieka
   energy    : f32,   // nasycenie [0,1] — głód/sytość
   age       : f32,   // czas życia od narodzin
   character : f32,   // biegunowość [-1,+1] kybalion gender
@@ -4768,6 +4880,33 @@ regParam({id:'sim.simRes',label:'Rozdzielczość symulacji',type:'list',
   opts:['Auto · ekran','1K · 1024px','2K · 2048px','4K · 4096px','8K · 8192px'],
   get:()=>['auto','1K','2K','4K','8K'].indexOf(simState.simRes||'auto'),
   set:v=>{simState.simRes=['auto','1K','2K','4K','8K'][v]; simState.worldW=null; simState.worldH=null; createTrailTargets(); createCommonMapTarget(); rebuildTrailBindGroups(); writeSimData(); renderUI();}});
+
+// ── CELE ─────────────────────────────────────────────────────────────────
+regParam({id:'sim.goalStrength',label:'Siła celów',type:'number',min:0,max:800,step:10,
+  fmt:v=>(v/100).toFixed(2)+'×',
+  get:()=>Math.round((simState.goalStrength??1.0)*100),
+  set:v=>{ simState.goalStrength = v/100; writeSimData(); }});
+// Per-goal params rejestrowane dynamicznie (XY + waga per gaz) — patrz registerGoalParams()
+function registerGoalParams(){
+  for(let gi=0; gi<MAX_GOALS; gi++){
+    const goal = ()=>simState.goals[gi];
+    regParam({id:`goal${gi}.x`,label:`Cel ${gi} · X`,type:'number',min:0,max:1000,step:5,
+      fmt:v=>(v/1000).toFixed(3),
+      get:()=>Math.round(((goal()?.x)??0.5)*1000),
+      set:v=>{ if(goal()){ goal().x = clamp(v/1000,0,1); writeGoalData(); renderOverlay(); } }});
+    regParam({id:`goal${gi}.y`,label:`Cel ${gi} · Y`,type:'number',min:0,max:1000,step:5,
+      fmt:v=>(v/1000).toFixed(3),
+      get:()=>Math.round(((goal()?.y)??0.5)*1000),
+      set:v=>{ if(goal()){ goal().y = clamp(v/1000,0,1); writeGoalData(); renderOverlay(); } }});
+    for(let l=0; l<MAX_LAYERS; l++){
+      regParam({id:`goal${gi}.w${l}`,label:`Cel ${gi} · waga gaz ${l}`,type:'number',min:-100,max:100,step:5,
+        fmt:v=>(v/100).toFixed(2),
+        get:()=>Math.round(((goal()?.w?.[l])??0)*100),
+        set:v=>{ const g=goal(); if(g&&g.w){ g.w[l] = clamp(v/100,-1,1); writeGoalData(); } }});
+    }
+  }
+}
+registerGoalParams();
 // ── Projekcja: stały rozmiar ekranu (CSS px) ─────────────────────────────
 const PROJ_PRESETS = [
   {v:'720p',   lbl:'720p · 1280×720',   w:1280, h:720},
@@ -5382,6 +5521,33 @@ function emitterScreenPos(gi){
   return {x: cp.x - rect.left, y: cp.y - rect.top};
 }
 function findEmitter(ex,ey){ const rect=cvWrap.getBoundingClientRect(); for(let gi=simState.layerCount-1; gi>=0; gi--){ const pt=emitterScreenPos(gi); if(Math.hypot(ex-rect.left-pt.x, ey-rect.top-pt.y) < 16) return gi; } return -1; }
+function goalScreenPos(gi){
+  const goal = simState.goals[gi];
+  const pp = worldToProjectionCss(goal.x, goal.y);
+  const rect = cvWrap.getBoundingClientRect();
+  const cp = projectionCssToClient(pp.x, pp.y);
+  return {x: cp.x - rect.left, y: cp.y - rect.top};
+}
+function findGoal(ex,ey){
+  if(!winManager.get('goals')?.visible) return -1;  // tylko gdy panel Cele otwarty
+  const rect = cvWrap.getBoundingClientRect();
+  for(let gi=(simState.goals?.length||0)-1; gi>=0; gi--){
+    const pt = goalScreenPos(gi);
+    if(Math.hypot(ex-rect.left-pt.x, ey-rect.top-pt.y) < 16) return gi;
+  }
+  return -1;
+}
+function moveGoal(e){
+  const gi = dragGoalGi >= 0 ? dragGoalGi : selectedGoal;
+  const goal = simState.goals[gi];
+  if(!goal) return;
+  const proj = clientToProjectionCss(e.clientX, e.clientY);
+  const ww = projectionCssToWorld(proj.x, proj.y);
+  goal.x = clamp(ww.x, 0, 1);
+  goal.y = clamp(ww.y, 0, 1);
+  writeGoalData();
+  renderOverlay();
+}
 function moveEmitter(e){
   const gi=dragEmitGi>=0?dragEmitGi:selectedLayer;
   const proj=clientToProjectionCss(e.clientX,e.clientY);
@@ -7714,6 +7880,9 @@ function sessionImportDark(){
 
       ensureGasStorage();
       sanitizeGasParticleCounts();
+      sanitizeGoals();
+      selectedGoal = Math.max(0, Math.min(selectedGoal, (simState.goals.length||1)-1));
+      if(device && goalPosBuffer && goalWeightBuffer) writeGoalData();
 
       _uiPending.rebuild = true;
       // Po imporcie odśwież sloty drzew w sensorBuffer — gases mogą mieć tree.enabled
@@ -8838,6 +9007,83 @@ function drawParticlesPanel(ui){
   }
 }
 
+// ── Panel CELE ────────────────────────────────────────────────────────
+let selectedGoal = 0;
+function drawGoalsPanel(ui){
+  const goals = simState.goals;
+
+  // Globalna siła celów
+  ui.row('sim.goalStrength', REG.params['sim.goalStrength']);
+
+  // Dodawanie / usuwanie
+  const act = ui.buttonGroup([
+    {label:'Dodaj cel', icon: ICONS.emiter, disabled: goals.length >= MAX_GOALS},
+    {label:'Usuń', color: UI_COLORS.negative, disabled: goals.length === 0},
+  ]);
+  if(act === 0 && goals.length < MAX_GOALS){
+    goals.push(createDefaultGoal(0.5, 0.5));
+    selectedGoal = goals.length - 1;
+    writeGoalData(); renderOverlay();
+  }
+  if(act === 1 && goals.length > 0){
+    goals.splice(selectedGoal, 1);
+    selectedGoal = Math.max(0, selectedGoal - 1);
+    writeGoalData(); renderOverlay();
+    return;
+  }
+
+  if(goals.length === 0){
+    ui.display('Brak celów', '');
+    ui.display('Dodaj cel', '→ przeciągaj na canvas');
+    return;
+  }
+
+  // Zakładki celów: G1, G2, ...
+  const n = goals.length;
+  const ctx = ui.ctx;
+  const p = ui.p;
+  const perRow = Math.min(n, 8);
+  const tw = Math.floor((ui.W - p*2) / perRow);
+  const th = 20;
+  for(let i=0;i<n;i++){
+    const col = i % perRow;
+    const rowI = Math.floor(i / perRow);
+    const tx = p + col*tw;
+    const ty = ui.y + rowI*(th+2);
+    const active = i === selectedGoal;
+    const hov = ui.isHov(tx, ty, tw-2, th);
+    if(hov && Input.clicked && !ui.dropdown) selectedGoal = i;
+    const c = active ? ui.T.acc : (hov ? ui.T.line : ui.T.block);
+    ctx.fillStyle = c;
+    ctx.fillRect(tx, ty, tw-2, th);
+    ctx.fillStyle = active ? '#000' : ui.T.text;
+    ctx.font = (active?'bold ':'')+'10px "Inter",system-ui,sans-serif';
+    ctx.textAlign='center';
+    ctx.fillText('G'+(i+1), tx+(tw-2)/2, ty+13);
+    ctx.textAlign='left';
+  }
+  ui.y += Math.ceil(n/perRow)*(th+2) + 6;
+
+  if(selectedGoal >= n) selectedGoal = n-1;
+  const gi = selectedGoal;
+
+  ui.section('goal.pos','Pozycja celu', ui.T.acc);
+  ui.row(`goal${gi}.x`, REG.params[`goal${gi}.x`]);
+  ui.row(`goal${gi}.y`, REG.params[`goal${gi}.y`]);
+  ui.display('Tip', 'przeciągnij ◆ na canvas');
+
+  // Wagi per gaz — tylko aktywne warstwy
+  if(ui.section('goal.weights','Wagi gazów', UI_COLORS.gas)){
+    for(let l=0; l<simState.layerCount; l++){
+      const gp = REG.params[`goal${gi}.w${l}`];
+      if(!gp) continue;
+      const col = simState.gases[l]?.color || '#888';
+      ui.row(`goal${gi}.w${l}`, {...gp, label:`Gaz ${l+1}`, _accent: col});
+    }
+    ui.display('−1 strach', '+1 dążenie');
+  }
+}
+
 // ── Panel Debug — live stats ─────────────────────────────────────────
 function drawDebugPanel(ui){
   ui.display('Cząstki',   debugStats.particles);
@@ -9010,6 +9256,19 @@ function ensureWins(){
     icon: ICONS.sesja,
     color: '#9bd1ff',
     content: drawAudioPanel,
+    visible: false,
+    collapsed: false
+  }));
+
+  winManager.add(new FloatWin({
+    id: 'goals',
+    x: RIGHT_X,
+    y: H - 260,
+    title: tx('Cele'),
+    icon: ICONS.czasteczka,
+    color: UI_COLORS.particle || UI_COLORS.gas,
+    w: 300,
+    content: drawGoalsPanel,
     visible: false,
     collapsed: false
   }));
@@ -9907,6 +10166,63 @@ function termExecute(rawLine) {
     _termDone(); return;
   }
 
+  // ── CELE ──────────────────────────────────────────────────────────
+  // CEL DODAJ [x y]            — dodaj cel (domyślnie środek)
+  // CEL N USUŃ                 — usuń cel N (1-indexed)
+  // CEL N XY <x> <y>           — ustaw pozycję (0..1)
+  // CEL N WAGA GAZ <g> <w>     — waga celu N dla gazu g (-1..1)
+  // CEL SIŁA <v>               — globalna siła celów
+  if (tokens[0] === 'CEL' || tokens[0] === 'GOAL') {
+    const t = tokens;
+    if (t[1] === 'DODAJ' || t[1] === 'ADD') {
+      if (simState.goals.length >= MAX_GOALS) { termPush(`✗ CEL — max ${MAX_GOALS}`, 'err'); _termDone(); return; }
+      const x = t[2] !== undefined ? clamp(parseFloat(t[2]), 0, 1) : 0.5;
+      const y = t[3] !== undefined ? clamp(parseFloat(t[3]), 0, 1) : 0.5;
+      simState.goals.push(createDefaultGoal(Number.isFinite(x)?x:0.5, Number.isFinite(y)?y:0.5));
+      selectedGoal = simState.goals.length - 1;
+      writeGoalData(); renderOverlay();
+      termPush(`✓ CEL dodany → G${simState.goals.length}`, 'ok');
+      _termDone(); return;
+    }
+    if (t[1] === 'SIŁA' || t[1] === 'SILA' || t[1] === 'STRENGTH') {
+      const v = parseFloat(t[2]);
+      if (Number.isFinite(v)) { simState.goalStrength = Math.max(0, v); writeSimData(); termPush(`✓ CEL siła ${v}`, 'ok'); }
+      else termPush('✗ CEL SIŁA <wartość>', 'err');
+      _termDone(); return;
+    }
+    // CEL N ...
+    const gi = parseInt(t[1]) - 1;
+    const goal = simState.goals[gi];
+    if (!goal) { termPush(`✗ CEL — brak celu ${t[1]}`, 'err'); _termDone(); return; }
+    if (t[2] === 'USUŃ' || t[2] === 'USUN' || t[2] === 'REMOVE') {
+      simState.goals.splice(gi, 1);
+      selectedGoal = Math.max(0, Math.min(selectedGoal, simState.goals.length-1));
+      writeGoalData(); renderOverlay();
+      termPush(`✓ CEL ${gi+1} usunięty`, 'ok');
+    } else if (t[2] === 'XY') {
+      const x = parseFloat(t[3]), y = parseFloat(t[4]);
+      if (Number.isFinite(x) && Number.isFinite(y)) {
+        goal.x = clamp(x,0,1); goal.y = clamp(y,0,1);
+        writeGoalData(); renderOverlay();
+        termPush(`✓ CEL ${gi+1} XY ${goal.x.toFixed(3)} ${goal.y.toFixed(3)}`, 'ok');
+      } else termPush('✗ CEL N XY <x> <y>', 'err');
+    } else if (t[2] === 'WAGA' || t[2] === 'WEIGHT') {
+      // CEL N WAGA GAZ <g> <w>
+      if (t[3] === 'GAZ' || t[3] === 'GAS') {
+        const l = parseInt(t[4]) - 1;
+        const w = parseFloat(t[5]);
+        if (l >= 0 && l < MAX_LAYERS && Number.isFinite(w)) {
+          goal.w[l] = clamp(w, -1, 1);
+          writeGoalData();
+          termPush(`✓ CEL ${gi+1} waga gaz ${l+1} = ${goal.w[l].toFixed(2)}`, 'ok');
+        } else termPush('✗ CEL N WAGA GAZ <g> <w>', 'err');
+      } else termPush('✗ CEL N WAGA GAZ <g> <w>', 'err');
+    } else {
+      termPush('✗ CEL — DODAJ | N USUŃ | N XY | N WAGA GAZ | SIŁA', 'err');
+    }
+    _termDone(); return;
+  }
+
   const verb = TERM_VERBS[tokens[0]];
   if (!verb) {
     termPush(`✗ "${tokens[0]}"`, 'err');
@@ -10621,6 +10937,7 @@ function drawSidebarContent(ui){
     {id:'sim',       icon: ICONS.symulator},
     {id:'gas',       icon: ICONS.gazy},
     {id:'particles', icon: ICONS.czasteczka},
+    {id:'goals',     icon: ICONS.czasteczka},
     {id:'amanda',    icon: ICONS.amanda},
     null, // separator
     {id:'audio',     icon: ICONS.icoAudio},
@@ -10884,6 +11201,33 @@ function renderOverlay(){
     }
   }
 
+  // ── Cele (diamenty) ─────────────────────────────────────────────────────
+  for(let gi=0; gi<(simState.goals?.length||0); gi++){
+    const goal = simState.goals[gi];
+    if(!goal) continue;
+    const gp = worldToScreen(goal.x, goal.y);
+    const active = gi === selectedGoal && winManager.get('goals')?.visible;
+    const hasW = goalHasAnyWeight(goal);
+    const r = (active ? 11 : 8) * dpr;
+    overlayCtx.save();
+    // diament
+    overlayCtx.translate(gp.x, gp.y);
+    overlayCtx.rotate(Math.PI/4);
+    overlayCtx.strokeStyle = hasW ? 'rgba(120,230,160,0.95)' : 'rgba(150,150,150,0.55)';
+    overlayCtx.fillStyle   = hasW ? 'rgba(120,230,160,0.18)' : 'rgba(150,150,150,0.10)';
+    overlayCtx.lineWidth = (active ? 2 : 1.3) * dpr;
+    overlayCtx.beginPath();
+    overlayCtx.rect(-r, -r, 2*r, 2*r);
+    overlayCtx.fill(); overlayCtx.stroke();
+    overlayCtx.restore();
+    // etykieta
+    overlayCtx.fillStyle = hasW ? 'rgba(120,230,160,0.95)' : 'rgba(150,150,150,0.6)';
+    overlayCtx.font = `${10*dpr}px "Inter",system-ui,sans-serif`;
+    overlayCtx.textAlign = 'center';
+    overlayCtx.fillText('G'+(gi+1), gp.x, gp.y - r - 4*dpr);
+    overlayCtx.textAlign = 'left';
+  }
+
   // ── Observed particles overlay ─────────────────────────────────────────────
   for(const op of observed.particles){
     if(op.trail.length < 2) continue;
@@ -10933,6 +11277,7 @@ function zoomAtClient(clientX, clientY, factor){
 function clearCvDrag(){
   dragMode='none';
   dragEmitGi=-1;
+  dragGoalGi=-1;
   pinchState=null;
   cvWrap.classList.remove('dragging-emitter');
   cvWrap.classList.remove('panning');
@@ -10965,6 +11310,15 @@ cvWrap.addEventListener('pointerdown', e=>{
     return;
   }
   if(activeCvPointers.size>1) return;
+  const goalHit=findGoal(e.clientX,e.clientY);
+  if(goalHit>=0){
+    selectedGoal=goalHit;
+    dragMode='goal';
+    dragGoalGi=goalHit;
+    cvWrap.classList.add('dragging-emitter');
+    moveGoal(e);
+    return;
+  }
   const hit=findEmitter(e.clientX,e.clientY);
   if(hit>=0){
     selectedLayer=hit;
@@ -11027,10 +11381,14 @@ window.addEventListener('pointermove', e=>{
   } else if(dragMode==='emitter'){
     moveEmitter(e);
     if(e.pointerType==='touch') e.preventDefault();
+  } else if(dragMode==='goal'){
+    moveGoal(e);
+    if(e.pointerType==='touch') e.preventDefault();
   } else if(dragMode==='none' && !winManager.hitAny(e.clientX, e.clientY, uiCanvas.height)){
     // Hover cursor — pokaż wskaźnik gdy mysz nad emiterem (tryb punktowy)
     const hovEmit = findEmitter(e.clientX, e.clientY);
-    cvWrap.style.cursor = hovEmit >= 0 ? 'crosshair' : 'default';
+    const hovGoal = findGoal(e.clientX, e.clientY);
+    cvWrap.style.cursor = (hovEmit >= 0 || hovGoal >= 0) ? 'crosshair' : 'default';
   }
 },{passive:false});
 cvWrap.addEventListener('auxclick', e=>{ if(e.button===1) e.preventDefault(); });
@@ -11199,6 +11557,8 @@ function rebuildTrailBindGroups(){
     {binding:5, resource: trailViews[i]},
     {binding:6, resource:{buffer:brownSensorBuffer}},
     {binding:7, resource: commonMapView},
+    {binding:8, resource:{buffer:goalPosBuffer}},
+    {binding:9, resource:{buffer:goalWeightBuffer}},
   ]}));
   fadeBindGroups = [0,1].map(i=>device.createBindGroup({layout: fadePipeline.getBindGroupLayout(0), entries:[
     {binding:0, resource: trailSampler},
@@ -11254,6 +11614,12 @@ async function init(){
   sensorBuffer = device.createBuffer({size: sensorData.byteLength, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
   createBitmapPlaceholder();
   brownSensorBuffer = device.createBuffer({size: brownSensorData.byteLength, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
+
+  // ── CELE GPU buffers ──────────────────────────────────────────────────
+  // goalPosBuffer:    MAX_GOALS × vec4f  (x, y, _, _)
+  // goalWeightBuffer: MAX_GOALS × MAX_LAYERS f32  (waga celu g dla gazu l)
+  goalPosBuffer    = device.createBuffer({size: MAX_GOALS * 4 * 4, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
+  goalWeightBuffer = device.createBuffer({size: MAX_GOALS * MAX_LAYERS * 4, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
 
   // ── AMANDA GPU buffers ────────────────────────────────────────────────
   // amandaOut layout: [0..MAX_LAYERS-1] = sampler result vec4f, [MAX_LAYERS..2*MAX_LAYERS-1] = emitter pos vec4f
@@ -11374,6 +11740,7 @@ function rebuild(){
   particleBuffer = device.createBuffer({size: particleCount * PARTICLE_FLOATS * 4, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC});
   createCommonMapTarget();
   writePresetBuffers();
+  writeGoalData();
   writeLayerData(false);
   writeSimData();
   device.queue.writeBuffer(particleBuffer, 0, buildParticles(particleCount, simState.layerCount));
