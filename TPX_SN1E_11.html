@@ -748,8 +748,10 @@ const SPAWN_OPTIONS = [
 // Cel = punkt XY w world space [0,1]² z wagą per gaz w [-1,1].
 // +waga = dążenie, -waga = strach. Waga 0 = gaz ignoruje cel.
 function createDefaultGoal(x=0.5, y=0.5){
-  return { x, y, w: new Float32Array(MAX_LAYERS) };
+  return { x, y, radius: 0.5, falloff: 0, w: new Float32Array(MAX_LAYERS) };
 }
+// falloff: 0=brak(global) 1=liniowy 2=kwadratowy 3=gauss 4=odwrotność 5=odwrotność²
+const GOAL_FALLOFF_OPTS = ['Brak · global', 'Liniowy', 'Kwadratowy', 'Gauss', '1/d', '1/d²'];
 // Czy cel jest aktywny dla jakiegokolwiek gazu (do renderu/skip)
 function goalHasAnyWeight(goal){
   if(!goal || !goal.w) return false;
@@ -762,10 +764,12 @@ function sanitizeGoals(){
   simState.goals = simState.goals.slice(0, MAX_GOALS).map(g=>{
     const x = Number.isFinite(g?.x) ? g.x : 0.5;
     const y = Number.isFinite(g?.y) ? g.y : 0.5;
+    const radius  = Number.isFinite(g?.radius)  ? Math.max(0.01, Math.min(2, g.radius)) : 0.5;
+    const falloff = Number.isInteger(g?.falloff) ? Math.max(0, Math.min(5, g.falloff)) : 0;
     const w = new Float32Array(MAX_LAYERS);
     const src = g?.w;
     if(src){ for(let i=0;i<MAX_LAYERS;i++){ const v = Number(src[i]); w[i] = Number.isFinite(v) ? Math.max(-1,Math.min(1,v)) : 0; } }
-    return { x, y, w };
+    return { x, y, radius, falloff, w };
   });
 }
 
@@ -3108,8 +3112,8 @@ function writeGoalData(){
     const goal = goals[g];
     goalPosData[g*4+0] = goal ? goal.x : 0;
     goalPosData[g*4+1] = goal ? goal.y : 0;
-    goalPosData[g*4+2] = 0;
-    goalPosData[g*4+3] = 0;
+    goalPosData[g*4+2] = goal ? (goal.radius ?? 0.5) : 0.5;
+    goalPosData[g*4+3] = goal ? (goal.falloff ?? 0) : 0;
     for(let l=0; l<MAX_LAYERS; l++){
       goalWeightData[g*MAX_LAYERS + l] = (goal && goal.w) ? (goal.w[l]||0) : 0;
     }
@@ -3709,11 +3713,27 @@ fn computeGoalVec(pos:vec2f, layerIndex:u32) -> vec2f {
   for(var g:u32=0u; g<gc; g=g+1u){
     let w = goalWeights[g * ${MAX_LAYERS}u + layerIndex];
     if(abs(w) < 0.0001){ continue; }
-    let gp = goalPos[g].xy;
-    let d = gp - pos;
+    let gd = goalPos[g];
+    let d = gd.xy - pos;
     let dl = length(d);
     if(dl < 0.0001){ continue; }
-    acc = acc + (d / dl) * w;
+    let radius  = max(0.01, gd.z);
+    let falloff = i32(gd.w + 0.5);
+    let t = dl / radius;            // znormalizowana odległość
+    var mult = 1.0;
+    if(falloff == 1){            // liniowy: pełna w centrum, 0 na promieniu
+      mult = max(0.0, 1.0 - t);
+    } else if(falloff == 2){     // kwadratowy
+      let m = max(0.0, 1.0 - t); mult = m * m;
+    } else if(falloff == 3){     // gauss
+      mult = exp(-t * t * 4.0);
+    } else if(falloff == 4){     // 1/d (asymptota, nie zeruje)
+      mult = 1.0 / (1.0 + t);
+    } else if(falloff == 5){     // 1/d² (jak grawitacja)
+      mult = 1.0 / (1.0 + t * t);
+    }
+    // falloff == 0 → mult pozostaje 1.0 (global, jak dotąd)
+    acc = acc + (d / dl) * (w * mult);
   }
   return acc;
 }
@@ -3821,6 +3841,9 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32)->vec4f{
     }
     let goalMetric = gvl * sim.goalStrength;
     if(goalMetric > bestMindMetric){ bestMindMetric = goalMetric; bestMindDir = goalDir; hasMind = true; }
+    // Cel musi móc przebić też "skok do ciała" (body) — inaczej presety z bliskimi
+    // sensorami (człowiek/mandala) zagłuszają cel. Jeśli cel-jako-mind > body, body traci priorytet.
+    if(hasMind && bestMindMetric > bestBodyMetric){ hasBody = false; }
   }
 
   let flags = select(0.0,1.0,hasBody) + select(0.0,2.0,hasMind) + fallbackAngle*0.0001;
@@ -4898,6 +4921,13 @@ function registerGoalParams(){
       fmt:v=>(v/1000).toFixed(3),
       get:()=>Math.round(((goal()?.y)??0.5)*1000),
       set:v=>{ if(goal()){ goal().y = clamp(v/1000,0,1); writeGoalData(); renderOverlay(); } }});
+    regParam({id:`goal${gi}.radius`,label:`Cel ${gi} · promień`,type:'number',min:1,max:200,step:1,
+      fmt:v=>(v/100).toFixed(2),
+      get:()=>Math.round(((goal()?.radius)??0.5)*100),
+      set:v=>{ if(goal()){ goal().radius = Math.max(0.01, v/100); writeGoalData(); renderOverlay(); } }});
+    regParam({id:`goal${gi}.falloff`,label:`Cel ${gi} · tłumienie`,type:'list',opts:GOAL_FALLOFF_OPTS,
+      get:()=>(goal()?.falloff)??0,
+      set:v=>{ if(goal()){ goal().falloff = v|0; writeGoalData(); renderOverlay(); } }});
     for(let l=0; l<MAX_LAYERS; l++){
       regParam({id:`goal${gi}.w${l}`,label:`Cel ${gi} · waga gaz ${l}`,type:'number',min:-100,max:100,step:5,
         fmt:v=>(v/100).toFixed(2),
@@ -9070,6 +9100,8 @@ function drawGoalsPanel(ui){
   ui.section('goal.pos','Pozycja celu', ui.T.acc);
   ui.row(`goal${gi}.x`, REG.params[`goal${gi}.x`]);
   ui.row(`goal${gi}.y`, REG.params[`goal${gi}.y`]);
+  ui.row(`goal${gi}.radius`, REG.params[`goal${gi}.radius`]);
+  ui.row(`goal${gi}.falloff`, REG.params[`goal${gi}.falloff`]);
   ui.display('Tip', 'przeciągnij ◆ na canvas');
 
   // Wagi per gaz — tylko aktywne warstwy
@@ -10206,6 +10238,17 @@ function termExecute(rawLine) {
         writeGoalData(); renderOverlay();
         termPush(`✓ CEL ${gi+1} XY ${goal.x.toFixed(3)} ${goal.y.toFixed(3)}`, 'ok');
       } else termPush('✗ CEL N XY <x> <y>', 'err');
+    } else if (t[2] === 'PROMIEŃ' || t[2] === 'PROMIEN' || t[2] === 'RADIUS') {
+      const r = parseFloat(t[3]);
+      if (Number.isFinite(r)) { goal.radius = Math.max(0.01, r); writeGoalData(); renderOverlay(); termPush(`✓ CEL ${gi+1} promień ${goal.radius.toFixed(2)}`, 'ok'); }
+      else termPush('✗ CEL N PROMIEŃ <r>', 'err');
+    } else if (t[2] === 'TŁUMIENIE' || t[2] === 'TLUMIENIE' || t[2] === 'FALLOFF') {
+      // wartości: 0/BRAK 1/LINIOWY 2/KWADRAT 3/GAUSS 4 5  — lub liczba
+      const map = {'BRAK':0,'GLOBAL':0,'LINIOWY':1,'LINIA':1,'KWADRAT':2,'KWADRATOWY':2,'GAUSS':3};
+      let f = map[t[3]];
+      if (f === undefined) f = parseInt(t[3]);
+      if (Number.isInteger(f) && f>=0 && f<=5) { goal.falloff = f; writeGoalData(); renderOverlay(); termPush(`✓ CEL ${gi+1} tłumienie ${GOAL_FALLOFF_OPTS[f]}`, 'ok'); }
+      else termPush('✗ CEL N TŁUMIENIE <BRAK|LINIOWY|KWADRAT|GAUSS|4|5>', 'err');
     } else if (t[2] === 'WAGA' || t[2] === 'WEIGHT') {
       // CEL N WAGA GAZ <g> <w>
       if (t[3] === 'GAZ' || t[3] === 'GAS') {
@@ -11209,6 +11252,16 @@ function renderOverlay(){
     const active = gi === selectedGoal && winManager.get('goals')?.visible;
     const hasW = goalHasAnyWeight(goal);
     const r = (active ? 11 : 8) * dpr;
+    // Promień działania (tylko gdy tłumienie != brak)
+    if(hasW && (goal.falloff||0) !== 0 && goal.radius){
+      const rPx = goal.radius * Math.min(overlayCanvas.width, overlayCanvas.height) * (scale||1);
+      overlayCtx.save();
+      overlayCtx.strokeStyle = 'rgba(120,230,160,0.18)';
+      overlayCtx.lineWidth = 1*dpr;
+      overlayCtx.setLineDash([3*dpr, 6*dpr]);
+      overlayCtx.beginPath(); overlayCtx.arc(gp.x, gp.y, rPx, 0, Math.PI*2); overlayCtx.stroke();
+      overlayCtx.restore();
+    }
     overlayCtx.save();
     // diament
     overlayCtx.translate(gp.x, gp.y);
