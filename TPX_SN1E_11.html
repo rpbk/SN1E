@@ -2758,6 +2758,79 @@ function getVoteRatio(gi){
   return _voteRatios[gi]?.ratio ?? 0;
 }
 
+// ── ANALITYKA gazów ───────────────────────────────────────────────────────
+// Próbkuje pełne cząstki, grupuje po gazie, liczy min/max/średnią parametrów.
+// Tania (próbka co kilka klatek), reużywa wzorzec layer/vote sample.
+let anaSampleBuf = null, anaSamplePend = false, anaSampleTick = 0;
+const ANA_SAMPLE_N = 8192, ANA_SAMPLE_INTERVAL = 8;
+let _gasAnalytics = {};   // {gi: {count, params:{energia:{min,max,mean}, ...}}}
+const ANA_FIELDS = [
+  {key:'energia',   off:8,  norm:false},
+  {key:'wiek',      off:9,  norm:false},
+  {key:'charakter', off:10, norm:false},
+  {key:'pamiec',    off:11, norm:false},
+  {key:'niepokoj',  off:7,  norm:false},
+  {key:'glos',      off:12, norm:false},
+];
+function ensureAnaBuf(){
+  if(!anaSampleBuf && device){
+    anaSampleBuf = device.createBuffer({size: ANA_SAMPLE_N * PARTICLE_FLOATS * 4, usage: GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
+  }
+}
+function anaSampleSchedule(encoder){
+  // tylko gdy panel Analityka otwarty — nie marnujemy pasma inaczej
+  if(!winManager.get('analytics')?.visible) return;
+  ensureAnaBuf();
+  if(!anaSampleBuf || anaSamplePend || anaSampleBuf.mapState !== 'unmapped') return;
+  if((++anaSampleTick % ANA_SAMPLE_INTERVAL) !== 0) return;
+  const stride = PARTICLE_FLOATS * 4;
+  const step = Math.max(1, Math.floor(particleCount / ANA_SAMPLE_N));
+  const n = Math.min(ANA_SAMPLE_N, particleCount);
+  for(let i = 0; i < n; i++){
+    const pIdx = Math.min((i * step) % particleCount, particleCount - 1);
+    encoder.copyBufferToBuffer(particleBuffer, pIdx * stride, anaSampleBuf, i * stride, stride);
+  }
+  anaSamplePend = true;
+}
+function anaSampleMapAsync(){
+  if(!anaSamplePend || !anaSampleBuf || anaSampleBuf.mapState !== 'unmapped') return;
+  anaSamplePend = false;
+  anaSampleBuf.mapAsync(GPUMapMode.READ).then(()=>{
+    const raw = new Float32Array(anaSampleBuf.getMappedRange().slice(0));
+    anaSampleBuf.unmap();
+    const n = Math.floor(raw.length / PARTICLE_FLOATS);
+    const acc = {};
+    for(let i = 0; i < n; i++){
+      const base = i * PARTICLE_FLOATS;
+      const life = raw[base+4];
+      if(life <= 0) continue;                     // pomiń martwe
+      const gi = Math.round(raw[base+6]);
+      if(!acc[gi]){
+        acc[gi] = {count:0, p:{}};
+        for(const f of ANA_FIELDS) acc[gi].p[f.key] = {min:Infinity, max:-Infinity, sum:0};
+        acc[gi].p.predkosc = {min:Infinity, max:-Infinity, sum:0};
+      }
+      const a = acc[gi]; a.count++;
+      for(const f of ANA_FIELDS){
+        const v = raw[base+f.off];
+        const s = a.p[f.key];
+        if(v<s.min) s.min=v; if(v>s.max) s.max=v; s.sum+=v;
+      }
+      const sp = Math.hypot(raw[base+2], raw[base+3]);
+      const ps = a.p.predkosc; if(sp<ps.min)ps.min=sp; if(sp>ps.max)ps.max=sp; ps.sum+=sp;
+    }
+    const out = {};
+    for(const [gi,a] of Object.entries(acc)){
+      const params = {};
+      for(const [k,s] of Object.entries(a.p)){
+        params[k] = {min: s.min===Infinity?0:s.min, max: s.max===-Infinity?0:s.max, mean: a.count>0 ? s.sum/a.count : 0};
+      }
+      out[parseInt(gi)] = {count:a.count, params};
+    }
+    _gasAnalytics = out;
+  }).catch(()=>{});
+}
+
 function pickParticle(clientX, clientY){
   if(!device || !particleBuffer || particleCount === 0) return;
   const dpr = Math.min(devicePixelRatio||1, 2);
@@ -4203,7 +4276,7 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
   let deathMode   = i32(lp.deathMode   + 0.5);
   let velocityMode = i32(lp.fieldInfo.x + 0.5); // 0 random, 1 keep, 2 emitter
 
-  var isDead = p.pos.x < -0.5;
+  var isDead = p.pos.x < -0.5 || p.life <= 0.0;
   if (!isDead && deathMode > 0) {
     p.life -= sim.dt * (60.0 / lifespan);
   }
@@ -9525,6 +9598,76 @@ function drawRulesPanel(ui){
   }
 }
 
+// ── Panel ANALITYKA ───────────────────────────────────────────────────
+// Agregaty per gaz: liczność, głos, oraz min–średnia–max parametrów cząstek.
+// Pomaga zobaczyć rozpiętości zanim ustawisz reguły/cele.
+const ANA_LABELS = {energia:'Energia', wiek:'Wiek', charakter:'Charakter', pamiec:'Pamięć', niepokoj:'Niepokój', glos:'Głos', predkosc:'Prędkość'};
+const ANA_RANGES = {  // dziedzina dla skali paska [domMin, domMax]
+  energia:[0,1], wiek:[0,15], charakter:[-1,1], pamiec:[0,1], niepokoj:[0,1], glos:[0,1], predkosc:[0,0.02]
+};
+function drawAnalyticsPanel(ui){
+  const gi = selectedLayer;
+  const a = _gasAnalytics[gi];
+  const ctx = ui.ctx, p = ui.p;
+
+  ui.display('Wybrany gaz', `Gaz ${gi+1}`, simState.gases[gi]?.color);
+
+  if(!a || a.count === 0){
+    ui.display('Status', winManager.get('analytics')?.visible ? 'próbkuję…' : '—');
+    ui.display('Wskazówka', 'panel liczy gdy otwarty');
+    return;
+  }
+
+  ui.display('Cząstek (próbka)', `~${Math.round(a.count/ANA_SAMPLE_N*particleCount).toLocaleString()}`);
+  const vr = _voteRatios[gi];
+  if(vr) ui.display('Głos TAK', `${(vr.ratio*100).toFixed(0)}%`);
+
+  ui.section('ana.ranges','Rozpiętości parametrów', ui.T.acc);
+
+  // Własny rysownik: min──[średnia]──max na pasku dziedziny
+  const drawRange = (key)=>{
+    const s = a.params[key];
+    if(!s) return;
+    const [dmin,dmax] = ANA_RANGES[key] || [0,1];
+    const span = Math.max(0.0001, dmax-dmin);
+    const x2 = p + Math.floor((ui.W - p*2)*0.30);
+    const barX = x2;
+    const barW = ui.W - barX - p - 4;
+    const rowH = ui.rowH;
+    const y = ui.y;
+    // label
+    ctx.fillStyle = ui.T.dim;
+    ctx.font = '11px "Inter",system-ui,sans-serif';
+    ctx.fillText(ANA_LABELS[key]||key, p+4, y+15);
+    // tor
+    ctx.fillStyle = UI_COLORS.barBg;
+    ctx.beginPath(); ctx.roundRect(barX, y+5, barW, rowH-10, 3); ctx.fill();
+    // min-max span
+    const tMin = Math.max(0,Math.min(1,(s.min-dmin)/span));
+    const tMax = Math.max(0,Math.min(1,(s.max-dmin)/span));
+    const tMean= Math.max(0,Math.min(1,(s.mean-dmin)/span));
+    ctx.fillStyle = simState.gases[gi]?.color || ui.T.accDim;
+    ctx.globalAlpha = 0.35;
+    ctx.beginPath(); ctx.roundRect(barX + barW*tMin, y+5, Math.max(2,barW*(tMax-tMin)), rowH-10, 3); ctx.fill();
+    ctx.globalAlpha = 1;
+    // znacznik średniej
+    ctx.fillStyle = ui.T.text;
+    ctx.fillRect(barX + barW*tMean - 1, y+3, 2, rowH-6);
+    // wartości liczbowe pod paskiem? — kompaktowo w tooltipie min/max po prawej
+    ctx.fillStyle = ui.T.dim;
+    ctx.font = '9px "JetBrains Mono",monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText(`${s.min.toFixed(2)}–${s.max.toFixed(2)}`, ui.W - p - 2, y+15);
+    ctx.textAlign = 'left';
+    ui.y += rowH + ui.gap;
+  };
+
+  for(const k of ['energia','wiek','charakter','niepokoj','predkosc','pamiec','glos']) drawRange(k);
+
+  ui.display('', 'jasny pas = min–max');
+  ui.display('', 'kreska = średnia');
+}
+
 // ── Panel Debug — live stats ─────────────────────────────────────────
 function drawDebugPanel(ui){
   ui.display('Cząstki',   debugStats.particles);
@@ -9710,6 +9853,19 @@ function ensureWins(){
     color: UI_COLORS.particle || UI_COLORS.gas,
     w: 300,
     content: drawGoalsPanel,
+    visible: false,
+    collapsed: false
+  }));
+
+  winManager.add(new FloatWin({
+    id: 'analytics',
+    x: RIGHT_X,
+    y: 60,
+    title: tx('Analityka'),
+    icon: ICONS.debog,
+    color: UI_COLORS.debug,
+    w: 320,
+    content: drawAnalyticsPanel,
     visible: false,
     collapsed: false
   }));
@@ -11452,6 +11608,7 @@ function drawSidebarContent(ui){
     {id:'particles', icon: ICONS.czasteczka},
     {id:'goals',     icon: ICONS.czasteczka},
     {id:'rules',     icon: ICONS.czasteczka},
+    {id:'analytics', icon: ICONS.debog},
     {id:'amanda',    icon: ICONS.amanda},
     null, // separator
     {id:'audio',     icon: ICONS.icoAudio},
@@ -12433,6 +12590,7 @@ function frame(t){
     observeScheduleReadback(encoder);
     layerSampleSchedule(encoder);
     voteSampleSchedule(encoder);
+    anaSampleSchedule(encoder);
     device.queue.submit([encoder.finish()]);
     recCopyFrame(t); // tylko po submicie — gotowa klatka GPU
     sessionRecTick(); // snapshot simState/view jeśli SESSION RECORDER aktywny
@@ -12441,6 +12599,7 @@ function frame(t){
     observeStartMapAsync();
     layerSampleMapAsync();
     voteSampleMapAsync();
+    anaSampleMapAsync();
   }
 
   if(simState.amandaMode) updateDnaDots();
