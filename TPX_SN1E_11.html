@@ -137,8 +137,39 @@ const STATIC_PRESET_COUNT = 16;          // sloty 0..15 = statyczne presety (SEN
 const TREE_PRESET_OFFSET  = STATIC_PRESET_COUNT;   // sloty 16..(16+MAX_LAYERS-1) = per-gaz drzewa
 const MAX_PRESETS = STATIC_PRESET_COUNT + MAX_LAYERS;
 const TREE_MAX_DEPTH = 5;                // 2^(5+1)-1 = 63 ≤ MAX_SAMPLES (64)
-const PARTICLE_FLOATS = 12;
+const PARTICLE_FLOATS = 14;   // pos(2) vel(2) life seed layer anxiety energy age character memory vote _pad
 const MAX_GOALS = 32;                    // cele — XY w world space [0,1]² + waga per gaz
+const RULES_PER_GAS = 8;                  // reguły cząstki — stała pula per gaz
+
+// Parametry cząstki dostępne w warunkach reguł (lewa strona / RHS param)
+// Indeks = pozycja w enumie WGSL. NIE zmieniać kolejności (zapisywane w .light).
+const RULE_PARAMS = [
+  {id:'energia',   wgsl:0, label:'Energia'},
+  {id:'wiek',      wgsl:1, label:'Wiek'},
+  {id:'charakter', wgsl:2, label:'Charakter'},
+  {id:'pamiec',    wgsl:3, label:'Pamięć'},
+  {id:'anxiety',   wgsl:4, label:'Niepokój'},
+  {id:'predkosc',  wgsl:5, label:'Prędkość'},
+  {id:'glos',      wgsl:6, label:'Głos'},
+  {id:'x',         wgsl:7, label:'Pozycja X'},
+  {id:'y',         wgsl:8, label:'Pozycja Y'},
+  {id:'zycie',     wgsl:9, label:'Życie'},
+];
+const RULE_OPS = ['>', '<', '>=', '<=', '==', '!='];   // wgsl idx = pozycja
+const RULE_ACTIONS = [
+  {id:'brak',     wgsl:0, label:'— brak —',   terminal:false, needsParam:false, needsVal:false, needsTarget:false},
+  {id:'zabij',    wgsl:1, label:'Zabij',       terminal:true,  needsParam:false, needsVal:false, needsTarget:false},
+  {id:'migruj',   wgsl:2, label:'Migruj→gaz',  terminal:true,  needsParam:false, needsVal:false, needsTarget:true},
+  {id:'respawn',  wgsl:3, label:'Respawn',     terminal:true,  needsParam:false, needsVal:false, needsTarget:false},
+  {id:'teleport', wgsl:4, label:'Teleport',    terminal:true,  needsParam:false, needsVal:false, needsTarget:true},
+  {id:'ustaw',    wgsl:5, label:'Ustaw param', terminal:false, needsParam:true,  needsVal:true,  needsTarget:false},
+  {id:'dodaj',    wgsl:6, label:'Dodaj param', terminal:false, needsParam:true,  needsVal:true,  needsTarget:false},
+  {id:'mnoz',     wgsl:7, label:'Mnóż param',  terminal:false, needsParam:true,  needsVal:true,  needsTarget:false},
+  {id:'glosuj',   wgsl:8, label:'Głosuj',      terminal:false, needsParam:false, needsVal:false, needsTarget:true}, // target=tryb 0NIE 1TAK 2ZMIEŃ 3LOSUJ
+];
+// Teleport target: 0=emiter gazu, 1=najbliższy cel, 2..=cel N-2  (kompaktowo: 0 emiter, 1 najbliższy cel)
+const RULE_TELEPORT_OPTS = ['Emiter', 'Najbliższy cel'];
+const RULE_VOTE_OPTS = ['Głosuj NIE', 'Głosuj TAK', 'Zmień głos', 'Losuj głos'];
 const TARGET_WORKGROUP = 1024;
 let WORKGROUP = TARGET_WORKGROUP;
 let adapterLimits = null;
@@ -209,6 +240,7 @@ function createDefaultGas(index){
     sizeDeathMin:    0.0,
     sizeDeathMax:    0.0,
     migration: { param: 0, threshold: 0.5, op: 1, target: -1 },
+    rules: Array.from({length:RULES_PER_GAS}, ()=>createDefaultRule()),
   };
 }
 
@@ -747,6 +779,48 @@ const SPAWN_OPTIONS = [
 // ─── CELE ──────────────────────────────────────────────────────────────
 // Cel = punkt XY w world space [0,1]² z wagą per gaz w [-1,1].
 // +waga = dążenie, -waga = strach. Waga 0 = gaz ignoruje cel.
+// ─── REGUŁY CZĄSTKI ────────────────────────────────────────────────────
+// Per-gaz pula RULES_PER_GAS reguł. Zasada per-gaz, ewaluacja per-cząstka (GPU).
+// Reguła: JEŻELI [param] [op] [rhs] → [akcja]. Kompiluje się do ruleBuffer.
+function createDefaultRule(){
+  return {
+    on: false,
+    param: 0,      // indeks RULE_PARAMS (lewa strona)
+    op: 1,         // indeks RULE_OPS (domyślnie '<')
+    rhsMode: 0,    // 0 = stała, 1 = parametr cząstki
+    rhsVal: 0.5,   // gdy rhsMode=0
+    rhsParam: 0,   // gdy rhsMode=1 (indeks RULE_PARAMS)
+    action: 0,     // indeks RULE_ACTIONS
+    actParam: 0,   // dla ustaw/dodaj/mnóż: który parametr cząstki
+    actVal: 0,     // wartość akcji
+    actTarget: 0,  // migruj→gaz / teleport→cel / głosuj→tryb
+  };
+}
+function ensureGasRules(g){
+  if(!g) return;
+  if(!Array.isArray(g.rules) || g.rules.length !== RULES_PER_GAS){
+    const old = Array.isArray(g.rules) ? g.rules : [];
+    g.rules = Array.from({length:RULES_PER_GAS}, (_,i)=> old[i] ? sanitizeRule(old[i]) : createDefaultRule());
+  }
+}
+function sanitizeRule(r){
+  const d = createDefaultRule();
+  if(!r || typeof r !== 'object') return d;
+  return {
+    on: !!r.on,
+    param: clampInt(r.param, 0, RULE_PARAMS.length-1, 0),
+    op: clampInt(r.op, 0, RULE_OPS.length-1, 1),
+    rhsMode: clampInt(r.rhsMode, 0, 1, 0),
+    rhsVal: Number.isFinite(r.rhsVal) ? r.rhsVal : 0.5,
+    rhsParam: clampInt(r.rhsParam, 0, RULE_PARAMS.length-1, 0),
+    action: clampInt(r.action, 0, RULE_ACTIONS.length-1, 0),
+    actParam: clampInt(r.actParam, 0, RULE_PARAMS.length-1, 0),
+    actVal: Number.isFinite(r.actVal) ? r.actVal : 0,
+    actTarget: clampInt(r.actTarget, 0, 31, 0),
+  };
+}
+function clampInt(v, lo, hi, def){ const n = parseInt(v); return Number.isInteger(n) ? Math.max(lo,Math.min(hi,n)) : def; }
+
 function createDefaultGoal(x=0.5, y=0.5){
   return { x, y, radius: 0.5, falloff: 0, w: new Float32Array(MAX_LAYERS) };
 }
@@ -868,8 +942,10 @@ const audioState = {
 let device, context, format;
 let simBuffer, layerBuffer, particleBuffer, sensorBuffer, presetBuffer, brownSensorBuffer;
 let goalPosBuffer, goalWeightBuffer;
+let ruleBuffer;   // MAX_LAYERS × RULES_PER_GAS × 8 floats (2× vec4f per rule)
 const goalPosData    = new Float32Array(MAX_GOALS * 4);
 const goalWeightData = new Float32Array(MAX_GOALS * MAX_LAYERS);
+const ruleData       = new Float32Array(MAX_LAYERS * RULES_PER_GAS * 8);
 // ── AMANDA GPU buffers ──────────────────────────────────────────────────
 let amandaStateBuffer = null;        // [vx,vy,active,pad] × MAX_LAYERS — CPU→GPU
 let amandaOutBuffer   = null;        // [dirX,dirY,metric,flags] × MAX_LAYERS — GPU→CPU
@@ -2581,10 +2657,12 @@ function observeStartMapAsync(){
         life:      raw[base+4],
         // base+5 = seed (pomijamy)
         // base+6 = layer (mamy w p.gasLayer)
+        anxiety:   raw[base+7],
         energy:    raw[base+8],
         age:       raw[base+9],
         character: raw[base+10],
         memory:    raw[base+11],
+        vote:      raw[base+12],
       };
       p.trail.push({x: p.latest.x, y: p.latest.y});
       if(p.trail.length > MAX_TRAIL) p.trail.shift();
@@ -2627,6 +2705,59 @@ function layerSampleMapAsync(){
     _layerCounts = result;
   }).catch(()=>{});
 }
+// ── VOTE sampling ─────────────────────────────────────────────────────────
+// Stosunek yes:no per gaz, próbkowany jak layer count (bez atomics → bez contention).
+let voteSampleBuf = null, voteSamplePend = false, voteSampleTick = 0;
+const VOTE_SAMPLE_N = 4096, VOTE_SAMPLE_INTERVAL = 4;
+let _voteRatios = {};   // {gasIndex: {yes, total, ratio}}
+function ensureVoteSampleBuf(){
+  if(!voteSampleBuf && device){
+    voteSampleBuf = device.createBuffer({size: VOTE_SAMPLE_N * 2 * 4, usage: GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
+  }
+}
+function voteSampleSchedule(encoder){
+  ensureVoteSampleBuf();
+  if(!voteSampleBuf || voteSamplePend || voteSampleBuf.mapState !== 'unmapped') return;
+  if((++voteSampleTick % VOTE_SAMPLE_INTERVAL) !== 0) return;
+  const stride = PARTICLE_FLOATS * 4;
+  const layerOffset = 6 * 4;
+  const voteOffset  = 12 * 4;
+  const step = Math.max(1, Math.floor(particleCount / VOTE_SAMPLE_N));
+  for(let i = 0; i < VOTE_SAMPLE_N; i++){
+    const pIdx = Math.min((i * step) % particleCount, particleCount - 1);
+    encoder.copyBufferToBuffer(particleBuffer, pIdx * stride + layerOffset, voteSampleBuf, i*2*4, 4);
+    encoder.copyBufferToBuffer(particleBuffer, pIdx * stride + voteOffset,  voteSampleBuf, i*2*4 + 4, 4);
+  }
+  voteSamplePend = true;
+}
+function voteSampleMapAsync(){
+  if(!voteSamplePend || !voteSampleBuf || voteSampleBuf.mapState !== 'unmapped') return;
+  voteSamplePend = false;
+  voteSampleBuf.mapAsync(GPUMapMode.READ).then(()=>{
+    const raw = new Float32Array(voteSampleBuf.getMappedRange().slice(0));
+    voteSampleBuf.unmap();
+    const acc = {};
+    for(let i = 0; i < raw.length; i += 2){
+      const g = Math.round(raw[i]);
+      const v = raw[i+1] > 0.5 ? 1 : 0;
+      if(!acc[g]) acc[g] = {yes:0, total:0};
+      acc[g].total++; acc[g].yes += v;
+    }
+    const out = {};
+    for(const [g, d] of Object.entries(acc)){
+      out[parseInt(g)] = {yes:d.yes, total:d.total, ratio: d.total>0 ? d.yes/d.total : 0};
+    }
+    _voteRatios = out;
+  }).catch(()=>{});
+}
+function getVoteRatio(gi){
+  if(gi === undefined || gi < 0){
+    let yes=0,total=0; for(const d of Object.values(_voteRatios)){ yes+=d.yes; total+=d.total; }
+    return total>0 ? yes/total : 0;
+  }
+  return _voteRatios[gi]?.ratio ?? 0;
+}
+
 function pickParticle(clientX, clientY){
   if(!device || !particleBuffer || particleCount === 0) return;
   const dpr = Math.min(devicePixelRatio||1, 2);
@@ -3003,11 +3134,13 @@ function buildParticles(count, layers) {
       out[base+4]  = 1.0;                        // life
       out[base+5]  = _rng() * 1000;              // seed
       out[base+6]  = li;                         // layer
-      out[base+7]  = 0;                          // _pad (reserved)
+      out[base+7]  = 0;                          // anxiety — 0 przy narodzinach
       out[base+8]  = 0.5 + _rng() * 0.5;         // energy
       out[base+9]  = 0;                          // age — 0 przy narodzinach
       out[base+10] = (_rng()*2)-1;               // character [-1,+1]
       out[base+11] = 0;                          // memory — ostatnia wartość sensora
+      out[base+12] = 0;                          // vote — domyślnie NIE (0)
+      out[base+13] = 0;                          // _pad2 (reserved)
     }
   }
   
@@ -3099,6 +3232,36 @@ function getSimSize(){
     return { w: base, h: Math.max(1, Math.round(base / aspect)) };
   }
   return { w: Math.max(1, Math.round(base * aspect)), h: base };
+}
+
+// Pakuje reguły wszystkich gazów do ruleBuffer.
+// Layout per reguła (8 floatów = 2 vec4f):
+//   v0: [on*100 + action, param, op, rhsMode]   ← on i action spakowane: floor(x/100)=on, x%100=action
+//   v1: [rhsVal, rhsParam, actParam, actVal]
+//   (actTarget doklejony do v0.w przez rhsMode? nie — potrzebujemy więcej miejsca)
+// Rozszerzam do 3× vec4f (12 floatów) dla czytelności — bufor i tak mały.
+function writeRuleData(){
+  const STRIDE = 8;
+  for(let li=0; li<MAX_LAYERS; li++){
+    const g = simState.gases[li];
+    ensureGasRules(g);
+    for(let ri=0; ri<RULES_PER_GAS; ri++){
+      const r = g.rules[ri];
+      const base = (li*RULES_PER_GAS + ri) * STRIDE;
+      const active = (r.on && r.action > 0) ? 1 : 0;
+      // v0
+      ruleData[base+0] = active;
+      ruleData[base+1] = r.param;
+      ruleData[base+2] = r.op;
+      ruleData[base+3] = r.rhsMode;
+      // v1
+      ruleData[base+4] = r.rhsMode === 1 ? r.rhsParam : r.rhsVal;
+      ruleData[base+5] = r.action;
+      ruleData[base+6] = r.actParam;
+      ruleData[base+7] = (r.action===2||r.action===4||r.action===8) ? r.actTarget : r.actVal;
+    }
+  }
+  if(device && ruleBuffer) device.queue.writeBuffer(ruleBuffer, 0, ruleData);
 }
 
 function bgLuma(){ const [r,g,b]=simState.bgColor; return 0.299*r+0.587*g+0.114*b; }
@@ -3688,6 +3851,8 @@ struct Particle {
   age       : f32,   // czas życia od narodzin
   character : f32,   // biegunowość [-1,+1] kybalion gender
   memory    : f32,   // ostatnia wartość sensora
+  vote      : f32,   // binarny stan {0,1} — spin polityczny cząstki
+  _pad2     : f32,
 };
 struct PresetMeta { offset:u32, count:u32, _a:u32, _b:u32, };
 struct SensorSample { dist:f32, angle:f32, relative:f32, _pad:f32, };
@@ -3702,6 +3867,7 @@ struct SensorSample { dist:f32, angle:f32, relative:f32, _pad:f32, };
 @group(0) @binding(7) var commonMapTex : texture_2d<f32>;
 @group(0) @binding(8) var<storage, read> goalPos : array<vec4f>;        // MAX_GOALS × (x,y,_,_)
 @group(0) @binding(9) var<storage, read> goalWeights : array<f32>;      // MAX_GOALS × MAX_LAYERS
+@group(0) @binding(10) var<storage, read> rules : array<vec4f>;         // MAX_LAYERS × RULES_PER_GAS × 2 vec4f
 ${SHARED_WGSL}
 // Sumaryczny wektor "ciągnięcia do celów" dla cząstki danego gazu, w world space.
 // goalVec = Σ (waga_i × kierunekDoCelu_i). Strach (waga<0) odwraca kierunek.
@@ -3852,6 +4018,52 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32)->vec4f{
   return vec4f(0.0, 0.0, -1.0, flags);
 }
 
+// ── REGUŁY CZĄSTKI: getter/setter parametru po indeksie ──────────────────
+// Indeks zgodny z RULE_PARAMS (JS). 0energia 1wiek 2charakter 3pamięć
+// 4anxiety 5prędkość 6głos 7x 8y 9życie
+fn ruleGetParam(p: ptr<function, Particle>, idx: i32) -> f32 {
+  switch idx {
+    case 0: { return (*p).energy; }
+    case 1: { return (*p).age; }
+    case 2: { return (*p).character; }
+    case 3: { return (*p).memory; }
+    case 4: { return (*p).anxiety; }
+    case 5: { return length((*p).vel); }
+    case 6: { return (*p).vote; }
+    case 7: { return (*p).pos.x; }
+    case 8: { return (*p).pos.y; }
+    case 9: { return (*p).life; }
+    default: { return 0.0; }
+  }
+}
+// Ustaw parametr po indeksie. Prędkość (5) skaluje/ustawia wektor zachowując kierunek.
+fn ruleSetParam(p: ptr<function, Particle>, idx: i32, v: f32) {
+  switch idx {
+    case 0: { (*p).energy = clamp(v, 0.0, 1.0); }
+    case 1: { (*p).age = max(0.0, v); }
+    case 2: { (*p).character = clamp(v, -1.0, 1.0); }
+    case 3: { (*p).memory = v; }
+    case 4: { (*p).anxiety = clamp(v, 0.0, 1.0); }
+    case 5: { let l = length((*p).vel); if(l > 0.000001){ (*p).vel = (*p).vel / l * v; } else { (*p).vel = vec2f(v, 0.0); } }
+    case 6: { (*p).vote = select(0.0, 1.0, v > 0.5); }
+    case 7: { (*p).pos.x = v; }
+    case 8: { (*p).pos.y = v; }
+    case 9: { (*p).life = v; }
+    default: {}
+  }
+}
+fn ruleCompare(a: f32, op: i32, b: f32) -> bool {
+  switch op {
+    case 0: { return a > b; }
+    case 1: { return a < b; }
+    case 2: { return a >= b; }
+    case 3: { return a <= b; }
+    case 4: { return abs(a - b) < 0.0001; }
+    case 5: { return abs(a - b) >= 0.0001; }
+    default: { return false; }
+  }
+}
+
 @compute @workgroup_size(${WORKGROUP_SIZE})
 fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
   let i = gid.x;
@@ -3923,6 +4135,63 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
       p.anxiety = mix(p.anxiety, alignTarget, 0.05);
     } else {
       p.anxiety = mix(p.anxiety, 0.0, 0.02);
+    }
+  }
+
+  // ── REGUŁY CZĄSTKI ──────────────────────────────────────────────────
+  // Per-gaz pula RULES_PER_GAS, ewaluowana per-cząstka. Akcje terminalne
+  // (zabij/migruj/respawn/teleport) przerywają pętlę; kumulatywne lecą dalej.
+  let _ruleEmiIdx = u32(max(lp.rel.w, 0.0));
+  let _ruleDead = p.life <= 0.0;
+  let _ruleEmitter = i == _ruleEmiIdx;
+  if(!_ruleDead && !_ruleEmitter){
+    let ruleBase = layerIndex * ${RULES_PER_GAS}u;
+    for(var ri:u32=0u; ri<${RULES_PER_GAS}u; ri=ri+1u){
+      let v0 = rules[(ruleBase + ri) * 2u + 0u];   // active, param, op, rhsMode
+      if(v0.x < 0.5){ continue; }                  // nieaktywna
+      let v1 = rules[(ruleBase + ri) * 2u + 1u];   // rhs, action, actParam, actVal/target
+      let condParam = i32(v0.y + 0.5);
+      let op        = i32(v0.z + 0.5);
+      let rhsMode   = i32(v0.w + 0.5);
+      let lhs = ruleGetParam(&p, condParam);
+      let rhs = select(v1.x, ruleGetParam(&p, i32(v1.x + 0.5)), rhsMode == 1);
+      if(!ruleCompare(lhs, op, rhs)){ continue; }
+      let action  = i32(v1.y + 0.5);
+      let actParam = i32(v1.z + 0.5);
+      let actArg  = v1.w;
+      // ── akcje terminalne ──
+      if(action == 1){ p.life = -1.0; break; }                          // ZABIJ
+      if(action == 2){ p.layer = actArg; p.age = 0.0; break; }          // MIGRUJ→gaz (terminal)
+      if(action == 3){ p.life = -1.0; break; }                          // RESPAWN (life<0 → respawn ścieżką gazu)
+      if(action == 4){                                                   // TELEPORT
+        if(actArg < 0.5){
+          p.pos = particles[_ruleEmiIdx].pos;
+        } else {
+          let gc = u32(sim.goalCount + 0.5);
+          var bestD = 1e9; var bestP = p.pos;
+          for(var gg:u32=0u; gg<gc; gg=gg+1u){
+            let gp2 = goalPos[gg].xy;
+            let dd = distance(p.pos, gp2);
+            if(dd < bestD){ bestD = dd; bestP = gp2; }
+          }
+          p.pos = bestP;
+        }
+        break;
+      }
+      // ── akcje kumulatywne ──
+      if(action == 5){ ruleSetParam(&p, actParam, actArg); }            // USTAW
+      else if(action == 6){ ruleSetParam(&p, actParam, ruleGetParam(&p, actParam) + actArg); } // DODAJ
+      else if(action == 7){                                             // MNÓŻ (vel: skaluje wektor)
+        if(actParam == 5){ p.vel = p.vel * actArg; }
+        else { ruleSetParam(&p, actParam, ruleGetParam(&p, actParam) * actArg); }
+      }
+      else if(action == 8){                                             // GŁOSUJ
+        let mode = i32(actArg + 0.5);
+        if(mode == 0){ p.vote = 0.0; }
+        else if(mode == 1){ p.vote = 1.0; }
+        else if(mode == 2){ p.vote = 1.0 - p.vote; }
+        else { p.vote = select(0.0, 1.0, hash11(p.seed + sim.time * 3.3 + f32(i)) > 0.5); }
+      }
     }
   }
 
@@ -4352,6 +4621,8 @@ struct Particle {
   age       : f32,   // czas życia od narodzin
   character : f32,   // biegunowość [-1,+1] kybalion gender
   memory    : f32,   // ostatnia wartość sensora
+  vote      : f32,   // binarny stan {0,1} — spin polityczny cząstki
+  _pad2     : f32,
 };
 @group(0) @binding(0) var<storage, read> particles : array<Particle>;
 @group(0) @binding(1) var<uniform> sim : SimParams;
@@ -4937,6 +5208,58 @@ function registerGoalParams(){
   }
 }
 registerGoalParams();
+
+// ── REGUŁY: rejestracja parametrów per gaz × reguła ──────────────────────
+function registerRuleParams(){
+  for(let gi=0; gi<MAX_LAYERS; gi++){
+    for(let ri=0; ri<RULES_PER_GAS; ri++){
+      const rule = ()=>{ const g=simState.gases[gi]; ensureGasRules(g); return g.rules[ri]; };
+      const changed = ()=>{ writeRuleData(); };
+      regParam({id:`g${gi}.rule${ri}.on`,label:'Aktywna',type:'list',opts:['OFF','ON'],
+        get:()=>rule().on?1:0, set:v=>{ rule().on=!!v; changed(); renderUI(); }});
+      regParam({id:`g${gi}.rule${ri}.param`,label:'Parametr',type:'list',opts:RULE_PARAMS.map(p=>p.label),
+        get:()=>rule().param, set:v=>{ rule().param=v|0; changed(); }});
+      regParam({id:`g${gi}.rule${ri}.op`,label:'Operator',type:'list',opts:RULE_OPS,
+        get:()=>rule().op, set:v=>{ rule().op=v|0; changed(); }});
+      regParam({id:`g${gi}.rule${ri}.rhsMode`,label:'Próg vs',type:'list',opts:['Stała','Parametr'],
+        get:()=>rule().rhsMode, set:v=>{ rule().rhsMode=v|0; changed(); renderUI(); }});
+      regParam({id:`g${gi}.rule${ri}.rhsVal`,label:'Wartość progu',type:'number',min:-200,max:200,step:1,
+        fmt:v=>(v/100).toFixed(2),
+        get:()=>Math.round((rule().rhsVal??0.5)*100), set:v=>{ rule().rhsVal=v/100; changed(); }});
+      regParam({id:`g${gi}.rule${ri}.rhsParam`,label:'Próg = param',type:'list',opts:RULE_PARAMS.map(p=>p.label),
+        get:()=>rule().rhsParam, set:v=>{ rule().rhsParam=v|0; changed(); }});
+      regParam({id:`g${gi}.rule${ri}.action`,label:'Akcja',type:'list',opts:RULE_ACTIONS.map(a=>a.label),
+        get:()=>rule().action, set:v=>{ rule().action=v|0; changed(); renderUI(); }});
+      regParam({id:`g${gi}.rule${ri}.actParam`,label:'Param akcji',type:'list',opts:RULE_PARAMS.map(p=>p.label),
+        get:()=>rule().actParam, set:v=>{ rule().actParam=v|0; changed(); }});
+      regParam({id:`g${gi}.rule${ri}.actVal`,label:'Wartość',type:'number',min:-300,max:300,step:1,
+        fmt:v=>(v/100).toFixed(2),
+        get:()=>Math.round((rule().actVal??0)*100), set:v=>{ rule().actVal=v/100; changed(); }});
+      regParam({id:`g${gi}.rule${ri}.actTargetGas`,label:'Gaz docelowy',type:'number',min:1,max:MAX_LAYERS,step:1,
+        fmt:v=>`gaz ${v}`,
+        get:()=>(rule().actTarget|0)+1, set:v=>{ rule().actTarget=(v|0)-1; changed(); }});
+      regParam({id:`g${gi}.rule${ri}.actTargetTele`,label:'Cel teleportu',type:'list',opts:RULE_TELEPORT_OPTS,
+        get:()=>rule().actTarget, set:v=>{ rule().actTarget=v|0; changed(); }});
+      regParam({id:`g${gi}.rule${ri}.actTargetVote`,label:'Tryb głosu',type:'list',opts:RULE_VOTE_OPTS,
+        get:()=>rule().actTarget, set:v=>{ rule().actTarget=v|0; changed(); }});
+    }
+  }
+}
+registerRuleParams();
+
+// ── Fabryczne reguły — "baterie w zestawie" do nauki systemu ────────────
+// Wołane na żądanie (przycisk w panelu / skrypt), nie automatycznie.
+function loadFactoryRules(gi){
+  const g = simState.gases[gi]; if(!g) return;
+  ensureGasRules(g);
+  // R1: śmierć ze starości — JEŻELI wiek > 8 ZABIJ
+  Object.assign(g.rules[0], createDefaultRule(), {on:true, param:1, op:0, rhsMode:0, rhsVal:8.0, action:1});
+  // R2: panika — JEŻELI niepokój > 0.8 GŁOSUJ TAK
+  Object.assign(g.rules[1], createDefaultRule(), {on:true, param:4, op:0, rhsMode:0, rhsVal:0.8, action:8, actTarget:1});
+  // R3: wygłodzenie — JEŻELI energia < 0.1 ZABIJ
+  Object.assign(g.rules[2], createDefaultRule(), {on:true, param:0, op:1, rhsMode:0, rhsVal:0.1, action:1});
+  writeRuleData(); renderUI();
+}
 // ── Projekcja: stały rozmiar ekranu (CSS px) ─────────────────────────────
 const PROJ_PRESETS = [
   {v:'720p',   lbl:'720p · 1280×720',   w:1280, h:720},
@@ -7911,8 +8234,10 @@ function sessionImportDark(){
       ensureGasStorage();
       sanitizeGasParticleCounts();
       sanitizeGoals();
+      simState.gases.forEach(g => ensureGasRules(g));
       selectedGoal = Math.max(0, Math.min(selectedGoal, (simState.goals.length||1)-1));
       if(device && goalPosBuffer && goalWeightBuffer) writeGoalData();
+      if(device && ruleBuffer) writeRuleData();
 
       _uiPending.rebuild = true;
       // Po imporcie odśwież sloty drzew w sensorBuffer — gases mogą mieć tree.enabled
@@ -9116,6 +9441,90 @@ function drawGoalsPanel(ui){
   }
 }
 
+// ── Panel REGUŁY ──────────────────────────────────────────────────────
+let selectedRule = 0;
+function drawRulesPanel(ui){
+  const gi = selectedLayer;
+  const g = simState.gases[gi];
+  ensureGasRules(g);
+
+  // Vote ratio tego gazu — żywy podgląd
+  const vr = _voteRatios[gi];
+  ui.display(`Gaz ${gi+1}`, vr ? `głos TAK: ${(vr.ratio*100).toFixed(0)}%` : 'głos: —');
+
+  const act0 = ui.buttonGroup([
+    {label:'Przykłady'},
+    {label:'Wyczyść', color: UI_COLORS.negative},
+  ]);
+  if(act0 === 0) loadFactoryRules(gi);
+  if(act0 === 1){ g.rules.forEach(r=>Object.assign(r, createDefaultRule())); writeRuleData(); }
+
+  // Zakładki reguł R1..R8, kolor = aktywna/pusta
+  const ctx = ui.ctx, p = ui.p;
+  const perRow = 8;
+  const tw = Math.floor((ui.W - p*2) / perRow);
+  const th = 20;
+  for(let i=0;i<RULES_PER_GAS;i++){
+    const tx = p + i*tw, ty = ui.y;
+    const r = g.rules[i];
+    const active = i === selectedRule;
+    const on = r.on && r.action > 0;
+    const hov = ui.isHov(tx, ty, tw-2, th);
+    if(hov && Input.clicked && !ui.dropdown) selectedRule = i;
+    ctx.fillStyle = active ? ui.T.acc : (on ? UI_COLORS.gas : (hov ? ui.T.line : ui.T.block));
+    ctx.fillRect(tx, ty, tw-2, th);
+    ctx.fillStyle = active ? '#000' : (on ? '#fff' : ui.T.textDim || ui.T.text);
+    ctx.font = (active?'bold ':'')+'10px "Inter",system-ui,sans-serif';
+    ctx.textAlign='center';
+    ctx.fillText('R'+(i+1), tx+(tw-2)/2, ty+13);
+    ctx.textAlign='left';
+  }
+  ui.y += th + 8;
+
+  const ri = selectedRule;
+  const r = g.rules[ri];
+  const pre = `g${gi}.rule${ri}`;
+
+  ui.row(`${pre}.on`, REG.params[`${pre}.on`]);
+
+  // ── WARUNEK ──
+  ui.section('rule.cond','JEŻELI', ui.T.acc);
+  ui.row(`${pre}.param`,   REG.params[`${pre}.param`]);
+  ui.row(`${pre}.op`,      REG.params[`${pre}.op`]);
+  ui.row(`${pre}.rhsMode`, REG.params[`${pre}.rhsMode`]);
+  if(r.rhsMode === 1) ui.row(`${pre}.rhsParam`, REG.params[`${pre}.rhsParam`]);
+  else                ui.row(`${pre}.rhsVal`,   REG.params[`${pre}.rhsVal`]);
+
+  // ── AKCJA ──
+  ui.section('rule.act','TO', UI_COLORS.gas);
+  ui.row(`${pre}.action`, REG.params[`${pre}.action`]);
+  const act = RULE_ACTIONS[r.action];
+  if(act){
+    if(act.needsParam) ui.row(`${pre}.actParam`, REG.params[`${pre}.actParam`]);
+    if(act.needsVal)   ui.row(`${pre}.actVal`,   REG.params[`${pre}.actVal`]);
+    if(act.needsTarget){
+      if(act.id === 'migruj')   ui.row(`${pre}.actTargetGas`,  REG.params[`${pre}.actTargetGas`]);
+      else if(act.id === 'teleport') ui.row(`${pre}.actTargetTele`, REG.params[`${pre}.actTargetTele`]);
+      else if(act.id === 'glosuj')   ui.row(`${pre}.actTargetVote`, REG.params[`${pre}.actTargetVote`]);
+    }
+  }
+
+  // Czytelne podsumowanie reguły jednym zdaniem
+  if(r.on && r.action > 0){
+    const lhs = RULE_PARAMS[r.param]?.label || '?';
+    const opS = RULE_OPS[r.op];
+    const rhs = r.rhsMode===1 ? (RULE_PARAMS[r.rhsParam]?.label||'?') : (r.rhsVal).toFixed(2);
+    let actS = act.label;
+    if(act.id==='migruj') actS = `Migruj→gaz ${r.actTarget+1}`;
+    else if(act.id==='teleport') actS = `Teleport→${RULE_TELEPORT_OPTS[r.actTarget]||'?'}`;
+    else if(act.id==='glosuj') actS = RULE_VOTE_OPTS[r.actTarget]||'Głosuj';
+    else if(act.needsParam) actS = `${act.label}: ${RULE_PARAMS[r.actParam]?.label} ${r.actVal.toFixed(2)}`;
+    ui.display('Reguła', `${lhs} ${opS} ${rhs} → ${actS}`);
+  } else {
+    ui.display('Reguła', 'wyłączona / pusta');
+  }
+}
+
 // ── Panel Debug — live stats ─────────────────────────────────────────
 function drawDebugPanel(ui){
   ui.display('Cząstki',   debugStats.particles);
@@ -9301,6 +9710,19 @@ function ensureWins(){
     color: UI_COLORS.particle || UI_COLORS.gas,
     w: 300,
     content: drawGoalsPanel,
+    visible: false,
+    collapsed: false
+  }));
+
+  winManager.add(new FloatWin({
+    id: 'rules',
+    x: RIGHT_X,
+    y: H - 300,
+    title: tx('Reguły'),
+    icon: ICONS.czasteczka,
+    color: UI_COLORS.gas,
+    w: 320,
+    content: drawRulesPanel,
     visible: false,
     collapsed: false
   }));
@@ -10198,6 +10620,54 @@ function termExecute(rawLine) {
     _termDone(); return;
   }
 
+  // ── REGUŁY ────────────────────────────────────────────────────────
+  // REGUŁA GAZ <g> <r> ON|OFF
+  // REGUŁA GAZ <g> <r> JEŻELI <param> <op> <wartość|PARAM param> TO <akcja> [arg]
+  // params: ENERGIA WIEK CHARAKTER PAMIĘĆ NIEPOKÓJ PRĘDKOŚĆ GŁOS X Y ŻYCIE
+  // akcje: ZABIJ | MIGRUJ <gaz> | RESPAWN | TELEPORT EMITER|CEL | USTAW <param> <v> | DODAJ <param> <v> | MNÓŻ <param> <v> | GŁOSUJ TAK|NIE|ZMIEŃ|LOSUJ
+  if (tokens[0] === 'REGUŁA' || tokens[0] === 'REGULA' || tokens[0] === 'RULE') {
+    const t = tokens;
+    const PMAP = {'ENERGIA':0,'WIEK':1,'CHARAKTER':2,'PAMIĘĆ':3,'PAMIEC':3,'NIEPOKÓJ':4,'NIEPOKOJ':4,'ANXIETY':4,'PRĘDKOŚĆ':5,'PREDKOSC':5,'GŁOS':6,'GLOS':6,'X':7,'Y':8,'ŻYCIE':9,'ZYCIE':9};
+    const OPMAP = {'>':0,'<':1,'>=':2,'<=':3,'==':4,'=':4,'!=':5};
+    const AMAP = {'ZABIJ':1,'MIGRUJ':2,'RESPAWN':3,'TELEPORT':4,'USTAW':5,'DODAJ':6,'MNÓŻ':7,'MNOZ':7,'GŁOSUJ':8,'GLOSUJ':8};
+    const VMAP = {'NIE':0,'TAK':1,'ZMIEŃ':2,'ZMIEN':2,'LOSUJ':3};
+    if(t[1] !== 'GAZ' && t[1] !== 'GAS'){ termPush('✗ REGUŁA GAZ <g> <r> ...', 'err'); _termDone(); return; }
+    const gi = parseInt(t[2]) - 1;
+    const ri = parseInt(t[3]) - 1;
+    const g = simState.gases[gi];
+    if(!g || gi<0 || gi>=MAX_LAYERS){ termPush(`✗ REGUŁA — brak gazu ${t[2]}`, 'err'); _termDone(); return; }
+    if(ri<0 || ri>=RULES_PER_GAS){ termPush(`✗ REGUŁA — reguła 1..${RULES_PER_GAS}`, 'err'); _termDone(); return; }
+    ensureGasRules(g);
+    const r = g.rules[ri];
+    let i = 4;
+    if(t[i] === 'ON'){ r.on = true; writeRuleData(); termPush(`✓ REGUŁA G${gi+1} R${ri+1} ON`, 'ok'); _termDone(); return; }
+    if(t[i] === 'OFF'){ r.on = false; writeRuleData(); termPush(`✓ REGUŁA G${gi+1} R${ri+1} OFF`, 'ok'); _termDone(); return; }
+    if(t[i] === 'JEŻELI' || t[i] === 'JEZELI' || t[i] === 'IF'){
+      i++;
+      const param = PMAP[t[i]]; if(param===undefined){ termPush('✗ nieznany parametr: '+t[i], 'err'); _termDone(); return; } i++;
+      const op = OPMAP[t[i]]; if(op===undefined){ termPush('✗ nieznany operator: '+t[i], 'err'); _termDone(); return; } i++;
+      let rhsMode=0, rhsVal=0.5, rhsParam=0;
+      if(t[i]==='PARAM' || t[i]==='PARAMETR'){ i++; rhsMode=1; rhsParam=PMAP[t[i]]??0; i++; }
+      else { rhsVal=parseFloat(t[i]); if(!Number.isFinite(rhsVal)){ termPush('✗ próg musi być liczbą lub PARAM', 'err'); _termDone(); return; } i++; }
+      if(t[i] !== 'TO' && t[i] !== 'THEN'){ termPush('✗ brakuje TO przed akcją', 'err'); _termDone(); return; } i++;
+      const action = AMAP[t[i]]; if(action===undefined){ termPush('✗ nieznana akcja: '+t[i], 'err'); _termDone(); return; } i++;
+      let actParam=0, actVal=0, actTarget=0;
+      if(action===2){ actTarget=(parseInt(t[i])||1)-1; i++; }           // MIGRUJ gaz
+      else if(action===4){ actTarget = (t[i]==='CEL'||t[i]==='GOAL')?1:0; i++; } // TELEPORT
+      else if(action===8){ actTarget = VMAP[t[i]]??1; i++; }            // GŁOSUJ tryb
+      else if(action===5||action===6||action===7){                     // USTAW/DODAJ/MNÓŻ
+        actParam = PMAP[t[i]]??0; i++;
+        actVal = parseFloat(t[i]); if(!Number.isFinite(actVal)) actVal=0; i++;
+      }
+      Object.assign(r, {on:true, param, op, rhsMode, rhsVal, rhsParam, action, actParam, actVal, actTarget});
+      writeRuleData();
+      termPush(`✓ REGUŁA G${gi+1} R${ri+1} ustawiona`, 'ok');
+      _termDone(); return;
+    }
+    termPush('✗ REGUŁA GAZ g r [ON|OFF|JEŻELI ...]', 'err');
+    _termDone(); return;
+  }
+
   // ── CELE ──────────────────────────────────────────────────────────
   // CEL DODAJ [x y]            — dodaj cel (domyślnie środek)
   // CEL N USUŃ                 — usuń cel N (1-indexed)
@@ -10981,6 +11451,7 @@ function drawSidebarContent(ui){
     {id:'gas',       icon: ICONS.gazy},
     {id:'particles', icon: ICONS.czasteczka},
     {id:'goals',     icon: ICONS.czasteczka},
+    {id:'rules',     icon: ICONS.czasteczka},
     {id:'amanda',    icon: ICONS.amanda},
     null, // separator
     {id:'audio',     icon: ICONS.icoAudio},
@@ -11612,6 +12083,7 @@ function rebuildTrailBindGroups(){
     {binding:7, resource: commonMapView},
     {binding:8, resource:{buffer:goalPosBuffer}},
     {binding:9, resource:{buffer:goalWeightBuffer}},
+    {binding:10, resource:{buffer:ruleBuffer}},
   ]}));
   fadeBindGroups = [0,1].map(i=>device.createBindGroup({layout: fadePipeline.getBindGroupLayout(0), entries:[
     {binding:0, resource: trailSampler},
@@ -11673,6 +12145,7 @@ async function init(){
   // goalWeightBuffer: MAX_GOALS × MAX_LAYERS f32  (waga celu g dla gazu l)
   goalPosBuffer    = device.createBuffer({size: MAX_GOALS * 4 * 4, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
   goalWeightBuffer = device.createBuffer({size: MAX_GOALS * MAX_LAYERS * 4, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
+  ruleBuffer       = device.createBuffer({size: MAX_LAYERS * RULES_PER_GAS * 8 * 4, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
 
   // ── AMANDA GPU buffers ────────────────────────────────────────────────
   // amandaOut layout: [0..MAX_LAYERS-1] = sampler result vec4f, [MAX_LAYERS..2*MAX_LAYERS-1] = emitter pos vec4f
@@ -11794,6 +12267,7 @@ function rebuild(){
   createCommonMapTarget();
   writePresetBuffers();
   writeGoalData();
+  writeRuleData();
   writeLayerData(false);
   writeSimData();
   device.queue.writeBuffer(particleBuffer, 0, buildParticles(particleCount, simState.layerCount));
@@ -11958,6 +12432,7 @@ function frame(t){
     if(hasPointLayers && amandaOutBuffer) amandaScheduleReadback(encoder);
     observeScheduleReadback(encoder);
     layerSampleSchedule(encoder);
+    voteSampleSchedule(encoder);
     device.queue.submit([encoder.finish()]);
     recCopyFrame(t); // tylko po submicie — gotowa klatka GPU
     sessionRecTick(); // snapshot simState/view jeśli SESSION RECORDER aktywny
@@ -11965,6 +12440,7 @@ function frame(t){
     if(hasPointLayers) amandaStartMapAsync();
     observeStartMapAsync();
     layerSampleMapAsync();
+    voteSampleMapAsync();
   }
 
   if(simState.amandaMode) updateDnaDots();
