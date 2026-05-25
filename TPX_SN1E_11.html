@@ -200,7 +200,7 @@ function createDefaultGas(index){
   return {
     color: palette[index%palette.length],
     particleCount: 200000,
-    field: { dna: DEFAULT_GAS_DNA[index%DEFAULT_GAS_DNA.length], bits: 8 },
+    field: { dna: DEFAULT_GAS_DNA[index%DEFAULT_GAS_DNA.length], bits: 8, source: 0, fnExpr: '', partOfCommon: false },
     sampler: {
       preset: DEFAULT_GAS_PRESET[index%DEFAULT_GAS_PRESET.length],
       wDna: 100,
@@ -401,6 +401,13 @@ function cloneGas(gas){
 function ensureGasStorage(){
   while(simState.gases.length < MAX_LAYERS) simState.gases.push(createDefaultGas(simState.gases.length));
   if(simState.gases.length > MAX_LAYERS) simState.gases.length = MAX_LAYERS;
+  // Migracja schematu pola DNA (source/fnExpr/partOfCommon)
+  for(const g of simState.gases){
+    if(!g.field) g.field = { dna:6, bits:8 };
+    if(g.field.source === undefined)       g.field.source = 0;       // 0=opmap 1=funkcja 2=bitmap
+    if(g.field.fnExpr === undefined)       g.field.fnExpr = '';
+    if(g.field.partOfCommon === undefined) g.field.partOfCommon = false;
+  }
 }
 
 function setLayerCountFromGasMenu(nextCount, nextSelected=selectedLayer){
@@ -969,6 +976,61 @@ function invalidateCommonCache(){ commonVizCache.key=''; commonVizCache.image=nu
 let commonMapDirty = true;
 let commonMapTex = null, commonMapView = null, commonMapPipeline = null, commonMapBindGroup = null;
 let bitmapTex = null, bitmapView = null;   // bitmap DNA override texture (r8unorm, nullable)
+// Per-gaz pole DNA (funkcja/bitmapa) jako tablica tekstur. Slot = indeks gazu.
+let dnaArrayTex = null, dnaArrayView = null;
+let DNA_RES = 256;                           // globalna rozdzielczość slotów (128/256/512/1024)
+const dnaSlotFilled = new Array(MAX_LAYERS).fill(false);   // czy slot ma narysowane pole
+function createDnaArrayTarget(){
+  if(dnaArrayTex){ try{ dnaArrayTex.destroy(); }catch{} }
+  dnaArrayTex = device.createTexture({
+    size:[DNA_RES, DNA_RES, MAX_LAYERS],
+    format:'r8unorm',
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
+  });
+  // wypełnij neutralnie (mid-grey = 0 po normalizacji)
+  const neutral = new Uint8Array(DNA_RES * DNA_RES).fill(128);
+  for(let li=0; li<MAX_LAYERS; li++){
+    device.queue.writeTexture(
+      {texture: dnaArrayTex, origin:{x:0,y:0,z:li}},
+      neutral, {bytesPerRow: DNA_RES, rowsPerImage: DNA_RES},
+      {width: DNA_RES, height: DNA_RES, depthOrArrayLayers:1}
+    );
+  }
+  dnaArrayView = dnaArrayTex.createView({dimension:'2d-array'});
+  dnaSlotFilled.fill(false);
+}
+// Renderuje canvas (funkcja/bitmapa) do slotu gazu w tablicy.
+function uploadDnaSlot(gasIdx, srcCanvas){
+  if(!dnaArrayTex) return;
+  const ctx2 = srcCanvas.getContext('2d');
+  const img = ctx2.getImageData(0,0,srcCanvas.width,srcCanvas.height);
+  const W=srcCanvas.width, H=srcCanvas.height;
+  // skaluj do DNA_RES jeśli trzeba (slot ma stały wymiar)
+  let gray;
+  if(W===DNA_RES && H===DNA_RES){
+    gray = new Uint8Array(DNA_RES*DNA_RES);
+    for(let i=0;i<DNA_RES*DNA_RES;i++){
+      gray[i] = Math.round(0.299*img.data[i*4]+0.587*img.data[i*4+1]+0.114*img.data[i*4+2]);
+    }
+  } else {
+    // resample nearest do DNA_RES
+    gray = new Uint8Array(DNA_RES*DNA_RES);
+    for(let y=0;y<DNA_RES;y++){
+      const sy=Math.min(H-1, Math.floor(y/DNA_RES*H));
+      for(let x=0;x<DNA_RES;x++){
+        const sx=Math.min(W-1, Math.floor(x/DNA_RES*W));
+        const si=(sy*W+sx)*4;
+        gray[y*DNA_RES+x]=Math.round(0.299*img.data[si]+0.587*img.data[si+1]+0.114*img.data[si+2]);
+      }
+    }
+  }
+  device.queue.writeTexture(
+    {texture: dnaArrayTex, origin:{x:0,y:0,z:gasIdx}},
+    gray, {bytesPerRow: DNA_RES, rowsPerImage: DNA_RES},
+    {width: DNA_RES, height: DNA_RES, depthOrArrayLayers:1}
+  );
+  dnaSlotFilled[gasIdx] = true;
+}
 let bitmapPreviewData = null;              // {gray:Uint8Array, w, h} — kopia CPU do podglądu
 let bitmapVersion = 0;                     // inkrementowany przy każdym uploadzie — inwaliduje cache viz
 function invalidateCommonGpuCache(){ commonMapDirty = true; invalidateCommonCache(); }
@@ -1070,6 +1132,42 @@ function loadBitmapFromIcon(iconKey){
   cx.stroke(path);
   cx.restore();
   uploadBitmapFromCanvas(c);
+}
+
+// Per-gaz bitmapa z pliku → slot tablicy DNA gazu
+function loadDnaBitmapToGas(gasIdx){
+  const inp = document.createElement('input');
+  inp.type='file'; inp.accept='image/*';
+  inp.onchange = e => {
+    const file = e.target.files[0]; if(!file) return;
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const c = Object.assign(document.createElement('canvas'), {width:DNA_RES, height:DNA_RES});
+      c.getContext('2d').drawImage(img, 0, 0, DNA_RES, DNA_RES);
+      uploadDnaSlot(gasIdx, c);
+      const g = simState.gases[gasIdx];
+      if(g){ g.field.source = 2; }
+      layersDirty = true; writeLayerData(false);
+      setStatus(`Bitmapa DNA · gaz ${gasIdx+1}`);
+      URL.revokeObjectURL(url); renderUI();
+    };
+    img.src = url;
+  };
+  inp.click();
+}
+function loadDnaIconToGas(gasIdx, iconKey){
+  const path = ICONS[iconKey]; if(!path) return;
+  const c = Object.assign(document.createElement('canvas'), {width:DNA_RES, height:DNA_RES});
+  const cx = c.getContext('2d');
+  cx.fillStyle='black'; cx.fillRect(0,0,DNA_RES,DNA_RES);
+  cx.strokeStyle='white'; cx.lineWidth=1.0; cx.lineCap='round'; cx.lineJoin='round';
+  cx.save(); cx.scale(DNA_RES/32, DNA_RES/32); cx.stroke(path); cx.restore();
+  uploadDnaSlot(gasIdx, c);
+  const g = simState.gases[gasIdx];
+  if(g){ g.field.source = 2; }
+  layersDirty = true; writeLayerData(false);
+  setStatus(`Bitmapa DNA · gaz ${gasIdx+1}`); renderUI();
 }
 
 function clearBitmap(){
@@ -1215,11 +1313,10 @@ const FN_DNA_PRESETS = [
 
 // Renderuje funkcję f(x,y) do bitmapy r8unorm i wpina istniejącą ścieżką bitmap.
 // Auto-normalizacja: próbkuje min/max i mapuje na [0,255] (czerń=−, biel=+).
-function applyFunctionDNA(expr, size=256){
+function applyFunctionDNA(expr, gasIdx=selectedLayer, size=DNA_RES){
   let fn;
   try { fn = fnCompile(expr); }
   catch(e){ setStatus(`Funkcja DNA · błąd: ${e.message}`); return false; }
-  // pierwsza próbka — znajdź zakres do normalizacji
   const vals = new Float32Array(size*size);
   let mn=Infinity, mx=-Infinity;
   for(let yy=0; yy<size; yy++){
@@ -1240,9 +1337,11 @@ function applyFunctionDNA(expr, size=256){
     img.data[i*4]=g; img.data[i*4+1]=g; img.data[i*4+2]=g; img.data[i*4+3]=255;
   }
   cx.putImageData(img,0,0);
-  uploadBitmapFromCanvas(c);
-  simState.fnDnaExpr = expr;   // zapamiętaj do .light
-  setStatus(`Funkcja DNA · ${expr.slice(0,40)}`);
+  uploadDnaSlot(gasIdx, c);
+  const g = simState.gases[gasIdx];
+  if(g){ g.field.source = 1; g.field.fnExpr = expr; }
+  layersDirty = true; writeLayerData(false);
+  setStatus(`Funkcja DNA · gaz ${gasIdx+1} · ${expr.slice(0,32)}`);
   return true;
 }
 
@@ -3429,6 +3528,8 @@ function writeLayerData(randomize=false){
     layerData[base+42] = mg.op        ?? 1;
     layerData[base+43] = (mg.target   ?? -1);
     layerData[base+44] = (g.coordMode ?? 0);  // coord.x: 0=Gray, 1=Hamming
+    layerData[base+46] = (g.field?.source ?? 0);        // coord.z: 0=opmap 1=funkcja 2=bitmap
+    layerData[base+47] = (g.field?.partOfCommon ?? false) ? 1.0 : 0.0;  // coord.w
     const deathModeIdx   = life.mode    === 'mortal'   ? 1 : 0;
     const respawnModeIdx = life.onDeath === 'emitter'  ? 1 : life.onDeath === 'here' ? 2 : life.onDeath === 'scatter' ? 3 : 0;
     layerData[base+24] = trailModeIdx;
@@ -3452,6 +3553,8 @@ function writeLayerData(randomize=false){
     layerData[base+43] = (mg2.target   ?? -1);
     layerData[base+44] = (g.coordMode ?? 0);  // coord.x: 0=Gray, 1=Hamming
     layerData[base+45] = (gasUsesTree(g) && g.sampler.tree.spawnHeading === 'branch') ? 1.0 : 0.0; // coord.y: tree branch-heading flag
+    layerData[base+46] = (g.field?.source ?? 0);        // coord.z
+    layerData[base+47] = (g.field?.partOfCommon ?? false) ? 1.0 : 0.0;  // coord.w
   }
   if(device && layerBuffer){ device.queue.writeBuffer(layerBuffer, 0, layerData); }
   layersDirty = false;
@@ -3969,12 +4072,35 @@ fn sampleFieldNorm(pos:vec2f, layerIndex:u32) -> f32 {
 
 // sampleFieldAny: główny punkt wejścia dla sensorów. Hierarchia:
 //   bitmap (globalny) > wspólnota (per-gaz: blend) > własne DNA
+// Czyta slot tablicy DNA (funkcja/bitmapa) dla danego gazu, znormalizowane do napięcia.
+fn sampleDnaSlot(pos:vec2f, layerIndex:u32, rawBits:u32, zoomBias:i32) -> f32 {
+  let tpos = applyTopologyPos(pos);
+  let dim  = textureDimensions(dnaArrayTex);
+  let cx   = min(u32(tpos.x * f32(dim.x)), dim.x - 1u);
+  let cy   = min(u32(tpos.y * f32(dim.y)), dim.y - 1u);
+  let v    = textureLoad(dnaArrayTex, vec2i(i32(cx), i32(cy)), i32(layerIndex), 0).r;
+  // v∈[0,1], 0.5=neutral → centrum napięcia
+  return (v - 0.5) * 2.0 * f32(clamp(i32(rawBits) + zoomBias, 1, 28));
+}
+
+// Pole danego gazu wg jego trybu źródła (coord.z): 0=opmap 1=funkcja 2=bitmapa.
+fn sampleFieldSource(pos:vec2f, layerIndex:u32) -> f32 {
+  let lp      = layers[layerIndex];
+  let src     = i32(lp.coord.z + 0.5);
+  let rawBits = max(1u, u32(lp.fieldInfo.z));
+  let zoomBias= i32(round(log2(max(0.01, sim.observerZoom))));
+  if(src == 1 || src == 2){
+    return sampleDnaSlot(pos, layerIndex, rawBits, zoomBias);
+  }
+  return sampleFieldDNA(pos, layerIndex);
+}
+
 fn sampleFieldAny(pos:vec2f, layerIndex:u32) -> f32 {
   let lp        = layers[layerIndex];
   let wspolnota = lp.perGas.y;         // 0=off 1=on
   let rawBits   = max(1u, u32(lp.fieldInfo.z));
   let zoomBias  = i32(round(log2(max(0.01, sim.observerZoom))));
-  // bitmap — globalny dla wszystkich gazów
+  // globalny bitmap override (legacy) — zachowany
   if(sim.bitmapEnabled > 0.5){
     let tpos = applyTopologyPos(pos);
     let dim  = textureDimensions(commonMapTex);
@@ -3983,13 +4109,20 @@ fn sampleFieldAny(pos:vec2f, layerIndex:u32) -> f32 {
     let v    = textureLoad(commonMapTex, vec2i(i32(cx), i32(cy)), 0).r;
     return v * f32(clamp(i32(rawBits) + zoomBias, 1, 28));
   }
-  // wspólnota — per-gaz: blend DNA wszystkich warstw
+  // WSPÓLNA MAPA: blend pól wszystkich gazów oznaczonych partOfCommon (coord.w).
+  // Mieszamy źródła per-gaz (każdy swój opmap/funkcja/bitmapa) → emergentna mapa.
   if(wspolnota > 0.5){
-    var sum = 0.0; let lc = max(1u, u32(sim.layerCount));
-    for(var li:u32=0u; li<lc; li=li+1u){ sum += sampleFieldNorm(pos, li); }
-    return (sum / f32(lc)) * f32(clamp(i32(rawBits) + zoomBias, 1, 28));
+    var sum = 0.0; var cnt = 0.0;
+    let lc = max(1u, u32(sim.layerCount));
+    for(var li:u32=0u; li<lc; li=li+1u){
+      if(layers[li].coord.w > 0.5){
+        sum += sampleFieldSource(pos, li); cnt += 1.0;
+      }
+    }
+    if(cnt < 0.5){ return sampleFieldSource(pos, layerIndex); }  // nikt nie dołączył → własne
+    return sum / cnt;
   }
-  return sampleFieldDNA(pos, layerIndex);
+  return sampleFieldSource(pos, layerIndex);
 }
 
 // ── Próbkowanie śladu ─────────────────────────────────────────────────────────
@@ -4114,6 +4247,7 @@ struct SensorSample { dist:f32, angle:f32, relative:f32, _pad:f32, };
 @group(0) @binding(8) var<storage, read> goalPos : array<vec4f>;        // MAX_GOALS × (x,y,_,_)
 @group(0) @binding(9) var<storage, read> goalWeights : array<f32>;      // MAX_GOALS × MAX_LAYERS
 @group(0) @binding(10) var<storage, read> rules : array<vec4f>;         // MAX_LAYERS × RULES_PER_GAS × 2 vec4f
+@group(0) @binding(11) var dnaArrayTex : texture_2d_array<f32>;          // per-gaz pole (funkcja/bitmapa)
 ${SHARED_WGSL}
 // Sumaryczny wektor "ciągnięcia do celów" dla cząstki danego gazu, w world space.
 // goalVec = Σ (waga_i × kierunekDoCelu_i). Strach (waga<0) odwraca kierunek.
@@ -9439,8 +9573,42 @@ function drawGasPanel(ui){
       const _col = Math.abs(_diff) > _target * 0.05 ? UI_COLORS.negative : UI_COLORS.dim;
       ui.display(`GPU teraz: ~${_actualCount.toLocaleString()}  (${_diffStr})`, _col);
     }
-    ui.row(`g${gi}.f.dna`,         REG.params[`g${gi}.f.dna`]);
-    ui.row(`g${gi}.f.bits`,        REG.params[`g${gi}.f.bits`]);
+    // ── ŹRÓDŁO POLA: OPMAP / FUNKCJA / BITMAP ──────────────────────
+    {
+      const _src = simState.gases[gi].field.source ?? 0;
+      const srcAct = ui.buttonGroup([
+        {label:'OPMAP',   active:_src===0},
+        {label:'FUNKCJA', active:_src===1},
+        {label:'BITMAP',  active:_src===2},
+      ]);
+      if(srcAct===0){ simState.gases[gi].field.source=0; layersDirty=true; writeLayerData(false); invalidateCommonGpuCache(); updateSensorViz(); renderUI(); }
+      else if(srcAct===1){ simState.gases[gi].field.source=1; layersDirty=true; writeLayerData(false); renderUI(); }
+      else if(srcAct===2){ simState.gases[gi].field.source=2; layersDirty=true; writeLayerData(false); renderUI(); }
+
+      if(_src===0){
+        ui.row(`g${gi}.f.dna`,  REG.params[`g${gi}.f.dna`]);
+        ui.row(`g${gi}.f.bits`, REG.params[`g${gi}.f.bits`]);
+      } else if(_src===1){
+        ui.row(`g${gi}.f.bits`, REG.params[`g${gi}.f.bits`]);
+        ui.row(`g${gi}.fnPreset`, REG.params[`g${gi}.fnPreset`]);
+        const fnAct = ui.buttonGroup([{label:'✓ Zastosuj wzór'}]);
+        if(fnAct===0){
+          const pre = FN_DNA_PRESETS[simState.gases[gi]._fnPresetIdx ?? 0];
+          if(pre) applyFunctionDNA(pre.expr, gi);
+        }
+        const _ex = simState.gases[gi].field.fnExpr;
+        if(_ex) ui.display('Wzór', _ex.slice(0,24));
+        ui.display('Własny', 'terminal: FUNKCJA <wzór>');
+      } else {
+        ui.row(`g${gi}.f.bits`, REG.params[`g${gi}.f.bits`]);
+        const bmAct = ui.buttonGroup([{label:'↑ Plik'},{label:'◆ Ikona'}]);
+        if(bmAct===0) loadDnaBitmapToGas(gi);
+        if(bmAct===1) loadDnaIconToGas(gi, 'czasteczka');
+        if(!dnaSlotFilled[gi]) ui.display('Slot pusty', UI_COLORS.dim);
+      }
+      // Część wspólnej mapy?
+      ui.row(`g${gi}.partOfCommon`, REG.params[`g${gi}.partOfCommon`]);
+    }
     ui.row(`g${gi}.wspolnota`,     REG.params[`g${gi}.wspolnota`]);
     ui.row(`g${gi}.particleSize`,      REG.params[`g${gi}.particleSize`]);
     ui.row(`g${gi}.particleShape`,     REG.params[`g${gi}.particleShape`]);
@@ -12501,6 +12669,7 @@ function rebuildTrailBindGroups(){
     {binding:8, resource:{buffer:goalPosBuffer}},
     {binding:9, resource:{buffer:goalWeightBuffer}},
     {binding:10, resource:{buffer:ruleBuffer}},
+    {binding:11, resource: dnaArrayView},
   ]}));
   fadeBindGroups = [0,1].map(i=>device.createBindGroup({layout: fadePipeline.getBindGroupLayout(0), entries:[
     {binding:0, resource: trailSampler},
@@ -12659,6 +12828,7 @@ async function init(){
   });
   createTrailTargets();
   createCommonMapTarget();
+  createDnaArrayTarget();
   rebuild();
   applyTheme('light');  // inicjalizuj kolory na domyślny motyw
   setStatus(`Running. Trail RGB sense live · max particles API ${maxParticlesByApi.toLocaleString()} · WG ${WORKGROUP}`);
