@@ -7215,6 +7215,15 @@ function _logBibliaEvent({ gasIdx, cardId, lineIdx, cond = 'PRAWDA', raw, source
   if(bibliaState.paused) return;
   if(!raw || !raw.trim() || raw.trim().startsWith('//')) return;
 
+  // Guard: jeśli ten sam wpis co ostatnia linia w Biblii — pomiń.
+  // Łapie u źródła każde wielokrotne logowanie tej samej komendy (mikroruch myszy,
+  // przepisanie tej samej wartości co klatkę itp.) niezależnie od ścieżki.
+  {
+    const _all = bibliaLog._allEntries();
+    const _last = _all[_all.length - 1];
+    if(_last && _last._raw === raw) return;
+  }
+
   const frame = _frameCount;
   if(frame !== bibliaState._lastFrame){ bibliaState._lastFrame = frame; bibliaState._subIdx = 0; }
   bibliaState._subIdx++;
