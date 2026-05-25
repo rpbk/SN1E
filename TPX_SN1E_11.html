@@ -3984,15 +3984,8 @@ fn sampleFieldAny(pos:vec2f, layerIndex:u32) -> f32 {
 fn sampleTrail(pos:vec2f) -> vec3f {
   let tpos = applyTopologyPos(pos);
   let dim  = textureDimensions(trailTex);
-  // Świat renderuje się jako wyśrodkowany kwadrat (letterbox) — ślad też.
-  // Mapujemy world [0,1] → letterboxed UV tą samą proporcją co vsParticles.
-  let aspect = sim.canvasSize.x / max(1.0, sim.canvasSize.y);
-  let fitX = select(1.0, 1.0 / aspect, aspect > 1.0);
-  let fitY = select(aspect, 1.0, aspect > 1.0);
-  let uvx = (tpos.x - 0.5) * fitX + 0.5;
-  let uvy = (tpos.y - 0.5) * fitY + 0.5;
-  let sx   = min(u32(clamp(uvx, 0.0, 0.9999) * f32(dim.x)), dim.x - 1u);
-  let sy   = min(u32(clamp(uvy, 0.0, 0.9999) * f32(dim.y)), dim.y - 1u);
+  let sx   = min(u32(tpos.x * f32(dim.x)), dim.x - 1u);
+  let sy   = min(u32(tpos.y * f32(dim.y)), dim.y - 1u);
   return textureLoad(trailTex, vec2i(i32(sx), i32(sy)), 0).rgb;
 }
 
@@ -4338,7 +4331,16 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
 
   if(evalMode > 0.5){
     let jumpPos  = eval.xy;
-    let fullMove = jumpPos - p.pos;
+    // Wektor do celu skoku liczony TOROIDALNIE gdy granica zawija (Wrap/Mobius/Klein).
+    // Inaczej cząstka przy krawędzi, której czułek wskazał punkt tuż za nią (zawinięty
+    // na drugą stronę), policzyłaby skok przez cały świat do środka → lepkość brzegów.
+    var fullMove = jumpPos - p.pos;
+    let _om = i32(sim.outer + 0.5);
+    let _ws = i32(sim.worldShape + 0.5);
+    let wrapsX = (_ws != 1) && (_om == 0 || _om == 3 || _om == 4);
+    let wrapsY = (_ws != 1) && (_om == 0 || _om == 4);
+    if(wrapsX){ fullMove.x = fullMove.x - round(fullMove.x); }
+    if(wrapsY){ fullMove.y = fullMove.y - round(fullMove.y); }
     let newPos   = p.pos + fullMove * stepFraction * energyScale;
     p.pos = vec2f(wrap01(newPos.x), wrap01(newPos.y));
     p.vel = select(dir * baseStep, normalize(fullMove) * (length(fullMove) * stepFraction * energyScale), length(fullMove) > 0.00001);
@@ -4901,13 +4903,8 @@ fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) 
   if (hMode == 1 || hMode == 3) {
     // Trail texture via textureLoad (integer coords, no sampler needed)
     let dim = textureDimensions(trailTex);
-    let aspIso = sim.canvasSize.x / max(1.0, sim.canvasSize.y);
-    let fxI = select(1.0, 1.0/aspIso, aspIso > 1.0);
-    let fyI = select(aspIso, 1.0, aspIso > 1.0);
-    let uxI = (clamp(p.pos.x,0.0,0.9999)-0.5)*fxI+0.5;
-    let uyI = (clamp(p.pos.y,0.0,0.9999)-0.5)*fyI+0.5;
-    let tx  = i32(clamp(uxI, 0.0, 0.9999) * f32(dim.x));
-    let ty  = i32(clamp(uyI, 0.0, 0.9999) * f32(dim.y));
+    let tx  = i32(clamp(p.pos.x, 0.0, 0.9999) * f32(dim.x));
+    let ty  = i32(clamp(p.pos.y, 0.0, 0.9999) * f32(dim.y));
     let tv  = textureLoad(trailTex, vec2i(tx, ty), 0);
     if (hMode == 1) {
       zRaw = (tv.r * 0.299 + tv.g * 0.587 + tv.b * 0.114) - 0.5;
@@ -4926,15 +4923,8 @@ fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) 
   // Cząstka unosi się w górę/dół proporcjonalnie do wartości pola
   let lift = zRaw * sim.isoZ * sim.isoScale * 0.8;
 
-  // ── Aspect-fit: świat [0,1]² renderuje się jako wyśrodkowany KWADRAT ──
-  // Bez tego niekwadratowy canvas rozciąga świat (wrap wygląda na "mniejszy"
-  // w jednej osi). Korygujemy węższą oś NDC współczynnikiem proporcji.
-  let aspect = sim.canvasSize.x / max(1.0, sim.canvasSize.y);
-  let fitX = select(1.0, 1.0 / aspect, aspect > 1.0);   // szeroki canvas → ściśnij X
-  let fitY = select(aspect, 1.0, aspect > 1.0);          // wysoki canvas → ściśnij Y
-
-  let flatX = (p.pos.x * 2.0 - 1.0) * fitX;
-  let flatY = (1.0 - p.pos.y * 2.0) * fitY + lift;
+  let flatX = p.pos.x * 2.0 - 1.0;
+  let flatY = 1.0 - p.pos.y * 2.0 + lift;
 
   let ndcX = select(flatX, -4.0, dead);
   let ndcY = select(flatY, -4.0, dead);
@@ -6095,29 +6085,16 @@ function s2w(ex,ey){ const p=clientToProjectionCss(ex,ey); const dpr=getDpr(); r
 // Engine liczy w world space — silnik NIE zna rozmiaru okna.
 // sim.worldW / sim.worldH = "ile units świat ma" — używane do sensor distances.
 // Screen = piksele overlayCanvas (fizyczne, nie CSS).
-// Współczynnik letterboxa — świat [0,1]² renderuje się jako wyśrodkowany kwadrat.
-// MUSI być spójny z vsParticles/sampleTrail w shaderze.
-function _aspectFit(){
-  const w = overlayCanvas.width, h = Math.max(1, overlayCanvas.height);
-  const aspect = w / h;
-  return aspect > 1.0
-    ? { fx: 1.0/aspect, fy: 1.0 }   // szeroki: ściśnij X
-    : { fx: 1.0, fy: aspect };      // wysoki: ściśnij Y
-}
 function worldToScreen(wx, wy){
-  const f = _aspectFit();
   return {
-    x: ((wx - 0.5) * f.fx + 0.5) * overlayCanvas.width,
-    y: ((wy - 0.5) * f.fy + 0.5) * overlayCanvas.height,
+    x: wx * overlayCanvas.width,
+    y: wy * overlayCanvas.height,
   };
 }
 function screenToWorld(sx, sy){
-  const f = _aspectFit();
-  const ux = sx / Math.max(1, overlayCanvas.width);
-  const uy = sy / Math.max(1, overlayCanvas.height);
   return {
-    x: (ux - 0.5) / f.fx + 0.5,
-    y: (uy - 0.5) / f.fy + 0.5,
+    x: sx / Math.max(1, overlayCanvas.width),
+    y: sy / Math.max(1, overlayCanvas.height),
   };
 }
 function worldToProjectionCss(wx, wy){
