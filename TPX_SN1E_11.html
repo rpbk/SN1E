@@ -5977,7 +5977,10 @@ function adjustSpecificRow(row,dir){
   if(row.type==='number'){
     const min=typeof row.min==='function'?row.min():row.min;
     const max=typeof row.max==='function'?row.max():row.max;
-    const v=row.get()+dir*row.step; row.set(clamp(v,min,max)); renderUI(); return;
+    const cur=row.get();
+    const v=clamp(cur+dir*row.step,min,max);
+    if(v===cur) return;          // już na suficie/podłodze — nie ustawiaj (brak no-op logów)
+    row.set(v); renderUI(); return;
   }
 }
 function startValueDrag(e, idx){
@@ -5996,6 +5999,11 @@ window.addEventListener('pointermove', e=>{
   const pxPerStep=row.type==='list'?22:18;
   valueDrag.accum += e.clientX - valueDrag.lastX;
   valueDrag.lastX = e.clientX;
+  // Martwa strefa: dopóki nie ruszysz wyraźnie (próg), traktuj jako klik, nie drag.
+  // Chroni przed mikrodrżeniem myszy przy kliknięciu, które wcześniej krok po kroku
+  // przestawiało wartość (i zalewało Biblię). Prawdziwy drag rusza grubo ponad próg.
+  const DRAG_DEADZONE = 6;
+  if(!valueDrag.moved && Math.abs(valueDrag.accum) < DRAG_DEADZONE) return;
   while(Math.abs(valueDrag.accum) >= pxPerStep){
     const dir = valueDrag.accum > 0 ? 1 : -1;
     adjustSpecificRow(row, dir);
