@@ -889,6 +889,7 @@ const simState = {
   innerType:      0,   // 0=brak 1=wormhole-same 2=wormhole-flip
   emitterTopology: 0,    // 0=toroid, 1=circle, 2=circle+wormhole (JS only)
   circleRadius: 0.45,    // promień świata
+  circleSensorMode: 0,   // co czułek widzi za kołową krawędzią: 0=antypoda(sfera) 1=clamp(wyspa) 2=odbicie(zwierciadło)
   wormholeR: 0.04,       // promień wormhole
   layerCount: 1,
   perLayer: 200000,
@@ -3566,6 +3567,7 @@ function writeSimData(dt=1/60){
   simData[32] = clamp((audioState.smooth?.rms ?? 0) - 0.5, -0.5, 0.5); // audio RMS centered
   simData[33] = clamp(simState.goalStrength ?? 1.0, 0, 8);
   simData[34] = Math.min(MAX_GOALS, (simState.goals?.length || 0));
+  simData[35] = simState.circleSensorMode ?? 0;
   // update canvas bg
   const a = simState.bgAlpha ?? 1.0;
   cvWrap.style.background = a < 0.01 ? 'transparent'
@@ -3612,7 +3614,7 @@ struct SimParams {
   audioRms     : f32,     // slot 32 — audio RMS centered (-0.5..0.5)
   goalStrength : f32,     // slot 33 — globalny mnożnik wpływu celów
   goalCount    : f32,     // slot 34 — liczba aktywnych celów
-  pad35        : f32,
+  circleSensorMode : f32, // slot 35 — co czułek widzi za kołową krawędzią: 0=antypoda 1=clamp 2=odbicie
 };`;
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -3709,8 +3711,18 @@ fn applyTopologyPos(pos:vec2f) -> vec2f {
         return vec2f(0.5) - nd * max(0.001, bounce_dist);
       }
       // Wrap (outer == 0, 3, 4 — Mobius/Klein w kole fallback do Wrap)
+      // circleSensorMode steruje CO czułek widzi za krawędzią:
+      //   0 = antypoda (sfera): pole z przeciwnej strony dysku
+      //   1 = clamp (wyspa): pole z najbliższego punktu krawędzi
+      //   2 = odbicie (zwierciadło): pole lustrzane względem krawędzi
+      let csm = i32(sim.circleSensorMode + 0.5);
       let bounce_dist = cr - (dist - cr);
-      return vec2f(0.5) - nd * max(0.001, bounce_dist);
+      if (csm == 1) {
+        return vec2f(0.5) + nd * (cr - 0.001);              // clamp na krawędź
+      } else if (csm == 2) {
+        return vec2f(0.5) + nd * max(0.001, bounce_dist);   // odbicie (jak odbicie pozycji)
+      }
+      return vec2f(0.5) - nd * max(0.001, bounce_dist);     // antypoda (domyślnie)
     }
 
     // Granica wewnętrzna (kołowa, promień wormholeR)
@@ -4337,10 +4349,29 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
     var fullMove = jumpPos - p.pos;
     let _om = i32(sim.outer + 0.5);
     let _ws = i32(sim.worldShape + 0.5);
-    let wrapsX = (_ws != 1) && (_om == 0 || _om == 3 || _om == 4);
-    let wrapsY = (_ws != 1) && (_om == 0 || _om == 4);
-    if(wrapsX){ fullMove.x = fullMove.x - round(fullMove.x); }
-    if(wrapsY){ fullMove.y = fullMove.y - round(fullMove.y); }
+    if(_ws == 1){
+      // ── KOŁO ──────────────────────────────────────────────────────
+      // Wrap kołowy jest ANTYPODALNY (nie toroidalny), więc d−round(d) nie ma
+      // zastosowania. Cząstka przy krawędzi, której czułek zawinął się na drugą
+      // stronę dysku, dostałaby skok przez cały dysk → lepkość brzegu.
+      // Wykrywamy: jeśli cięciwa skoku wychodzi poza dysk, czułek był antypodalny
+      // → tłumimy skok (cząstka zostaje przy krawędzi, nie teleportuje przez środek).
+      if(_om == 0){
+        let cr = sim.circleRadius;
+        let dStart = length(p.pos - vec2f(0.5));
+        let dEnd   = length(jumpPos - vec2f(0.5));
+        // oba końce blisko krawędzi a skok długi = przeskok antypodalny
+        let longJump = length(fullMove) > cr;
+        if(longJump && dStart > cr * 0.7){
+          fullMove = vec2f(0.0, 0.0);   // nie skacz przez dysk; zostań, percepcja styczna pokieruje
+        }
+      }
+    } else {
+      let wrapsX = (_om == 0 || _om == 3 || _om == 4);
+      let wrapsY = (_om == 0 || _om == 4);
+      if(wrapsX){ fullMove.x = fullMove.x - round(fullMove.x); }
+      if(wrapsY){ fullMove.y = fullMove.y - round(fullMove.y); }
+    }
     let newPos   = p.pos + fullMove * stepFraction * energyScale;
     p.pos = vec2f(wrap01(newPos.x), wrap01(newPos.y));
     p.vel = select(dir * baseStep, normalize(fullMove) * (length(fullMove) * stepFraction * energyScale), length(fullMove) > 0.00001);
@@ -5611,6 +5642,10 @@ regParam({id:'sim.circleRadius',label:'Promień świata',type:'number',min:10,ma
   fmt:v=>(v/100).toFixed(2),
   get:()=>Math.round((simState.circleRadius??0.45)*100),
   set:v=>{simState.circleRadius=v/100;}});
+regParam({id:'sim.circleSensorMode',label:'Percepcja krawędzi',type:'list',
+  opts:['Antypoda · sfera','Clamp · wyspa','Odbicie · zwierciadło'],
+  get:()=>simState.circleSensorMode??0,
+  set:v=>{simState.circleSensorMode=v|0; if(device) writeSimData();}});
 regParam({id:'sim.wormholeR',label:'Promień wewn.',type:'number',min:1,max:49,step:1,
   fmt:v=>(v/100).toFixed(2),
   get:()=>Math.round((simState.wormholeR??0.04)*100),
@@ -6370,7 +6405,7 @@ class LabUI {
     const isOpen = this.sectionOpen[id] !== false; 
     const h = 24; 
     const hov = this.isHov(0, this.y, this.W, h);
-    if(hov && Input.clicked && !this.dropdown){
+    if(hov && Input.click && !this.dropdown){
       this.sectionOpen[id] = !isOpen;
     }
     
@@ -6405,7 +6440,7 @@ class LabUI {
       const col = gases[i].color || this.T.acc;
       const active = i === selected;
       const hov = this.isHov(tx, this.y, tw - 2, th);
-      if(hov && Input.clicked && !this.dropdown) newSel = i;
+      if(hov && Input.click && !this.dropdown) newSel = i;
       
       ctx.fillStyle = active ? col : (hov ? withAlpha(col, 0.3) : UI_COLORS.noBg);
       ctx.beginPath();
@@ -6488,7 +6523,7 @@ class LabUI {
       ctx.textBaseline = 'alphabetic';
       if(isDisabled) ctx.globalAlpha = 1.0;
 
-      if(hov && Input.clicked && !this.dropdown) clickedIdx = i;
+      if(hov && Input.click && !this.dropdown) clickedIdx = i;
       bx += w + gap;
     }
     this.y += h + gap + 4;
@@ -6511,7 +6546,7 @@ class LabUI {
       ctx.fillText(label, ax + w/2, ay + h*0.72);
       ctx.textAlign = 'left';
     }
-    return Input.clicked && hov;
+    return hov && Input.click;
   }
 
   imgRow(label, cvEl){
@@ -6550,7 +6585,7 @@ class LabUI {
       ctx.textAlign = 'center';
       ctx.fillText(tx(label), x + iw/2, this.y + ih + 11);
       ctx.textAlign = 'left';
-      if(hov && Input.clicked && typeof onClick === 'function' && !this.dropdown){
+      if(hov && Input.click && typeof onClick === 'function' && !this.dropdown){
         onClick();
       }
     }
@@ -6610,7 +6645,7 @@ class LabUI {
     ctx.fillText(display.substring(0,10), x2, this.y + 16);
     
     const hov = this.isHov(x3, this.y, this.wCtrl, this.rowH);
-    if(hov && Input.clicked && !this.dropdown) this.activeId = id;
+    if(hov && Input.click && !this.dropdown) this.activeId = id;
     if(this.activeId === id && Input.isDown){
       const lx = Input.x - this.xOff;
       const t = Math.max(0, Math.min(1, (lx - x3) / this.wCtrl));
@@ -6661,7 +6696,7 @@ class LabUI {
       ctx.fillText(tx((o[i] || '')).substring(0, 10), bx + bw / 2, this.y + 16);
       ctx.textAlign = 'left';
 
-      if(hov && Input.clicked && !this.dropdown) param.set(i);
+      if(hov && Input.click && !this.dropdown) param.set(i);
     }
   }
 
@@ -6677,7 +6712,7 @@ class LabUI {
     ctx.fillStyle = this.T.text;
     ctx.fillText(tx(vs).substring(0, 22), x3 + 6, this.y + 17);
     ctx.fillText('▼', x3 + this.wCtrl - 14, this.y + 17);
-    if(hov && Input.clicked && !this.dropdown){
+    if(hov && Input.click && !this.dropdown){
       const ddH = Math.max(this.rowH, (param.opts?.length || 1) * this.rowH);
       const belowY = this.y + this.rowH + 2;
       const aboveY = this.y - ddH - 2;
@@ -6697,7 +6732,7 @@ class LabUI {
     ctx.fillStyle = this.T.dim; ctx.font = '11px "Inter",system-ui,sans-serif';
     ctx.fillText(hex, x2, this.y + 17);
     const hov = this.isHov(x3, this.y, this.wCtrl, this.rowH);
-    if(hov && Input.clicked && !this.dropdown) this.expanded[id] = !this.expanded[id];
+    if(hov && Input.click && !this.dropdown) this.expanded[id] = !this.expanded[id];
     ctx.fillStyle = hex; 
     ctx.beginPath(); ctx.roundRect(x3, this.y, this.wCtrl, this.rowH, LAYOUT.btnR); ctx.fill();
     ctx.strokeStyle = this.T.border; ctx.stroke();
@@ -6744,7 +6779,7 @@ class LabUI {
       if(hov){ 
         ctx.fillStyle=UI_COLORS.blockHover; 
         ctx.beginPath(); ctx.roundRect(clX, iy, d.w, this.rowH, i===0?[LAYOUT.btnR,LAYOUT.btnR,0,0] : i===d.opts.length-1?[0,0,LAYOUT.btnR,LAYOUT.btnR] : 0); ctx.fill();
-        if(Input.clicked){ d.param.set(i); this.dropdown=null; break; } 
+        if(Input.click){ d.param.set(i); this.dropdown=null; break; } 
       }
       ctx.fillStyle = d.param.get()===i ? this.T.acc : this.T.text;
       ctx.font = '11px "Inter",system-ui,sans-serif';
@@ -7073,7 +7108,7 @@ function _labLogClip(ctx, text, maxW){
 // BIBLIA — log przyczynowy zdarzeń skryptowych
 // ══════════════════════════════════════════════════════════════════════
 
-const bibliaLog = createLabLog({ maxLines: 1024, lineH: 15 });
+const bibliaLog = createLabLog({ maxLines: 8192, lineH: 15 });
 
 const bibliaState = {
   paused:     false,
@@ -7713,11 +7748,11 @@ class FloatWin {
       ctx.stroke();
     }
 
-    if(isCollapseHov && Input.clicked){
+    if(isCollapseHov && Input.click){
       this.collapsed = !this.collapsed;
       renderUI();
     }
-    if(isCloseHov && Input.clicked){
+    if(isCloseHov && Input.click){
       this.visible = false;
       if(this.id === 'sensorbig'){
         showBigSensor = false;
@@ -8572,7 +8607,7 @@ function drawTransportBar(ctx, canvasW, canvasH){
   ctx.font = '600 11px "Inter",system-ui,sans-serif';
   ctx.textAlign = 'center';
   ctx.fillText(paused ? '▶ Graj' : '⏸ Pauza', bx + ppW/2, BTN_Y + BTN_H*0.72);
-  if(ppHov && Input.clicked){ simState.paused = !simState.paused; }
+  if(ppHov && Input.click){ simState.paused = !simState.paused; }
   bx += ppW + 6;
 
   // STEP (only useful when paused)
@@ -8583,7 +8618,7 @@ function drawTransportBar(ctx, canvasW, canvasH){
   ctx.fillRect(bx, BTN_Y, stW, BTN_H);
   ctx.fillStyle = stHov ? T.btnText : `rgba(13,13,14,${stAlpha})`;
   ctx.fillText(tx('Krok'), bx + stW/2, BTN_Y + BTN_H*0.72);
-  if(stHov && Input.clicked){ simState._stepOnce = true; }
+  if(stHov && Input.click){ simState._stepOnce = true; }
   bx += stW + 12;
 
   // status dot + step counter
@@ -8641,6 +8676,7 @@ function drawSimPanel(ui){
     ui.row('sim.innerType',        REG.params['sim.innerType']);
     const _sh = simState.worldShape || 0;
     if(_sh >= 1) ui.row('sim.circleRadius', REG.params['sim.circleRadius']);
+    if(_sh >= 1 && (simState.outer|0) === 0) ui.row('sim.circleSensorMode', REG.params['sim.circleSensorMode']);
     if((simState.innerType||0) >= 1) ui.row('sim.wormholeR', REG.params['sim.wormholeR']);
   }
   if(ui.section('disp','Obraz',UI_COLORS.simulator)){
@@ -8988,7 +9024,7 @@ function _drawGasConditions(ui, card){
       const bx  = swX + si * (swW + 2);
       const active = cond.trigger === triggers[si];
       const hov = ui.isHov(bx, ui.y, swW, 20);
-      if(hov && Input.clicked && !ui.dropdown){
+      if(hov && Input.click && !ui.dropdown){
         if(triggers[si] === 'cond'){
           const v = window.prompt('GAZ-JEŻELI:\n\nnp.  KLATKA %10 == 0\n     RMS > 0.5', cond.condition ?? 'KLATKA %10 == 0');
           if(v !== null){ cond.trigger = 'cond'; cond.condition = v.trim() || 'KLATKA %10 == 0'; card.gasConditions[gi] = cond; }
@@ -9052,7 +9088,7 @@ function _drawGasAssignRow(ui, card){
     const col = simState.gases[i]?.color || UI_COLORS.gas;
     const assigned = card.gases.includes(i);
     const hov = ui.isHov(bx, ui.y, btnW - 2, h);
-    if(hov && Input.clicked && !ui.dropdown){
+    if(hov && Input.click && !ui.dropdown){
       card.gases = assigned ? card.gases.filter(g => g !== i) : [...card.gases, i].sort((a,b)=>a-b);
     }
     ctx.fillStyle = assigned ? col : (hov ? UI_COLORS.blockHover : 'transparent');
@@ -9116,7 +9152,7 @@ function _drawFiszkiCardRow(ui, card){
 
   // Dot aktywności (toggle kliknięciem)
   const dotHov = ui.isHov(dotX, y + 2, 14, btnH);
-  if(dotHov && Input.clicked && !ui.dropdown){ card.enabled = !card.enabled; card._counter = 0; }
+  if(dotHov && Input.click && !ui.dropdown){ card.enabled = !card.enabled; card._counter = 0; }
   ctx.fillStyle = card.enabled ? '#22c55e' : UI_COLORS.dimSoft;
   ctx.beginPath(); ctx.arc(dotX + 7, y + h/2, 5, 0, Math.PI*2); ctx.fill();
 
@@ -9126,7 +9162,7 @@ function _drawFiszkiCardRow(ui, card){
   ctx.beginPath(); ctx.roundRect(runX, y + 3, btnW, btnH, LAYOUT.btnR); ctx.fill();
   ctx.strokeStyle = runHov ? UI_COLORS.lineStrong : UI_COLORS.line; ctx.lineWidth = 1; ctx.stroke();
   drawIcon(ctx, ICONS.play, runX + (btnW-14)/2, y + (h-14)/2, 14, UI_COLORS.text);
-  if(runHov && Input.clicked && !ui.dropdown) fiszkiRunCard(card.id);
+  if(runHov && Input.click && !ui.dropdown) fiszkiRunCard(card.id);
 
   // ✎ Edit (używamy duplikuj jako "otwórz")
   const editHov = ui.isHov(editX, y + 3, btnW, btnH);
@@ -9134,7 +9170,7 @@ function _drawFiszkiCardRow(ui, card){
   ctx.beginPath(); ctx.roundRect(editX, y + 3, btnW, btnH, LAYOUT.btnR); ctx.fill();
   ctx.strokeStyle = editHov ? UI_COLORS.lineStrong : UI_COLORS.line; ctx.stroke();
   drawIcon(ctx, ICONS.wczytaj, editX + (btnW-14)/2, y + (h-14)/2, 14, UI_COLORS.text);
-  if(editHov && Input.clicked && !ui.dropdown) fiszkiOpenEdit(card.id);
+  if(editHov && Input.click && !ui.dropdown) fiszkiOpenEdit(card.id);
 
   ui.y += h + gap;
 }
@@ -9533,7 +9569,7 @@ function drawParticlesPanel(ui){
     const col = obs[i].color || '#fff';
     const active = i === selectedObserved;
     const hov = ui.isHov(tx, ui.y, tw-2, th);
-    if(hov && Input.clicked && !ui.dropdown) selectedObserved = i;
+    if(hov && Input.click && !ui.dropdown) selectedObserved = i;
     ctx.fillStyle = active ? col : (hov ? col+'55' : col+'22');
     ctx.fillRect(tx, ui.y, tw-2, th);
     if(active){ ctx.strokeStyle=col; ctx.lineWidth=1; ctx.strokeRect(tx,ui.y,tw-2,th); }
@@ -9669,7 +9705,7 @@ function drawGoalsPanel(ui){
     const ty = ui.y + rowI*(th+2);
     const active = i === selectedGoal;
     const hov = ui.isHov(tx, ty, tw-2, th);
-    if(hov && Input.clicked && !ui.dropdown) selectedGoal = i;
+    if(hov && Input.click && !ui.dropdown) selectedGoal = i;
     const c = active ? ui.T.acc : (hov ? ui.T.line : ui.T.block);
     ctx.fillStyle = c;
     ctx.fillRect(tx, ty, tw-2, th);
@@ -9732,7 +9768,7 @@ function drawRulesPanel(ui){
     const active = i === selectedRule;
     const on = r.on && r.action > 0;
     const hov = ui.isHov(tx, ty, tw-2, th);
-    if(hov && Input.clicked && !ui.dropdown) selectedRule = i;
+    if(hov && Input.click && !ui.dropdown) selectedRule = i;
     ctx.fillStyle = active ? ui.T.acc : (on ? UI_COLORS.gas : (hov ? ui.T.line : ui.T.block));
     ctx.fillRect(tx, ty, tw-2, th);
     ctx.fillStyle = active ? '#000' : (on ? '#fff' : ui.T.textDim || ui.T.text);
@@ -11665,7 +11701,7 @@ function _barPillHelper(ui){
     }
     state.cx += w + 4; // przerwa między pillami
     if(dry) return false;
-    return Input.clicked && lx >= cx && lx <= cx+w && ly >= BY && ly <= BY+BAR_BTN_H;
+    return (lx >= cx && lx <= cx+w && ly >= BY && ly <= BY+BAR_BTN_H) && Input.click;
   }
   
   function sep(){
@@ -11796,7 +11832,7 @@ function drawSimBar(ui){
     }
     const col = item.active ? '#fff' : item.dim ? ui.T.dim : ui.T.text;
     drawIcon(ctx, item.icon, PAD_X, cy + (ITEM_H - ICON_SIZE)/2, ICON_SIZE, col);
-    if(hov && Input.clicked) item.act();
+    if(hov && Input.click) item.act();
     cy += ITEM_H + 2;
   }
   ui.y = cy + 4;
@@ -11849,7 +11885,7 @@ function drawSidebarContent(ui){
     }
     const col = active ? readableTextOn(win.color || UI_COLORS.lineStrong) : ui.T.text;
     drawIcon(ctx, w.icon, PAD_X, cy + (ITEM_H - ICON_SIZE) / 2, ICON_SIZE, col);
-    if(hov && Input.clicked){
+    if(hov && Input.click){
       if(!win.visible) _anchorWin(w.id);
       else win.visible = false;
     }
@@ -11868,7 +11904,7 @@ function drawSidebarContent(ui){
              && Input.y >= ui._winY + cy && Input.y <= ui._winY + cy + ITEM_H;
   if(thHov){ ctx.fillStyle = UI_COLORS.blockHover; ctx.beginPath(); ctx.roundRect(4, cy, SIDEBAR_W - 8, ITEM_H, LAYOUT.btnR); ctx.fill(); }
   drawIcon(ctx, themeIcon, PAD_X, cy + (ITEM_H - ICON_SIZE) / 2, ICON_SIZE, ui.T.text);
-  if(thHov && Input.clicked){ themeState.dark = !themeState.dark; applyTheme(themeState.dark ? 'dark' : 'light'); }
+  if(thHov && Input.click){ themeState.dark = !themeState.dark; applyTheme(themeState.dark ? 'dark' : 'light'); }
   cy += ITEM_H + 2;
 
   // Lang toggle — tekst
@@ -11880,7 +11916,7 @@ function drawSidebarContent(ui){
   ctx.textAlign = 'center';
   ctx.fillText(langState.lang.toUpperCase(), SIDEBAR_W / 2, cy + ITEM_H / 2 + 4);
   ctx.textAlign = 'left';
-  if(langHov && Input.clicked){ langState.lang = langState.lang === 'pl' ? 'en' : 'pl'; renderUI(); }
+  if(langHov && Input.click){ langState.lang = langState.lang === 'pl' ? 'en' : 'pl'; renderUI(); }
   cy += ITEM_H + 2;
 
   ui.y = cy + 8;
