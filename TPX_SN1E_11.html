@@ -897,6 +897,7 @@ const simState = {
   emitterTopology: 0,    // 0=toroid, 1=circle, 2=circle+wormhole (JS only)
   circleRadius: 0.45,    // promień świata
   circleSensorMode: 0,   // co czułek widzi za kołową krawędzią: 0=antypoda(sfera) 1=clamp(wyspa) 2=odbicie(zwierciadło)
+  treeRender: false,     // ŚN1E TPX: render cząstek przez linie drzewa (P2 szkielet)
   wormholeR: 0.04,       // promień wormhole
   layerCount: 1,
   perLayer: 200000,
@@ -1350,6 +1351,7 @@ function applyFunctionDNA(expr, gasIdx=selectedLayer, size=DNA_RES){
 const amandaGPU = { readPending: false, lastOut: null, pending: null, copyScheduled: false, dnaChangedAt: new Array(MAX_LAYERS).fill(0), lastChangeStep: new Array(MAX_LAYERS).fill(0) };
 let trailSampler, trailTextures = [], trailViews = [];
 let computePipeline, pointPipeline, pointPipelineWhite, fadePipeline, displayPipeline;
+let treeLinePipeline = null;   // ŚN1E TPX render linii
 let computeBindGroups = [], renderBindGroup, fadeBindGroups = [], displayBindGroups = [];
 let readTrailIndex = 0;
 const TRAIL_FORMAT = 'rgba8unorm';
@@ -5022,15 +5024,49 @@ struct Particle {
   vote      : f32,   // binarny stan {0,1} — spin polityczny cząstki
   _pad2     : f32,
 };
-struct PresetMeta { offset:u32, count:u32, _a:u32, _b:u32, };
-struct SensorSample { dist:f32, angle:f32, relative:f32, _pad:f32, };
 @group(0) @binding(0) var<storage, read> particles : array<Particle>;
 @group(0) @binding(1) var<uniform> sim : SimParams;
 @group(0) @binding(2) var<storage, read> layers : array<LayerParams>;
 @group(0) @binding(3) var trailTex  : texture_2d<f32>;
-@group(0) @binding(4) var<storage, read> presets : array<PresetMeta>;
-@group(0) @binding(5) var<storage, read> sensorSamples : array<SensorSample>;
-struct VSOut { @builtin(position) pos:vec4f, @location(0) color:vec4f, @location(1) local:vec2f, @location(2) sel:f32, @location(3) energy:f32, @location(4) character:f32, @location(5) ageFactor:f32, @location(6) shape:f32, @location(7) vdir:vec2f, @location(8) layerF:f32 };
+struct VSOut { @builtin(position) pos:vec4f, @location(0) color:vec4f, @location(1) local:vec2f, @location(2) sel:f32, @location(3) energy:f32, @location(4) character:f32, @location(5) ageFactor:f32, @location(6) shape:f32 };
+
+// ── ŚN1E TPX: render linii drzewa ──────────────────────────────────────────
+// P2: techniczny szkielet. Każda cząstka = jeden segment (centrum → centrum+heading·len)
+// rysowany przez line-list (vid%2 = koniec). Bez quada, bez SDF — zero overdrawu.
+// treeWalk (P-drzewiaste) podmieni endp na pozycję węzła drzewa; tu placeholder.
+struct LVSOut { @builtin(position) pos:vec4f, @location(0) color:vec4f, @location(1) energy:f32 };
+@vertex
+fn vsTreeLine(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) -> LVSOut {
+  var out:LVSOut;
+  let p = particles[inst];
+  let layerIndex = u32(p.layer) % max(1u, u32(sim.layerCount));
+  let lp = layers[layerIndex];
+  let segEnd = v % 2u;                  // 0 = centrum, 1 = koniec segmentu
+  // heading z prędkości (fallback w prawo)
+  let vlen = length(p.vel);
+  let hd = select(vec2f(1.0,0.0), p.vel / vlen, vlen > 1e-6);
+  // długość placeholdera ~ rozmiar cząstki w NDC
+  let userSize = max(0.5, lp.perGas.z);
+  let lenNdc = userSize * 0.02;
+  let offs = select(vec2f(0.0,0.0), hd * lenNdc, segEnd == 1u);
+  let world = p.pos + offs;
+  // świat [0,1] → NDC, z aspect-fit (świat kwadratowy)
+  let aspect = sim.canvasSize.x / max(1.0, sim.canvasSize.y);
+  let fitX = select(1.0, 1.0/aspect, aspect > 1.0);
+  let fitY = select(aspect, 1.0, aspect > 1.0);
+  let cx = (world.x * 2.0 - 1.0) * fitX;
+  let cy = (1.0 - world.y * 2.0) * fitY;
+  out.pos = vec4f(cx, cy, 0.0, 1.0);
+  out.color = lp.color;
+  out.energy = clamp(p.energy, 0.0, 1.0);
+  return out;
+}
+@fragment
+fn fsTreeLine(in:LVSOut) -> @location(0) vec4f {
+  let a = in.color.a * (0.4 + 0.6 * in.energy);
+  return vec4f(in.color.rgb * a, a);
+}
+
 @vertex
 fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) -> VSOut {
   let p = particles[inst];
@@ -5051,19 +5087,7 @@ fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) 
   let ageMod    = 1.0 + aScale * (ageNorm2 - 0.5) * 2.0;
   let size = autoBase * userSize * max(0.05, energyMod) * max(0.05, ageMod)
            + select(0.0, 1.2, layerIndex == u32(sim.selectedLayer));
-  // Kształt 2 = "cząstka jako jej sensory" — powiększamy quad by zmieścić zasięg czułków
-  let shapeSel = i32(lp.perGas.w + 0.5);
-  var px = vec2f(size / sim.canvasSize.x, size / sim.canvasSize.y);
-  if(shapeSel == 2){
-    let pIdx = u32(lp.fieldInfo.w);
-    let pr = presets[pIdx];
-    let nS = min(pr.count, ${MAX_SAMPLES}u);
-    var mreach = 0.0001;
-    for(var k:u32=0u; k<nS; k=k+1u){ mreach = max(mreach, sensorSamples[pr.offset+k].dist); }
-    let sScale = max(lp.senseInfo.w, 0.05);
-    let reachNdc = mreach * sScale * 2.0 * 1.08;   // świat[0,1]→NDC[-1,1]=×2 + margines
-    px = vec2f(reachNdc, reachNdc);
-  }
+  let px = vec2f(size / sim.canvasSize.x, size / sim.canvasSize.y);
   var out:VSOut;
   let dead = p.pos.x < -0.5;
 
@@ -5107,10 +5131,6 @@ fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) 
   out.character = p.character;
   let shapePacked = lp.perGas.w;            // shape*100 + sides
   out.shape = shapePacked;
-  // heading dla relative sensorów (z prędkości; fallback w prawo)
-  let vlen = length(p.vel);
-  out.vdir = select(vec2f(1.0,0.0), p.vel / vlen, vlen > 1e-6);
-  out.layerF = f32(layerIndex);
   let lifespan = max(1.0, lp.motionInfo.z);
   let ageNorm  = clamp(p.age * (60.0 / lifespan), 0.0, 1.0);
   let ageFade  = lp.extra.y;
@@ -5119,45 +5139,24 @@ fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) 
 }
 @fragment
 fn fsParticles(in:VSOut) -> @location(0) vec4f {
-  let shape = i32(in.shape + 0.5);  // 0=koło, 2=sensory, 3=trójkąt, 4=kwadrat, 5+=ngon
+  let shape = i32(in.shape + 0.5);  // 0=koło, 3=trójkąt, 4=kwadrat, 5+=ngon
 
   var mask: f32;
-  if(shape == 2) {
-    // CZĄSTKA JAKO SENSORY — rysujemy kreski z centrum do każdego punktu czułka.
-    // Reuse definicji sensora (sensorSamples) jako geometrii renderu.
-    let li = u32(in.layerF);
-    let preset = presets[u32(layers[li].fieldInfo.w)];
-    let n = min(preset.count, 8u);   // DIAGNOSTYKA: cap pętli SDF — test tezy piksele×sensory
-    let hd = in.vdir;
-    let P = in.local;                  // [-1,1] przestrzeń quada
-    var best = 1e9;
-    var maxd = 0.0001;
-    // znajdź maks dist do normalizacji zasięgu w obrębie quada
-    for(var k:u32=0u; k<n; k=k+1u){ maxd = max(maxd, sensorSamples[preset.offset+k].dist); }
-    for(var k:u32=0u; k<n; k=k+1u){
-      let ss = sensorSamples[preset.offset+k];
-      let ca = cos(ss.angle); let sa = sin(ss.angle);
-      let dir = select(vec2f(ca,sa), vec2f(hd.x*ca - hd.y*sa, hd.x*sa + hd.y*ca), ss.relative > 0.5);
-      let endp = dir * (ss.dist / maxd) * 0.9;   // koniec kreski w quadzie
-      // odległość punktu P od odcinka (0,0)->endp
-      let l2 = max(1e-6, dot(endp, endp));
-      let t  = clamp(dot(P, endp) / l2, 0.0, 1.0);
-      let proj = endp * t;
-      best = min(best, length(P - proj));
-    }
-    mask = max(0.0, 1.0 - best * 14.0);   // grubość kreski
-  } else if(shape == 1) {
+  if(shape == 1 || shape == 2) {
+    // 1,2 zarezerwowane — traktuj jak koło
     mask = max(0.0, 1.2 - length(in.local) * 0.9);
   } else if(shape >= 3) {
+    // N-gon (3=trójkąt, 4=kwadrat, 5=pięciokąt...)
     let n = f32(shape);
     let p = in.local;
     let PI = 3.14159265;
-    let a = atan2(p.x, p.y);
+    let a = atan2(p.x, p.y);           // kąt od góry, zgodnie z ruchem wskazówek
     let r = length(p);
     let s = 2.0 * PI / n;
     let d = cos(floor(0.5 + a / s) * s - a) * r - cos(PI / n);
-    mask = max(0.0, -d * 3.0 + 0.1);
+    mask = max(0.0, -d * 3.0 + 0.1);  // SDF → maska: d<0 = wewnątrz
   } else {
+    // Koło (domyślnie)
     mask = max(0.0, 1.2 - length(in.local) * 0.9);
   }
 
@@ -5591,6 +5590,9 @@ regParam({id:'sim.amandaBits',   label:'Głębia bitowa',  type:'list',opts:['Ni
 regParam({id:'sim.amandaDna',    label:'Reguła DNA',     type:'list',opts:['Nie','Tak'],get:()=>simState.amandaDna?1:0,   set:v=>{simState.amandaDna=!!v;}});
 regParam({id:'sim.amandaSensor', label:'Preset sensora', type:'list',opts:['Nie','Tak'],get:()=>simState.amandaSensor?1:0,set:v=>{simState.amandaSensor=!!v;}});
 regParam({id:'sim.amandaLife',   label:'Preset życia',   type:'list',opts:['Nie','Tak'],get:()=>simState.amandaLife?1:0,  set:v=>{simState.amandaLife=!!v;}});
+regParam({id:'sim.treeRender',label:'Render drzewny (TPX)',type:'switch',
+  get:()=>simState.treeRender?1:0,
+  set:v=>{simState.treeRender=!!v;}});
 regParam({id:'sim.brownMode',label:'Tryb Browna',type:'list',opts:['Wył','Kolonia','Indywidualny'],
   get:()=>['off','colony','individual'].indexOf(simState.brownMode),
   set:v=>{simState.brownMode=['off','colony','individual'][v]; renderUI();}});
@@ -5980,7 +5982,7 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     get:()=>g().particleSize??1.0,
     set:v=>{ g().particleSize=clamp(v,0.5,200); layersDirty=true; writeLayerData(false); }});
   regParam({id:`g${gi}.particleShape`,label:'Kształt',type:'number',min:0,max:12,step:1,
-    fmt:v=>v===0?'Koło':v===1?'(koło)':v===2?'Sensory':v+'-gon',
+    fmt:v=>v===0?'Koło':v<3?`(${v})`:v+'-gon',
     get:()=>g().particleShape??0,
     set:v=>{ g().particleShape=clamp(Math.round(v),0,12); layersDirty=true; writeLayerData(false); }});
   regParam({id:`g${gi}.energySizeScale`,label:'Rozmiar × Energia',type:'number',min:-1,max:1,step:0.05,
@@ -8895,6 +8897,7 @@ function drawSimPanel(ui){
     ui.row('sim.bgAlpha', REG.params['sim.bgAlpha']);
   }
   if(ui.section('modes','Tryby',UI_COLORS.amanda)){
+    ui.row('sim.treeRender',  REG.params['sim.treeRender']);
     ui.row('sim.brownMode',   REG.params['sim.brownMode']);
     ui.row('sim.observerLink',REG.params['sim.observerLink']);
     ui.row('sim.reversed',    REG.params['sim.reversed']);
@@ -12818,8 +12821,6 @@ async function init(){
     {binding:1, visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT, buffer:{type:'uniform'}},
     {binding:2, visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT, buffer:{type:'read-only-storage'}},
     {binding:3, visibility:GPUShaderStage.VERTEX,                       texture:{sampleType:'float'}},
-    {binding:4, visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT, buffer:{type:'read-only-storage'}},
-    {binding:5, visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT, buffer:{type:'read-only-storage'}},
   ]});
   const fullscreenBGL = device.createBindGroupLayout({entries:[
     {binding:0, visibility:GPUShaderStage.FRAGMENT, sampler:{type:'filtering'}},
@@ -12852,6 +12853,18 @@ async function init(){
       }
     }]},
     primitive:{topology:'triangle-list'}
+  });
+  // ŚN1E TPX: pipeline linii drzewa (line-list). Additive jak dark point pipeline.
+  treeLinePipeline = device.createRenderPipeline({
+    layout: renderLayout,
+    vertex:{module:renderModule, entryPoint:'vsTreeLine'},
+    fragment:{module:renderModule, entryPoint:'fsTreeLine', targets:[{format:TRAIL_FORMAT,
+      blend:{
+        color:{srcFactor:'src-alpha', dstFactor:'one', operation:'add'},
+        alpha:{srcFactor:'one', dstFactor:'one-minus-src-alpha', operation:'add'}
+      }
+    }]},
+    primitive:{topology:'line-list'}
   });
   fadePipeline = device.createRenderPipeline({
     layout: device.createPipelineLayout({bindGroupLayouts:[fullscreenBGL]}),
@@ -12907,8 +12920,6 @@ function rebuild(){
     {binding:1, resource:{buffer:simBuffer}},
     {binding:2, resource:{buffer:layerBuffer}},
     {binding:3, resource:trailViews[0]},
-    {binding:4, resource:{buffer:presetBuffer}},
-    {binding:5, resource:{buffer:sensorBuffer}},
   ]});
   createTrailTargets();
   rebuildTrailBindGroups();
@@ -13048,17 +13059,19 @@ function frame(t){
       const fadePass = encoder.beginRenderPass({colorAttachments:[{view:trailViews[writeTrailIndex], clearValue:clearCol, loadOp:'clear', storeOp:'store'}]});
       fadePass.setPipeline(fadePipeline); fadePass.setBindGroup(0, fadeBindGroups[currentRead]); fadePass.draw(3,1,0,0); fadePass.end();
       const trailPass = encoder.beginRenderPass({colorAttachments:[{view:trailViews[writeTrailIndex], loadOp:'load', storeOp:'store'}]});
-      trailPass.setPipeline(isLight ? pointPipelineWhite : pointPipeline);
+      const useTree = simState.treeRender && treeLinePipeline;
+      trailPass.setPipeline(useTree ? treeLinePipeline : (isLight ? pointPipelineWhite : pointPipeline));
       // renderBindGroup z trailView[currentRead] (poprzednia klatka, już nie write target)
       const rbg = device.createBindGroup({layout: pointPipeline.getBindGroupLayout(0), entries:[
         {binding:0, resource:{buffer:particleBuffer}},
         {binding:1, resource:{buffer:simBuffer}},
         {binding:2, resource:{buffer:layerBuffer}},
         {binding:3, resource:trailViews[currentRead]},
-        {binding:4, resource:{buffer:presetBuffer}},
-        {binding:5, resource:{buffer:sensorBuffer}},
       ]});
-      trailPass.setBindGroup(0, rbg); trailPass.draw(6, particleCount, 0, 0); trailPass.end();
+      trailPass.setBindGroup(0, rbg);
+      if(useTree) trailPass.draw(2, particleCount, 0, 0);   // 1 segment = 2 verty/cząstka
+      else        trailPass.draw(6, particleCount, 0, 0);
+      trailPass.end();
       currentRead = writeTrailIndex;
     }
     const view = context.getCurrentTexture().createView();
