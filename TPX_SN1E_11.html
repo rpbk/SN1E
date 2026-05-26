@@ -4936,6 +4936,7 @@ struct Particle { pos:vec2f, vel:vec2f, life:f32, seed:f32, layer:f32, _pad:f32,
 @group(0) @binding(5) var<storage, read>     particles    : array<Particle>;
 @group(0) @binding(6) var<storage, read_write> amandaOut  : array<vec4f>;
 @group(0) @binding(7) var                    commonMapTex : texture_2d<f32>;
+@group(0) @binding(8) var dnaArrayTex : texture_2d_array<f32>;
 
 ${SHARED_WGSL}
 fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32) -> vec4f {
@@ -5586,6 +5587,21 @@ regParam({id:'sim.simRes',label:'Rozdzielczość symulacji',type:'list',
   opts:['Auto · ekran','1K · 1024px','2K · 2048px','4K · 4096px','8K · 8192px'],
   get:()=>['auto','1K','2K','4K','8K'].indexOf(simState.simRes||'auto'),
   set:v=>{simState.simRes=['auto','1K','2K','4K','8K'][v]; simState.worldW=null; simState.worldH=null; createTrailTargets(); createCommonMapTarget(); rebuildTrailBindGroups(); writeSimData(); renderUI();}});
+regParam({id:'sim.dnaRes',label:'Rozdzielczość DNA',type:'list',
+  opts:['128','256','512','1024'],
+  get:()=>[128,256,512,1024].indexOf(DNA_RES),
+  set:v=>{
+    DNA_RES = [128,256,512,1024][v] || 256;
+    simState.dnaRes = DNA_RES;
+    createDnaArrayTarget();
+    rebuildTrailBindGroups();
+    // odtwórz sloty: funkcje z wzoru, bitmapy znikają (slot pusty)
+    for(let gi=0; gi<simState.layerCount; gi++){
+      const g = simState.gases[gi];
+      if(g && g.field.source===1 && g.field.fnExpr){ try{ applyFunctionDNA(g.field.fnExpr, gi); }catch(_){} }
+    }
+    writeSimData(); renderUI();
+  }});
 
 // ── CELE ─────────────────────────────────────────────────────────────────
 regParam({id:'sim.goalStrength',label:'Siła celów',type:'number',min:0,max:800,step:10,
@@ -5790,6 +5806,8 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     get:()=>g().color,
     set:v=>{g().color=v; layersDirty=true; writeLayerData(false); renderUI();}});
   regParam({id:`g${gi}.f.dna`,label:'Reguła DNA',type:'list',opts:DNA_OPTIONS.map(o=>o.lbl),get:()=>g().field.dna,set:v=>{g().field.dna=v; layersDirty=true; writeLayerData(false); invalidateCommonGpuCache(); updateSensorViz();}});
+  regParam({id:`g${gi}.fnPreset`,label:'Wzór',type:'list',opts:FN_DNA_PRESETS.map(p=>p.label),get:()=>g()._fnPresetIdx ?? 0,set:v=>{ g()._fnPresetIdx = v|0; }});
+  regParam({id:`g${gi}.partOfCommon`,label:'Część wspólnej mapy',type:'switch',get:()=>g().field.partOfCommon ?? false,set:v=>{g().field.partOfCommon = !!v; layersDirty=true; writeLayerData(false);}});
   regParam({id:`g${gi}.particleCount`,label:'Cząstki',type:'number',min:1,max:()=>getGasParticleBudget(gi),step:1000,get:()=>g().particleCount||1,set:v=>{g().particleCount=clamp(Math.round(v)||1,1,getGasParticleBudget(gi)); sanitizeGasParticleCounts(); rebuildDebounced(120); renderUI();}});
   regParam({id:`g${gi}.f.bits`,label:'Głębia bitowa',type:'number',min:1,max:28,step:1,get:()=>g().field.bits,set:v=>{g().field.bits=v; layersDirty=true; writeLayerData(false); invalidateCommonGpuCache(); updateSensorViz();}});
   regParam({id:`g${gi}.s.preset`,label:'Preset sensora',type:'list',opts:SENSOR_PRESETS.map(p=>p.lbl),get:()=>SENSOR_PRESETS.findIndex(p=>p.id===g().sampler.preset),set:v=>{g().sampler.preset=SENSOR_PRESETS[v].id; layersDirty=true; writeLayerData(false); updateSensorViz(); renderUI();}});
@@ -8671,9 +8689,12 @@ function sessionImportDark(){
       selectedGoal = Math.max(0, Math.min(selectedGoal, (simState.goals.length||1)-1));
       if(device && goalPosBuffer && goalWeightBuffer) writeGoalData();
       if(device && ruleBuffer) writeRuleData();
-      // Funkcja DNA — odtwórz bitmapę z zapamiętanego wzoru
-      if(simState.fnDnaExpr && simState.bitmapEnabled){
-        try { applyFunctionDNA(simState.fnDnaExpr); } catch(_){}
+      // Funkcja DNA per-gaz — odtwórz sloty z zapamiętanych wzorów
+      for(let _gi=0; _gi<simState.layerCount; _gi++){
+        const _g = simState.gases[_gi];
+        if(_g && _g.field && _g.field.source===1 && _g.field.fnExpr){
+          try { applyFunctionDNA(_g.field.fnExpr, _gi); } catch(_){}
+        }
       }
 
       _uiPending.rebuild = true;
@@ -8815,6 +8836,7 @@ function drawSimPanel(ui){
   }
   if(ui.section('world','Świat',UI_COLORS.simulator)){
     ui.row('sim.simRes',          REG.params['sim.simRes']);
+    ui.row('sim.dnaRes',          REG.params['sim.dnaRes']);
     ui.row('sim.worldScale',      REG.params['sim.worldScale']);
     ui.row('sim.voltageScale',    REG.params['sim.voltageScale']);
     ui.row('sim.isoZ',            REG.params['sim.isoZ']);
@@ -8845,17 +8867,6 @@ function drawSimPanel(ui){
     ui.row('sim.brownMode',   REG.params['sim.brownMode']);
     ui.row('sim.observerLink',REG.params['sim.observerLink']);
     ui.row('sim.reversed',    REG.params['sim.reversed']);
-  }
-  if(ui.section('fndna','Funkcja DNA',UI_COLORS.simulator)){
-    ui.row('sim.fnDnaPreset', REG.params['sim.fnDnaPreset']);
-    const fnAct = ui.buttonGroup([{label:'✓ Zastosuj funkcję'}]);
-    if(fnAct === 0){
-      const pre = FN_DNA_PRESETS[simState.fnDnaPresetIdx ?? 0];
-      if(pre) applyFunctionDNA(pre.expr);
-    }
-    if(simState.fnDnaExpr) ui.display('Aktywna', simState.fnDnaExpr.slice(0,26));
-    ui.display('Własna', 'terminal: FUNKCJA <wzór>');
-    ui.display('Zmienne', 'x y r a · pi tau e');
   }
 }
 
@@ -11187,19 +11198,21 @@ function termExecute(rawLine) {
   }
 
   // ── FUNKCJA DNA ───────────────────────────────────────────────────
-  // FUNKCJA <wzór>   — np. FUNKCJA sin(x*pi*6)*cos(y*pi*6)
-  // Zmienne: x y (świat 0..1), r (promień od środka 0..1), a (kąt)
-  // Stałe: pi tau e. Funkcje: sin cos tan sqrt exp log abs min max pow itd.
+  // FUNKCJA <wzór>            — bieżący gaz
+  // FUNKCJA GAZ <n> <wzór>    — konkretny gaz (1-indeksowany)
+  // Zmienne: x y (świat 0..1), r (promień 0..1), a (kąt). Stałe: pi tau e.
   if (tokens[0] === 'FUNKCJA' || tokens[0] === 'FUNCTION' || tokens[0] === 'FN') {
-    // bierzemy resztę SUROWEJ linii (nie upper) po słowie kluczowym
-    const raw = rawLine.trim();
-    const expr = raw.replace(/^\s*(FUNKCJA|FUNCTION|FN)\s+/i, '');
+    let raw = rawLine.trim().replace(/^\s*(FUNKCJA|FUNCTION|FN)\s+/i, '');
+    let gi = selectedLayer;
+    const mGas = raw.match(/^\s*(GAZ|GAS)\s+(\d+)\s+/i);
+    if(mGas){ gi = clamp((parseInt(mGas[2],10)||1)-1, 0, simState.layerCount-1); raw = raw.slice(mGas[0].length); }
+    const expr = raw.trim();
     if (!expr) {
-      termPush('✗ FUNKCJA <wzór> — np. FUNKCJA sin(x*pi*6)*cos(y*pi*6)', 'err');
+      termPush('✗ FUNKCJA [GAZ n] <wzór> — np. FUNKCJA sin(x*pi*6)*cos(y*pi*6)', 'err');
       _termDone(); return;
     }
-    const ok = applyFunctionDNA(expr);
-    if (ok) termPush(`✓ FUNKCJA → ${expr.slice(0,40)}`, 'ok');
+    const ok = applyFunctionDNA(expr, gi);
+    if (ok) termPush(`✓ FUNKCJA gaz ${gi+1} → ${expr.slice(0,32)}`, 'ok');
     else    termPush(`✗ FUNKCJA — błąd składni we wzorze`, 'err');
     _termDone(); return;
   }
@@ -12654,6 +12667,7 @@ function rebuildAmandaBindGroups(){
     {binding:5, resource:{buffer:particleBuffer}},
     {binding:6, resource:{buffer:amandaOutBuffer}},
     {binding:7, resource: commonMapView},
+    {binding:8, resource: dnaArrayView},
   ]}));
 }
 function rebuildTrailBindGroups(){
