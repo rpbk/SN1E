@@ -5127,7 +5127,7 @@ fn fsParticles(in:VSOut) -> @location(0) vec4f {
     // Reuse definicji sensora (sensorSamples) jako geometrii renderu.
     let li = u32(in.layerF);
     let preset = presets[u32(layers[li].fieldInfo.w)];
-    let n = min(preset.count, ${MAX_SAMPLES}u);
+    let n = min(preset.count, 8u);   // DIAGNOSTYKA: cap pętli SDF — test tezy piksele×sensory
     let hd = in.vdir;
     let P = in.local;                  // [-1,1] przestrzeń quada
     var best = 1e9;
