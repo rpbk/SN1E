@@ -5591,6 +5591,7 @@ regParam({id:'sim.amandaDna',    label:'Reguła DNA',     type:'list',opts:['Nie
 regParam({id:'sim.amandaSensor', label:'Preset sensora', type:'list',opts:['Nie','Tak'],get:()=>simState.amandaSensor?1:0,set:v=>{simState.amandaSensor=!!v;}});
 regParam({id:'sim.amandaLife',   label:'Preset życia',   type:'list',opts:['Nie','Tak'],get:()=>simState.amandaLife?1:0,  set:v=>{simState.amandaLife=!!v;}});
 regParam({id:'sim.treeRender',label:'Render drzewny (TPX)',type:'switch',
+  opts:['Polygon','Drzewo'],
   get:()=>simState.treeRender?1:0,
   set:v=>{simState.treeRender=!!v;}});
 regParam({id:'sim.brownMode',label:'Tryb Browna',type:'list',opts:['Wył','Kolonia','Indywidualny'],
