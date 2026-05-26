@@ -5022,11 +5022,15 @@ struct Particle {
   vote      : f32,   // binarny stan {0,1} — spin polityczny cząstki
   _pad2     : f32,
 };
+struct PresetMeta { offset:u32, count:u32, _a:u32, _b:u32, };
+struct SensorSample { dist:f32, angle:f32, relative:f32, _pad:f32, };
 @group(0) @binding(0) var<storage, read> particles : array<Particle>;
 @group(0) @binding(1) var<uniform> sim : SimParams;
 @group(0) @binding(2) var<storage, read> layers : array<LayerParams>;
 @group(0) @binding(3) var trailTex  : texture_2d<f32>;
-struct VSOut { @builtin(position) pos:vec4f, @location(0) color:vec4f, @location(1) local:vec2f, @location(2) sel:f32, @location(3) energy:f32, @location(4) character:f32, @location(5) ageFactor:f32, @location(6) shape:f32 };
+@group(0) @binding(4) var<storage, read> presets : array<PresetMeta>;
+@group(0) @binding(5) var<storage, read> sensorSamples : array<SensorSample>;
+struct VSOut { @builtin(position) pos:vec4f, @location(0) color:vec4f, @location(1) local:vec2f, @location(2) sel:f32, @location(3) energy:f32, @location(4) character:f32, @location(5) ageFactor:f32, @location(6) shape:f32, @location(7) vdir:vec2f, @location(8) layerF:f32 };
 @vertex
 fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) -> VSOut {
   let p = particles[inst];
@@ -5047,7 +5051,10 @@ fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) 
   let ageMod    = 1.0 + aScale * (ageNorm2 - 0.5) * 2.0;
   let size = autoBase * userSize * max(0.05, energyMod) * max(0.05, ageMod)
            + select(0.0, 1.2, layerIndex == u32(sim.selectedLayer));
-  let px = vec2f(size / sim.canvasSize.x, size / sim.canvasSize.y);
+  // Kształt 2 = "cząstka jako jej sensory" — powiększamy quad by zmieścić zasięg czułków
+  let shapeSel = i32(lp.perGas.w + 0.5);
+  let sizeMul = select(1.0, 7.0, shapeSel == 2);
+  let px = vec2f(size * sizeMul / sim.canvasSize.x, size * sizeMul / sim.canvasSize.y);
   var out:VSOut;
   let dead = p.pos.x < -0.5;
 
@@ -5091,6 +5098,10 @@ fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) 
   out.character = p.character;
   let shapePacked = lp.perGas.w;            // shape*100 + sides
   out.shape = shapePacked;
+  // heading dla relative sensorów (z prędkości; fallback w prawo)
+  let vlen = length(p.vel);
+  out.vdir = select(vec2f(1.0,0.0), p.vel / vlen, vlen > 1e-6);
+  out.layerF = f32(layerIndex);
   let lifespan = max(1.0, lp.motionInfo.z);
   let ageNorm  = clamp(p.age * (60.0 / lifespan), 0.0, 1.0);
   let ageFade  = lp.extra.y;
@@ -5099,24 +5110,45 @@ fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) 
 }
 @fragment
 fn fsParticles(in:VSOut) -> @location(0) vec4f {
-  let shape = i32(in.shape + 0.5);  // 0=koło, 3=trójkąt, 4=kwadrat, 5+=ngon
+  let shape = i32(in.shape + 0.5);  // 0=koło, 2=sensory, 3=trójkąt, 4=kwadrat, 5+=ngon
 
   var mask: f32;
-  if(shape == 1 || shape == 2) {
-    // 1,2 zarezerwowane — traktuj jak koło
+  if(shape == 2) {
+    // CZĄSTKA JAKO SENSORY — rysujemy kreski z centrum do każdego punktu czułka.
+    // Reuse definicji sensora (sensorSamples) jako geometrii renderu.
+    let li = u32(in.layerF);
+    let preset = presets[li];
+    let n = min(preset.count, ${MAX_SAMPLES}u);
+    let hd = in.vdir;
+    let P = in.local;                  // [-1,1] przestrzeń quada
+    var best = 1e9;
+    var maxd = 0.0001;
+    // znajdź maks dist do normalizacji zasięgu w obrębie quada
+    for(var k:u32=0u; k<n; k=k+1u){ maxd = max(maxd, sensorSamples[preset.offset+k].dist); }
+    for(var k:u32=0u; k<n; k=k+1u){
+      let ss = sensorSamples[preset.offset+k];
+      let ca = cos(ss.angle); let sa = sin(ss.angle);
+      let dir = select(vec2f(ca,sa), vec2f(hd.x*ca - hd.y*sa, hd.x*sa + hd.y*ca), ss.relative > 0.5);
+      let endp = dir * (ss.dist / maxd) * 0.9;   // koniec kreski w quadzie
+      // odległość punktu P od odcinka (0,0)->endp
+      let l2 = max(1e-6, dot(endp, endp));
+      let t  = clamp(dot(P, endp) / l2, 0.0, 1.0);
+      let proj = endp * t;
+      best = min(best, length(P - proj));
+    }
+    mask = max(0.0, 1.0 - best * 14.0);   // grubość kreski
+  } else if(shape == 1) {
     mask = max(0.0, 1.2 - length(in.local) * 0.9);
   } else if(shape >= 3) {
-    // N-gon (3=trójkąt, 4=kwadrat, 5=pięciokąt...)
     let n = f32(shape);
     let p = in.local;
     let PI = 3.14159265;
-    let a = atan2(p.x, p.y);           // kąt od góry, zgodnie z ruchem wskazówek
+    let a = atan2(p.x, p.y);
     let r = length(p);
     let s = 2.0 * PI / n;
     let d = cos(floor(0.5 + a / s) * s - a) * r - cos(PI / n);
-    mask = max(0.0, -d * 3.0 + 0.1);  // SDF → maska: d<0 = wewnątrz
+    mask = max(0.0, -d * 3.0 + 0.1);
   } else {
-    // Koło (domyślnie)
     mask = max(0.0, 1.2 - length(in.local) * 0.9);
   }
 
@@ -5939,7 +5971,7 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     get:()=>g().particleSize??1.0,
     set:v=>{ g().particleSize=clamp(v,0.5,200); layersDirty=true; writeLayerData(false); }});
   regParam({id:`g${gi}.particleShape`,label:'Kształt',type:'number',min:0,max:12,step:1,
-    fmt:v=>v===0?'Koło':v<3?`(${v})`:v+'-gon',
+    fmt:v=>v===0?'Koło':v===1?'(koło)':v===2?'Sensory':v+'-gon',
     get:()=>g().particleShape??0,
     set:v=>{ g().particleShape=clamp(Math.round(v),0,12); layersDirty=true; writeLayerData(false); }});
   regParam({id:`g${gi}.energySizeScale`,label:'Rozmiar × Energia',type:'number',min:-1,max:1,step:0.05,
@@ -12864,6 +12896,8 @@ function rebuild(){
     {binding:1, resource:{buffer:simBuffer}},
     {binding:2, resource:{buffer:layerBuffer}},
     {binding:3, resource:trailViews[0]},
+    {binding:4, resource:{buffer:presetBuffer}},
+    {binding:5, resource:{buffer:sensorBuffer}},
   ]});
   createTrailTargets();
   rebuildTrailBindGroups();
@@ -13010,6 +13044,8 @@ function frame(t){
         {binding:1, resource:{buffer:simBuffer}},
         {binding:2, resource:{buffer:layerBuffer}},
         {binding:3, resource:trailViews[currentRead]},
+        {binding:4, resource:{buffer:presetBuffer}},
+        {binding:5, resource:{buffer:sensorBuffer}},
       ]});
       trailPass.setBindGroup(0, rbg); trailPass.draw(6, particleCount, 0, 0); trailPass.end();
       currentRead = writeTrailIndex;
