@@ -979,6 +979,7 @@ let bitmapTex = null, bitmapView = null;   // bitmap DNA override texture (r8uno
 // Per-gaz pole DNA (funkcja/bitmapa) jako tablica tekstur. Slot = indeks gazu.
 let dnaArrayTex = null, dnaArrayView = null;
 let DNA_RES = 256;                           // globalna rozdzielczość slotów (128/256/512/1024)
+let _previewTick = 0;                         // licznik throttle odświeżania podglądów
 const dnaSlotFilled = new Array(MAX_LAYERS).fill(false);   // czy slot ma narysowane pole
 function createDnaArrayTarget(){
   if(dnaArrayTex){ try{ dnaArrayTex.destroy(); }catch{} }
@@ -4233,7 +4234,6 @@ struct SensorSample { dist:f32, angle:f32, relative:f32, _pad:f32, };
 @group(0) @binding(5) var trailTex : texture_2d<f32>;
 // Colony brown: per-layer sorted sensor copies (MAX_LAYERS × MAX_SAMPLES)
 @group(0) @binding(6) var<storage, read> brownSensors : array<SensorSample>;
-@group(0) @binding(7) var commonMapTex : texture_2d<f32>;
 @group(0) @binding(8) var<storage, read> goalPos : array<vec4f>;        // MAX_GOALS × (x,y,_,_)
 @group(0) @binding(9) var<storage, read> goalWeights : array<f32>;      // MAX_GOALS × MAX_LAYERS
 @group(0) @binding(10) var<storage, read> rules : array<vec4f>;         // MAX_LAYERS × RULES_PER_GAS × 2 vec4f
@@ -4925,7 +4925,6 @@ struct Particle { pos:vec2f, vel:vec2f, life:f32, seed:f32, layer:f32, _pad:f32,
 @group(0) @binding(4) var                    trailTex     : texture_2d<f32>;
 @group(0) @binding(5) var<storage, read>     particles    : array<Particle>;
 @group(0) @binding(6) var<storage, read_write> amandaOut  : array<vec4f>;
-@group(0) @binding(7) var                    commonMapTex : texture_2d<f32>;
 @group(0) @binding(8) var dnaArrayTex : texture_2d_array<f32>;
 
 ${SHARED_WGSL}
@@ -5438,11 +5437,16 @@ function drawCommonVizInto(canvasEl, size=48){
   }
   const img = ctx.createImageData(W,H);
   const vs = simState.voltageScale ?? 1.0;
+  // Brak członków wspólnej puli → shader czyta własne pole gazu. Podgląd też.
   if(members.length===0){
-    ctx.fillStyle='#141414'; ctx.fillRect(0,0,W,H);
-    ctx.fillStyle='#777'; ctx.font='9px sans-serif'; ctx.textAlign='center';
-    ctx.fillText('brak gazów', W/2, H/2-4); ctx.fillText('we wspólnej', W/2, H/2+8);
-    ctx.textAlign='left'; return;
+    const g = simState.gases[selectedLayer];
+    if(g){
+      let fn=null;
+      if((g.field.source??0)===1 && g.field.fnExpr){ try{ fn=fnCompile(g.field.fnExpr); }catch(_){} }
+      members.push({g, src:g.field.source??0, fn});
+    } else {
+      ctx.fillStyle='#141414'; ctx.fillRect(0,0,W,H); return;
+    }
   }
   for(let y=0;y<H;y++) for(let x=0;x<W;x++){
     const fx=x/(W-1), fy=y/(H-1);
@@ -9552,8 +9556,9 @@ function drawGasPanel(ui){
       }
     });
 
-    const _inCommon = simState.gases[gi]?.field?.partOfCommon;
-    const _mapPrev = _inCommon
+    // Gaz czytający wspólną pulę (wspolnota) widzi mapę wspólną; inaczej własne DNA.
+    const _readsCommon = simState.gases[gi]?.wspolnota;
+    const _mapPrev = _readsCommon
         ? {label:'Wspólna', cvEl:commonMini}
         : {label:'Dna', cvEl:dnaMini};
     ui.previewsRow([_mapPrev,{label:'Sensor',cvEl:sensorMini,onClick:openBigSensorWindow},{label:'Próbka',cvEl:probkaMini}]);
@@ -12650,7 +12655,6 @@ function rebuildAmandaBindGroups(){
     {binding:4, resource: trailViews[i]},
     {binding:5, resource:{buffer:particleBuffer}},
     {binding:6, resource:{buffer:amandaOutBuffer}},
-    {binding:7, resource: commonMapView},
     {binding:8, resource: dnaArrayView},
   ]}));
 }
@@ -12663,7 +12667,6 @@ function rebuildTrailBindGroups(){
     {binding:4, resource:{buffer:sensorBuffer}},
     {binding:5, resource: trailViews[i]},
     {binding:6, resource:{buffer:brownSensorBuffer}},
-    {binding:7, resource: commonMapView},
     {binding:8, resource:{buffer:goalPosBuffer}},
     {binding:9, resource:{buffer:goalWeightBuffer}},
     {binding:10, resource:{buffer:ruleBuffer}},
@@ -13038,6 +13041,14 @@ function frame(t){
   if(shouldSimStep && (!simState.paused || simState._stepOnce)){
     fiszkiTickAll();
     bibliaSchedulerTick();
+  }
+  // Auto-odświeżanie podglądów (DNA / Sensor / Próbka / Wspólna) — jeden punkt,
+  // żaden setter nie musi pamiętać o repaincie. Throttle co 6 klatek, tylko gdy
+  // okno Gazów otwarte. Tanie (canvasy 100×100).
+  _previewTick = (_previewTick + 1) % 6;
+  if(_previewTick === 0){
+    const gw = winManager.get && winManager.get('gas');
+    if(gw && gw.visible && !gw.collapsed && typeof updateSensorViz === 'function') updateSensorViz();
   }
   // flush deferred UI actions (called outside drawCanvasUI to avoid re-entrancy)
   if(_uiPending.rebuild){ _uiPending.rebuild=false; rebuild(); }
