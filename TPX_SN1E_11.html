@@ -1341,6 +1341,7 @@ function applyFunctionDNA(expr, gasIdx=selectedLayer, size=DNA_RES){
   const g = simState.gases[gasIdx];
   if(g){ g.field.source = 1; g.field.fnExpr = expr; }
   layersDirty = true; writeLayerData(false);
+  if(typeof updateSensorViz === 'function') updateSensorViz();
   setStatus(`Funkcja DNA · gaz ${gasIdx+1} · ${expr.slice(0,32)}`);
   return true;
 }
@@ -4098,17 +4099,6 @@ fn sampleFieldSource(pos:vec2f, layerIndex:u32) -> f32 {
 fn sampleFieldAny(pos:vec2f, layerIndex:u32) -> f32 {
   let lp        = layers[layerIndex];
   let wspolnota = lp.perGas.y;         // 0=off 1=on
-  let rawBits   = max(1u, u32(lp.fieldInfo.z));
-  let zoomBias  = i32(round(log2(max(0.01, sim.observerZoom))));
-  // globalny bitmap override (legacy) — zachowany
-  if(sim.bitmapEnabled > 0.5){
-    let tpos = applyTopologyPos(pos);
-    let dim  = textureDimensions(commonMapTex);
-    let cx   = min(u32(tpos.x * f32(dim.x)), dim.x - 1u);
-    let cy   = min(u32(tpos.y * f32(dim.y)), dim.y - 1u);
-    let v    = textureLoad(commonMapTex, vec2i(i32(cx), i32(cy)), 0).r;
-    return v * f32(clamp(i32(rawBits) + zoomBias, 1, 28));
-  }
   // WSPÓLNA MAPA: blend pól wszystkich gazów oznaczonych partOfCommon (coord.w).
   // Mieszamy źródła per-gaz (każdy swój opmap/funkcja/bitmapa) → emergentna mapa.
   if(wspolnota > 0.5){
@@ -5375,14 +5365,34 @@ function voltageToRGB(v){
 
 function drawDnaVizInto(canvasEl, gi, size=48, domain='toroid'){
   const ctx=canvasEl.getContext('2d'); const g=simState.gases[gi];
-  const bits=Math.max(1,Math.min(12,g.field.bits|0)); const mode=g.field.dna|0;
   const W=canvasEl.width, H=canvasEl.height;
+  const src = g.field.source ?? 0;
+  // FUNKCJA — rysuj z wyrażenia (live), znormalizowane jak slot GPU
+  if(src===1 && g.field.fnExpr){
+    let fn=null; try{ fn=fnCompile(g.field.fnExpr); }catch(_){}
+    if(fn){
+      const img=ctx.createImageData(W,H);
+      const vals=new Float32Array(W*H); let mn=Infinity,mx=-Infinity;
+      for(let y=0;y<H;y++)for(let x=0;x<W;x++){ let v=fn(x/(W-1),y/(H-1)); if(!Number.isFinite(v))v=0; vals[y*W+x]=v; if(v<mn)mn=v; if(v>mx)mx=v; }
+      const span=Math.max(1e-6,mx-mn); const vs=simState.voltageScale??1.0;
+      for(let i=0;i<W*H;i++){ const nv=((vals[i]-mn)/span)*2-1; const [r,g2,b]=voltageToRGB(nv*vs); img.data[i*4]=r;img.data[i*4+1]=g2;img.data[i*4+2]=b;img.data[i*4+3]=255; }
+      ctx.putImageData(img,0,0); return;
+    }
+  }
+  // BITMAP — slot na GPU, brak taniego readbacku → znacznik
+  if(src===2){
+    ctx.fillStyle='#1a1a1a'; ctx.fillRect(0,0,W,H);
+    ctx.fillStyle='#888'; ctx.font='10px sans-serif'; ctx.textAlign='center';
+    ctx.fillText(dnaSlotFilled[gi]?'BITMAP':'pusty', W/2, H/2); ctx.textAlign='left'; return;
+  }
+  // OPMAP — domyślnie
+  const bits=Math.max(1,Math.min(12,g.field.bits|0)); const mode=g.field.dna|0;
   const img=ctx.createImageData(W,H);
   for(let y=0;y<H;y++) for(let x=0;x<W;x++){
     const ax=((x/W)*(1<<bits))|0, by=((y/H)*(1<<bits))|0;
     const raw = spinFromValue(fieldValueForMode(ax,by,mode,bits), bits); // [-bits,+bits]
     const vs = simState.voltageScale ?? 1.0;
-    const [r,g2,b] = voltageToRGB(raw / Math.max(1, bits) * vs); // normalize × voltageScale
+    const [r,g2,b] = voltageToRGB(raw / Math.max(1, bits) * vs);
     const i=(y*W+x)*4;
     img.data[i]=r; img.data[i+1]=g2; img.data[i+2]=b; img.data[i+3]=255;
   }
@@ -5415,59 +5425,41 @@ function layerComplexityLabel(gi){
 }
 function drawCommonVizInto(canvasEl, size=48){
   const ctx = canvasEl.getContext('2d'); const W=canvasEl.width, H=canvasEl.height;
-  const bitmapMode = simState.bitmapEnabled;
-
-  // Bitmap mode — rysuj z bitmapPreviewData
-  if(bitmapMode){
-    const mid = simState.bitmapMidpoint ?? 0.5;
-    const key = JSON.stringify({W,H,bitmapMode,bitmapVersion,mid});
-    if(commonVizCache.key === key && commonVizCache.image){ ctx.putImageData(commonVizCache.image,0,0); return; }
-    const img = ctx.createImageData(W,H);
-    if(bitmapPreviewData){
-      const {gray, w:bw, h:bh} = bitmapPreviewData;
-      const vs = simState.voltageScale ?? 1.0;
-      for(let y=0;y<H;y++) for(let x=0;x<W;x++){
-        const bx=Math.min(Math.floor(x/W*bw),bw-1), by=Math.min(Math.floor(y/H*bh),bh-1);
-        const v = clamp((gray[by*bw+bx]/255 - mid)*2, -1, 1);
-        const [r,g2,b] = voltageToRGB(v * vs);
-        const i=(y*W+x)*4; img.data[i]=r; img.data[i+1]=g2; img.data[i+2]=b; img.data[i+3]=255;
-      }
-    }
-    commonVizCache.key=key; commonVizCache.image=img; ctx.putImageData(img,0,0);
-    return;
-  }
-
-  const zoomBias = simState.observerLink ? Math.round(Math.log2(Math.max(0.01, scale / Math.max(0.001, simState.observerBaseScale||1)))) : 0;
-  const key = JSON.stringify({
-    W,H, layerCount:simState.layerCount, zoomBias, bitmapEnabled: simState.bitmapEnabled,
-    gases: simState.gases.slice(0, simState.layerCount).map(g=>[g.field.dna|0, g.field.bits|0])
-  });
-  if(commonVizCache.key === key && commonVizCache.image){
-    ctx.putImageData(commonVizCache.image,0,0);
-    return;
-  }
-  const bitsMax = Math.max(1, ...simState.gases.slice(0, simState.layerCount).map(g => g.field.bits|0));
-  const bits = Math.max(1, Math.min(12, bitsMax + zoomBias));
-  const p = 1 << bits; const img = ctx.createImageData(W,H);
   const n = simState.layerCount;
-  for(let y=0;y<H;y++) for(let x=0;x<W;x++){
-    const ax=((x/W)*p)|0, by=((y/H)*p)|0;
-    let sum = 0;
-    for(let li=0; li<n; li++){
-      const g=simState.gases[li];
-      const lb = Math.max(1, Math.min(bits, g.field.bits|0));
-      const mask=(1<<lb)-1;
-      const sx=ax & mask, sy=by & mask;
-      sum += spinFromValue(fieldValueForMode(sx, sy, g.field.dna|0, lb), lb) / lb;
+  // Tylko gazy oznaczone partOfCommon (jak w shaderze sampleFieldAny)
+  const members = [];
+  for(let li=0; li<n; li++){
+    const g = simState.gases[li];
+    if(g?.field?.partOfCommon){
+      let fn=null;
+      if((g.field.source??0)===1 && g.field.fnExpr){ try{ fn=fnCompile(g.field.fnExpr); }catch(_){} }
+      members.push({g, src:g.field.source??0, fn});
     }
-    const v = sum / Math.max(1, n);
-    const vs = simState.voltageScale ?? 1.0;
-    const [r,g2,b] = voltageToRGB(v * vs);
-    const i=(y*W+x)*4;
-    img.data[i]=r; img.data[i+1]=g2; img.data[i+2]=b; img.data[i+3]=255;
   }
-  commonVizCache.key = key;
-  commonVizCache.image = img;
+  const img = ctx.createImageData(W,H);
+  const vs = simState.voltageScale ?? 1.0;
+  if(members.length===0){
+    ctx.fillStyle='#141414'; ctx.fillRect(0,0,W,H);
+    ctx.fillStyle='#777'; ctx.font='9px sans-serif'; ctx.textAlign='center';
+    ctx.fillText('brak gazów', W/2, H/2-4); ctx.fillText('we wspólnej', W/2, H/2+8);
+    ctx.textAlign='left'; return;
+  }
+  for(let y=0;y<H;y++) for(let x=0;x<W;x++){
+    const fx=x/(W-1), fy=y/(H-1);
+    let sum=0, cnt=0;
+    for(const m of members){
+      if(m.src===1 && m.fn){ let v=m.fn(fx,fy); if(!Number.isFinite(v))v=0; sum+=Math.max(-1,Math.min(1,v)); cnt++; }
+      else if(m.src===0){
+        const lb=Math.max(1,Math.min(12,m.g.field.bits|0)); const p=1<<lb;
+        const ax=(fx*p)|0, by=(fy*p)|0;
+        sum += spinFromValue(fieldValueForMode(ax,by,m.g.field.dna|0,lb), lb)/lb; cnt++;
+      }
+      // src===2 (bitmap): brak taniego readbacku — pomijamy w podglądzie
+    }
+    const v = cnt? sum/cnt : 0;
+    const [r,g2,b] = voltageToRGB(v*vs);
+    const i=(y*W+x)*4; img.data[i]=r; img.data[i+1]=g2; img.data[i+2]=b; img.data[i+3]=255;
+  }
   ctx.putImageData(img,0,0);
 }
 function getBrownPresetOrders(presetId){
@@ -8858,12 +8850,6 @@ function drawSimPanel(ui){
     ui.row('sim.bgAlpha', REG.params['sim.bgAlpha']);
   }
   if(ui.section('modes','Tryby',UI_COLORS.amanda)){
-    ui.row('sim.bitmapMidpoint', REG.params['sim.bitmapMidpoint']);
-    ui.row('sim.bitmapPreset',   REG.params['sim.bitmapPreset']);
-    const bmpAct = ui.buttonGroup([{label:'↑ Wgraj plik'},{label:'✕ Czyść'}]);
-    if(bmpAct === 0) loadBitmapFromFile();
-    if(bmpAct === 1) clearBitmap();
-    if(bitmapPreviewData) ui.row('sim.bitmapEnabled', REG.params['sim.bitmapEnabled']);
     ui.row('sim.brownMode',   REG.params['sim.brownMode']);
     ui.row('sim.observerLink',REG.params['sim.observerLink']);
     ui.row('sim.reversed',    REG.params['sim.reversed']);
@@ -9566,10 +9552,8 @@ function drawGasPanel(ui){
       }
     });
 
-    const _gMapMode = simState.gases[gi]?.wspolnota;
-    const _mapPrev = simState.bitmapEnabled
-      ? {label:'Bitmap', cvEl:commonMini}
-      : _gMapMode
+    const _inCommon = simState.gases[gi]?.field?.partOfCommon;
+    const _mapPrev = _inCommon
         ? {label:'Wspólna', cvEl:commonMini}
         : {label:'Dna', cvEl:dnaMini};
     ui.previewsRow([_mapPrev,{label:'Sensor',cvEl:sensorMini,onClick:openBigSensorWindow},{label:'Próbka',cvEl:probkaMini}]);
@@ -9614,7 +9598,7 @@ function drawGasPanel(ui){
         ui.row(`g${gi}.f.bits`, REG.params[`g${gi}.f.bits`]);
         const bmAct = ui.buttonGroup([{label:'↑ Plik'},{label:'◆ Ikona'}]);
         if(bmAct===0) loadDnaBitmapToGas(gi);
-        if(bmAct===1) loadDnaIconToGas(gi, 'czasteczka');
+        if(bmAct===1) loadDnaIconToGas(gi, 'symulator');
         if(!dnaSlotFilled[gi]) ui.display('Slot pusty', UI_COLORS.dim);
       }
       // Część wspólnej mapy?
