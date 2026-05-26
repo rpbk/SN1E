@@ -5035,28 +5035,79 @@ struct VSOut { @builtin(position) pos:vec4f, @location(0) color:vec4f, @location
 // rysowany przez line-list (vid%2 = koniec). Bez quada, bez SDF — zero overdrawu.
 // treeWalk (P-drzewiaste) podmieni endp na pozycję węzła drzewa; tu placeholder.
 struct LVSOut { @builtin(position) pos:vec4f, @location(0) color:vec4f, @location(1) energy:f32 };
+
+// ── ŚN1E TPX: Silnik Geometrii Form Binarnych ──────────────────────────────
+// treeNode(i): pozycja węzła i (offset względem cząstki, w jednostkach świata).
+// Drzewo binarne: korzeń=0, dzieci węzła n to 2n+1 (lewo) i 2n+2 (prawo).
+// Węzeł i powstaje ze spaceru korzeń→i: na każdym poziomie skręt ±baseAngle,
+// krok o długości baseLen·lenMult^poziom. To placeholder 4-poziomowy (P-geometria),
+// docelowo paczka per-cząstka z SKRĘT/PULSAR/REKĄT. heading = kierunek cząstki.
+//
+// Parametry placeholdera (na razie stałe + sprzężenie z sensorScale):
+//   TREE_DEPTH = 4  → 31 węzłów, 30 krawędzi
+//   baseAngle  = 28° rozejście gałęzi
+//   lenMult    = 0.7 skracanie z głębią
+//   reach      = sensorScale (mnożnik rozpiętości — sprzężenie z zasięgiem sensora)
+fn treeNode(idx:u32, hd:vec2f, reach:f32) -> vec2f {
+  let baseAngle = 0.488692;   // 28° w radianach
+  let lenMult   = 0.7;
+  let baseLen   = 0.012 * reach;
+  // odtwórz ścieżkę bitową korzeń→idx (idx+1 w binarnym, bez wiodącego bitu)
+  if(idx == 0u){ return vec2f(0.0, 0.0); }
+  // zbierz bity ścieżki (lewo=−, prawo=+), od korzenia
+  var path = idx + 1u;             // 1-indeksowane drzewo
+  var bits = array<u32,6>(0u,0u,0u,0u,0u,0u);
+  var depth = 0u;
+  // wyłuskaj bity (poza najwyższym), max 6 poziomów
+  loop {
+    if(path <= 1u || depth >= 6u){ break; }
+    bits[depth] = path & 1u;       // 0=lewo, 1=prawo
+    path = path >> 1u;
+    depth = depth + 1u;
+  }
+  // idź od korzenia: kierunek startowy = heading cząstki
+  var dir = atan2(hd.y, hd.x);
+  var pos = vec2f(0.0, 0.0);
+  var lvl = 0u;
+  // bity są od najmłodszego (najgłębszego) — odwracamy idąc od korzenia
+  loop {
+    if(lvl >= depth){ break; }
+    let b = bits[depth - 1u - lvl];
+    let turn = select(-baseAngle, baseAngle, b == 1u) * (1.0 + f32(lvl) * 0.15);
+    dir = dir + turn;
+    let segLen = baseLen * pow(lenMult, f32(lvl));
+    pos = pos + vec2f(cos(dir), sin(dir)) * segLen;
+    lvl = lvl + 1u;
+  }
+  return pos;
+}
+
+const TREE_EDGES = 30u;   // 4-poziomowe drzewo binarne: 31 węzłów, 30 krawędzi
+
 @vertex
 fn vsTreeLine(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) -> LVSOut {
   var out:LVSOut;
   let p = particles[inst];
   let layerIndex = u32(p.layer) % max(1u, u32(sim.layerCount));
   let lp = layers[layerIndex];
-  let segEnd = v % 2u;                  // 0 = centrum, 1 = koniec segmentu
-  // heading z prędkości (fallback w prawo)
+  // segment = krawędź drzewa; v%2 = który koniec
+  let edge = (v / 2u) % TREE_EDGES;
+  let segEnd = v % 2u;
+  // krawędź łączy węzeł (edge+1) z jego rodzicem floor((edge+1-1)/2)
+  let childIdx  = edge + 1u;
+  let parentIdx = (childIdx - 1u) / 2u;
+  let nodeIdx = select(parentIdx, childIdx, segEnd == 1u);
+  // heading z prędkości
   let vlen = length(p.vel);
   let hd = select(vec2f(1.0,0.0), p.vel / vlen, vlen > 1e-6);
-  // długość placeholdera ~ rozmiar cząstki w NDC
-  let userSize = max(0.5, lp.perGas.z);
-  let lenNdc = userSize * 0.02;
-  let offs = select(vec2f(0.0,0.0), hd * lenNdc, segEnd == 1u);
+  let reach = max(lp.senseInfo.w, 0.05);   // sprzężenie z zasięgiem sensora
+  let offs = treeNode(nodeIdx, hd, reach);
   let world = p.pos + offs;
-  // świat [0,1] → NDC, z aspect-fit (świat kwadratowy)
+  // świat [0,1] → NDC z aspect-fit
   let aspect = sim.canvasSize.x / max(1.0, sim.canvasSize.y);
   let fitX = select(1.0, 1.0/aspect, aspect > 1.0);
   let fitY = select(aspect, 1.0, aspect > 1.0);
-  let cx = (world.x * 2.0 - 1.0) * fitX;
-  let cy = (1.0 - world.y * 2.0) * fitY;
-  out.pos = vec4f(cx, cy, 0.0, 1.0);
+  out.pos = vec4f((world.x * 2.0 - 1.0) * fitX, (1.0 - world.y * 2.0) * fitY, 0.0, 1.0);
   out.color = lp.color;
   out.energy = clamp(p.energy, 0.0, 1.0);
   return out;
@@ -5066,6 +5117,7 @@ fn fsTreeLine(in:LVSOut) -> @location(0) vec4f {
   let a = in.color.a * (0.4 + 0.6 * in.energy);
   return vec4f(in.color.rgb * a, a);
 }
+
 
 @vertex
 fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) -> VSOut {
@@ -13070,7 +13122,7 @@ function frame(t){
         {binding:3, resource:trailViews[currentRead]},
       ]});
       trailPass.setBindGroup(0, rbg);
-      if(useTree) trailPass.draw(2, particleCount, 0, 0);   // 1 segment = 2 verty/cząstka
+      if(useTree) trailPass.draw(60, particleCount, 0, 0);   // 30 krawędzi × 2 verty = drzewo
       else        trailPass.draw(6, particleCount, 0, 0);
       trailPass.end();
       currentRead = writeTrailIndex;
