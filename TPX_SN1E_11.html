@@ -744,6 +744,48 @@ function getTreeTotalNodes(depth){
 
 // Zwraca próbki sensorów w postaci [distPx, angleRad, relativeFlag]
 // w kolejności BFS, z pominięciem węzłów wyłączonych maską.
+// Wspólny walker: zwraca pozycje WSZYSTKICH węzłów + krawędzie (do overlay/preview).
+// Używa identycznej logiki co generateTreeSamples. Pozycje w lokalnym układzie (heading=+X).
+function buildTreeWalk(tree){
+  if(!tree) return null;
+  const depth = Math.max(0, Math.min(TREE_MAX_DEPTH, tree.depth|0));
+  const total = (1 << (depth+1)) - 1;
+  const mask  = expandTreeMask(tree.mask, total);
+  const spreadRad = ((tree.spread ?? 90) || 0) * DEG;
+  const rotRad    = ((tree.rotation ?? 0) || 0) * DEG;
+  const baseLen   = Math.max(0, (tree.length ?? 1)) * SENSOR_UNIT_PX;
+  const scale     = (tree.scale ?? 1);
+  const subA      = (tree.subAngle ?? 1);
+  const twist     = !!tree.twist;
+  const pulsar    = !!tree.pulsar;
+  const alternans = !!tree.rekat;
+  const px = new Float64Array(total), py = new Float64Array(total);
+  const bA = new Float64Array(total), spinA = new Float64Array(total);
+  bA[0] = rotRad;
+  for(let i=0;i<total;i++){
+    const L=2*i+1, R=2*i+2;
+    if(L>=total) continue;
+    const md = Math.floor(Math.log2(i+1));
+    const cl = baseLen   * Math.pow(scale, md);
+    const cs = spreadRad * Math.pow(subA,  md);
+    const absT = cs * 0.5;
+    const altFlip = alternans && ((md & 1) === 1);
+    const sgnL = altFlip ?  1 : -1, sgnR = altFlip ? -1 : 1;
+    let aL, aR, sL, sR;
+    if(twist){
+      const mag = Math.abs(spinA[i]) + absT;
+      aL = bA[i] + sgnL*mag; sL = sgnL*mag;
+      aR = bA[i] + sgnR*mag; sR = sgnR*mag;
+    } else {
+      aL = bA[i] + sgnL*absT; sL = 0;
+      aR = bA[i] + sgnR*absT; sR = 0;
+    }
+    px[L]=px[i]+Math.cos(aL)*cl; py[L]=py[i]+Math.sin(aL)*cl; bA[L]=aL; spinA[L]=sL;
+    px[R]=px[i]+Math.cos(aR)*cl; py[R]=py[i]+Math.sin(aR)*cl; bA[R]=aR; spinA[R]=sR;
+  }
+  return { total, mask, px, py, pulsar, depth, renderDepth:Math.max(0,Math.min(6,tree.renderDepth??4)) };
+}
+
 function generateTreeSamples(tree){
   if(!tree) return [];
   const depth = Math.max(0, Math.min(TREE_MAX_DEPTH, tree.depth|0));
@@ -12580,30 +12622,59 @@ function renderOverlay(){
                              overlayCtx.moveTo(ep.x,ep.y-arm); overlayCtx.lineTo(ep.x,ep.y+arm); overlayCtx.stroke();
     if(!isPoint) overlayCtx.setLineDash([]);
 
-    // Sensor arms — tylko dla wybranej warstwy
+    // Drzewo wokół emitera — jeden system dla preview/render/overlay.
     if(gi === selectedLayer){
-      const overlaySamples = getActiveSensorSamples(g);
-      const sensorScale = Math.max(0.05, g.sampler.sensorScale || 1);
-      const hx = g.emitter.vx || 0.001, hy = g.emitter.vy || 0;
-      const hlen = Math.hypot(hx, hy) || 1;
-      const hdx = hx/hlen, hdy = hy/hlen;
-      for(const s of overlaySamples){
-        const dist = s[0], ang = s[1], rel = s[2] > 0.5;
-        const ca = Math.cos(ang), sa = Math.sin(ang);
-        const dx = rel ? hdx*ca - hdy*sa : ca;
-        const dy = rel ? hdx*sa + hdy*ca : sa;
-        // worldDist: spójne z GPU evalOneSensor
-        const wd = worldDist(dist, sensorScale);
-        // wrap01 topology
-        const tpw = applyTopologyJS(g.emitter.x + dx*wd, g.emitter.y + dy*wd, dx, dy);
-        const tp = worldToScreen(tpw.x, tpw.y);
-        overlayCtx.strokeStyle = rel ? 'rgba(255,220,60,0.5)' : 'rgba(180,180,255,0.45)';
-        overlayCtx.lineWidth = 1*dpr;
-        overlayCtx.setLineDash([3*dpr, 3*dpr]);
-        overlayCtx.beginPath(); overlayCtx.moveTo(ep.x,ep.y); overlayCtx.lineTo(tp.x,tp.y); overlayCtx.stroke();
-        overlayCtx.setLineDash([]);
-        overlayCtx.fillStyle = rel ? 'rgba(255,220,60,0.8)' : 'rgba(180,180,255,0.8)';
-        overlayCtx.beginPath(); overlayCtx.arc(tp.x, tp.y, 3*dpr, 0, Math.PI*2); overlayCtx.fill();
+      const walk = buildTreeWalk(g.sampler.tree);
+      if(walk){
+        const sensorScale = Math.max(0.05, g.sampler.sensorScale || 1);
+        const hx = g.emitter.vx || 0.001, hy = g.emitter.vy || 0;
+        const hlen = Math.hypot(hx, hy) || 1;
+        const hdx = hx/hlen, hdy = hy/hlen;
+        // canvas-px na jednostkę świata
+        const cpx = Math.min(overlayCanvas.width, overlayCanvas.height) * (scale||1);
+        // SENSOR_UNIT_PX (12) ÷ canvas-domyślny dla mapowania na świat
+        const worldFromPx = (cpx > 0) ? 1.0 / cpx : 0.001;
+        const project = (lx, ly, sign)=>{
+          // mirror dla pulsar
+          if(sign < 0){ lx = -lx; ly = -ly; }
+          // obrót lokalnego (heading=+X) do world headingu
+          const wx = (lx * hdx - ly * hdy) * worldFromPx * sensorScale;
+          const wy = (lx * hdy + ly * hdx) * worldFromPx * sensorScale;
+          return worldToScreen(g.emitter.x + wx, g.emitter.y + wy);
+        };
+        const drawTree = (sign)=>{
+          // krawędzie rodzic→dziecko
+          overlayCtx.lineWidth = 1*dpr;
+          for(let i=0;i<walk.total;i++){
+            const L=2*i+1, R=2*i+2;
+            if(L>=walk.total) break;
+            const lvlChild = Math.floor(Math.log2(L+1));
+            const inRender = lvlChild <= walk.renderDepth;
+            for(const ch of [L, R]){
+              if(ch>=walk.total) continue;
+              const live = walk.mask[i] && walk.mask[ch];
+              if(!live) continue;
+              const a = project(walk.px[i], walk.py[i], sign);
+              const b = project(walk.px[ch], walk.py[ch], sign);
+              overlayCtx.strokeStyle = sign>0
+                ? (inRender ? 'rgba(255,220,60,0.55)' : 'rgba(255,180,80,0.30)')
+                : (inRender ? 'rgba(180,160,255,0.55)' : 'rgba(140,100,200,0.30)');
+              overlayCtx.beginPath(); overlayCtx.moveTo(a.x,a.y); overlayCtx.lineTo(b.x,b.y); overlayCtx.stroke();
+            }
+          }
+          // węzły
+          for(let i=1;i<walk.total;i++){
+            if(!walk.mask[i]) continue;
+            const lvl = Math.floor(Math.log2(i+1));
+            const a = project(walk.px[i], walk.py[i], sign);
+            overlayCtx.fillStyle = sign>0
+              ? (lvl<=walk.renderDepth ? 'rgba(255,220,60,0.9)' : 'rgba(255,180,80,0.55)')
+              : (lvl<=walk.renderDepth ? 'rgba(180,160,255,0.9)' : 'rgba(140,100,200,0.55)');
+            overlayCtx.beginPath(); overlayCtx.arc(a.x, a.y, 3*dpr, 0, Math.PI*2); overlayCtx.fill();
+          }
+        };
+        drawTree(+1);
+        if(walk.pulsar) drawTree(-1);
       }
     }
   }
