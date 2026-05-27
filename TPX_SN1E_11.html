@@ -232,7 +232,7 @@ function createDefaultGas(index){
     },
     dec: { behavior: index===1 ? 1 : 0 },
     motion: { speed: 100, lifespan: 0 },
-    body: { bodyRange: 1, threshold: 0, traceMind: 0, traceBody: 0, stepFraction: 1.0, ageFade: 0, opacity: 1.0 },
+    body: { bodyRange: 1, threshold: 0, stepFraction: 1.0, ageFade: 0, opacity: 1.0 },
     lc: { mode:'chaos' },
     emitter: { x: 0.5, y: 0.5, vx: 0.001, vy: 0 },
     life: { preset: 'immortal', mode:'eternal', onDeath:'vanish', birth:'emitter', spawnRate: 0.0 },
@@ -287,7 +287,7 @@ function applyStartupPreset(presetIndex = 0){
       },
       dec: { behavior: 0 },
       motion: { speed: 100, lifespan: 0 },
-      body: { bodyRange: 1, threshold: 0, traceMind: 0, traceBody: 0, stepFraction: 1.0, ageFade: 0, opacity: 1.0 },
+      body: { bodyRange: 1, threshold: 0, stepFraction: 1.0, ageFade: 0, opacity: 1.0 },
       lc: { mode: 'chaos' },
       emitter: { x: 0.5, y: 0.5, vx: 0.001, vy: 0.0003 },
       life: { preset: 'immortal', mode:'eternal', onDeath:'vanish', birth:'emitter', spawnRate: 0.0 },
@@ -6393,7 +6393,7 @@ function buildList(){
     pushSection('root','global','global',[
       pRow('sim.layers'), pRow('sim.perLayer'), pRow('sim.decay'), pRow('sim.bgColor'), pRow('sim.bgAlpha'), pRow('sim.hideHud'), pRow('sim.reversed'),
       pRow('sim.worldShape'), pRow('sim.outer'), pRow('sim.innerType'), pRow('sim.circleRadius'), pRow('sim.wormholeR'),
-      pRow('sim.bitmapEnabled'), pRow('sim.amanda'), pRow('sim.brownMode'), pRow('sim.brownFirst'), pRow('sim.observerLink'), pRow('sim.worldScale'), pRow('sim.simRes'), pRow('sim.substeps')
+      pRow('sim.amanda'), pRow('sim.brownMode'), pRow('sim.brownFirst'), pRow('sim.observerLink'), pRow('sim.worldScale'), pRow('sim.simRes'), pRow('sim.substeps')
     ]);
     pushSection('root','common','commonmind · wspólny pałac',[
       {type:'preview',kind:'common'},
@@ -6415,7 +6415,7 @@ function buildList(){
     pushSection('gas','identity','tożsamość i percepcja',[
       {type:'preview',kind:'dna'}, {type:'preview',kind:'sensor'}, {type:'preview',kind:'common'},
       {type:'note',label:'Złożoność · '+layerComplexityLabel(gi)},
-      pRow(`g${gi}.color`), pRow(`g${gi}.s.preset`), pRow(`g${gi}.s.wDna`), pRow(`g${gi}.s.wTrail`), pRow(`g${gi}.s.zeroSense`), pRow(`g${gi}.s.scale`), pRow(`g${gi}.f.dna`), pRow(`g${gi}.f.bits`)
+      pRow(`g${gi}.color`), pRow(`g${gi}.s.wDna`), pRow(`g${gi}.s.wTrail`), pRow(`g${gi}.s.zeroSense`), pRow(`g${gi}.f.dna`), pRow(`g${gi}.f.bits`)
     ], gi);
     pushSection('gas','relations','relacja miejsca',[
       pRow(`g${gi}.s.selfBias`), pRow(`g${gi}.s.otherBias`), pRow(`g${gi}.s.emptyBias`),
@@ -10557,10 +10557,10 @@ function ensureWins(){
     id: 'sim',
     x: LEFT_X,
     y: WINDOW_Y,
-    title: tx('Symulator'),
+    title: tx('Środowisko'),
     icon: ICONS.symulator,
     color: UI_COLORS.simulator,
-    content: drawSimPanel,
+    content: drawEnvironmentPanel,
     visible: !_isMobile(),
     collapsed: false
   }));
@@ -10582,10 +10582,10 @@ function ensureWins(){
     id: 'session',
     x: LEFT_X,
     y: H - 230,
-    title: tx('Sesja'),
+    title: tx('Sesja (→ Narzędzia)'),
     icon: ICONS.sesja,
     color: UI_COLORS.session,
-    content: drawSessionPanel,
+    content: (ui)=>{ ui.display('Przeniesione', 'Narzędzia › Sesja'); },
     visible: false,
     collapsed: false
   }));
@@ -10597,7 +10597,7 @@ function ensureWins(){
     title: 'Audio',
     icon: ICONS.sesja,
     color: '#9bd1ff',
-    content: drawAudioPanel,
+    content: drawAudioCymaPanel,
     visible: false,
     collapsed: false
   }));
@@ -10619,11 +10619,11 @@ function ensureWins(){
     id: 'analytics',
     x: RIGHT_X,
     y: 60,
-    title: tx('Analityka'),
+    title: tx('Obserwacja'),
     icon: ICONS.debog,
     color: UI_COLORS.debug,
     w: 320,
-    content: drawAnalyticsPanel,
+    content: drawObservationPanel,
     visible: false,
     collapsed: false
   }));
@@ -10645,10 +10645,10 @@ function ensureWins(){
     id: 'debug',
     x: 390,
     y: 345,
-    title: tx('Debóg'),
+    title: tx('Debóg (→ Obserwacja)'),
     icon: ICONS.debog,
     color: UI_COLORS.debug,
-    content: drawDebugPanel,
+    content: (ui)=>{ ui.display('Przeniesione', 'Obserwacja › Debóg'); },
     visible: false,
     collapsed: false
   }));
@@ -10657,11 +10657,11 @@ function ensureWins(){
     id: 'controls',
     x: 390,
     y: 345,
-    title: tx('Sterowanie'),
+    title: tx('Narzędzia'),
     icon: ICONS.sterowanie,
     color: UI_COLORS.controls,
     w: 300,
-    content: drawControlsPanel,
+    content: drawToolsPanel,
     visible: false,
     collapsed: false
   }));
@@ -10670,12 +10670,12 @@ function ensureWins(){
     id: 'sensorbig',
     x: W - 360,
     y: H - 360,
-    title: tx('Sensor'),
+    title: tx('Sensor (→ Obserwacja)'),
     icon: ICONS.czasteczka,
     color: UI_COLORS.camera,
     w: 336,
     maxH: 380,
-    content: drawSensorBigPanel,
+    content: (ui)=>{ ui.display('Przeniesione', 'Obserwacja › Sensor'); },
     visible: false,
     collapsed: false
   }));
@@ -10684,10 +10684,10 @@ function ensureWins(){
     id: 'particles',
     x: 1015,
     y: 345,
-    title: tx('Cząstki'),
+    title: tx('Cząstki (→ Obserwacja)'),
     icon: ICONS.czasteczka,
     color: UI_COLORS.particle,
-    content: drawParticlesPanel,
+    content: (ui)=>{ ui.display('Przeniesione', 'Obserwacja › Cząstki'); },
     visible: false,
     collapsed: false
   }));
@@ -10696,10 +10696,10 @@ function ensureWins(){
     id: 'amanda',
     x: MID_X,
     y: 435,
-    title: 'Amanda Turing',
+    title: 'Amanda Turing (→ Środowisko)',
     icon: ICONS.amanda,
     color: UI_COLORS.amanda,
-    content: drawAmandaPanel,
+    content: (ui)=>{ ui.display('Przeniesione', 'Środowisko › Amanda Turing'); },
     visible: false,
     collapsed: false
   }));
@@ -10708,10 +10708,10 @@ function ensureWins(){
     id: 'camera',
     x: MID_X,
     y: 675,
-    title: tx('Kamera'),
+    title: tx('Kamera (→ Narzędzia)'),
     icon: ICONS.camera,
     color: UI_COLORS.camera,
-    content: drawCameraPanel,
+    content: (ui)=>{ ui.display('Przeniesione', 'Narzędzia › Kamera'); },
     visible: false,
     collapsed: false
   }));
@@ -10720,11 +10720,11 @@ function ensureWins(){
     id:      'cymagics',
     x:       24,
     y:       200,
-    title:   "Jeff's CymaGICs",
+    title:   "CymaGICs (→ Audio)",
     color:   '#FFD93D',
     w:       LAYOUT.winW,
     maxH:    540,
-    content: drawCymagicsPanel,
+    content: (ui)=>{ ui.display('Przeniesione', 'Audio › CymaGICs'); },
     visible: false,
     collapsed: false,
   }));
@@ -10733,11 +10733,11 @@ function ensureWins(){
     id:      'terminal',
     x:       24,
     y:       200,
-    title:   'Terminal',
+    title:   'Kod',
     color:   '#22c55e',
     w:       LAYOUT.winW,
-    maxH:    400,
-    content: drawTerminalPanel,
+    maxH:    520,
+    content: drawCodePanel,
     visible: false,
     collapsed: false,
   }));
@@ -10746,11 +10746,11 @@ function ensureWins(){
     id:      'chaosy',
     x:       MID_X + LAYOUT.winW + 16,
     y:       WINDOW_Y + 60,
-    title:   'Chaosy',
+    title:   'Chaosy (→ Obserwacja)',
     icon:    ICONS.losuj,
     color:   UI_COLORS.negative,
     maxH:    400,
-    content: drawChaosynPanel,
+    content: (ui)=>{ ui.display('Przeniesione', 'Obserwacja › Chaosy'); },
     visible: false,
     collapsed: false,
   }));
@@ -10759,11 +10759,11 @@ function ensureWins(){
     id:      'biblia',
     x:       MID_X,
     y:       WINDOW_Y + 60,
-    title:   'Biblia',
+    title:   'Biblia (→ Kod)',
     icon:    ICONS.zapisz,
     color:   '#f5c842',
     maxH:    520,
-    content: drawBibliaPanel,
+    content: (ui)=>{ ui.display('Przeniesione', 'Kod › Biblia'); },
     visible: false,
     collapsed: false,
   }));
@@ -10772,11 +10772,11 @@ function ensureWins(){
     id:      'fiszki',
     x:       MID_X,
     y:       WINDOW_Y,
-    title:   'Fiszki',
+    title:   'Fiszki (→ Kod)',
     icon:    ICONS.zapisz,
     color:   '#a78bfa',
     maxH:    480,
-    content: drawFiszkiPanel,
+    content: (ui)=>{ ui.display('Przeniesione', 'Kod › Fiszki'); },
     visible: false,
     collapsed: false,
   }));
@@ -11343,7 +11343,7 @@ const TERM_VERBS = {
 const TERM_GLOBAL = {
   'GAZY':'sim.layers','ZANIK':'sim.decay','NAPIĘCIE':'sim.voltageScale',
   'NAPIECIE':'sim.voltageScale',
-  'MAPA':'sim.bitmapEnabled','MAPA ŚRODEK':'sim.bitmapMidpoint',
+  // MAPA/BITMAP — aliasy do sim.bitmapEnabled USUNIĘTE (globalny bitmap wycięty)
   'MAPA SRODEK':'sim.bitmapMidpoint','MAPA PRESET':'sim.bitmapPreset',
   'ROZDZIELCZOŚĆ':'sim.simRes','ROZDZIELCZOSC':'sim.simRes',
   'FORMAT':'sim.projPreset','SZEROKOŚĆ':'sim.projW','SZEROKOSC':'sim.projW',
@@ -11378,7 +11378,7 @@ const TERM_GLOBAL = {
   'AUDIO WYGLADZENIE':'audio.smoothing','AUDIO NUTA':'audio.onsetNote',
   'POWIĄŻ':'audio.driveEnabled','POWIAZ':'audio.driveEnabled',
   'CZĄSTKI NA GAZ':'sim.perLayer','CZASTKI NA GAZ':'sim.perLayer',
-  'BITMAP':'sim.bitmapEnabled','BITMAP DNA':'sim.bitmapEnabled',
+  // BITMAP/BITMAP DNA — aliasy USUNIĘTE
 };
 
 const TERM_GAS = {
@@ -12373,6 +12373,42 @@ function drawSimBar(ui){
   ui.y = cy + 4;
 }
 
+// ── PANELE SCALONE (refactor menusów) ──────────────────────────────────────
+// Każdy z tych paneli to wrapper który po kolei woła starsze drawXyzPanel jako
+// sekcje. Infrastruktura WinManager/UI niezmieniona — tylko mniej okien.
+
+function drawObservationPanel(ui){
+  drawAnalyticsPanel(ui);
+  drawParticlesPanel(ui);
+  drawChaosynPanel(ui);
+  drawSensorBigPanel(ui);
+  drawDebugPanel(ui);
+}
+
+function drawCodePanel(ui){
+  drawTerminalPanel(ui);
+  drawBibliaPanel(ui);
+  drawFiszkiPanel(ui);
+}
+
+function drawToolsPanel(ui){
+  drawControlsPanel(ui);
+  drawCameraPanel(ui);
+  drawSessionPanel(ui);
+}
+
+// Audio scalony — Audio + CymaGICs jako jeden panel
+function drawAudioCymaPanel(ui){
+  drawAudioPanel(ui);
+  drawCymagicsPanel(ui);
+}
+
+// Sim scalony — Symulator + Amanda Turing jako jeden panel
+function drawEnvironmentPanel(ui){
+  drawSimPanel(ui);
+  drawAmandaPanel(ui);
+}
+
 function drawSidebarContent(ui){
   const ctx = ui.ctx;
   const SIDEBAR_W = 48;
@@ -12381,25 +12417,15 @@ function drawSidebarContent(ui){
   const PAD_X     = (SIDEBAR_W - ICON_SIZE) / 2;
 
   const wins = [
-    {id:'sim',       icon: ICONS.symulator},
-    {id:'gas',       icon: ICONS.gazy},
-    {id:'particles', icon: ICONS.czasteczka},
-    {id:'goals',     icon: ICONS.czasteczka},
-    {id:'rules',     icon: ICONS.czasteczka},
-    {id:'analytics', icon: ICONS.debog},
-    {id:'amanda',    icon: ICONS.amanda},
+    {id:'sim',       icon: ICONS.symulator},      // Środowisko (Sim + Amanda)
+    {id:'gas',       icon: ICONS.gazy},           // Gazy
+    {id:'rules',     icon: ICONS.czasteczka},     // Reguły
+    {id:'goals',     icon: ICONS.czasteczka},     // Cele
     null, // separator
-    {id:'audio',     icon: ICONS.icoAudio},
-    {id:'session',   icon: ICONS.sesja},
-    {id:'camera',    icon: ICONS.camera},
-    {id:'debug',     icon: ICONS.debog},
-    {id:'controls',  icon: ICONS.sterowanie},
-    null,
-    {id:'cymagics',  icon: ICONS.icoCymagics},
-    {id:'terminal',  icon: ICONS.icoTerminal},
-    {id:'fiszki',    icon: ICONS.icoProgramy},
-    {id:'biblia',    icon: ICONS.icoBiblia},
-    {id:'chaosy',    icon: ICONS.icoChaosy},
+    {id:'analytics', icon: ICONS.debog},          // Obserwacja (Analytics+Particles+Chaosy+SensorBig+Debug)
+    {id:'audio',     icon: ICONS.icoAudio},       // Audio (Audio + CymaGICs)
+    {id:'terminal',  icon: ICONS.icoTerminal},    // Kod (Terminal + Biblia + Fiszki)
+    {id:'controls',  icon: ICONS.sterowanie},     // Narzędzia (Controls + Camera + Session)
   ];
 
   let cy = 8;
@@ -13385,7 +13411,7 @@ function frame(t){
     const [br,bg_,bb] = simState.bgColor;
     const clearCol = {r:br,g:bg_,b:bb,a:1};
     // Zbuduj commonmap zanim cząstki zaczną z niej korzystać
-    ensureCommonMapCache(encoder);
+    // ensureCommonMapCache wycięte — commonMapTex już nie jest czytany w sampleFieldAny
     for(let si=0; si<substeps; si++){
       _simStep++;
       writeSimData(subDt);
