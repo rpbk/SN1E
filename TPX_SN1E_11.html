@@ -101,13 +101,11 @@ canvas#uiCanvas{
   <canvas id="gpuCanvas"></canvas>
   <canvas id="overlayCanvas"></canvas>
   <canvas id="uiCanvas"></canvas>
-  <div id="sensorBigWrap"><canvas id="sensorBig" width="300" height="300"></canvas></div>
 </div>
 <div id="previewStash" style="display:none">
   <canvas id="dnaMini" width="100" height="100"></canvas>
   <canvas id="sensorMini" width="180" height="180"></canvas>
   <canvas id="commonMini" width="100" height="100"></canvas>
-  <canvas id="probkaMini" width="120" height="120"></canvas>
 </div>
 <input type="color" id="col-proxy" style="position:fixed;opacity:0;pointer-events:none;top:0;left:0">
 <script type="module">
@@ -119,10 +117,12 @@ const uiCtx = uiCanvas.getContext('2d', { alpha: true });
 const cvWrap = document.getElementById('cv-wrap');
 const sensorMini = document.getElementById('sensorMini');
 const dnaMini = document.getElementById('dnaMini');
-const sensorBig = document.getElementById('sensorBig');
-const sensorBigWrap = document.getElementById('sensorBigWrap');
 const commonMini = document.getElementById('commonMini');
-const probkaMini = document.getElementById('probkaMini');
+// USUNIĘTE: sensorBig (overlay prawy-dolny) i probkaMini — zostawione stuby żeby reszta nie sypała się
+const _dummyCanvas = document.createElement('canvas'); _dummyCanvas.width = _dummyCanvas.height = 1;
+const sensorBig = _dummyCanvas;
+const sensorBigWrap = { classList:{add(){}, remove(){}, toggle(){}}, style:{} };
+const probkaMini = null;
 // Debug stats — trzymane w JS, wyświetlane przez FloatWin Debug
 const debugStats = { particles:'–', fps:'0', ms:'0', seed:'–', log:0, status:'booting…', zoom:'1.00×' };
 // Kompat: setStatus i textContent ops teraz zapisują do debugStats
@@ -213,7 +213,7 @@ function createDefaultGas(index){
       emptyBias: 0.0,
       normalizeDna: false,
       tree: {
-        enabled: false,
+        enabled: true,
         depth: 1,
         spread: 90,          // deg, rozpiętość L/R poziomu 1
         length: 1.0,         // multiplier of SENSOR_UNIT_PX dla gałęzi poziomu 1
@@ -797,7 +797,8 @@ function generateTreeSamples(tree){
 
 // Czy gaz korzysta z drzewa zamiast statycznego presetu
 function gasUsesTree(g){
-  return !!(g && g.sampler && g.sampler.tree && g.sampler.tree.enabled);
+  // DRZEWO-FIRST: każdy gaz to drzewo. Stary preset-system usunięty.
+  return true;
 }
 
 // Aktywne próbki (drzewo lub preset) — używane przez JS w spawnie, viz, brown
@@ -5726,10 +5727,7 @@ function getBrownPresetOrders(presetId){
 
 function getPreviewLayer(){ return selectedLayer; }
 let _probkaDebounce = null;
-function updateSensorViz(){ const gi=selectedLayer; drawDnaVizInto(dnaMini, gi, 100, 'toroid'); drawSensorVizInto(sensorMini, gi, 100); drawSensorVizInto(sensorBig, gi, 210); drawCommonVizInto(commonMini, 100); sensorBigWrap.classList.toggle('show', showBigSensor);
-  clearTimeout(_probkaDebounce);
-  _probkaDebounce = setTimeout(()=>{ if(probkaMini) renderGasPreviewCPU(gi, probkaMini); }, 150);
-}
+function updateSensorViz(){ const gi=selectedLayer; drawDnaVizInto(dnaMini, gi, 100, 'toroid'); drawSensorVizInto(sensorMini, gi, 100); drawCommonVizInto(commonMini, 100); }
 function mountPreviewCanvases(){} // IMGUI handles previews directly
 
 const REG = {params:{}};
@@ -5782,10 +5780,10 @@ regParam({id:'sim.amandaBits',   label:'Głębia bitowa',  type:'list',opts:['Ni
 regParam({id:'sim.amandaDna',    label:'Reguła DNA',     type:'list',opts:['Nie','Tak'],get:()=>simState.amandaDna?1:0,   set:v=>{simState.amandaDna=!!v;}});
 regParam({id:'sim.amandaSensor', label:'Preset sensora', type:'list',opts:['Nie','Tak'],get:()=>simState.amandaSensor?1:0,set:v=>{simState.amandaSensor=!!v;}});
 regParam({id:'sim.amandaLife',   label:'Preset życia',   type:'list',opts:['Nie','Tak'],get:()=>simState.amandaLife?1:0,  set:v=>{simState.amandaLife=!!v;}});
-regParam({id:'sim.treeRender',label:'Render drzewny (TPX)',type:'switch',
-  opts:['Polygon','Drzewo'],
+regParam({id:'sim.treeRender',label:'Render',type:'switch',
+  opts:['SDF','Tempolux'],
   get:()=>simState.treeRender?1:0,
-  set:v=>{simState.treeRender=!!v;}});
+  set:v=>{simState.treeRender=!!v; renderUI();}});
 regParam({id:'sim.brownMode',label:'Tryb Browna',type:'list',opts:['Wył','Kolonia','Indywidualny'],
   get:()=>['off','colony','individual'].indexOf(simState.brownMode),
   set:v=>{simState.brownMode=['off','colony','individual'][v]; renderUI();}});
@@ -6192,14 +6190,7 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     fmt:v=>v===0?'Koło':v<3?`(${v})`:v+'-gon',
     get:()=>g().particleShape??0,
     set:v=>{ g().particleShape=clamp(Math.round(v),0,12); layersDirty=true; writeLayerData(false); }});
-  regParam({id:`g${gi}.energySizeScale`,label:'Rozmiar × Energia',type:'number',min:-1,max:1,step:0.05,
-    fmt:v=>v===0?'brak':(v>0?'+':'')+v.toFixed(2),
-    get:()=>g().energySizeScale??0,
-    set:v=>{ g().energySizeScale=clamp(v,-1,1); layersDirty=true; writeLayerData(false); }});
-  regParam({id:`g${gi}.ageSizeScale`,label:'Rozmiar × Wiek',type:'number',min:-1,max:1,step:0.05,
-    fmt:v=>v===0?'brak':(v>0?'+':'')+v.toFixed(2),
-    get:()=>g().ageSizeScale??0,
-    set:v=>{ g().ageSizeScale=clamp(v,-1,1); layersDirty=true; writeLayerData(false); }});
+  // Rozmiar × Energia + Rozmiar × Wiek — USUNIĘTE (drzewo zastąpi te role)
   // Śmierć-przez-rozmiar + Migracja usunięte — pokrywają je Reguły (Zabij / Migruj→gaz).
   regParam({id:`g${gi}.l.mode`,label:'Tryb spawnu',type:'list',opts:SPAWN_OPTIONS.map(o=>o.lbl),get:()=>SPAWN_OPTIONS.findIndex(o=>o.v===g().lc.mode),set:v=>{g().lc.mode=SPAWN_OPTIONS[v].v; layersDirty=true; rebuild(); updateSensorViz(); renderUI();}});
   regParam({id:`g${gi}.p.x`,label:'Pozycja X',type:'number',min:0,max:1000,step:10,fmt:v=>(v/1000).toFixed(3),get:()=>Math.round(g().emitter.x*1000),set:v=>{
@@ -9794,7 +9785,7 @@ function drawGasPanel(ui){
     const _mapPrev = _readsCommon
         ? {label:'Wspólna', cvEl:commonMini}
         : {label:'Dna', cvEl:dnaMini};
-    ui.previewsRow([_mapPrev,{label:'Sensor',cvEl:sensorMini,onClick:openBigSensorWindow},{label:'Próbka',cvEl:probkaMini}]);
+    ui.previewsRow([_mapPrev,{label:'Sensor',cvEl:sensorMini,onClick:openBigSensorWindow}]);
     ui.row(`g${gi}.color`,         REG.params[`g${gi}.color`]);
     ui.row(`g${gi}.particleCount`, REG.params[`g${gi}.particleCount`]);
     // Rzeczywista liczba cząstek w GPU (z samplingu, aktualizowana co sekundę)
@@ -9845,21 +9836,16 @@ function drawGasPanel(ui){
     }
     ui.row(`g${gi}.wspolnota`, REG.params[`g${gi}.wspolnota`]);
   }
-  // ── RENDER CZĄSTKI — do przemodelowania (drzewo wchłonie te role) ─────
-  if(ui.section('g.render_legacy','Render cząstki · do przemodelowania (drzewo zastąpi)', UI_COLORS.dim)){
-    ui.row(`g${gi}.particleSize`,      REG.params[`g${gi}.particleSize`]);
-    ui.row(`g${gi}.particleShape`,     REG.params[`g${gi}.particleShape`]);
-    ui.row(`g${gi}.energySizeScale`,   REG.params[`g${gi}.energySizeScale`]);
-    ui.row(`g${gi}.ageSizeScale`,      REG.params[`g${gi}.ageSizeScale`]);
+  // ── RENDER SDF — tylko gdy aktywny tryb SDF (Sprite/Quad) ──────────────
+  if(!simState.treeRender){
+    if(ui.section('g.render_sdf','Render · SDF (cząstka)', UI_COLORS.particle)){
+      ui.row(`g${gi}.particleSize`,      REG.params[`g${gi}.particleSize`]);
+      ui.row(`g${gi}.particleShape`,     REG.params[`g${gi}.particleShape`]);
+    }
   }
-  // ── SENSORY PRESET — do usunięcia (odtworzymy jako paczki drzew) ──────
-  if(ui.section('g.preset_legacy','Sensory preset · do usunięcia (→ paczki drzew)', UI_COLORS.dim)){
-    ui.row(`g${gi}.s.preset`,          REG.params[`g${gi}.s.preset`]);
-    ui.row(`g${gi}.s.scale`,           REG.params[`g${gi}.s.scale`]);
-  }
-  // ── DRZEWO — jedno źródło: forma = czucie = render ──────────────────
-  if(ui.section('g.tree','Drzewo · core (forma=czucie=render)',UI_COLORS.simulator)){
-    ui.row(`g${gi}.s.tree.enabled`,      REG.params[`g${gi}.s.tree.enabled`]);
+  // ── Sensory preset legacy — USUNIĘTE (drzewo zastępuje całkowicie) ────
+  // ── DRZEWO — jedno źródło: forma = czucie = render (tylko Tempolux) ────
+  if(simState.treeRender && ui.section('g.tree','Drzewo · core (forma=czucie=render)',UI_COLORS.simulator)){
     // GŁĘBOKOŚCI — najważniejsze, na górze
     ui.row(`g${gi}.s.tree.depth`,        REG.params[`g${gi}.s.tree.depth`]);
     ui.row(`g${gi}.s.tree.renderDepth`,  REG.params[`g${gi}.s.tree.renderDepth`]);
@@ -10366,7 +10352,7 @@ function drawSensorBigPanel(ui){
     ui.ctx.stroke();
     ui.ctx.save();
     ui.ctx.beginPath(); ui.ctx.roundRect(p, ui.y, size, size, LAYOUT.btnR); ui.ctx.clip();
-    ui.ctx.drawImage(sensorBig, p, ui.y, size, size);
+    ui.ctx.drawImage(sensorMini, p, ui.y, size, size);
     ui.ctx.restore();
     ui.y += size + 8;
   }
@@ -11278,7 +11264,7 @@ const TERM_GAS = {
   'CZĄSTKI':'particleCount','CZASTKI':'particleCount',
   'KOLOR':'color',
   'DNA':'f.dna','BITY':'f.bits',
-  'SENSOR':'s.preset','SENSOR ZASIĘG':'s.scale','SENSOR ZASIEG':'s.scale',
+  // SENSOR preset/scale — usunięte (drzewo zastępuje)
   'WAGA DNA':'s.wDna','WAGA ŚLAD':'s.wTrail','WAGA SLAD':'s.wTrail',
   'NORMALIZUJ':'s.normDna','TRYB ŚLADU':'s.trailMode','TRYB SLADU':'s.trailMode',
   'CZUJNIK ZERA':'s.zeroSense',
@@ -11298,8 +11284,7 @@ const TERM_GAS = {
   'KIERUNEK':'reversed','CZAS':'reversed',
   'WSPÓLNOTA':'wspolnota','WSPOLNOTA':'wspolnota',
   'ROZMIAR':'particleSize','ROZMIAR CZĄSTKI':'particleSize','ROZMIAR CZASTKI':'particleSize',
-  'ROZMIAR ENERGIA':'energySizeScale','ENERGIA ROZMIAR':'energySizeScale',
-  'ROZMIAR WIEK':'ageSizeScale','WIEK ROZMIAR':'ageSizeScale',
+  // ROZMIAR ENERGIA/WIEK — usunięte (drzewo zastąpi)
   'KSZTAŁT':'particleShape','KSZTALT':'particleShape',
   // ── DRZEWO sensorów ─────────────────────────────────────────
   'DRZEWO':'s.tree.enabled',
