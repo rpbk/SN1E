@@ -413,13 +413,29 @@ function ensureGasStorage(){
     if(g.field.source === undefined)       g.field.source = 0;       // 0=opmap 1=funkcja 2=bitmap
     if(g.field.fnExpr === undefined)       g.field.fnExpr = '';
     if(g.field.partOfCommon === undefined) g.field.partOfCommon = false;
-    if(g.sampler && g.sampler.tree){
-      const t = g.sampler.tree;
-      if(t.renderDepth === undefined) t.renderDepth = 4;
-      if(t.twist  === undefined) t.twist  = false;
-      if(t.pulsar === undefined) t.pulsar = false;
-      if(t.rekat  === undefined) t.rekat  = false;
-      if(t.drawMode === undefined) t.drawMode = 1;
+    if(g.sampler){
+      // DRZEWO-FIRST: zawsze zapewniamy obiekt tree z domyślnymi wartościami
+      if(!g.sampler.tree){
+        g.sampler.tree = { enabled:true, depth:1, spread:90, length:1.0, scale:1.0,
+          subAngle:1.0, rotation:0, mask:'', spawnHeading:'branch',
+          renderDepth:4, twist:false, pulsar:false, rekat:false, drawMode:1 };
+      } else {
+        const t = g.sampler.tree;
+        if(t.enabled === undefined) t.enabled = true;
+        if(t.spawnHeading === undefined) t.spawnHeading = 'branch';
+        if(t.depth === undefined) t.depth = 1;
+        if(t.spread === undefined) t.spread = 90;
+        if(t.length === undefined) t.length = 1.0;
+        if(t.scale === undefined) t.scale = 1.0;
+        if(t.subAngle === undefined) t.subAngle = 1.0;
+        if(t.rotation === undefined) t.rotation = 0;
+        if(t.mask === undefined) t.mask = '';
+        if(t.renderDepth === undefined) t.renderDepth = 4;
+        if(t.twist  === undefined) t.twist  = false;
+        if(t.pulsar === undefined) t.pulsar = false;
+        if(t.rekat  === undefined) t.rekat  = false;
+        if(t.drawMode === undefined) t.drawMode = 1;
+      }
     }
   }
 }
@@ -738,17 +754,18 @@ function generateTreeSamples(tree){
   const baseLen   = Math.max(0, (tree.length ?? 1)) * SENSOR_UNIT_PX;
   const scale     = (tree.scale    ?? 1);
   const subA      = (tree.subAngle ?? 1);
-  const twist  = !!tree.twist;
-  const pulsar = !!tree.pulsar;
-  const rekat  = !!tree.rekat;
+  const twist     = !!tree.twist;
+  const pulsar    = !!tree.pulsar;
+  const alternans = !!tree.rekat;   // bit zachowany, semantyka NOWA: NAPRZEMIENNOŚĆ
 
-  // Pozycje w układzie heading-aligned, plus kąt branchu (na potrzeby dzieci)
+  // Pozycje w układzie heading-aligned + kąt branchu (na potrzeby dzieci)
+  // SKRĘT symetryczny: każda gałąź akumuluje MAGNITUDĘ spinu, kierunek z bitu.
   const posX = new Float64Array(total);
   const posY = new Float64Array(total);
   const branchAng = new Float64Array(total);
   const spinAcc   = new Float64Array(total);
   posX[0] = 0; posY[0] = 0;
-  branchAng[0] = rotRad;  // kierunek trunku
+  branchAng[0] = rotRad;
   spinAcc[0] = 0;
 
   for(let i=0;i<total;i++){
@@ -758,14 +775,26 @@ function generateTreeSamples(tree){
     const myDepth = Math.floor(Math.log2(i+1));
     const childLen    = baseLen   * Math.pow(scale, myDepth);
     const childSpread = spreadRad * Math.pow(subA,  myDepth);
-    // twist: akumulacja spinu; bez twist: prosty skręt L/R
-    let aL, aR, spinL = spinAcc[i], spinR = spinAcc[i];
+    const absTurn = childSpread * 0.5;
+    // NAPRZEMIENNOŚĆ: na nieparzystych poziomach kierunek skrętu flipuje
+    const altFlip = alternans && ((myDepth & 1) === 1);
+    // SKRĘT: dziecko dziedziczy magnitudę spinu rodzica + bieżący skok
+    const childSpinMag = twist ? (Math.abs(spinAcc[i]) + absTurn) : 0;
+    let aL, aR, spinL, spinR;
     if(twist){
-      spinL = spinAcc[i] - childSpread*0.5; aL = branchAng[i] + spinL;
-      spinR = spinAcc[i] + childSpread*0.5; aR = branchAng[i] + spinR;
+      const ang = childSpinMag;   // ten sam moduł
+      const sgnL = altFlip ?  1 : -1;
+      const sgnR = altFlip ? -1 :  1;
+      aL = branchAng[i] + sgnL * ang;
+      aR = branchAng[i] + sgnR * ang;
+      spinL = sgnL * ang;
+      spinR = sgnR * ang;
     } else {
-      aL = branchAng[i] - childSpread*0.5;
-      aR = branchAng[i] + childSpread*0.5;
+      const sgnL = altFlip ?  1 : -1;
+      const sgnR = altFlip ? -1 :  1;
+      aL = branchAng[i] + sgnL * absTurn;
+      aR = branchAng[i] + sgnR * absTurn;
+      spinL = 0; spinR = 0;
     }
     posX[left]  = posX[i] + Math.cos(aL) * childLen;
     posY[left]  = posY[i] + Math.sin(aL) * childLen;
@@ -778,27 +807,30 @@ function generateTreeSamples(tree){
   const samples = [];
   for(let i=0;i<total;i++){
     if(!mask[i]) continue;
-    let px = posX[i], py = posY[i];
-    // pulsar: co drugi węzeł obrócony o π wokół centrum
-    if(pulsar && (i & 1) === 1){ px = -px; py = -py; }
-    // rekat: radialny rozrzut wg numeru węzła
-    if(rekat && total > 0){
-      const rot = (i % total) / total * Math.PI * 2;
-      const c = Math.cos(rot), s = Math.sin(rot);
-      const nx = px*c - py*s, ny = px*s + py*c; px = nx; py = ny;
-    }
+    const px = posX[i], py = posY[i];
     const d = Math.hypot(px, py);
     const a = (d < 1e-9) ? 0 : Math.atan2(py, px);
-    const nodeDepth = Math.floor(Math.log2(i+1));   // poziom węzła w drzewie
+    const nodeDepth = Math.floor(Math.log2(i+1));
     samples.push([d, a, 1, nodeDepth]);
+  }
+  // PULSAR planaria: dodaj drugą kopię drzewa zwróconą w tył (mirror = π obrót w okół centrum)
+  if(pulsar){
+    for(let i=0;i<total;i++){
+      if(!mask[i]) continue;
+      const px = -posX[i], py = -posY[i];   // π-rotate around origin
+      const d = Math.hypot(px, py);
+      const a = (d < 1e-9) ? 0 : Math.atan2(py, px);
+      const nodeDepth = Math.floor(Math.log2(i+1));
+      samples.push([d, a, 1, nodeDepth]);
+    }
   }
   return samples;
 }
 
 // Czy gaz korzysta z drzewa zamiast statycznego presetu
 function gasUsesTree(g){
-  // DRZEWO-FIRST: każdy gaz to drzewo. Stary preset-system usunięty.
-  return true;
+  // DRZEWO-FIRST: każdy gaz to drzewo, ale wymagamy że obiekt tree istnieje.
+  return !!(g && g.sampler && g.sampler.tree);
 }
 
 // Aktywne próbki (drzewo lub preset) — używane przez JS w spawnie, viz, brown
@@ -934,7 +966,7 @@ const simState = {
   emitterTopology: 0,    // 0=toroid, 1=circle, 2=circle+wormhole (JS only)
   circleRadius: 0.45,    // promień świata
   circleSensorMode: 0,   // co czułek widzi za kołową krawędzią: 0=antypoda(sfera) 1=clamp(wyspa) 2=odbicie(zwierciadło)
-  treeRender: false,     // ŚN1E TPX: render cząstek przez linie drzewa (P2 szkielet)
+  treeRender: true,      // ŚN1E TPX: render cząstek przez linie drzewa (DEFAULT)
   wormholeR: 0.04,       // promień wormhole
   layerCount: 1,
   perLayer: 200000,
@@ -5113,12 +5145,11 @@ struct LVSOut { @builtin(position) pos:vec4f, @location(0) color:vec4f, @locatio
 //   childSpread= spread  · subAngle^poziom
 // Modyfikatory TPX: twist (akumulacja spinu), pulsar (co drugi +π), rekat (radialny rozrzut).
 fn treeNode(idx:u32, hd:vec2f, reach:f32, spread:f32, lenMult:f32, subAngle:f32,
-            baseLenU:f32, rotation:f32, flags:u32, totalWords:u32) -> vec2f {
+            baseLenU:f32, rotation:f32, flags:u32, totalWords:u32, mirror:u32) -> vec2f {
   let baseLen = 0.012 * reach * baseLenU;
   if(idx == 0u){ return vec2f(0.0, 0.0); }
   let twist  = (flags & 1u) != 0u;
-  let pulsar = (flags & 2u) != 0u;
-  let rekat  = (flags & 4u) != 0u;
+  let alternans = (flags & 4u) != 0u;   // NAPRZEMIENNOŚĆ (zastępuje rekat)
   // ścieżka bitowa korzeń→idx (0=lewo, 1=prawo), od korzenia
   var path = idx + 1u;
   var bits = array<u32,6>(0u,0u,0u,0u,0u,0u);
@@ -5129,10 +5160,9 @@ fn treeNode(idx:u32, hd:vec2f, reach:f32, spread:f32, lenMult:f32, subAngle:f32,
     path = path >> 1u;
     depth = depth + 1u;
   }
-  // start: heading cząstki + rotacja trunku
+  // PULSAR planaria: ten sam walk, ale rozpoczęty w przeciwnym kierunku (mirror=1)
   var dir0 = atan2(hd.y, hd.x) + rotation;
-  if(rekat && totalWords > 0u){ dir0 = dir0 + f32(idx % totalWords) / f32(totalWords) * 6.2831853; }
-  if(pulsar && (idx & 1u) == 1u){ dir0 = dir0 + 3.1415927; }
+  if(mirror == 1u){ dir0 = dir0 + 3.1415927; }
   var pos = vec2f(0.0, 0.0);
   var branchAng = dir0;
   var spin = 0.0;
@@ -5142,10 +5172,17 @@ fn treeNode(idx:u32, hd:vec2f, reach:f32, spread:f32, lenMult:f32, subAngle:f32,
     let b = bits[depth - 1u - lvl];
     let childLen    = baseLen * pow(lenMult,  f32(lvl));
     let childSpread = spread  * pow(subAngle, f32(lvl));
-    // lewo = −spread/2, prawo = +spread/2 względem kierunku gałęzi rodzica
-    let turn = select(-childSpread * 0.5, childSpread * 0.5, b == 1u);
-    if(twist){ spin = spin + turn; branchAng = branchAng + spin; }
-    else      { branchAng = branchAng + turn; }
+    let absTurn = childSpread * 0.5;
+    // NAPRZEMIENNOŚĆ: na nieparzystych poziomach kierunek skrętu flipuje (XOR z parytetem głębokości)
+    let altFlip = select(false, (lvl & 1u) == 1u, alternans);
+    let bitDir = select(b, 1u - b, altFlip);
+    let sideSign = select(-1.0, 1.0, bitDir == 1u);
+    if(twist){
+      spin = spin + absTurn;
+      branchAng = branchAng + sideSign * spin;
+    } else {
+      branchAng = branchAng + sideSign * absTurn;
+    }
     pos = pos + vec2f(cos(branchAng), sin(branchAng)) * childLen;
     lvl = lvl + 1u;
   }
@@ -5169,22 +5206,27 @@ fn vsTreeLine(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) -
   // liczba węzłów/krawędzi dla tej głębokości
   let nodeCount = (1u << (rDepth + 1u)) - 1u;     // 2^(d+1)-1
   let edgeCount = select(nodeCount - 1u, 0u, nodeCount == 0u);
-  let edge = v / 2u;
-  let segEnd = v % 2u;
+  let pulsar = (flags & 2u) != 0u;
+  // PULSAR planaria: drugi mirror tree (głowa+dupa). Budżet zdublowany.
+  let halfBudget = TREE_MAX_EDGES * 2u;           // verty pierwszego drzewa
+  let isMirror = v >= halfBudget;
+  if(isMirror && !pulsar){
+    out.pos=vec4f(2.0,2.0,0.0,1.0); out.color=vec4f(0.0); out.energy=0.0; return out;
+  }
+  let localV = select(v, v - halfBudget, isMirror);
+  let edge = localV / 2u;
+  let segEnd = localV % 2u;
   let aspect = sim.canvasSize.x / max(1.0, sim.canvasSize.y);
   let fitX = select(1.0, 1.0/aspect, aspect > 1.0);
   let fitY = select(aspect, 1.0, aspect > 1.0);
-  // GŁĘBOKOŚĆ 0 = KROPKA. Line-list nie ma punktów, więc rysujemy malutki
-  // segment przy centrum (pierwsza krawędź), reszta culowana.
   if(rDepth == 0u){
-    if(v >= 2u){ out.pos = vec4f(2.0,2.0,0.0,1.0); out.color=vec4f(0.0); out.energy=0.0; return out; }
+    if(localV >= 2u || isMirror){ out.pos=vec4f(2.0,2.0,0.0,1.0); out.color=vec4f(0.0); out.energy=0.0; return out; }
     let dotPx = vec2f(1.5 / sim.canvasSize.x, 1.5 / sim.canvasSize.y);
-    let o = select(vec2f(0.0,0.0), dotPx, v == 1u);
+    let o = select(vec2f(0.0,0.0), dotPx, localV == 1u);
     out.pos = vec4f((p.pos.x*2.0-1.0)*fitX + o.x, (1.0-p.pos.y*2.0)*fitY + o.y, 0.0, 1.0);
     out.color = lp.color; out.energy = clamp(p.energy,0.0,1.0);
     return out;
   }
-  // krawędzie poza realną głębokością → degenerat (poza ekranem)
   if(edge >= edgeCount){
     out.pos = vec4f(2.0, 2.0, 0.0, 1.0);
     out.color = vec4f(0.0); out.energy = 0.0;
@@ -5196,8 +5238,9 @@ fn vsTreeLine(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) -
   let vlen = length(p.vel);
   let hd = select(vec2f(1.0,0.0), p.vel / vlen, vlen > 1e-6);
   let reach = max(lp.senseInfo.w, 0.05);
+  let mirror = select(0u, 1u, isMirror);
   let offs = treeNode(nodeIdx, hd, reach, spread, lenMult, lp.treeForm2.y,
-                      lp.treeForm2.x, lp.treeForm2.z, flags, nodeCount);
+                      lp.treeForm2.x, lp.treeForm2.z, flags, nodeCount, mirror);
   let world = p.pos + offs;
   out.pos = vec4f((world.x * 2.0 - 1.0) * fitX, (1.0 - world.y * 2.0) * fitY, 0.0, 1.0);
   out.color = lp.color;
@@ -5224,11 +5267,16 @@ fn vsTreePoint(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) 
   let drawModeP = (flags >> 3u) & 3u;
   if(drawModeP == 1u){ out.pos=vec4f(2.0,2.0,0.0,1.0); out.color=vec4f(0.0); out.energy=0.0; return out; }
   let nodeCount = (1u << (rDepth + 1u)) - 1u;
-  if(v >= nodeCount){ out.pos = vec4f(2.0,2.0,0.0,1.0); out.color=vec4f(0.0); out.energy=0.0; return out; }
+  let pulsar = (flags & 2u) != 0u;
+  let isMirror = v >= nodeCount;
+  if(isMirror && !pulsar){ out.pos=vec4f(2.0,2.0,0.0,1.0); out.color=vec4f(0.0); out.energy=0.0; return out; }
+  let localV = select(v, v - nodeCount, isMirror);
+  if(localV >= nodeCount){ out.pos = vec4f(2.0,2.0,0.0,1.0); out.color=vec4f(0.0); out.energy=0.0; return out; }
   let vlen = length(p.vel);
   let hd = select(vec2f(1.0,0.0), p.vel / vlen, vlen > 1e-6);
   let reach = max(lp.senseInfo.w, 0.05);
-  let offs = treeNode(v, hd, reach, spread, lenMult, lp.treeForm2.y, lp.treeForm2.x, lp.treeForm2.z, flags, nodeCount);
+  let mirror = select(0u, 1u, isMirror);
+  let offs = treeNode(localV, hd, reach, spread, lenMult, lp.treeForm2.y, lp.treeForm2.x, lp.treeForm2.z, flags, nodeCount, mirror);
   let world = p.pos + offs;
   let aspect = sim.canvasSize.x / max(1.0, sim.canvasSize.y);
   let fitX = select(1.0, 1.0/aspect, aspect > 1.0);
@@ -5467,9 +5515,9 @@ function drawSensorVizInto(canvasEl, gi, size=64){
     const baseLen   = Math.max(0, (tree.length ?? 1)) * SENSOR_UNIT_PX;
     const treeScale = (tree.scale    ?? 1);
     const subA      = (tree.subAngle ?? 1);
-    const twist  = !!tree.twist, pulsar = !!tree.pulsar, rekat = !!tree.rekat;
+    const twist  = !!tree.twist, pulsar = !!tree.pulsar, alternans = !!tree.rekat;
     const rdepth = Math.max(0, Math.min(6, tree.renderDepth ?? 4));
-    // pozycje wg dokładnie tej samej logiki co generateTreeSamples (z modyfikatorami)
+    // pozycje: SKRĘT symetryczny (akumulacja magnitudy spinu); NAPRZEMIENNOŚĆ (flip co poziom).
     const tx = new Float64Array(total), ty = new Float64Array(total);
     const bA = new Float64Array(total), spinA = new Float64Array(total);
     bA[0] = rotRad;
@@ -5479,20 +5527,24 @@ function drawSensorVizInto(canvasEl, gi, size=64){
       const md = Math.floor(Math.log2(i+1));
       const cl = baseLen   * Math.pow(treeScale, md);
       const cs = spreadRad * Math.pow(subA,     md);
-      let aL, aR, sL = spinA[i], sR = spinA[i];
-      if(twist){ sL = spinA[i]-cs*0.5; aL = bA[i]+sL; sR = spinA[i]+cs*0.5; aR = bA[i]+sR; }
-      else { aL = bA[i]-cs*0.5; aR = bA[i]+cs*0.5; }
+      const absT = cs * 0.5;
+      const altFlip = alternans && ((md & 1) === 1);
+      const sgnL = altFlip ?  1 : -1;
+      const sgnR = altFlip ? -1 :  1;
+      let aL, aR, sL, sR;
+      if(twist){
+        const mag = Math.abs(spinA[i]) + absT;
+        aL = bA[i] + sgnL * mag; sL = sgnL * mag;
+        aR = bA[i] + sgnR * mag; sR = sgnR * mag;
+      } else {
+        aL = bA[i] + sgnL * absT; sL = 0;
+        aR = bA[i] + sgnR * absT; sR = 0;
+      }
       tx[l]=tx[i]+Math.cos(aL)*cl; ty[l]=ty[i]+Math.sin(aL)*cl; bA[l]=aL; spinA[l]=sL;
       tx[r2]=tx[i]+Math.cos(aR)*cl; ty[r2]=ty[i]+Math.sin(aR)*cl; bA[r2]=aR; spinA[r2]=sR;
     }
-    // pulsar/rekat na finalnych pozycjach (jak w generateTreeSamples)
-    const fx = new Float64Array(total), fy = new Float64Array(total);
-    for(let i=0;i<total;i++){
-      let X=tx[i], Y=ty[i];
-      if(pulsar && (i&1)===1){ X=-X; Y=-Y; }
-      if(rekat && total>0){ const r=(i%total)/total*Math.PI*2, c=Math.cos(r), s2=Math.sin(r); const nx=X*c-Y*s2, ny=X*s2+Y*c; X=nx; Y=ny; }
-      fx[i]=X; fy[i]=Y;
-    }
+    // PULSAR planaria: nie zmieniamy fx/fy — mirror rysujemy jako drugie drzewo (poniżej)
+    const fx = tx, fy = ty;
     const px=(i)=>CX+fx[i]*sensorScale*sc, py=(i)=>CY+fy[i]*sensorScale*sc;
     // gałęzie: w zasięgu render (≤ rdepth) jaśniejsze, głębsze (tylko czucie) ciemniejsze
     ctx.lineWidth = Math.max(0.7, size/180);
@@ -5525,6 +5577,32 @@ function drawSensorVizInto(canvasEl, gi, size=64){
     // korzeń wyróżniony
     ctx.fillStyle = 'rgba(255,255,255,0.95)';
     ctx.beginPath(); ctx.arc(px(0), py(0), Math.max(2,size/36), 0, Math.PI*2); ctx.fill();
+    // PULSAR planaria — drugie drzewo w tył (mirror = π obrót wokół centrum)
+    if(pulsar){
+      const pxm = (i)=>CX-fx[i]*sensorScale*sc, pym = (i)=>CY-fy[i]*sensorScale*sc;
+      ctx.lineWidth = Math.max(0.7, size/180);
+      for(let i=0;i<total;i++){
+        const l = 2*i+1, r2 = 2*i+2;
+        if(l >= total) break;
+        const lvlChild = Math.floor(Math.log2(l+1));
+        const inRender = lvlChild <= rdepth;
+        for(const ch of [l, r2]){
+          if(ch >= total) continue;
+          const live = mask[i] && mask[ch];
+          ctx.strokeStyle = live
+            ? (inRender ? 'rgba(180,160,255,0.55)' : 'rgba(140,100,200,0.30)')
+            : 'rgba(180,180,255,0.08)';
+          ctx.beginPath(); ctx.moveTo(pxm(i), pym(i)); ctx.lineTo(pxm(ch), pym(ch)); ctx.stroke();
+        }
+      }
+      for(let i=0;i<total;i++){
+        const lvl = Math.floor(Math.log2(i+1));
+        const r = Math.max(1.6, size/48);
+        if(!mask[i]) continue;
+        ctx.fillStyle = (lvl <= rdepth) ? 'rgba(180,160,255,0.9)' : 'rgba(140,100,200,0.55)';
+        ctx.beginPath(); ctx.arc(pxm(i), pym(i), r, 0, Math.PI*2); ctx.fill();
+      }
+    }
   }
 
   // Stary radialny rysunek próbek — TYLKO dla presetów (nie-drzewo)
@@ -6089,7 +6167,7 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     get:()=>_ensureTree().twist?1:0, set:v=>{ _ensureTree().twist=!!v; _treeChanged(); }});
   regParam({id:`g${gi}.s.tree.pulsar`,label:'PULSAR (±π)',type:'switch',opts:['—','π'],
     get:()=>_ensureTree().pulsar?1:0, set:v=>{ _ensureTree().pulsar=!!v; _treeChanged(); }});
-  regParam({id:`g${gi}.s.tree.rekat`,label:'REKĄT (radial)',type:'switch',opts:['—','radial'],
+  regParam({id:`g${gi}.s.tree.rekat`,label:'NAPRZEMIENNOŚĆ (warkocz)',type:'switch',opts:['—','alt'],
     get:()=>_ensureTree().rekat?1:0, set:v=>{ _ensureTree().rekat=!!v; _treeChanged(); }});
   regParam({id:`g${gi}.s.tree.drawMode`,label:'Render',type:'list',opts:['Owoce','Gałęzie','Owocogałęzie'],
     get:()=>_ensureTree().drawMode ?? 1, set:v=>{ _ensureTree().drawMode=v|0; _treeChanged(); }});
@@ -9849,6 +9927,7 @@ function drawGasPanel(ui){
     // GŁĘBOKOŚCI — najważniejsze, na górze
     ui.row(`g${gi}.s.tree.depth`,        REG.params[`g${gi}.s.tree.depth`]);
     ui.row(`g${gi}.s.tree.renderDepth`,  REG.params[`g${gi}.s.tree.renderDepth`]);
+    ui.row(`g${gi}.b.bodyRange`,         REG.params[`g${gi}.b.bodyRange`]);
     ui.row(`g${gi}.s.tree.drawMode`,     REG.params[`g${gi}.s.tree.drawMode`]);
     // GEOMETRIA
     ui.row(`g${gi}.s.tree.spread`,       REG.params[`g${gi}.s.tree.spread`]);
@@ -9877,7 +9956,7 @@ function drawGasPanel(ui){
     ui.row(`g${gi}.s.selfBias`,     REG.params[`g${gi}.s.selfBias`]);
     ui.row(`g${gi}.s.otherBias`,    REG.params[`g${gi}.s.otherBias`]);
     ui.row(`g${gi}.s.emptyBias`,    REG.params[`g${gi}.s.emptyBias`]);
-    ui.row(`g${gi}.b.bodyRange`,    REG.params[`g${gi}.b.bodyRange`]);
+    // bodyRange (Ciało · głębokość) przeniesione do sekcji Drzewo
     ui.row(`g${gi}.b.threshold`,    REG.params[`g${gi}.b.threshold`]);
     ui.row(`g${gi}.b.stepFraction`, REG.params[`g${gi}.b.stepFraction`]);
     ui.row(`g${gi}.m.speed`,        REG.params[`g${gi}.m.speed`]);
@@ -13262,10 +13341,10 @@ function frame(t){
       ]});
       trailPass.setBindGroup(0, rbg);
       if(useTree){
-        trailPass.draw(124, particleCount, 0, 0);
+        trailPass.draw(248, particleCount, 0, 0);   // 2× budżet linii dla PULSAR mirror
         trailPass.setPipeline(treePointPipeline);
         trailPass.setBindGroup(0, rbg);
-        trailPass.draw(63, particleCount, 0, 0);
+        trailPass.draw(126, particleCount, 0, 0);   // 2× budżet punktów
       } else {
         trailPass.draw(6, particleCount, 0, 0);
       }
