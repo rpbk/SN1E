@@ -227,11 +227,12 @@ function createDefaultGas(index){
         twist: false,        // SKRĘT: akumulacja skrętu (spin) → spirala
         pulsar: false,       // PULSAR: co druga gałąź obrócona o π
         rekat: false,        // REKĄT: radialny rozrzut startowych headingów
+        drawMode: 1,         // 0=Owoce(punkty) 1=Gałęzie(linie) 2=Owocogałęzie(oba)
       },
     },
     dec: { behavior: index===1 ? 1 : 0 },
     motion: { speed: 100, lifespan: 0 },
-    body: { bodyRange: 30, threshold: 0, traceMind: 0, traceBody: 0, stepFraction: 1.0, ageFade: 0, opacity: 1.0 },
+    body: { bodyRange: 1, threshold: 0, traceMind: 0, traceBody: 0, stepFraction: 1.0, ageFade: 0, opacity: 1.0 },
     lc: { mode:'chaos' },
     emitter: { x: 0.5, y: 0.5, vx: 0.001, vy: 0 },
     life: { preset: 'immortal', mode:'eternal', onDeath:'vanish', birth:'emitter', spawnRate: 0.0 },
@@ -286,7 +287,7 @@ function applyStartupPreset(presetIndex = 0){
       },
       dec: { behavior: 0 },
       motion: { speed: 100, lifespan: 0 },
-      body: { bodyRange: 30, threshold: 0, traceMind: 0, traceBody: 0, stepFraction: 1.0, ageFade: 0, opacity: 1.0 },
+      body: { bodyRange: 1, threshold: 0, traceMind: 0, traceBody: 0, stepFraction: 1.0, ageFade: 0, opacity: 1.0 },
       lc: { mode: 'chaos' },
       emitter: { x: 0.5, y: 0.5, vx: 0.001, vy: 0.0003 },
       life: { preset: 'immortal', mode:'eternal', onDeath:'vanish', birth:'emitter', spawnRate: 0.0 },
@@ -418,6 +419,7 @@ function ensureGasStorage(){
       if(t.twist  === undefined) t.twist  = false;
       if(t.pulsar === undefined) t.pulsar = false;
       if(t.rekat  === undefined) t.rekat  = false;
+      if(t.drawMode === undefined) t.drawMode = 1;
     }
   }
 }
@@ -787,7 +789,8 @@ function generateTreeSamples(tree){
     }
     const d = Math.hypot(px, py);
     const a = (d < 1e-9) ? 0 : Math.atan2(py, px);
-    samples.push([d, a, 1]);
+    const nodeDepth = Math.floor(Math.log2(i+1));   // poziom węzła w drzewie
+    samples.push([d, a, 1, nodeDepth]);
   }
   return samples;
 }
@@ -1385,6 +1388,7 @@ const amandaGPU = { readPending: false, lastOut: null, pending: null, copySchedu
 let trailSampler, trailTextures = [], trailViews = [];
 let computePipeline, pointPipeline, pointPipelineWhite, fadePipeline, displayPipeline;
 let treeLinePipeline = null;   // ŚN1E TPX render linii
+let treePointPipeline = null;  // ŚN1E TPX render punktów (Owoce)
 let computeBindGroups = [], renderBindGroup, fadeBindGroups = [], displayBindGroups = [];
 let readTrailIndex = 0;
 const TRAIL_FORMAT = 'rgba8unorm';
@@ -3388,7 +3392,7 @@ function writeTreePresetSlot(gi){
     sensorData[base+0] = s[0] || 0;
     sensorData[base+1] = s[1] || 0;
     sensorData[base+2] = s[2] || 0;
-    sensorData[base+3] = 0;
+    sensorData[base+3] = (s[3] !== undefined) ? (s[3] + 1) : 0;  // głębokość+1 (0=brak, użyj dystansu)
   }
   if(device && presetBuffer && sensorBuffer){
     // wpisujemy tylko zmieniony fragment, dla oszczędności
@@ -3530,6 +3534,7 @@ function _packTreeForm(arr, base, g){
   if(t.twist)  flags |= 1;
   if(t.pulsar) flags |= 2;
   if(t.rekat)  flags |= 4;
+  flags |= ((t.drawMode ?? 1) & 3) << 3;   // bity 3-4: tryb rysowania
   arr[base+48] = depth;
   arr[base+49] = spreadRad;
   arr[base+50] = lenMult;
@@ -3553,7 +3558,7 @@ function writeLayerData(randomize=false){
     const [r,gc,b]=hexToRgb01(g.color);
     layerData[base+0]=g.emitter.x; layerData[base+1]=g.emitter.y;
     layerData[base+2]=clamp(g.body.threshold||0, 0, 9999);
-    layerData[base+3]=Math.min((g.body.bodyRange||30)*SENSOR_UNIT_PX, 99999);
+    layerData[base+3]=Math.max(0, g.body.bodyRange||0);  // głębokość drzewa: węzły ≤ to = ciało
     layerData[base+4]=r; layerData[base+5]=gc; layerData[base+6]=b; layerData[base+7]=clamp(g.body.opacity??1.0, 0, 1);
     const life = gasLife(g);
     const velocityModeIdx = life.birth === 'keep' ? 1 : life.birth === 'emitter' ? 2 : 0;
@@ -4285,7 +4290,7 @@ struct Particle {
   _pad2     : f32,
 };
 struct PresetMeta { offset:u32, count:u32, _a:u32, _b:u32, };
-struct SensorSample { dist:f32, angle:f32, relative:f32, _pad:f32, };
+struct SensorSample { dist:f32, angle:f32, relative:f32, nodeDepth:f32, };  // nodeDepth: 0=brak(dystans), N=poziom+1
 @group(0) @binding(0) var<storage, read_write> particles : array<Particle>;
 @group(0) @binding(1) var<uniform> sim : SimParams;
 @group(0) @binding(2) var<storage, read> layers : array<LayerParams>;
@@ -4411,7 +4416,8 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32)->vec4f{
       if(aa>0.0001&&aa<fallbackAngle){ fallbackAngle=aa; }
       let ca=cos(ang); let sa=sin(ang);
       let dir=select(vec2f(ca,sa), vec2f(hd.x*ca-hd.y*sa,hd.x*sa+hd.y*ca), ss.relative>0.5);
-      let rawDist=ss.dist; let isBody=rawDist<=bodyRange;
+      let rawDist=ss.dist; 
+      let isBody = select(rawDist <= bodyRange, (ss.nodeDepth - 1.0) <= bodyRange, ss.nodeDepth > 0.5);
       let ev=evalOneSensor(pos,hd,dir,rawDist*sensorScale,wDna,wTrail,rel,lp.color.rgb,beh,own,layerIndex,seed,trailMode);
       if(ev.w > 0.5){
         if(isBody && ev.z > bestBodyMetric){ bestBodyMetric=ev.z; bestBodyPos=ev.xy; hasBody=true; if(threshold>0.0&&ev.z>=threshold){break;} }
@@ -4846,19 +4852,7 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
       isDead = false;
     }
   }
-  // ── Migracja — zmiana przynależności gazowej per-particle ──────────
-  if (!isDead && !isEmitter) {
-    let mTarget = lp.migrate.w;
-    if (mTarget >= 0.0 && mTarget < sim.layerCount) {
-      let mParam = i32(lp.migrate.x + 0.5);
-      let mVal   = select(select(p.character, p.age * 0.001, mParam == 1), p.energy, mParam == 0);
-      let mLess  = mVal < lp.migrate.y;
-      let mMore  = mVal > lp.migrate.y;
-      let mOpGt  = (i32(lp.migrate.z + 0.5) == 1);
-      let doMig  = select(mLess, mMore, mOpGt);
-      if (doMig) { p.layer = mTarget; }
-    }
-  }
+  // (auto-migracja usunięta — Reguła Migruj→gaz to robi per-cząstka)
     particles[i] = p;
 }`; }
 
@@ -4979,7 +4973,7 @@ struct LayerParams {
   treeForm2  : vec4f,  // x=baseLen y=subAngle z=rotation(rad) w=zapas
 };
 struct PresetMeta { offset:u32, count:u32, _a:u32, _b:u32, };
-struct SensorSample { dist:f32, angle:f32, relative:f32, _pad:f32, };
+struct SensorSample { dist:f32, angle:f32, relative:f32, nodeDepth:f32, };  // nodeDepth: 0=brak(dystans), N=poziom+1
 struct Particle { pos:vec2f, vel:vec2f, life:f32, seed:f32, layer:f32, _pad:f32, energy:f32, age:f32, character:f32, memory:f32, };
 
 @group(0) @binding(0) var<uniform>           sim          : SimParams;
@@ -5169,6 +5163,8 @@ fn vsTreeLine(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) -
   let spread = lp.treeForm.y;
   let lenMult = lp.treeForm.z;
   let flags = u32(lp.treeForm.w + 0.5);
+  let drawModeL = (flags >> 3u) & 3u;
+  if(drawModeL == 0u){ out.pos=vec4f(2.0,2.0,0.0,1.0); out.color=vec4f(0.0); out.energy=0.0; return out; }
   // liczba węzłów/krawędzi dla tej głębokości
   let nodeCount = (1u << (rDepth + 1u)) - 1u;     // 2^(d+1)-1
   let edgeCount = select(nodeCount - 1u, 0u, nodeCount == 0u);
@@ -5212,6 +5208,35 @@ fn fsTreeLine(in:LVSOut) -> @location(0) vec4f {
   let a = in.color.a * (0.4 + 0.6 * in.energy);
   return vec4f(in.color.rgb * a, a);
 }
+
+// Owoce — węzły drzewa jako punkty 1px (point-list, 1 vert/węzeł)
+@vertex
+fn vsTreePoint(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) -> LVSOut {
+  var out:LVSOut;
+  let p = particles[inst];
+  let layerIndex = u32(p.layer) % max(1u, u32(sim.layerCount));
+  let lp = layers[layerIndex];
+  let rDepth = u32(lp.treeForm.x + 0.5);
+  let spread = lp.treeForm.y;
+  let lenMult = lp.treeForm.z;
+  let flags = u32(lp.treeForm.w + 0.5);
+  let drawModeP = (flags >> 3u) & 3u;
+  if(drawModeP == 1u){ out.pos=vec4f(2.0,2.0,0.0,1.0); out.color=vec4f(0.0); out.energy=0.0; return out; }
+  let nodeCount = (1u << (rDepth + 1u)) - 1u;
+  if(v >= nodeCount){ out.pos = vec4f(2.0,2.0,0.0,1.0); out.color=vec4f(0.0); out.energy=0.0; return out; }
+  let vlen = length(p.vel);
+  let hd = select(vec2f(1.0,0.0), p.vel / vlen, vlen > 1e-6);
+  let reach = max(lp.senseInfo.w, 0.05);
+  let offs = treeNode(v, hd, reach, spread, lenMult, lp.treeForm2.y, lp.treeForm2.x, lp.treeForm2.z, flags, nodeCount);
+  let world = p.pos + offs;
+  let aspect = sim.canvasSize.x / max(1.0, sim.canvasSize.y);
+  let fitX = select(1.0, 1.0/aspect, aspect > 1.0);
+  let fitY = select(aspect, 1.0, aspect > 1.0);
+  out.pos = vec4f((world.x*2.0-1.0)*fitX, (1.0-world.y*2.0)*fitY, 0.0, 1.0);
+  out.color = lp.color; out.energy = clamp(p.energy,0.0,1.0);
+  return out;
+}
+
 
 
 @vertex
@@ -6029,41 +6054,43 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
   regParam({id:`g${gi}.s.tree.enabled`,label:'Drzewo · ON/OFF',type:'list',opts:['OFF · preset','ON · drzewo'],
     get:()=>_ensureTree().enabled?1:0,
     set:v=>{ _ensureTree().enabled = !!v; _treeChanged(); renderUI(); }});
-  regParam({id:`g${gi}.s.tree.depth`,label:'Drzewo · głębokość',type:'number',min:0,max:TREE_MAX_DEPTH,step:1,
+  regParam({id:`g${gi}.s.tree.depth`,label:'głębokość czucia',type:'number',min:0,max:TREE_MAX_DEPTH,step:1,
     fmt:v=>`d${v} · ${(1<<(v+1))-1} węzłów`,
     get:()=>_ensureTree().depth|0,
     set:v=>{ _ensureTree().depth = clamp(Math.round(v),0,TREE_MAX_DEPTH); _treeChanged(); }});
-  regParam({id:`g${gi}.s.tree.spread`,label:'Drzewo · kąt',type:'number',min:0,max:360,step:1,
+  regParam({id:`g${gi}.s.tree.spread`,label:'kąt',type:'number',min:0,max:720,step:1,
     fmt:v=>`${v}°`,
     get:()=>Math.round(_ensureTree().spread||0),
-    set:v=>{ _ensureTree().spread = clamp(Number(v),0,360); _treeChanged(); }});
+    set:v=>{ _ensureTree().spread = clamp(Number(v),0,720); _treeChanged(); }});
   // ŚN1E TPX — render formy
-  regParam({id:`g${gi}.s.tree.renderDepth`,label:'Forma · głębokość',type:'number',min:0,max:6,step:1,
+  regParam({id:`g${gi}.s.tree.renderDepth`,label:'głębokość renderu',type:'number',min:0,max:6,step:1,
     fmt:v=>v===0?'kropka':`d${v} · ${(1<<(v+1))-1} węzłów`,
     get:()=>_ensureTree().renderDepth ?? 4,
     set:v=>{ _ensureTree().renderDepth = clamp(Math.round(v),0,6); _treeChanged(); }});
-  regParam({id:`g${gi}.s.tree.twist`,label:'Forma · SKRĘT',type:'switch',opts:['—','spin'],
+  regParam({id:`g${gi}.s.tree.twist`,label:'SKRĘT (spirala)',type:'switch',opts:['—','spin'],
     get:()=>_ensureTree().twist?1:0, set:v=>{ _ensureTree().twist=!!v; _treeChanged(); }});
-  regParam({id:`g${gi}.s.tree.pulsar`,label:'Forma · PULSAR',type:'switch',opts:['—','π'],
+  regParam({id:`g${gi}.s.tree.pulsar`,label:'PULSAR (±π)',type:'switch',opts:['—','π'],
     get:()=>_ensureTree().pulsar?1:0, set:v=>{ _ensureTree().pulsar=!!v; _treeChanged(); }});
-  regParam({id:`g${gi}.s.tree.rekat`,label:'Forma · REKĄT',type:'switch',opts:['—','radial'],
+  regParam({id:`g${gi}.s.tree.rekat`,label:'REKĄT (radial)',type:'switch',opts:['—','radial'],
     get:()=>_ensureTree().rekat?1:0, set:v=>{ _ensureTree().rekat=!!v; _treeChanged(); }});
-  regParam({id:`g${gi}.s.tree.length`,label:'Drzewo · długość',type:'number',min:5,max:500,step:5,
+  regParam({id:`g${gi}.s.tree.drawMode`,label:'Render',type:'list',opts:['Owoce','Gałęzie','Owocogałęzie'],
+    get:()=>_ensureTree().drawMode ?? 1, set:v=>{ _ensureTree().drawMode=v|0; _treeChanged(); }});
+  regParam({id:`g${gi}.s.tree.length`,label:'długość',type:'number',min:5,max:2000,step:5,
     fmt:v=>(v/100).toFixed(2)+'×',
     get:()=>Math.round((_ensureTree().length??1)*100),
     set:v=>{ _ensureTree().length = Math.max(0.05, v/100); _treeChanged(); }});
-  regParam({id:`g${gi}.s.tree.scale`,label:'Drzewo · skala',type:'number',min:10,max:300,step:5,
+  regParam({id:`g${gi}.s.tree.scale`,label:'skala',type:'number',min:5,max:600,step:5,
     fmt:v=>(v/100).toFixed(2)+'×',
     get:()=>Math.round((_ensureTree().scale??1)*100),
     set:v=>{ _ensureTree().scale = Math.max(0.1, v/100); _treeChanged(); }});
-  regParam({id:`g${gi}.s.tree.subAngle`,label:'Drzewo · podkąt',type:'number',min:0,max:300,step:5,
+  regParam({id:`g${gi}.s.tree.subAngle`,label:'podkąt',type:'number',min:0,max:600,step:5,
     fmt:v=>(v/100).toFixed(2)+'×',
     get:()=>Math.round((_ensureTree().subAngle??1)*100),
     set:v=>{ _ensureTree().subAngle = Math.max(0, v/100); _treeChanged(); }});
-  regParam({id:`g${gi}.s.tree.rotation`,label:'Drzewo · obrót',type:'number',min:-180,max:180,step:1,
+  regParam({id:`g${gi}.s.tree.rotation`,label:'obrót',type:'number',min:-360,max:360,step:1,
     fmt:v=>`${v}°`,
     get:()=>Math.round(_ensureTree().rotation||0),
-    set:v=>{ _ensureTree().rotation = clamp(Number(v),-180,180); _treeChanged(); }});
+    set:v=>{ _ensureTree().rotation = clamp(Number(v),-360,360); _treeChanged(); }});
   regParam({id:`g${gi}.s.tree.mask`,label:'Drzewo · maska',type:'string',
     get:()=>_ensureTree().mask || '',
     set:v=>{ _ensureTree().mask = String(v||''); _treeChanged(); }});
@@ -6121,9 +6148,9 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     get:()=>Math.round((g().body.opacity??1.0)*100),
     set:v=>{g().body.opacity=v/100; layersDirty=true; writeLayerData(false);}});
   // BODY / MIND / SOUL
-  regParam({id:`g${gi}.b.bodyRange`,label:'Zasięg ciała',type:'number',min:0,max:2000,step:1,
-    fmt:v=>v===0?'MIND ONLY':v>=999?'ALL BODY':v+'px',
-    get:()=>g().body.bodyRange||30, set:v=>{g().body.bodyRange=v; layersDirty=true; writeLayerData(false);}});
+  regParam({id:`g${gi}.b.bodyRange`,label:'Ciało · głębokość',type:'number',min:0,max:6,step:1,
+    fmt:v=>v===0?'tylko korzeń':`węzły ≤ d${v}`,
+    get:()=>g().body.bodyRange??0, set:v=>{g().body.bodyRange=clamp(Math.round(v),0,6); layersDirty=true; writeLayerData(false);}});
   regParam({id:`g${gi}.b.threshold`,label:'Próg grawitacji',type:'number',min:0,max:999,step:1,
     fmt:v=>v===0?'OFF':v.toFixed(2),
     get:()=>g().body.threshold||0, set:v=>{g().body.threshold=v; layersDirty=true; writeLayerData(false);}});
@@ -6152,29 +6179,7 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     fmt:v=>v===0?'brak':(v>0?'+':'')+v.toFixed(2),
     get:()=>g().ageSizeScale??0,
     set:v=>{ g().ageSizeScale=clamp(v,-1,1); layersDirty=true; writeLayerData(false); }});
-  regParam({id:`g${gi}.sizeDeathMin`,label:'Śmierć < rozmiar',type:'number',min:0,max:2,step:0.05,
-    fmt:v=>v===0?'OFF':v.toFixed(2),
-    get:()=>g().sizeDeathMin??0,
-    set:v=>{ g().sizeDeathMin=clamp(v,0,2); layersDirty=true; writeLayerData(false); }});
-  regParam({id:`g${gi}.sizeDeathMax`,label:'Śmierć > rozmiar',type:'number',min:0,max:10,step:0.1,
-    fmt:v=>v===0?'OFF':v.toFixed(1),
-    get:()=>g().sizeDeathMax??0,
-    set:v=>{ g().sizeDeathMax=clamp(v,0,10); layersDirty=true; writeLayerData(false); }});
-  // ── Migracja ─────────────────────────────────────────────────────────
-  regParam({id:`g${gi}.migration.target`,label:'Migracja → gaz',type:'number',min:-1,max:63,step:1,
-    fmt:v=>v<0?'OFF':'G'+(v+1),
-    get:()=>g().migration?.target??-1,
-    set:v=>{ (g().migration??={param:0,threshold:0.5,op:1,target:-1}).target=Math.round(v); layersDirty=true; writeLayerData(false); }});
-  regParam({id:`g${gi}.migration.param`,label:'Migracja · parametr',type:'list',opts:['Energia','Wiek','Charakter'],
-    get:()=>g().migration?.param??0,
-    set:v=>{ (g().migration??={param:0,threshold:0.5,op:1,target:-1}).param=v; layersDirty=true; writeLayerData(false); }});
-  regParam({id:`g${gi}.migration.op`,label:'Migracja · warunek',type:'list',opts:['<  mniejsze','> większe'],
-    get:()=>g().migration?.op??1,
-    set:v=>{ (g().migration??={param:0,threshold:0.5,op:1,target:-1}).op=v; layersDirty=true; writeLayerData(false); }});
-  regParam({id:`g${gi}.migration.threshold`,label:'Migracja · próg',type:'number',min:0,max:100,step:1,
-    fmt:v=>v+'%',
-    get:()=>Math.round((g().migration?.threshold??0.5)*100),
-    set:v=>{ (g().migration??={param:0,threshold:0.5,op:1,target:-1}).threshold=v/100; layersDirty=true; writeLayerData(false); }});
+  // Śmierć-przez-rozmiar + Migracja usunięte — pokrywają je Reguły (Zabij / Migruj→gaz).
   regParam({id:`g${gi}.l.mode`,label:'Tryb spawnu',type:'list',opts:SPAWN_OPTIONS.map(o=>o.lbl),get:()=>SPAWN_OPTIONS.findIndex(o=>o.v===g().lc.mode),set:v=>{g().lc.mode=SPAWN_OPTIONS[v].v; layersDirty=true; rebuild(); updateSensorViz(); renderUI();}});
   regParam({id:`g${gi}.p.x`,label:'Pozycja X',type:'number',min:0,max:1000,step:10,fmt:v=>(v/1000).toFixed(3),get:()=>Math.round(g().emitter.x*1000),set:v=>{
     g().emitter.x=clamp(v/1000,0,1); layersDirty=true; writeLayerData(false);
@@ -9820,22 +9825,27 @@ function drawGasPanel(ui){
     // migracja + śmierć-przez-rozmiar usunięte z UI — pokrywają je Reguły (Zabij / Migruj→gaz)
     ui.row(`g${gi}.s.preset`,          REG.params[`g${gi}.s.preset`]);
     ui.row(`g${gi}.s.scale`,           REG.params[`g${gi}.s.scale`]);
-    // ── DRZEWO — jedna definicja dla czucia i renderu (jedno źródło prawdy) ──
-    ui.display('— DRZEWO —', 'forma = czucie = render', UI_COLORS.simulator);
-    ui.row(`g${gi}.s.tree.enabled`,    REG.params[`g${gi}.s.tree.enabled`]);
+  }
+  // ── DRZEWO — jedno źródło: forma = czucie = render ──────────────────
+  if(ui.section('g.tree','Drzewo (forma=czucie=render)',UI_COLORS.simulator)){
+    ui.row(`g${gi}.s.tree.enabled`,      REG.params[`g${gi}.s.tree.enabled`]);
+    // GŁĘBOKOŚCI — najważniejsze, na górze
+    ui.row(`g${gi}.s.tree.depth`,        REG.params[`g${gi}.s.tree.depth`]);
+    ui.row(`g${gi}.s.tree.renderDepth`,  REG.params[`g${gi}.s.tree.renderDepth`]);
+    ui.row(`g${gi}.s.tree.drawMode`,     REG.params[`g${gi}.s.tree.drawMode`]);
+    // GEOMETRIA
     ui.row(`g${gi}.s.tree.spread`,       REG.params[`g${gi}.s.tree.spread`]);
     ui.row(`g${gi}.s.tree.length`,       REG.params[`g${gi}.s.tree.length`]);
     ui.row(`g${gi}.s.tree.scale`,        REG.params[`g${gi}.s.tree.scale`]);
     ui.row(`g${gi}.s.tree.subAngle`,     REG.params[`g${gi}.s.tree.subAngle`]);
     ui.row(`g${gi}.s.tree.rotation`,     REG.params[`g${gi}.s.tree.rotation`]);
+    // MODYFIKATORY TPX
     ui.row(`g${gi}.s.tree.twist`,        REG.params[`g${gi}.s.tree.twist`]);
     ui.row(`g${gi}.s.tree.pulsar`,       REG.params[`g${gi}.s.tree.pulsar`]);
     ui.row(`g${gi}.s.tree.rekat`,        REG.params[`g${gi}.s.tree.rekat`]);
+    // STRUKTURA
     ui.row(`g${gi}.s.tree.mask`,         REG.params[`g${gi}.s.tree.mask`]);
     ui.row(`g${gi}.s.tree.spawnHeading`, REG.params[`g${gi}.s.tree.spawnHeading`]);
-    // dwie głębokości: czucie (sensowanie pola) vs forma (render). Reszta wspólna.
-    ui.row(`g${gi}.s.tree.depth`,        REG.params[`g${gi}.s.tree.depth`]);
-    ui.row(`g${gi}.s.tree.renderDepth`,  REG.params[`g${gi}.s.tree.renderDepth`]);
   }
   if(ui.section('g.perc','Obserwacja',UI_COLORS.camera)){
     ui.row(`g${gi}.s.wDna`,      REG.params[`g${gi}.s.wDna`]);
@@ -13022,6 +13032,15 @@ async function init(){
     }]},
     primitive:{topology:'line-list'}
   });
+  treePointPipeline = device.createRenderPipeline({
+    layout: renderLayout,
+    vertex:{module:renderModule, entryPoint:'vsTreePoint'},
+    fragment:{module:renderModule, entryPoint:'fsTreeLine', targets:[{format:TRAIL_FORMAT,
+      blend:{ color:{srcFactor:'src-alpha', dstFactor:'one', operation:'add'},
+              alpha:{srcFactor:'one', dstFactor:'one-minus-src-alpha', operation:'add'} }
+    }]},
+    primitive:{topology:'point-list'}
+  });
   fadePipeline = device.createRenderPipeline({
     layout: device.createPipelineLayout({bindGroupLayouts:[fullscreenBGL]}),
     vertex:{module:fullscreenModule, entryPoint:'vsFullscreen'},
@@ -13225,8 +13244,14 @@ function frame(t){
         {binding:3, resource:trailViews[currentRead]},
       ]});
       trailPass.setBindGroup(0, rbg);
-      if(useTree) trailPass.draw(124, particleCount, 0, 0);  // do 62 krawędzi×2; nadmiar culowany w VS
-      else        trailPass.draw(6, particleCount, 0, 0);
+      if(useTree){
+        trailPass.draw(124, particleCount, 0, 0);
+        trailPass.setPipeline(treePointPipeline);
+        trailPass.setBindGroup(0, rbg);
+        trailPass.draw(63, particleCount, 0, 0);
+      } else {
+        trailPass.draw(6, particleCount, 0, 0);
+      }
       trailPass.end();
       currentRead = writeTrailIndex;
     }
