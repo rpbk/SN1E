@@ -5455,8 +5455,7 @@ function drawSensorVizInto(canvasEl, gi, size=64){
     ctx.beginPath(); ctx.moveTo(CX+outerR,CY); ctx.lineTo(CX+outerR-ar, CY-ar*0.5); ctx.lineTo(CX+outerR-ar, CY+ar*0.5); ctx.closePath(); ctx.fill();
   }
 
-  // ── DRZEWO: skeleton (gałęzie + nieaktywne węzły) ─────────────────────
-  // Rysujemy ZANIM iterujemy aktywne próbki, żeby aktywne były na wierzchu.
+  // ── DRZEWO: podgląd prima — ten sam walk co generateTreeSamples ───────
   if(useTree){
     const tree = g.sampler.tree;
     const depth = Math.max(0, Math.min(TREE_MAX_DEPTH, tree.depth|0));
@@ -5467,10 +5466,11 @@ function drawSensorVizInto(canvasEl, gi, size=64){
     const baseLen   = Math.max(0, (tree.length ?? 1)) * SENSOR_UNIT_PX;
     const treeScale = (tree.scale    ?? 1);
     const subA      = (tree.subAngle ?? 1);
-    // pozycje + kąt branchu — tak jak w generateTreeSamples
-    const tx = new Float64Array(total);
-    const ty = new Float64Array(total);
-    const bA = new Float64Array(total);
+    const twist  = !!tree.twist, pulsar = !!tree.pulsar, rekat = !!tree.rekat;
+    const rdepth = Math.max(0, Math.min(6, tree.renderDepth ?? 4));
+    // pozycje wg dokładnie tej samej logiki co generateTreeSamples (z modyfikatorami)
+    const tx = new Float64Array(total), ty = new Float64Array(total);
+    const bA = new Float64Array(total), spinA = new Float64Array(total);
     bA[0] = rotRad;
     for(let i=0;i<total;i++){
       const l = 2*i+1, r2 = 2*i+2;
@@ -5478,36 +5478,56 @@ function drawSensorVizInto(canvasEl, gi, size=64){
       const md = Math.floor(Math.log2(i+1));
       const cl = baseLen   * Math.pow(treeScale, md);
       const cs = spreadRad * Math.pow(subA,     md);
-      const aL = bA[i] - cs*0.5, aR = bA[i] + cs*0.5;
-      tx[l] = tx[i] + Math.cos(aL)*cl; ty[l] = ty[i] + Math.sin(aL)*cl; bA[l] = aL;
-      tx[r2]= tx[i] + Math.cos(aR)*cl; ty[r2]= ty[i] + Math.sin(aR)*cl; bA[r2]= aR;
+      let aL, aR, sL = spinA[i], sR = spinA[i];
+      if(twist){ sL = spinA[i]-cs*0.5; aL = bA[i]+sL; sR = spinA[i]+cs*0.5; aR = bA[i]+sR; }
+      else { aL = bA[i]-cs*0.5; aR = bA[i]+cs*0.5; }
+      tx[l]=tx[i]+Math.cos(aL)*cl; ty[l]=ty[i]+Math.sin(aL)*cl; bA[l]=aL; spinA[l]=sL;
+      tx[r2]=tx[i]+Math.cos(aR)*cl; ty[r2]=ty[i]+Math.sin(aR)*cl; bA[r2]=aR; spinA[r2]=sR;
     }
-    // pixelizacja: te same `sc` i `sensorScale` co dla próbek
-    const px = (i)=>CX + tx[i]*sensorScale*sc;
-    const py = (i)=>CY + ty[i]*sensorScale*sc;
-    // gałęzie — wszystkie, faint
-    ctx.lineWidth = Math.max(0.6, size/220);
+    // pulsar/rekat na finalnych pozycjach (jak w generateTreeSamples)
+    const fx = new Float64Array(total), fy = new Float64Array(total);
+    for(let i=0;i<total;i++){
+      let X=tx[i], Y=ty[i];
+      if(pulsar && (i&1)===1){ X=-X; Y=-Y; }
+      if(rekat && total>0){ const r=(i%total)/total*Math.PI*2, c=Math.cos(r), s2=Math.sin(r); const nx=X*c-Y*s2, ny=X*s2+Y*c; X=nx; Y=ny; }
+      fx[i]=X; fy[i]=Y;
+    }
+    const px=(i)=>CX+fx[i]*sensorScale*sc, py=(i)=>CY+fy[i]*sensorScale*sc;
+    // gałęzie: w zasięgu render (≤ rdepth) jaśniejsze, głębsze (tylko czucie) ciemniejsze
+    ctx.lineWidth = Math.max(0.7, size/180);
     for(let i=0;i<total;i++){
       const l = 2*i+1, r2 = 2*i+2;
       if(l >= total) break;
-      // gałąź żyje tylko jeśli OBA końce są dostępne (parent w drzewie zawsze jest)
-      // kolor zależy od aktywności dziecka
-      const both = mask[i] && mask[l];
-      ctx.strokeStyle = both ? 'rgba(255,210,60,0.28)' : 'rgba(255,255,255,0.10)';
-      ctx.beginPath(); ctx.moveTo(px(i), py(i)); ctx.lineTo(px(l), py(l)); ctx.stroke();
-      const both2 = mask[i] && mask[r2];
-      ctx.strokeStyle = both2 ? 'rgba(255,210,60,0.28)' : 'rgba(255,255,255,0.10)';
-      ctx.beginPath(); ctx.moveTo(px(i), py(i)); ctx.lineTo(px(r2), py(r2)); ctx.stroke();
+      const lvlChild = Math.floor(Math.log2(l+1));
+      const inRender = lvlChild <= rdepth;
+      for(const ch of [l, r2]){
+        if(ch >= total) continue;
+        const live = mask[i] && mask[ch];
+        ctx.strokeStyle = live
+          ? (inRender ? 'rgba(255,210,60,0.55)' : 'rgba(255,150,80,0.30)')
+          : 'rgba(255,255,255,0.08)';
+        ctx.beginPath(); ctx.moveTo(px(i), py(i)); ctx.lineTo(px(ch), py(ch)); ctx.stroke();
+      }
     }
-    // nieaktywne węzły jako szare kropki (poza rootem, który nie pokazuje się jako "off")
-    for(let i=1;i<total;i++){
-      if(mask[i]) continue;
-      ctx.fillStyle = 'rgba(180,180,180,0.22)';
-      ctx.beginPath(); ctx.arc(px(i), py(i), Math.max(1.4, size/55), 0, Math.PI*2); ctx.fill();
+    // węzły: aktywne = pełne kropki (Owoce), nieaktywne = szare obrysy
+    for(let i=0;i<total;i++){
+      const lvl = Math.floor(Math.log2(i+1));
+      const r = Math.max(1.6, size/48);
+      if(mask[i]){
+        ctx.fillStyle = (lvl <= rdepth) ? 'rgba(255,210,60,0.9)' : 'rgba(255,150,80,0.55)';
+        ctx.beginPath(); ctx.arc(px(i), py(i), r, 0, Math.PI*2); ctx.fill();
+      } else {
+        ctx.strokeStyle = 'rgba(180,180,180,0.25)'; ctx.lineWidth = Math.max(0.6,size/240);
+        ctx.beginPath(); ctx.arc(px(i), py(i), r*0.8, 0, Math.PI*2); ctx.stroke();
+      }
     }
+    // korzeń wyróżniony
+    ctx.fillStyle = 'rgba(255,255,255,0.95)';
+    ctx.beginPath(); ctx.arc(px(0), py(0), Math.max(2,size/36), 0, Math.PI*2); ctx.fill();
   }
 
-  for(let si=0; si<preset.samples.length; si++){
+  // Stary radialny rysunek próbek — TYLKO dla presetów (nie-drzewo)
+  if(!useTree) for(let si=0; si<preset.samples.length; si++){
     const s = preset.samples[si];
     const dist = s[0] * sensorScale;
     const ang  = s[1];
@@ -6091,9 +6111,10 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     fmt:v=>`${v}°`,
     get:()=>Math.round(_ensureTree().rotation||0),
     set:v=>{ _ensureTree().rotation = clamp(Number(v),-360,360); _treeChanged(); }});
-  regParam({id:`g${gi}.s.tree.mask`,label:'Drzewo · maska',type:'string',
+  regParam({id:`g${gi}.s.tree.mask`,label:'maska aktywności',type:'string',
+    promptMsg:'Maska węzłów (ciąg 0/1, BFS od korzenia).\nbit0=korzeń, bity1-2=poziom1, bity3-6=poziom2...\nPusta = wszystkie aktywne.\n\nnp. 1011001',
     get:()=>_ensureTree().mask || '',
-    set:v=>{ _ensureTree().mask = String(v||''); _treeChanged(); }});
+    set:v=>{ _ensureTree().mask = String(v||'').replace(/[^01]/g,''); _treeChanged(); }});
   regParam({id:`g${gi}.s.tree.spawnHeading`,label:'Drzewo · heading spawnu',type:'list',opts:['Z emitera','Z gałęzi'],
     get:()=>_ensureTree().spawnHeading==='emitter'?0:1,
     set:v=>{ _ensureTree().spawnHeading = v?'branch':'emitter'; _treeChanged(); }});
@@ -6974,12 +6995,16 @@ class LabUI {
     else if(param.type === 'list') this._list(id, param, x2, x3);
     else if(param.type === 'color') this._color(id, param, x2, x3);
     else if(param.type === 'string') {
-      // read-only display — edycja przez skrypt
       const v = String(param.get() || '');
-      const disp = v.length === 0 ? '(pusta)' : v;
-      this.ctx.fillStyle = this.T.text;
+      const disp = v.length === 0 ? '(kliknij, by wpisać)' : v;
+      const hov = this.isHov(x2, this.y, this.W - x2 - this.p, rowH);
+      this.ctx.fillStyle = v.length === 0 ? this.T.dim : this.T.text;
       this.ctx.font = '10px "JetBrains Mono",ui-monospace,monospace';
       this.ctx.fillText(disp.substring(0, 28), x2, this.y + 16);
+      if(hov && Input.click && !this.dropdown){
+        const nv = window.prompt(param.promptMsg || ('Wpisz wartość: ' + tx(param.label)), v);
+        if(nv !== null) param.set(nv);
+      }
     }
     this.y += rowH + gap;
     if(param.type === 'color' && this.expanded[id]){
@@ -9744,11 +9769,11 @@ function drawGasPanel(ui){
   }
 
   // 3. Reszta panelu
-  if(ui.section('g.manage','Lista gazów', gasColor)){
+  if(ui.section('g.manage','Lista gazów · core', gasColor)){
     ui.row('sim.layers', REG.params['sim.layers']);
   }
 
-  if(ui.section('g.id','Tożsamość', gasColor)){
+  if(ui.section('g.id','Tożsamość · core', gasColor)){
     ui.row(`gas.${gi}.coordMode`, {
       label:'Koord',
       type:'switch',
@@ -9781,7 +9806,9 @@ function drawGasPanel(ui){
       const _col = Math.abs(_diff) > _target * 0.05 ? UI_COLORS.negative : UI_COLORS.dim;
       ui.display(`GPU teraz: ~${_actualCount.toLocaleString()}  (${_diffStr})`, _col);
     }
-    // ── ŹRÓDŁO POLA: OPMAP / FUNKCJA / BITMAP ──────────────────────
+  }
+  // ── POLE — źródło DNA, bity, wspólnota ─────────────────────────────────
+  if(ui.section('g.field','Pole · core', gasColor)){
     {
       const _src = simState.gases[gi].field.source ?? 0;
       const srcAct = ui.buttonGroup([
@@ -9814,20 +9841,24 @@ function drawGasPanel(ui){
         if(bmAct===1) loadDnaIconToGas(gi, 'symulator');
         if(!dnaSlotFilled[gi]) ui.display('Slot pusty', UI_COLORS.dim);
       }
-      // Część wspólnej mapy?
       ui.row(`g${gi}.partOfCommon`, REG.params[`g${gi}.partOfCommon`]);
     }
-    ui.row(`g${gi}.wspolnota`,     REG.params[`g${gi}.wspolnota`]);
+    ui.row(`g${gi}.wspolnota`, REG.params[`g${gi}.wspolnota`]);
+  }
+  // ── RENDER CZĄSTKI — do przemodelowania (drzewo wchłonie te role) ─────
+  if(ui.section('g.render_legacy','Render cząstki · do przemodelowania (drzewo zastąpi)', UI_COLORS.dim)){
     ui.row(`g${gi}.particleSize`,      REG.params[`g${gi}.particleSize`]);
     ui.row(`g${gi}.particleShape`,     REG.params[`g${gi}.particleShape`]);
     ui.row(`g${gi}.energySizeScale`,   REG.params[`g${gi}.energySizeScale`]);
     ui.row(`g${gi}.ageSizeScale`,      REG.params[`g${gi}.ageSizeScale`]);
-    // migracja + śmierć-przez-rozmiar usunięte z UI — pokrywają je Reguły (Zabij / Migruj→gaz)
+  }
+  // ── SENSORY PRESET — do usunięcia (odtworzymy jako paczki drzew) ──────
+  if(ui.section('g.preset_legacy','Sensory preset · do usunięcia (→ paczki drzew)', UI_COLORS.dim)){
     ui.row(`g${gi}.s.preset`,          REG.params[`g${gi}.s.preset`]);
     ui.row(`g${gi}.s.scale`,           REG.params[`g${gi}.s.scale`]);
   }
   // ── DRZEWO — jedno źródło: forma = czucie = render ──────────────────
-  if(ui.section('g.tree','Drzewo (forma=czucie=render)',UI_COLORS.simulator)){
+  if(ui.section('g.tree','Drzewo · core (forma=czucie=render)',UI_COLORS.simulator)){
     ui.row(`g${gi}.s.tree.enabled`,      REG.params[`g${gi}.s.tree.enabled`]);
     // GŁĘBOKOŚCI — najważniejsze, na górze
     ui.row(`g${gi}.s.tree.depth`,        REG.params[`g${gi}.s.tree.depth`]);
@@ -9847,14 +9878,14 @@ function drawGasPanel(ui){
     ui.row(`g${gi}.s.tree.mask`,         REG.params[`g${gi}.s.tree.mask`]);
     ui.row(`g${gi}.s.tree.spawnHeading`, REG.params[`g${gi}.s.tree.spawnHeading`]);
   }
-  if(ui.section('g.perc','Obserwacja',UI_COLORS.camera)){
+  if(ui.section('g.perc','Obserwacja · core',UI_COLORS.camera)){
     ui.row(`g${gi}.s.wDna`,      REG.params[`g${gi}.s.wDna`]);
     ui.row(`g${gi}.s.normDna`,   REG.params[`g${gi}.s.normDna`]);
     ui.row(`g${gi}.s.wTrail`,    REG.params[`g${gi}.s.wTrail`]);
     ui.row(`g${gi}.s.trailMode`, REG.params[`g${gi}.s.trailMode`]);
     ui.row(`g${gi}.s.zeroSense`, REG.params[`g${gi}.s.zeroSense`]);
   }
-  if(ui.section('g.rel','Decyzja',UI_COLORS.particle)){
+  if(ui.section('g.rel','Decyzja · core',UI_COLORS.particle)){
     ui.row(`g${gi}.d.beh`,          REG.params[`g${gi}.d.beh`]);
     ui.row(`g${gi}.reversed`,       REG.params[`g${gi}.reversed`]);
     ui.row(`g${gi}.s.selfBias`,     REG.params[`g${gi}.s.selfBias`]);
@@ -9867,7 +9898,7 @@ function drawGasPanel(ui){
     ui.row(`g${gi}.b.ageFade`,      REG.params[`g${gi}.b.ageFade`]);
     ui.row(`g${gi}.b.opacity`,      REG.params[`g${gi}.b.opacity`]);
   }
-  if(ui.section('g.life','Cykl życia',UI_COLORS.amanda)){
+  if(ui.section('g.life','Cykl życia · core',UI_COLORS.amanda)){
     ui.row(`g${gi}.l.mode`,        REG.params[`g${gi}.l.mode`]);
     ui.row(`g${gi}.life.preset`,   REG.params[`g${gi}.life.preset`]);
     ui.row(`g${gi}.life.mode`,     REG.params[`g${gi}.life.mode`]);
@@ -11269,10 +11300,6 @@ const TERM_GAS = {
   'ROZMIAR':'particleSize','ROZMIAR CZĄSTKI':'particleSize','ROZMIAR CZASTKI':'particleSize',
   'ROZMIAR ENERGIA':'energySizeScale','ENERGIA ROZMIAR':'energySizeScale',
   'ROZMIAR WIEK':'ageSizeScale','WIEK ROZMIAR':'ageSizeScale',
-  'MIGRACJA':'migration.target','MIGRUJ DO':'migration.target',
-  'MIGRACJA PARAM':'migration.param','MIGRACJA WARUNEK':'migration.op',
-  'MIGRACJA PRÓG':'migration.threshold','MIGRACJA PROG':'migration.threshold',
-  'ŚMIERĆ ROZMIAR MAX':'sizeDeathMax','SMIERC ROZMIAR MAX':'sizeDeathMax',
   'KSZTAŁT':'particleShape','KSZTALT':'particleShape',
   // ── DRZEWO sensorów ─────────────────────────────────────────
   'DRZEWO':'s.tree.enabled',
@@ -11284,6 +11311,11 @@ const TERM_GAS = {
   'DRZEWO OBRÓT':'s.tree.rotation','DRZEWO OBROT':'s.tree.rotation',
   'DRZEWO MASKA':'s.tree.mask',
   'DRZEWO HEADING':'s.tree.spawnHeading','DRZEWO SPAWN':'s.tree.spawnHeading',
+  'DRZEWO FORMA':'s.tree.renderDepth','FORMA GŁĘBOKOŚĆ':'s.tree.renderDepth','FORMA GLEBOKOSC':'s.tree.renderDepth',
+  'DRZEWO RENDER':'s.tree.drawMode','FORMA RENDER':'s.tree.drawMode','RYSUJ':'s.tree.drawMode',
+  'SKRĘT':'s.tree.twist','SKRET':'s.tree.twist',
+  'PULSAR':'s.tree.pulsar',
+  'REKĄT':'s.tree.rekat','REKAT':'s.tree.rekat',
 };
 
 // Aliasy wartości — level 4 operacje + booleans
