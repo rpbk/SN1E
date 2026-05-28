@@ -8061,9 +8061,12 @@ function bibliaSchedulerTick(){
 
     const prevFS  = _fromScript;
     const prevBR  = _bibliaReplay;
+    const prevSrc = _termCurrentSource;
     _fromScript   = true;
     _bibliaReplay = true;
+    _termCurrentSource = 'scheduler';
     try { termExecute(e._raw); } catch(_){}
+    _termCurrentSource = prevSrc;
     _fromScript   = prevFS;
     _bibliaReplay = prevBR;
     bibliaState._schedIdx++;
@@ -11535,17 +11538,26 @@ const TERM_VALUES = {
 };
 
 // ── Helpers ───────────────────────────────────────────────────────────
-function termPush(text, type) {
+function termPush(text, type, source) {
   // Hook konsoli tyldowej — żeby live update gdy otwarta. try/catch ratuje od TDZ przed init.
   try {
     if(quakeConsole && quakeConsole.style.display === 'flex'){
       setTimeout(qcRenderLog, 0);
     }
   } catch(_) {}
-  termState.history.push({ text, type });
+  // source: 'user' | 'scheduler' | 'fiszka' | 'rule' | 'import' | 'genesis' | undefined
+  // frame: bieżąca klatka silnika, opcjonalna
+  const _src = source || _termCurrentSource || (
+    _bibliaReplay ? 'scheduler' :
+    (_fiszkCurrentGas !== null || _fiszkCallDepth > 0) ? 'fiszka' :
+    'user'
+  );
+  const _frame = (typeof _frameCount !== 'undefined') ? _frameCount : null;
+  termState.history.push({ text, type, source: _src, frame: _frame });
   if (termState.history.length > termState.maxHistory)
     termState.history.shift();
 }
+let _termCurrentSource = null;   // override per-wykonanie żeby caller zaznaczył skąd
 
 // Znajdź alias w słowniku próbując od najdłuższego dopasowania
 function termLookupParam(tokens, lookup) {
@@ -11573,6 +11585,13 @@ function termExecute(rawLine) {
   // Loguj do Biblii tylko komendy z terminala (nie z fiszek/schedulera)
   if(_fiszkCurrentGas === null && _fiszkCallDepth === 0 && !_bibliaReplay){
     _logBibliaEvent({ gasIdx: null, cardId: null, lineIdx: null, raw: line });
+    // FIX duplikatu wykonań: po live-write przesuwamy wskaźnik schedulera na koniec.
+    // Inaczej scheduler w następnej klatce widziałby świeży wpis (entryFrame == _frameCount)
+    // i wykonałby go DRUGI raz. Replay z importu działa normalnie bo wtedy _schedIdx
+    // jest resetowany na 0 przed startem, a _bibliaReplay=true omija ten gate.
+    if(typeof bibliaState !== 'undefined' && bibliaState && bibliaLog){
+      bibliaState._schedIdx = bibliaLog._entries().length;
+    }
   }
 
   const upper = line.toUpperCase();
@@ -12045,11 +12064,21 @@ let _qcExecuting = false;   // true gdy konsola właśnie wykonuje komendę — 
 function qcRenderLog(){
   if(!qcLog) return;
   const colors = { cmd:'#fff', ok:'#22c55e', out:'#9bd1ff', err:'#f87171' };
+  const srcColors = {
+    user:'#fbbf24',      // żółty — z konsoli/terminala
+    scheduler:'#a78bfa', // fiolet — Biblia odtwarza
+    fiszka:'#34d399',    // mięta — z fiszki
+    rule:'#f472b6',      // róż — z reguły
+    import:'#60a5fa',    // niebieski — import
+    genesis:'#94a3b8',   // szary — genesis dump
+  };
   const html = termState.history.slice(-200).map(e => {
     const c = colors[e.type] || '#cce6ff';
     const prefix = e.type === 'cmd' ? '<span style="color:#22c55e">&gt; </span>' : '';
+    const srcCol = srcColors[e.source] || '#6b7280';
+    const srcTag = e.source ? `<span style="color:${srcCol}; font-size:10px; opacity:0.75;">[${e.source}${e.frame!=null?' f'+e.frame:''}]</span> ` : '';
     const txt = String(e.text || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-    return `<div style="color:${c}">${prefix}${txt}</div>`;
+    return `<div style="color:${c}">${srcTag}${prefix}${txt}</div>`;
   }).join('');
   qcLog.innerHTML = html;
   qcLog.scrollTop = qcLog.scrollHeight;
@@ -12114,7 +12143,9 @@ qcInput.addEventListener('keydown', (e)=>{
       _qcCmdHistory.push(cmd);
       if(_qcCmdHistory.length > 200) _qcCmdHistory.shift();
       _qcExecuting = true;
-      try { termExecute(cmd); } catch(err){ termPush(String(err.message || err), 'err'); }
+      _termCurrentSource = 'user';
+      try { termExecute(cmd); } catch(err){ termPush(String(err.message || err), 'err', 'user'); }
+      _termCurrentSource = null;
       _qcExecuting = false;
     }
     qcInput.value = '';
