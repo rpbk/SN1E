@@ -2482,15 +2482,16 @@ function semanticValueColor(v){
 }
 
 function readableTextOn(bg){
-  if(typeof bg !== 'string') return UI_COLORS.white;
+  if(typeof bg !== 'string') return '#fff';
   const m = bg.match(/^#([0-9a-f]{6})$/i);
-  if(!m) return UI_COLORS.white;
+  if(!m) return '#fff';
   const hex = m[1];
   const r = parseInt(hex.slice(0,2),16);
   const g = parseInt(hex.slice(2,4),16);
   const b = parseInt(hex.slice(4,6),16);
   const luma = (0.299*r + 0.587*g + 0.114*b) / 255;
-  return luma > 0.63 ? UI_COLORS.ink : UI_COLORS.white;
+  // Literalne #000/#fff żeby kolor tekstu nie flipował z motywem
+  return luma > 0.63 ? '#000' : '#fff';
 }
 
 function withAlpha(hex, alpha){
@@ -12280,11 +12281,20 @@ function _isMobile(){ return window.innerWidth < 768; }
 
 function _safeArea(){
   const cs = getComputedStyle(document.documentElement);
-  return {
+  // Bazowy safe area (notch, gesture bars na mobile)
+  const base = {
     left:   parseInt(cs.getPropertyValue('--safe-left'))  || 0,
     right:  parseInt(cs.getPropertyValue('--safe-right')) || 0,
     top:    parseInt(cs.getPropertyValue('--safe-top'))   || 0,
     bottom: parseInt(cs.getPropertyValue('--safe-bottom'))|| 0,
+  };
+  // Dodatkowy pad UI: 32px desktop / 16px mobile, dla oddechu od krawędzi
+  const userPad = _isMobile() ? 16 : 32;
+  return {
+    left:   base.left   + userPad,
+    right:  base.right  + userPad,
+    top:    base.top    + userPad,
+    bottom: base.bottom + userPad,
   };
 }
 
@@ -12386,9 +12396,9 @@ function drawObservationPanel(ui){
 }
 
 function drawCodePanel(ui){
-  drawTerminalPanel(ui);
-  drawBibliaPanel(ui);
   drawFiszkiPanel(ui);
+  drawBibliaPanel(ui);
+  // Terminal — wycięty z panelu Kod, przeniesiony do konsoli tyldowej (planowane)
 }
 
 function drawToolsPanel(ui){
@@ -13219,7 +13229,7 @@ async function init(){
     vertex:{module:renderModule, entryPoint:'vsTreeLine'},
     fragment:{module:renderModule, entryPoint:'fsTreeLine', targets:[{format:TRAIL_FORMAT,
       blend:{
-        color:{srcFactor:'src-alpha', dstFactor:'one', operation:'add'},
+        color:{srcFactor:'src-alpha', dstFactor:'one-minus-src-alpha', operation:'add'},
         alpha:{srcFactor:'one', dstFactor:'one-minus-src-alpha', operation:'add'}
       }
     }]},
@@ -13229,7 +13239,7 @@ async function init(){
     layout: renderLayout,
     vertex:{module:renderModule, entryPoint:'vsTreePoint'},
     fragment:{module:renderModule, entryPoint:'fsTreeLine', targets:[{format:TRAIL_FORMAT,
-      blend:{ color:{srcFactor:'src-alpha', dstFactor:'one', operation:'add'},
+      blend:{ color:{srcFactor:'src-alpha', dstFactor:'one-minus-src-alpha', operation:'add'},
               alpha:{srcFactor:'one', dstFactor:'one-minus-src-alpha', operation:'add'} }
     }]},
     primitive:{topology:'point-list'}
