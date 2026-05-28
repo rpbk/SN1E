@@ -1009,6 +1009,7 @@ const simState = {
   circleRadius: 0.45,    // promień świata
   circleSensorMode: 0,   // co czułek widzi za kołową krawędzią: 0=antypoda(sfera) 1=clamp(wyspa) 2=odbicie(zwierciadło)
   treeRender: true,      // ŚN1E TPX: render cząstek przez linie drzewa (DEFAULT)
+  blendMode: 0,          // 0=Alpha 1=Additive 2=Multiply (dla pipeline drzewa)
   wormholeR: 0.04,       // promień wormhole
   layerCount: 1,
   perLayer: 200000,
@@ -1462,8 +1463,10 @@ function applyFunctionDNA(expr, gasIdx=selectedLayer, size=DNA_RES){
 const amandaGPU = { readPending: false, lastOut: null, pending: null, copyScheduled: false, dnaChangedAt: new Array(MAX_LAYERS).fill(0), lastChangeStep: new Array(MAX_LAYERS).fill(0) };
 let trailSampler, trailTextures = [], trailViews = [];
 let computePipeline, pointPipeline, pointPipelineWhite, fadePipeline, displayPipeline;
-let treeLinePipeline = null;   // ŚN1E TPX render linii
-let treePointPipeline = null;  // ŚN1E TPX render punktów (Owoce)
+let treeLinePipeline = null;   // ŚN1E TPX render linii (aktywny wariant blendu)
+let treePointPipeline = null;  // ŚN1E TPX render punktów
+let treeLinePipelines = null;  // [Alpha, Additive, Multiply] line variants
+let treePointPipelines = null; // [Alpha, Additive, Multiply] point variants
 let computeBindGroups = [], renderBindGroup, fadeBindGroups = [], displayBindGroups = [];
 let readTrailIndex = 0;
 const TRAIL_FORMAT = 'rgba8unorm';
@@ -4280,11 +4283,39 @@ fn trailDecisionSignal(trailVec:vec3f, selfColor:vec3f, rel:vec3f, wTrail:f32, t
   let trailAbs   = max(abs(trailVec) - vec3f(0.002), vec3f(0.0));
   let totalTrail = trailAbs.r + trailAbs.g + trailAbs.b;
   let totalNorm  = clamp(totalTrail, 0.0, 1.0);
+  // Wspólny "ile pustki": brak śladu = pełna pustka, niezależnie od trybu.
+  let emptyAmt   = 1.0 - totalNorm;
+  var selfAmt    = 0.0;
+  var otherAmt   = 0.0;
+  if(trailMode == 1){
+    // TERYTORIUM · własny — patrzę TYLKO na siebie. NIE JA i NIC ignorowane.
+    // selfShare jak w SUROWY ale otherAmt zerujemy, emptyAmt zerujemy.
+    let selfDir    = normalize(max(selfColor, vec3f(0.0001)));
+    let selfShare  = clamp(dot(trailAbs, selfDir) / (totalTrail + 0.001), 0.0, 1.0);
+    selfAmt        = selfShare * totalNorm;
+    // otherAmt i emptyAmt zostają 0 → tylko rel.x (JA) działa
+    return rel.x * selfAmt * wTrail;
+  }
+  if(trailMode == 2){
+    // MIESZANINA · mix — patrzę na CAŁKOWITĄ obecność, bez rozróżniania czyja.
+    // selfAmt = totalNorm (pełna obecność jako "ja"), other = 0, empty = brak.
+    selfAmt = totalNorm;
+    return (rel.x * selfAmt + rel.z * emptyAmt) * wTrail;
+  }
+  if(trailMode == 3){
+    // COSINUS · kąt — geometryczny kosinus. Czuje swój odcień nawet przy słabym śladzie.
+    let selfDir = normalize(max(selfColor, vec3f(0.0001)));
+    let trailDir = normalize(max(trailAbs, vec3f(0.0001)));
+    let cosA = clamp(dot(trailDir, selfDir), 0.0, 1.0);   // 0..1: jak bardzo odcień pasuje
+    selfAmt  = cosA * totalNorm;
+    otherAmt = (1.0 - cosA) * totalNorm;
+    return (rel.x * selfAmt + rel.y * otherAmt + rel.z * emptyAmt) * wTrail;
+  }
+  // SUROWY · absolutny — terytorialne (jasność ma znaczenie). Domyślny, ZACHOWANIE NIE-RUSZAMY.
   let selfDir    = normalize(max(selfColor, vec3f(0.0001)));
   let selfShare  = clamp(dot(trailAbs, selfDir) / (totalTrail + 0.001), 0.0, 1.0);
-  let selfAmt    = selfShare * totalNorm;
-  let otherAmt   = (1.0 - selfShare) * totalNorm;
-  let emptyAmt   = 1.0 - totalNorm;
+  selfAmt        = selfShare * totalNorm;
+  otherAmt       = (1.0 - selfShare) * totalNorm;
   return (rel.x * selfAmt + rel.y * otherAmt + rel.z * emptyAmt) * wTrail;
 }
 
@@ -5905,6 +5936,10 @@ regParam({id:'sim.treeRender',label:'Render',type:'switch',
   opts:['SDF','Tempolux'],
   get:()=>simState.treeRender?1:0,
   set:v=>{simState.treeRender=!!v; renderUI();}});
+regParam({id:'sim.blendMode',label:'Blend',type:'list',
+  opts:['Alpha · płaski','Additive · glow','Multiply · atrament'],
+  get:()=>simState.blendMode|0,
+  set:v=>{simState.blendMode=v|0; renderUI();}});
 regParam({id:'sim.brownMode',label:'Tryb Browna',type:'list',opts:['Wył','Kolonia','Indywidualny'],
   get:()=>['off','colony','individual'].indexOf(simState.brownMode),
   set:v=>{simState.brownMode=['off','colony','individual'][v]; renderUI();}});
@@ -6162,27 +6197,33 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
   regParam({id:`g${gi}.particleCount`,label:'Cząstki',type:'number',min:1,max:()=>getGasParticleBudget(gi),step:1000,get:()=>g().particleCount||1,set:v=>{g().particleCount=clamp(Math.round(v)||1,1,getGasParticleBudget(gi)); sanitizeGasParticleCounts(); rebuildDebounced(120); renderUI();}});
   regParam({id:`g${gi}.f.bits`,label:'Głębia bitowa',type:'number',min:1,max:28,step:1,get:()=>g().field.bits,set:v=>{g().field.bits=v; layersDirty=true; writeLayerData(false); invalidateCommonGpuCache(); updateSensorViz();}});
   regParam({id:`g${gi}.s.preset`,label:'Preset sensora',type:'list',opts:SENSOR_PRESETS.map(p=>p.lbl),get:()=>SENSOR_PRESETS.findIndex(p=>p.id===g().sampler.preset),set:v=>{g().sampler.preset=SENSOR_PRESETS[v].id; layersDirty=true; writeLayerData(false); updateSensorViz(); renderUI();}});
-  regParam({id:`g${gi}.s.wDna`,label:'Waga DNA',type:'number',min:0,max:500,step:5,get:()=>g().sampler.wDna,set:v=>{g().sampler.wDna=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
+  regParam({id:`g${gi}.s.wDna`,label:'DNA · waga',type:'number',min:-100,max:100,step:1,
+    fmt:v=>v===0?'ignore':(v>0?'+':'')+(v/100).toFixed(2),
+    get:()=>Math.round((g().sampler.wDna||0)*100/500*100),  // skala starych do -100..100
+    set:v=>{g().sampler.wDna=v/100*5; layersDirty=true; writeLayerData(false); updateSensorViz();}});
   regParam({id:`g${gi}.s.normDna`,label:'Normalizuj DNA',type:'list',opts:['OFF · surowy','ON · [-1,+1]'],
     get:()=>(g().sampler.normalizeDna) ? 1 : 0,
     set:v=>{ g().sampler.normalizeDna=!!v; layersDirty=true; writeLayerData(false); }});
-  regParam({id:`g${gi}.s.wTrail`,label:'Waga śladów',type:'number',min:0,max:500,step:5,get:()=>g().sampler.wTrail,set:v=>{g().sampler.wTrail=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
+  regParam({id:`g${gi}.s.wTrail`,label:'Ślad · waga',type:'number',min:-100,max:100,step:1,
+    fmt:v=>v===0?'ignore':(v>0?'+':'')+(v/100).toFixed(2),
+    get:()=>Math.round((g().sampler.wTrail||0)*100/500*100),
+    set:v=>{g().sampler.wTrail=v/100*5; layersDirty=true; writeLayerData(false); updateSensorViz();}});
   regParam({id:`g${gi}.s.trailMode`,label:'Tryb śladu',type:'list',opts:TRAIL_OPTIONS.map(o=>o.lbl),get:()=>Math.max(0,TRAIL_OPTIONS.findIndex(o=>o.v===(g().sampler.trailMode||'raw'))),set:v=>{g().sampler.trailMode=TRAIL_OPTIONS[v].v; layersDirty=true; writeLayerData(false);}});
   regParam({id:`g${gi}.s.zeroSense`,label:'Czujnik zera',type:'list',opts:['Surowy','Bezwładność'],get:()=>g().sampler.zeroSense==='inertia'?1:0,set:v=>{g().sampler.zeroSense=v?'inertia':'raw'; layersDirty=true; writeLayerData(false); renderUI();}});
   // TRYB ŚLADU — jak interpretuję cudzą obecność w trail
   // raw: absolutna wartość kanału (dotychczasowe zachowanie, nigdy nie usuwać)
   // territory: dominacja mojego kanału — szukam gdzie jestem u siebie (moje terytorium)
   regParam({id:`g${gi}.s.scale`,label:'Zasięg sensora',type:'number',min:5,max:1000,step:5,fmt:v=>(v/100).toFixed(2)+'x',get:()=>Math.round((g().sampler.sensorScale||1)*100),set:v=>{g().sampler.sensorScale=v/100; layersDirty=true; writeLayerData(false); updateSensorViz();}});
-  regParam({id:`g${gi}.s.selfBias`,label:'Ja',type:'number',min:-300,max:300,step:5,
-    fmt:v=>(v/100).toFixed(2),
+  regParam({id:`g${gi}.s.selfBias`,label:'JA · chcę swoich',type:'number',min:-100,max:100,step:1,
+    fmt:v=>v===0?'obojętny':(v>0?'+':'')+(v/100).toFixed(2),
     get:()=>Math.round((g().sampler.selfBias??1.0)*100),
     set:v=>{g().sampler.selfBias=v/100; layersDirty=true; writeLayerData(false);}});
-  regParam({id:`g${gi}.s.otherBias`,label:'Nie ja',type:'number',min:-300,max:300,step:5,
-    fmt:v=>(v/100).toFixed(2),
+  regParam({id:`g${gi}.s.otherBias`,label:'NIE JA · chcę obcych',type:'number',min:-100,max:100,step:1,
+    fmt:v=>v===0?'obojętny':(v>0?'+':'')+(v/100).toFixed(2),
     get:()=>Math.round((g().sampler.otherBias??-0.3)*100),
     set:v=>{g().sampler.otherBias=v/100; layersDirty=true; writeLayerData(false);}});
-  regParam({id:`g${gi}.s.emptyBias`,label:'Nic',type:'number',min:-300,max:300,step:5,
-    fmt:v=>(v/100).toFixed(2),
+  regParam({id:`g${gi}.s.emptyBias`,label:'NIC · chcę pustki',type:'number',min:-100,max:100,step:1,
+    fmt:v=>v===0?'obojętny':(v>0?'+':'')+(v/100).toFixed(2),
     get:()=>Math.round((g().sampler.emptyBias??0.0)*100),
     set:v=>{g().sampler.emptyBias=v/100; layersDirty=true; writeLayerData(false);}});
 
@@ -9199,6 +9240,7 @@ function drawSimPanel(ui){
   }
   if(ui.section('modes','Tryby',UI_COLORS.amanda)){
     ui.row('sim.treeRender',  REG.params['sim.treeRender']);
+    ui.row('sim.blendMode',   REG.params['sim.blendMode']);
     ui.row('sim.brownMode',   REG.params['sim.brownMode']);
     ui.row('sim.observerLink',REG.params['sim.observerLink']);
     ui.row('sim.reversed',    REG.params['sim.reversed']);
@@ -11342,6 +11384,8 @@ const TERM_VERBS = {
 };
 
 const TERM_GLOBAL = {
+  'RENDER':'sim.treeRender','TRYB RENDERU':'sim.treeRender',
+  'BLEND':'sim.blendMode','TRYB BLENDU':'sim.blendMode','MIESZANIE':'sim.blendMode',
   'GAZY':'sim.layers','ZANIK':'sim.decay','NAPIĘCIE':'sim.voltageScale',
   'NAPIECIE':'sim.voltageScale',
   // MAPA/BITMAP — aliasy do sim.bitmapEnabled USUNIĘTE (globalny bitmap wycięty)
@@ -13224,26 +13268,35 @@ async function init(){
     primitive:{topology:'triangle-list'}
   });
   // ŚN1E TPX: pipeline linii drzewa (line-list). Additive jak dark point pipeline.
-  treeLinePipeline = device.createRenderPipeline({
+  // Trzy warianty blend dla drzewa: Alpha / Additive / Multiply
+  const _treeBlends = [
+    { // Alpha · płaski (widoczne na każdym tle)
+      color:{srcFactor:'src-alpha', dstFactor:'one-minus-src-alpha', operation:'add'},
+      alpha:{srcFactor:'one', dstFactor:'one-minus-src-alpha', operation:'add'}
+    },
+    { // Additive · glow (klasyczny, świetlisty na czarnym)
+      color:{srcFactor:'src-alpha', dstFactor:'one', operation:'add'},
+      alpha:{srcFactor:'one', dstFactor:'one-minus-src-alpha', operation:'add'}
+    },
+    { // Multiply · atrament (ciemnieje tam gdzie nakładają się gazy)
+      color:{srcFactor:'dst', dstFactor:'one-minus-src-alpha', operation:'add'},
+      alpha:{srcFactor:'one', dstFactor:'one-minus-src-alpha', operation:'add'}
+    },
+  ];
+  treeLinePipelines = _treeBlends.map(blend => device.createRenderPipeline({
     layout: renderLayout,
     vertex:{module:renderModule, entryPoint:'vsTreeLine'},
-    fragment:{module:renderModule, entryPoint:'fsTreeLine', targets:[{format:TRAIL_FORMAT,
-      blend:{
-        color:{srcFactor:'src-alpha', dstFactor:'one-minus-src-alpha', operation:'add'},
-        alpha:{srcFactor:'one', dstFactor:'one-minus-src-alpha', operation:'add'}
-      }
-    }]},
+    fragment:{module:renderModule, entryPoint:'fsTreeLine', targets:[{format:TRAIL_FORMAT, blend}]},
     primitive:{topology:'line-list'}
-  });
-  treePointPipeline = device.createRenderPipeline({
+  }));
+  treePointPipelines = _treeBlends.map(blend => device.createRenderPipeline({
     layout: renderLayout,
     vertex:{module:renderModule, entryPoint:'vsTreePoint'},
-    fragment:{module:renderModule, entryPoint:'fsTreeLine', targets:[{format:TRAIL_FORMAT,
-      blend:{ color:{srcFactor:'src-alpha', dstFactor:'one-minus-src-alpha', operation:'add'},
-              alpha:{srcFactor:'one', dstFactor:'one-minus-src-alpha', operation:'add'} }
-    }]},
+    fragment:{module:renderModule, entryPoint:'fsTreeLine', targets:[{format:TRAIL_FORMAT, blend}]},
     primitive:{topology:'point-list'}
-  });
+  }));
+  treeLinePipeline = treeLinePipelines[0];
+  treePointPipeline = treePointPipelines[0];
   fadePipeline = device.createRenderPipeline({
     layout: device.createPipelineLayout({bindGroupLayouts:[fullscreenBGL]}),
     vertex:{module:fullscreenModule, entryPoint:'vsFullscreen'},
@@ -13438,7 +13491,7 @@ function frame(t){
       fadePass.setPipeline(fadePipeline); fadePass.setBindGroup(0, fadeBindGroups[currentRead]); fadePass.draw(3,1,0,0); fadePass.end();
       const trailPass = encoder.beginRenderPass({colorAttachments:[{view:trailViews[writeTrailIndex], loadOp:'load', storeOp:'store'}]});
       const useTree = simState.treeRender && treeLinePipeline;
-      trailPass.setPipeline(useTree ? treeLinePipeline : (isLight ? pointPipelineWhite : pointPipeline));
+      trailPass.setPipeline(useTree ? treeLinePipelines[(simState.blendMode|0)%3] : (isLight ? pointPipelineWhite : pointPipeline));
       // renderBindGroup z trailView[currentRead] (poprzednia klatka, już nie write target)
       const rbg = device.createBindGroup({layout: pointPipeline.getBindGroupLayout(0), entries:[
         {binding:0, resource:{buffer:particleBuffer}},
@@ -13448,8 +13501,9 @@ function frame(t){
       ]});
       trailPass.setBindGroup(0, rbg);
       if(useTree){
+        const _bi = (simState.blendMode|0) % 3;
         trailPass.draw(248, particleCount, 0, 0);   // 2× budżet linii dla PULSAR mirror
-        trailPass.setPipeline(treePointPipeline);
+        trailPass.setPipeline(treePointPipelines[_bi]);
         trailPass.setBindGroup(0, rbg);
         trailPass.draw(126, particleCount, 0, 0);   // 2× budżet punktów
       } else {
