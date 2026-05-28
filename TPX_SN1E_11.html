@@ -8059,6 +8059,11 @@ function bibliaSchedulerTick(){
     const _SKIP_ACTIONS = /^\s*(DODAJ|ADD|USUŃ|USUN|TASUJ|SHUFFLE|LOSUJ|RANDOMIZE|DUPLIKUJ|DUPLICATE)\b/i;
     if(_SKIP_ACTIONS.test(e._raw)){ bibliaState._schedIdx++; continue; }
 
+    // Pomijaj wpisy które już zostały wykonane na żywo (READ phase nie powtarza
+    // tego co WRITE phase zapisał w bieżącej klatce). Import .biblia / Genesis
+    // nie ustawia _executed → scheduler odtworzy normalnie.
+    if(e._executed){ bibliaState._schedIdx++; continue; }
+
     const prevFS  = _fromScript;
     const prevBR  = _bibliaReplay;
     const prevSrc = _termCurrentSource;
@@ -8069,6 +8074,7 @@ function bibliaSchedulerTick(){
     _termCurrentSource = prevSrc;
     _fromScript   = prevFS;
     _bibliaReplay = prevBR;
+    e._executed = true;   // po replay zaznaczamy że już zrobione, nawet po _resyncSchedIdx się nie powtórzy
     bibliaState._schedIdx++;
   }
 }
@@ -11585,12 +11591,13 @@ function termExecute(rawLine) {
   // Loguj do Biblii tylko komendy z terminala (nie z fiszek/schedulera)
   if(_fiszkCurrentGas === null && _fiszkCallDepth === 0 && !_bibliaReplay){
     _logBibliaEvent({ gasIdx: null, cardId: null, lineIdx: null, raw: line });
-    // FIX duplikatu wykonań: po live-write przesuwamy wskaźnik schedulera na koniec.
-    // Inaczej scheduler w następnej klatce widziałby świeży wpis (entryFrame == _frameCount)
-    // i wykonałby go DRUGI raz. Replay z importu działa normalnie bo wtedy _schedIdx
-    // jest resetowany na 0 przed startem, a _bibliaReplay=true omija ten gate.
+    // FIX read/write phase: live wpis dostaje flag _executed=true. Scheduler
+    // (bibliaSchedulerTick) pomija takie wpisy bo już się wykonały na żywo.
+    // Import .biblia i Genesis tworzą wpisy bez tego flag → scheduler je wykona.
     if(typeof bibliaState !== 'undefined' && bibliaState && bibliaLog){
-      bibliaState._schedIdx = bibliaLog._entries().length;
+      const _all = bibliaLog._entries();
+      const _last = _all[_all.length - 1];
+      if(_last) _last._executed = true;
     }
   }
 
