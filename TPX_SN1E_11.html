@@ -7831,6 +7831,9 @@ function _logBibliaEvent({ gasIdx, cardId, lineIdx, cond = 'PRAWDA', raw, source
   if(last){
     last._raw  = raw;
     last._meta = { gasLabel, gasCol, source: `FISZKA ${hexId}${lineRef}`, cond };
+    // Live wpisy (nie z importu/genesis) oznaczamy jako wykonane — scheduler ich nie powtórzy.
+    // _bibliaReplay=true tylko podczas importu lub schedulera; tutaj jesteśmy poza tym kontekstem.
+    if(!_bibliaReplay) last._executed = true;
   }
 }
 
