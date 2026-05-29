@@ -1641,8 +1641,8 @@ const UI_COLORS = {
 
 // Domyślne ustawienia palety — zachowują "obecny" wygląd (graphit/żółty/róż)
 const PALETTE_DEFAULTS = {
-  light: { mode:'light', hue:45,  contrast:88, saturation:55 },
-  dark:  { mode:'dark',  hue:45,  contrast:88, saturation:55 },
+  light: { mode:'light', hue:45,  contrast:88, saturation:55, lightness:50 },
+  dark:  { mode:'dark',  hue:45,  contrast:88, saturation:55, lightness:50 },
 };
 
 // hsla helper — wygodny shortcut
@@ -1656,12 +1656,17 @@ function buildPalette(cfg){
   const H = ((cfg.hue % 360) + 360) % 360;
   const C = Math.max(0, Math.min(100, cfg.contrast ?? 88));
   const S = Math.max(0, Math.min(100, cfg.saturation ?? 55));
+  // L = "globalna jasność" — przesuwa cały zakres tła i akcentów.
+  // 0=ekstremalne (czarna biel/biały grafit), 50=naturalne, 100=ekstremalne w drugą stronę.
+  // Mapuje na delta od bazowej jasności mode (light:base=98, dark:base=6).
+  const L = Math.max(0, Math.min(100, cfg.lightness ?? 50));
+  const lShift = (L - 50) * 0.4;   // -20..+20 punktów lightness
 
-  // Bazowe lightness dla tekstu/tła — zależne od mode i contrast
-  // light:  bg ~98, text ~ (100 - C)
-  // dark:   bg ~6,  text ~ C
-  const bgL    = dark ? 6  : 98;
-  const textL  = dark ? C  : 100 - C;
+  // Bazowe lightness dla tekstu/tła — zależne od mode + lightness shift
+  // light:  bg ~98+shift (przesuń ku ciemniejszemu papierowi), text ~ (100-C-shift)
+  // dark:   bg ~6+shift (przesuń ku jaśniejszemu grafitowi), text ~ (C+shift)
+  const bgL    = dark ? Math.max(0, Math.min(20, 6 + lShift))  : Math.max(80, Math.min(100, 98 + lShift));
+  const textL  = dark ? Math.max(60, Math.min(100, C + lShift)) : Math.max(0, Math.min(40, 100 - C - lShift));
   const dimAlpha = dark ? 0.45 : 0.5;
 
   // Subtelne tinting tła: użyj hue z bardzo niską saturacją
@@ -1696,26 +1701,23 @@ function buildPalette(cfg){
   const sliderFillAct = _hsla(H, textTint, dark ? 100 : 0, 1);
 
   // Akcenty paneli — rotacje hue od base, nasycenie skalowane
-  // (offset °, lightness w light, lightness w dark)
-  const accentL_light = 55;
-  const accentL_dark  = 50;
-  const accentL = dark ? accentL_dark : accentL_light;
+  // Lightness akcentu również reaguje na L globalny (jaśniejsze panele gdy L wysokie)
+  const accentL_base  = dark ? 50 : 55;
+  const accentL       = Math.max(20, Math.min(85, accentL_base + lShift * 0.5));
   const accentS = Math.max(30, S);  // akcenty zawsze min 30% sat
 
-  const simulator = _hsla((H + 0)   % 360, accentS,                 accentL, 1);  // base hue
-  const gas       = _hsla((H + 315) % 360, accentS,                 accentL + 5, 1);  // -45° (różowy/czerwony jeśli base=żółty)
-  const amanda    = _hsla((H + 285) % 360, accentS + 15,            accentL + 0, 1);  // -75° rose
-  const session   = _hsla((H + 195) % 360, accentS,                 accentL, 1);  // +195° (fiolet jeśli base=żółty)
-  const camera    = _hsla((H + 165) % 360, accentS,                 accentL + 5, 1);  // +165° (cyan-blue)
-  const debug     = _hsla((H + 75)  % 360, accentS + 30,            accentL - 10, 1); // +75° (zielony)
-  const controls  = _hsla((H + 330) % 360, accentS + 15,            accentL + 5, 1);  // -30° (pomarańczowy)
-  const particle  = paperSolid;  // panel cząstki = neutralne tło
+  const simulator = _hsla((H + 0)   % 360, accentS,      accentL, 1);  // base hue
+  const gas       = _hsla((H + 315) % 360, accentS,      accentL + 5, 1);  // -45°
+  const amanda    = _hsla((H + 285) % 360, accentS + 15, accentL, 1);  // -75° rose
+  const session   = _hsla((H + 195) % 360, accentS,      accentL, 1);  // +195°
+  const camera    = _hsla((H + 165) % 360, accentS,      accentL + 5, 1);  // +165°
+  const debug     = _hsla((H + 75)  % 360, accentS + 30, accentL - 10, 1); // +75°
+  const controls  = _hsla((H + 330) % 360, accentS + 15, accentL + 5, 1);  // -30°
+  const particle  = paperSolid;
 
   // Semantyczne kolory — derywowane od base hue
-  // negative = przeciwieństwo (+180°), zawsze nasycony żeby był widoczny jako ostrzeżenie
   const negative = _hsla((H + 180) % 360, Math.max(70, S), 60, 1);
-  // positive = base hue z mocnym akcentem (success)
-  const positive = text;  // success ON = mocny text (po prostu zaznaczone)
+  const positive = text;
   const neutral  = dim;
 
   // Preview tła — z mode-color
@@ -1883,6 +1885,22 @@ function applyTheme(name){
   });
   // Aktualizuj T w każdym istniejącym LabUI
   if(typeof winManager !== 'undefined'){
+    // Mapowanie id okna → który kolor palety używać dla headera
+    const _winColorMap = {
+      'sim':       'simulator',
+      'gas':       'gas',
+      'rules':     'gas',
+      'goals':     'particle',
+      'amanda':    'amanda',
+      'session':   'session',
+      'camera':    'camera',
+      'controls':  'controls',
+      'debug':     'debug',
+      'analytics': 'debug',
+      'audio':     'camera',     // audio = cool blue
+      'terminal':  'session',
+      'ui':        'controls',
+    };
     for(const win of winManager._wins){
       Object.assign(win._ui.T, {
         panelBg: LAYOUT.theme.bg, rowHov: LAYOUT.theme.rowHov,
@@ -1891,6 +1909,9 @@ function applyTheme(name){
         accDim: LAYOUT.theme.accDim, border: LAYOUT.theme.border,
         btnText: LAYOUT.theme.btnText,
       });
+      // Live update koloru headera per palette token
+      const tok = _winColorMap[win.id];
+      if(tok && UI_COLORS[tok]) win.color = UI_COLORS[tok];
     }
   }
   // Odśwież LabTextArea overlaye — szanuj pinned theme
@@ -6936,6 +6957,12 @@ regParam({id:'ui.palette.saturation', label:'Saturacja akcentów', type:'number'
   fmt:v=>`${v|0}%`,
   get:()=>_curPalette().saturation|0,
   set:v=>{ _curPalette().saturation=Math.max(0, Math.min(100, v|0)); rebuildPalette(); }});
+regParam({id:'ui.palette.lightness', label:'Jasność globalna', type:'number', min:0, max:100, step:1,
+  unit:'integer',
+  limits:{ logical:{min:30,max:70}, technical:{min:0,max:100}, note:'przesuwa tła i akcenty: 0=ekstremalnie ciemne, 50=naturalne, 100=ekstremalnie jasne' },
+  fmt:v=>`${v|0}%`,
+  get:()=>_curPalette().lightness|0,
+  set:v=>{ _curPalette().lightness=Math.max(0, Math.min(100, v|0)); rebuildPalette(); }});
 regParam({id:'ui.demoMode', label:'Demo mode', type:'list', opts:['Wył','Wł'],
   unit:'list',
   limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'gdy wł: ustawienia UI są wzmocnione do "prezentacyjnych" (większy kontrast, czytelniejsze)' },
@@ -11203,7 +11230,7 @@ function ensureWins(){
     y: WINDOW_Y + 120,
     title: 'Audio',
     icon: ICONS.sesja,
-    color: '#9bd1ff',
+    color: UI_COLORS.camera,
     content: drawAudioCymaPanel,
     visible: false,
     collapsed: false
@@ -13452,25 +13479,27 @@ function drawUiPanel(ui){
     ui.row('ui.palette.hue',        REG.params['ui.palette.hue']);
     ui.row('ui.palette.contrast',   REG.params['ui.palette.contrast']);
     ui.row('ui.palette.saturation', REG.params['ui.palette.saturation']);
+    ui.row('ui.palette.lightness',  REG.params['ui.palette.lightness']);
     ui.display(tx('Tryb edytowany'), themeState.dark ? tx('Ciemny') : tx('Jasny'));
   }
   if(ui.section('presets', tx('Presety · szybki start'), UI_COLORS.controls)){
     const ap = (cfg)=>{
       const p = _curPalette();
       p.hue = cfg.hue; p.contrast = cfg.contrast; p.saturation = cfg.saturation;
+      if(cfg.lightness !== undefined) p.lightness = cfg.lightness;
       rebuildPalette(); renderUI();
     };
     const PRESETS_A = [
-      {label:'Bauhaus',   hue:45,  contrast:90, saturation:0},
-      {label:'Klasyk',    hue:45,  contrast:88, saturation:55},
-      {label:'Wysoki K.', hue:45,  contrast:98, saturation:30},
+      {label:'Bauhaus',   hue:45,  contrast:90, saturation:0,  lightness:50},
+      {label:'Klasyk',    hue:45,  contrast:88, saturation:55, lightness:50},
+      {label:'Wysoki K.', hue:45,  contrast:98, saturation:30, lightness:50},
     ];
     const a1 = ui.buttonGroup(PRESETS_A.map(p=>({label:p.label})));
     if(a1 >= 0) ap(PRESETS_A[a1]);
     const PRESETS_B = [
-      {label:'Granat', hue:220, contrast:80, saturation:60},
-      {label:'Rdzawy', hue:20,  contrast:82, saturation:65},
-      {label:'Mięta',  hue:160, contrast:78, saturation:55},
+      {label:'Granat', hue:220, contrast:80, saturation:60, lightness:50},
+      {label:'Rdzawy', hue:20,  contrast:82, saturation:65, lightness:55},
+      {label:'Mięta',  hue:160, contrast:78, saturation:55, lightness:55},
     ];
     const a2 = ui.buttonGroup(PRESETS_B.map(p=>({label:p.label})));
     if(a2 >= 0) ap(PRESETS_B[a2]);
