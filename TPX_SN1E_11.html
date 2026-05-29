@@ -6016,9 +6016,21 @@ function rebuildDebounced(delay=180){
   _rebuildTimer = setTimeout(()=>{ rebuild(); }, delay);
 }
 
-regParam({id:'sim.layers',label:'Gazy',type:'number',min:1,max:MAX_LAYERS,step:1,get:()=>simState.layerCount,set:v=>{simState.layerCount=clamp(Math.round(v),1,MAX_LAYERS); if(selectedLayer>=simState.layerCount) selectedLayer=simState.layerCount-1; sanitizeGasParticleCounts(); invalidateCommonGpuCache(); rebuildDebounced(120); renderUI();}});
-regParam({id:'sim.perLayer',label:'Cząstki / gaz',type:'number',min:1,max:()=>getMaxPerLayerByApi(simState.layerCount),step:10000,get:()=>Math.round(getTotalParticles()/Math.max(1,simState.layerCount)),set:v=>{const next=clamp(Math.round(v),1,getMaxPerLayerByApi(simState.layerCount)); for(let i=0;i<simState.layerCount;i++) simState.gases[i].particleCount=next; sanitizeGasParticleCounts(); rebuildDebounced(180); renderUI();}});
-regParam({id:'sim.decay',label:'Zanikanie śladu',type:'number',min:0,max:255,step:1,fmt:v=>saneDecay(v)+' · '+(saneDecay(v)/255).toFixed(3),get:()=>simState.blurDecay,set:v=>{simState.blurDecay=saneDecay(v);}});
+regParam({id:'sim.layers',label:'Gazy',type:'number',min:1,max:MAX_LAYERS,step:1,
+  unit:'integer',
+  limits:{ logical:{min:1,max:8}, technical:{min:1,max:32},
+           note:'liczba aktywnych gazów; więcej = wolniej (każdy ma własną fizykę i sensory)' },
+  get:()=>simState.layerCount,set:v=>{simState.layerCount=clamp(Math.round(v),1,MAX_LAYERS); if(selectedLayer>=simState.layerCount) selectedLayer=simState.layerCount-1; sanitizeGasParticleCounts(); invalidateCommonGpuCache(); rebuildDebounced(120); renderUI();}});
+regParam({id:'sim.perLayer',label:'Cząstki / gaz',type:'number',min:1,max:()=>getMaxPerLayerByApi(simState.layerCount),step:10000,
+  unit:'count',
+  limits:{ logical:{min:1000,max:1000000}, technical:{min:1,max:12000000},
+           note:'cząstek na gaz; mnóż przez sim.layers dla totalu; ~12M total to plafon GPU' },
+  get:()=>Math.round(getTotalParticles()/Math.max(1,simState.layerCount)),set:v=>{const next=clamp(Math.round(v),1,getMaxPerLayerByApi(simState.layerCount)); for(let i=0;i<simState.layerCount;i++) simState.gases[i].particleCount=next; sanitizeGasParticleCounts(); rebuildDebounced(180); renderUI();}});
+regParam({id:'sim.decay',label:'Zanikanie śladu',type:'number',min:0,max:255,step:1,
+  unit:'integer',
+  limits:{ logical:{min:0,max:120}, technical:{min:0,max:255},
+           note:'tempo zanikania trail bufora; 0=trwałe, 255=instant fade; ~30-60 daje "akwarela"' },
+  fmt:v=>saneDecay(v)+' · '+(saneDecay(v)/255).toFixed(3),get:()=>simState.blurDecay,set:v=>{simState.blurDecay=saneDecay(v);}});
 regParam({id:'sim.bitmapEnabled',label:'Bitmap DNA',type:'switch',
   opts:['Nie','Tak'],
   get:()=>simState.bitmapEnabled ? 1 : 0,
@@ -6038,27 +6050,62 @@ regParam({id:'sim.fnDnaPreset',label:'Wzór',type:'list',
   opts:FN_DNA_PRESETS.map(p=>p.label),
   get:()=>simState.fnDnaPresetIdx ?? 0,
   set:v=>{ simState.fnDnaPresetIdx = v|0; }});
-regParam({id:'sim.amanda',label:'Tryb Amandy',type:'list',opts:['Nie','Tak'],get:()=>simState.amandaMode?1:0,set:v=>{simState.amandaMode=!!v; renderUI();}});
-regParam({id:'sim.amandaInterval',label:'Klatek między zmianą',type:'number',min:0,max:600,step:1,fmt:v=>v===0?'∞ (brak)':String(v|0),get:()=>simState.amandaIntervalFrames||0,set:v=>{simState.amandaIntervalFrames=Math.round(v);}});
-regParam({id:'sim.amandaBits',   label:'Głębia bitowa',  type:'list',opts:['Nie','Tak'],get:()=>simState.amandaBits?1:0,  set:v=>{simState.amandaBits=!!v;}});
-regParam({id:'sim.amandaDna',    label:'Reguła DNA',     type:'list',opts:['Nie','Tak'],get:()=>simState.amandaDna?1:0,   set:v=>{simState.amandaDna=!!v;}});
-regParam({id:'sim.amandaSensor', label:'Preset sensora', type:'list',opts:['Nie','Tak'],get:()=>simState.amandaSensor?1:0,set:v=>{simState.amandaSensor=!!v;}});
-regParam({id:'sim.amandaLife',   label:'Preset życia',   type:'list',opts:['Nie','Tak'],get:()=>simState.amandaLife?1:0,  set:v=>{simState.amandaLife=!!v;}});
+regParam({id:'sim.amanda',label:'Tryb Amandy',type:'list',opts:['Nie','Tak'],
+  unit:'list',
+  limits:{ logical:{min:0,max:1}, technical:{min:0,max:1},
+           note:'auto-mutator: losowo modyfikuje wybrane parametry co N klatek (generative chaos)' },
+  get:()=>simState.amandaMode?1:0,set:v=>{simState.amandaMode=!!v; renderUI();}});
+regParam({id:'sim.amandaInterval',label:'Klatek między zmianą',type:'number',min:0,max:600,step:1,
+  unit:'integer',
+  limits:{ logical:{min:30,max:300}, technical:{min:0,max:600},
+           note:'interwał mutacji Amanda; 0=∞ (off); 60=co sekundę przy 60fps' },
+  fmt:v=>v===0?'∞ (brak)':String(v|0),get:()=>simState.amandaIntervalFrames||0,set:v=>{simState.amandaIntervalFrames=Math.round(v);}});
+regParam({id:'sim.amandaBits',   label:'Głębia bitowa',  type:'list',opts:['Nie','Tak'],
+  unit:'list',
+  limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'czy Amanda mutuje głębię bitową DNA' },
+  get:()=>simState.amandaBits?1:0,  set:v=>{simState.amandaBits=!!v;}});
+regParam({id:'sim.amandaDna',    label:'Reguła DNA',     type:'list',opts:['Nie','Tak'],
+  unit:'list',
+  limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'czy Amanda mutuje preset reguły DNA gazu' },
+  get:()=>simState.amandaDna?1:0,   set:v=>{simState.amandaDna=!!v;}});
+regParam({id:'sim.amandaSensor', label:'Preset sensora', type:'list',opts:['Nie','Tak'],
+  unit:'list',
+  limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'czy Amanda mutuje parametry drzewa sensora' },
+  get:()=>simState.amandaSensor?1:0,set:v=>{simState.amandaSensor=!!v;}});
+regParam({id:'sim.amandaLife',   label:'Preset życia',   type:'list',opts:['Nie','Tak'],
+  unit:'list',
+  limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'czy Amanda mutuje cykl życia (lifespan/rebirth)' },
+  get:()=>simState.amandaLife?1:0,  set:v=>{simState.amandaLife=!!v;}});
 regParam({id:'sim.treeRender',label:'Render',type:'switch',
+  unit:'switch',
+  limits:{ logical:{min:0,max:1}, technical:{min:0,max:1},
+           note:'0=SDF (kropki/kształty), 1=Tempolux (cząstki jako drzewa); Tempolux ~3× kosztowniejszy' },
   opts:['SDF','Tempolux'],
   get:()=>simState.treeRender?1:0,
   set:v=>{simState.treeRender=!!v; renderUI();}});
 regParam({id:'sim.blendMode',label:'Blend',type:'list',
+  unit:'list',
+  limits:{ logical:{min:0,max:2}, technical:{min:0,max:2},
+           note:'tryb mieszania pikseli: 0=Alpha(płaski), 1=Additive(glow), 2=Multiply(atrament); tylko Tempolux' },
   opts:['Alpha · płaski','Additive · glow','Multiply · atrament'],
   get:()=>simState.blendMode|0,
   set:v=>{simState.blendMode=v|0; renderUI();}});
 regParam({id:'sim.brownMode',label:'Tryb Browna',type:'list',opts:['Wył','Kolonia','Indywidualny'],
+  unit:'list',
+  limits:{ logical:{min:0,max:2}, technical:{min:0,max:2},
+           note:'losowe odchylenia ruchu: 0=off, 1=kolonia (wspólny szum), 2=indywidualny (per cząstka)' },
   get:()=>['off','colony','individual'].indexOf(simState.brownMode),
   set:v=>{simState.brownMode=['off','colony','individual'][v]; renderUI();}});
 regParam({id:'sim.brownFirst',label:'Browna · pierwsza noga',type:'list',opts:['Lewo','Prawo'],
+  unit:'list',
+  limits:{ logical:{min:0,max:1}, technical:{min:0,max:1},
+           note:'kierunek pierwszego kroku Browna; wpływa na symetrię ruchu kolonii' },
   get:()=>simState.brownFirst==='right'?1:0,
   set:v=>{simState.brownFirst=v?'right':'left';}});
 regParam({id:'sim.observerLink',label:'👁 powiąż zoom z obserwatorem',type:'list',opts:['OFF','ON'],
+  unit:'list',
+  limits:{ logical:{min:0,max:1}, technical:{min:0,max:1},
+           note:'czy zoom kamery wpływa na zasięg sensora (parallax/cinematic effect)' },
   get:()=>simState.observerLink?1:0,
   set:v=>{
     simState.observerLink=!!v;
@@ -6066,26 +6113,40 @@ regParam({id:'sim.observerLink',label:'👁 powiąż zoom z obserwatorem',type:'
     renderUI();
   }});
 regParam({id:'sim.voltageScale',label:'Siła napięć',type:'number',min:0,max:2000,step:5,
+  unit:'multiplier',
+  limits:{ logical:{min:0.1,max:5.0}, technical:{min:0,max:20.0},
+           note:'mnożnik napięć w polu wspólnym (±voltage); 0=neutralne pole, 1=naturalne' },
   fmt:v=>(v/100).toFixed(2)+'×',
   get:()=>Math.round((simState.voltageScale??1.0)*100),
   set:v=>{simState.voltageScale=Math.max(0, v/100);}});
 regParam({id:'sim.isoZ',label:'Płaskorzeźba',type:'number',min:0,max:100,step:1,
+  unit:'world',
+  limits:{ logical:{min:0,max:1.0}, technical:{min:0,max:1.0},
+           note:'siła efektu 3D płaskorzeźby; 0=off (płaskie), 1=maksymalna ekstruzja' },
   fmt:v=>v===0?'OFF':v+'%',
   get:()=>Math.round((simState.isoZ??0)*100),
   set:v=>{simState.isoZ=v/100; writeSimData();}});
 regParam({id:'sim.isoScale',label:'Skala wysokości',type:'number',min:10,max:500,step:5,
+  unit:'multiplier',
+  limits:{ logical:{min:0.5,max:3.0}, technical:{min:0.1,max:5.0}, note:'skala wysokości płaskorzeźby; 1=naturalna' },
   fmt:v=>(v/100).toFixed(2)+'×',
   get:()=>Math.round((simState.isoScale??1.0)*100),
   set:v=>{simState.isoScale=Math.max(0.1,v/100); writeSimData();}});
 regParam({id:'sim.isoHeight',label:'Źródło wysokości',type:'list',
+  unit:'list',
+  limits:{ logical:{min:0,max:4}, technical:{min:0,max:4}, note:'co modeluje wysokość: 0=energia 1=trail 2=charakter 3=teren 4=audio' },
   opts:['Energia','Trail · pole','Charakter','Teren · R','Audio · RMS'],
   get:()=>simState.isoHeight??0,
   set:v=>{simState.isoHeight=v; writeSimData();}});
 regParam({id:'sim.simRes',label:'Rozdzielczość symulacji',type:'list',
+  unit:'list',
+  limits:{ logical:{min:0,max:4}, technical:{min:0,max:4}, note:'rozdzielczość trail bufora; wyższe = wolniej, ale więcej detalu' },
   opts:['Auto · ekran','1K · 1024px','2K · 2048px','4K · 4096px','8K · 8192px'],
   get:()=>['auto','1K','2K','4K','8K'].indexOf(simState.simRes||'auto'),
   set:v=>{simState.simRes=['auto','1K','2K','4K','8K'][v]; simState.worldW=null; simState.worldH=null; createTrailTargets(); createCommonMapTarget(); rebuildTrailBindGroups(); writeSimData(); renderUI();}});
 regParam({id:'sim.dnaRes',label:'Rozdzielczość DNA',type:'list',
+  unit:'list',
+  limits:{ logical:{min:0,max:3}, technical:{min:0,max:3}, note:'rozdzielczość OPMAP/funkcji DNA: 128/256/512/1024' },
   opts:['128','256','512','1024'],
   get:()=>[128,256,512,1024].indexOf(DNA_RES),
   set:v=>{
@@ -6093,7 +6154,6 @@ regParam({id:'sim.dnaRes',label:'Rozdzielczość DNA',type:'list',
     simState.dnaRes = DNA_RES;
     createDnaArrayTarget();
     rebuildTrailBindGroups();
-    // odtwórz sloty: funkcje z wzoru, bitmapy znikają (slot pusty)
     for(let gi=0; gi<simState.layerCount; gi++){
       const g = simState.gases[gi];
       if(g && g.field.source===1 && g.field.fnExpr){ try{ applyFunctionDNA(g.field.fnExpr, gi); }catch(_){} }
@@ -6103,6 +6163,8 @@ regParam({id:'sim.dnaRes',label:'Rozdzielczość DNA',type:'list',
 
 // ── CELE ─────────────────────────────────────────────────────────────────
 regParam({id:'sim.goalStrength',label:'Siła celów',type:'number',min:0,max:800,step:10,
+  unit:'multiplier',
+  limits:{ logical:{min:0,max:3.0}, technical:{min:0,max:8.0}, note:'globalny mnożnik wpływu wszystkich celów' },
   fmt:v=>(v/100).toFixed(2)+'×',
   get:()=>Math.round((simState.goalStrength??1.0)*100),
   set:v=>{ simState.goalStrength = v/100; writeSimData(); }});
@@ -6111,22 +6173,32 @@ function registerGoalParams(){
   for(let gi=0; gi<MAX_GOALS; gi++){
     const goal = ()=>simState.goals[gi];
     regParam({id:`goal${gi}.x`,label:`Cel ${gi} · X`,type:'number',min:0,max:1000,step:5,
+      unit:'world',
+      limits:{ logical:{min:0,max:1.0}, technical:{min:0,max:1.0}, note:'pozycja X celu w świecie [0..1]' },
       fmt:v=>(v/1000).toFixed(3),
       get:()=>Math.round(((goal()?.x)??0.5)*1000),
       set:v=>{ if(goal()){ goal().x = clamp(v/1000,0,1); writeGoalData(); renderOverlay(); } }});
     regParam({id:`goal${gi}.y`,label:`Cel ${gi} · Y`,type:'number',min:0,max:1000,step:5,
+      unit:'world',
+      limits:{ logical:{min:0,max:1.0}, technical:{min:0,max:1.0}, note:'pozycja Y celu w świecie [0..1]' },
       fmt:v=>(v/1000).toFixed(3),
       get:()=>Math.round(((goal()?.y)??0.5)*1000),
       set:v=>{ if(goal()){ goal().y = clamp(v/1000,0,1); writeGoalData(); renderOverlay(); } }});
     regParam({id:`goal${gi}.radius`,label:`Cel ${gi} · promień`,type:'number',min:1,max:200,step:1,
+      unit:'world',
+      limits:{ logical:{min:0.01,max:1.0}, technical:{min:0.01,max:2.0}, note:'promień wpływu celu w jednostkach świata' },
       fmt:v=>(v/100).toFixed(2),
       get:()=>Math.round(((goal()?.radius)??0.5)*100),
       set:v=>{ if(goal()){ goal().radius = Math.max(0.01, v/100); writeGoalData(); renderOverlay(); } }});
     regParam({id:`goal${gi}.falloff`,label:`Cel ${gi} · tłumienie`,type:'list',opts:GOAL_FALLOFF_OPTS,
+      unit:'list',
+      limits:{ logical:{min:0,max:3}, technical:{min:0,max:3}, note:'krzywa wpływu z odległością; 0=liniowe, więcej=ostrzejsze' },
       get:()=>(goal()?.falloff)??0,
       set:v=>{ if(goal()){ goal().falloff = v|0; writeGoalData(); renderOverlay(); } }});
     for(let l=0; l<MAX_LAYERS; l++){
       regParam({id:`goal${gi}.w${l}`,label:`Cel ${gi} · waga gaz ${l}`,type:'number',min:-100,max:100,step:5,
+        unit:'bias',
+        limits:{ logical:{min:-1,max:+1}, technical:{min:-1,max:+1}, note:'-1=ucieka od celu, 0=ignoruje, +1=goni za celem' },
         fmt:v=>(v/100).toFixed(2),
         get:()=>Math.round(((goal()?.w?.[l])??0)*100),
         set:v=>{ const g=goal(); if(g&&g.w){ g.w[l] = clamp(v/100,-1,1); writeGoalData(); } }});
@@ -6142,31 +6214,43 @@ function registerRuleParams(){
       const rule = ()=>{ const g=simState.gases[gi]; ensureGasRules(g); return g.rules[ri]; };
       const changed = ()=>{ writeRuleData(); };
       regParam({id:`g${gi}.rule${ri}.on`,label:'Aktywna',type:'list',opts:['OFF','ON'],
+        unit:'list', limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'czy reguła jest aktywna' },
         get:()=>rule().on?1:0, set:v=>{ rule().on=!!v; changed(); renderUI(); }});
       regParam({id:`g${gi}.rule${ri}.param`,label:'Parametr',type:'list',opts:RULE_PARAMS.map(p=>p.label),
+        unit:'list', limits:{ note:'który parametr cząstki testować: energia, wiek, charakter, niepokój...' },
         get:()=>rule().param, set:v=>{ rule().param=v|0; changed(); }});
       regParam({id:`g${gi}.rule${ri}.op`,label:'Operator',type:'list',opts:RULE_OPS,
+        unit:'list', limits:{ note:'operator porównania: >, <, =, !=' },
         get:()=>rule().op, set:v=>{ rule().op=v|0; changed(); }});
       regParam({id:`g${gi}.rule${ri}.rhsMode`,label:'Próg vs',type:'list',opts:['Stała','Parametr'],
+        unit:'list', limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'0=próg stały, 1=próg = inny parametr cząstki' },
         get:()=>rule().rhsMode, set:v=>{ rule().rhsMode=v|0; changed(); renderUI(); }});
       regParam({id:`g${gi}.rule${ri}.rhsVal`,label:'Wartość progu',type:'number',min:-200,max:200,step:1,
+        unit:'bias', limits:{ logical:{min:-2,max:+2}, technical:{min:-2,max:+2}, note:'próg porównania jako stała (gdy rhsMode=0)' },
         fmt:v=>(v/100).toFixed(2),
         get:()=>Math.round((rule().rhsVal??0.5)*100), set:v=>{ rule().rhsVal=v/100; changed(); }});
       regParam({id:`g${gi}.rule${ri}.rhsParam`,label:'Próg = param',type:'list',opts:RULE_PARAMS.map(p=>p.label),
+        unit:'list', limits:{ note:'który parametr cząstki użyć jako próg (gdy rhsMode=1)' },
         get:()=>rule().rhsParam, set:v=>{ rule().rhsParam=v|0; changed(); }});
       regParam({id:`g${gi}.rule${ri}.action`,label:'Akcja',type:'list',opts:RULE_ACTIONS.map(a=>a.label),
+        unit:'list', limits:{ note:'akcja po spełnieniu warunku: zabij, migruj, ustaw, głosuj, teleport...' },
         get:()=>rule().action, set:v=>{ rule().action=v|0; changed(); renderUI(); }});
       regParam({id:`g${gi}.rule${ri}.actParam`,label:'Param akcji',type:'list',opts:RULE_PARAMS.map(p=>p.label),
+        unit:'list', limits:{ note:'który parametr ustawić (jeśli akcja=USTAW)' },
         get:()=>rule().actParam, set:v=>{ rule().actParam=v|0; changed(); }});
       regParam({id:`g${gi}.rule${ri}.actVal`,label:'Wartość',type:'number',min:-300,max:300,step:1,
+        unit:'bias', limits:{ logical:{min:-3,max:+3}, technical:{min:-3,max:+3}, note:'wartość do ustawienia/dodania (zależy od akcji)' },
         fmt:v=>(v/100).toFixed(2),
         get:()=>Math.round((rule().actVal??0)*100), set:v=>{ rule().actVal=v/100; changed(); }});
       regParam({id:`g${gi}.rule${ri}.actTargetGas`,label:'Gaz docelowy',type:'number',min:1,max:MAX_LAYERS,step:1,
+        unit:'integer', limits:{ logical:{min:1,max:8}, technical:{min:1,max:32}, note:'docelowy gaz dla akcji MIGRUJ' },
         fmt:v=>`gaz ${v}`,
         get:()=>(rule().actTarget|0)+1, set:v=>{ rule().actTarget=(v|0)-1; changed(); }});
       regParam({id:`g${gi}.rule${ri}.actTargetTele`,label:'Cel teleportu',type:'list',opts:RULE_TELEPORT_OPTS,
+        unit:'list', limits:{ note:'gdzie teleportować cząstkę (jeśli akcja=TELEPORT)' },
         get:()=>rule().actTarget, set:v=>{ rule().actTarget=v|0; changed(); }});
       regParam({id:`g${gi}.rule${ri}.actTargetVote`,label:'Tryb głosu',type:'list',opts:RULE_VOTE_OPTS,
+        unit:'list', limits:{ note:'co głosować (jeśli akcja=GŁOSUJ)' },
         get:()=>rule().actTarget, set:v=>{ rule().actTarget=v|0; changed(); }});
     }
   }
@@ -12209,6 +12293,17 @@ const termInput = _termLabTA.el;   // kompatybilność z eventami niżej
 // ── KONSOLA TYLDOWA (Quake-style) ─────────────────────────────────────
 // Overlay full-width na dole ekranu, otwierana tyldą (~ / `). Reużywa termState
 // i termExecute. Własny input żeby działać niezależnie od panelu Terminal.
+//
+// TODO (pomysły z sesji 26.05 — do zrobienia gdy będzie potrzeba):
+//   · Eksport logu konsoli do .txt — komenda `EKSPORT` / `DUMP` / `SAVE LOG`
+//     pobiera całość qcLog jako plik, ewent. z timestampem nazwą sesji
+//   · Numerowanie linii w qcLog — opcjonalne (toggle?), dla referencji w
+//     dyskusjach typu "linia 234 wskazuje że..." — przyda się przy debugu
+//   · Syntax highlighting na qcLog — używać _bibliaSyntaxSegments jak panel
+//   · Scrollback klawiaturą (PgUp/PgDn) — teraz tylko mysz
+//   · Komenda CZYŚĆ / CLEAR — wyczyść log konsoli (bez ruszania termState)
+//   · Multi-line edycja (Shift+Enter = nowa linia, Enter = wykonaj)
+// ─────────────────────────────────────────────────────────────────────
 const quakeConsole = document.getElementById('quakeConsole');
 const qcLog = document.getElementById('qcLog');
 const qcInput = document.getElementById('qcInput');
