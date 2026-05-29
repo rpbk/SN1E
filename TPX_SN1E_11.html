@@ -6032,6 +6032,8 @@ regParam({id:'sim.decay',label:'Zanikanie śladu',type:'number',min:0,max:255,st
            note:'tempo zanikania trail bufora; 0=trwałe, 255=instant fade; ~30-60 daje "akwarela"' },
   fmt:v=>saneDecay(v)+' · '+(saneDecay(v)/255).toFixed(3),get:()=>simState.blurDecay,set:v=>{simState.blurDecay=saneDecay(v);}});
 regParam({id:'sim.bitmapEnabled',label:'Bitmap DNA',type:'switch',
+  unit:'switch',
+  limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'czy używać bitmap'+'y jako źródła DNA gazu' },
   opts:['Nie','Tak'],
   get:()=>simState.bitmapEnabled ? 1 : 0,
   set:v=>{
@@ -6039,14 +6041,20 @@ regParam({id:'sim.bitmapEnabled',label:'Bitmap DNA',type:'switch',
     invalidateCommonGpuCache(); invalidateCommonCache(); writeSimData(); updateSensorViz(); renderUI();
   }});
 regParam({id:'sim.bitmapMidpoint',label:'Midpoint',type:'number',min:0,max:100,step:1,
+  unit:'world',
+  limits:{ logical:{min:0,max:1.0}, technical:{min:0,max:1.0}, note:'próg jasności przy konwersji bitmap→DNA; 50%=naturalny środek' },
   fmt:v=>v+'%',
   get:()=>Math.round((simState.bitmapMidpoint??0.5)*100),
   set:v=>{ simState.bitmapMidpoint=v/100; invalidateCommonGpuCache(); writeSimData(); }});
 regParam({id:'sim.bitmapPreset',label:'Ikona preset',type:'list',
+  unit:'list',
+  limits:{ note:'lista wbudowanych bitmap'+' do szybkiego załadowania jako DNA' },
   opts:['— wybierz —',...BITMAP_ICON_PRESETS.map(p=>p.lbl)],
   get:()=>0,
   set:v=>{ if(v>0) loadBitmapFromIcon(BITMAP_ICON_PRESETS[v-1].id); }});
 regParam({id:'sim.fnDnaPreset',label:'Wzór',type:'list',
+  unit:'list',
+  limits:{ note:'preset funkcji generującej DNA (sin/cos/xor itd.); 0=manualny wzór' },
   opts:FN_DNA_PRESETS.map(p=>p.label),
   get:()=>simState.fnDnaPresetIdx ?? 0,
   set:v=>{ simState.fnDnaPresetIdx = v|0; }});
@@ -6288,27 +6296,37 @@ function applyProjPreset(v){
   applyProjectionViewport();
 }
 regParam({id:'sim.projPreset',label:'Format',type:'list',
+  unit:'list',
+  limits:{ note:'preset rozmiaru projekcji; ostatnia opcja=Custom (definiowane przez sim.projW/projH)' },
   opts: PROJ_PRESETS.map(p=>p.lbl),
   get:()=>{
     const i = PROJ_PRESETS.findIndex(p=>p.w===simState.projW && p.h===simState.projH);
-    return i >= 0 ? i : PROJ_PRESETS.length - 1; // custom jeśli nie pasuje
+    return i >= 0 ? i : PROJ_PRESETS.length - 1;
   },
   set:v=>{ applyProjPreset(PROJ_PRESETS[v].v); }});
 regParam({id:'sim.projW',label:'Szerokość projekcji',type:'number',min:320,max:3840,step:1,
+  unit:'integer',
+  limits:{ logical:{min:720,max:3840}, technical:{min:320,max:3840}, note:'szerokość projekcji w pikselach CSS; wpływa na aspect ratio' },
   fmt:v=>v+'px',
   get:()=>simState.projW||1280,
   set:v=>{ simState.projW=clamp(Math.round(v),320,3840); applyProjectionViewport(); }});
 regParam({id:'sim.projH',label:'Wysokość projekcji',type:'number',min:180,max:2160,step:1,
+  unit:'integer',
+  limits:{ logical:{min:480,max:2160}, technical:{min:180,max:2160}, note:'wysokość projekcji w pikselach CSS' },
   fmt:v=>v+'px',
   get:()=>simState.projH||720,
   set:v=>{ simState.projH=clamp(Math.round(v),180,2160); applyProjectionViewport(); }});
 regParam({id:'sim.substeps',label:'Substepy / klatka',type:'number',min:1,max:32,step:1,
+  unit:'integer',
+  limits:{ logical:{min:1,max:8}, technical:{min:1,max:32}, note:'ile razy fizyka się aktualizuje per klatka renderu; >1 = wolniejszy fps ale gładszy ruch' },
   fmt:v=>`${Math.round(v)}× sim`,
   get:()=>simState.simSubsteps||1,
   set:v=>{simState.simSubsteps=clamp(Math.round(v),1,32); renderUI();}});
 // Seed jako specjalny action-param (klik → prompt z polskihex/hex)
 regParam({id:'sim.seed',label:'Seed',type:'list',
-  opts: [sessionSeedPolski() + '  #' + sessionSeedHex()],  // dynamicznie
+  unit:'string',
+  limits:{ note:'seed sesji (deterministyczny RNG); klik = prompt do zmiany (POLSKIHEX/hex/binarny)' },
+  opts: [sessionSeedPolski() + '  #' + sessionSeedHex()],
   get: ()=> 0,
   set: ()=> {
     const input = window.prompt(
@@ -6326,11 +6344,12 @@ regParam({id:'sim.seed',label:'Seed',type:'list',
   _seedParam: true  // marker dla renderowania
 });
 regParam({id:'sim.frame',label:'Klatka',type:'number',min:0,max:9999999,step:1,
+  unit:'integer',
+  limits:{ logical:{min:0,max:9999999}, technical:{min:0,max:9999999}, note:'aktualny numer klatki silnika; przesuwa scheduler Biblii do tego momentu' },
   fmt: v => String(Math.round(v)),
   get: () => _frameCount,
   set: v => {
     _frameCount = Math.max(0, Math.round(v));
-    // Przesuń scheduler do właściwej pozycji gdy ustawiamy klatkę
     bibliaState._schedIdx = bibliaLog._entries().findIndex(e => {
       const f = parseFloat(e.addr); return !isNaN(f) && f >= _frameCount;
     });
@@ -6338,13 +6357,19 @@ regParam({id:'sim.frame',label:'Klatka',type:'number',min:0,max:9999999,step:1,
   }
 });
 regParam({id:'sim.simFps',label:'Prędkość sym.',type:'number',min:1,max:60,step:1,
+  unit:'integer',
+  limits:{ logical:{min:1,max:60}, technical:{min:1,max:60}, note:'ile klatek fizyki na sekundę; 60=realtime, 1=krok/s do debugu' },
   fmt: v => v >= 60 ? '60 fps · max' : v === 1 ? '1 fps · krok/s' : v + ' fps',
   get: () => simState.simFps ?? 60,
   set: v => { simState.simFps = Math.max(1, Math.min(60, Math.round(v))); }});
 regParam({id:'sim.hideHud',label:'HUD',type:'list',opts:['POKAŻ','SCHOWAJ'],
+  unit:'list',
+  limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'0=widoczny HUD (panele i wskaźniki), 1=tryb kinowy (sam canvas)' },
   get:()=>simState.hideHud?1:0,
   set:v=>{simState.hideHud=!!v; applyHudVisibility(); renderUI();}});
 regParam({id:'sim.bgColor',label:'Kolor tła',type:'color',
+  unit:'color',
+  limits:{ note:'kolor tła kanwy (hex)' },
   get:()=>bgHex(),
   set:v=>{
     const h=v.replace('#','');
@@ -6352,47 +6377,83 @@ regParam({id:'sim.bgColor',label:'Kolor tła',type:'color',
     if(device) writeSimData(); renderUI();
   }});
 regParam({id:'sim.bgAlpha',label:'Przezroczystość tła',type:'number',min:0,max:100,step:5,
+  unit:'world',
+  limits:{ logical:{min:0,max:1.0}, technical:{min:0,max:1.0}, note:'1=tło pełne (zakrywa), 0=tło pełna przezroczystość (widać poprzedni klatki)' },
   fmt:v=>v===0?'PEŁNA':v===100?'BRAK':(100-v)+'%',
   get:()=>Math.round((simState.bgAlpha??1)*100),
   set:v=>{simState.bgAlpha=v/100; if(device) writeSimData(); renderUI();}});
 regParam({id:'sim.reversed',label:'Kierunek czasu',type:'list',opts:['→ Przód','← Wstecz'],
+  unit:'list',
+  limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'globalna strzałka czasu; 1=cały świat biegnie wstecz' },
   get:()=>simState.reversed?1:0,
   set:v=>{simState.reversed=!!v; renderUI();}});
 regParam({id:'sim.worldShape',label:'Kształt świata',type:'list',
+  unit:'list',
+  limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'0=prostokątny canvas, 1=okrągły (z opcjonalnym wewn. otworem)' },
   opts:['Prostokąt','Koło'],
   get:()=>simState.worldShape||0,
   set:v=>{simState.worldShape=v; writeSimData(); renderUI(); renderOverlay();}});
 regParam({id:'sim.outer',label:'Granica zewn.',type:'list',
+  unit:'list',
+  limits:{ logical:{min:0,max:6}, technical:{min:0,max:6}, note:'co się dzieje gdy cząstka dotyka brzegu: Wrap/Odbicie/Ściana/Mobius/Klein/Śmierć/Tłumienie' },
   opts:['Wrap','Odbicie','Ściana','Mobius','Klein','Śmierć','Tłumienie'],
   get:()=>simState.outer ?? simState.outerParticles ?? 0,
   set:v=>{ simState.outer = v|0; simState.outerParticles = v|0; simState.outerSensors = v|0; writeSimData(); }});
 regParam({id:'sim.innerType',label:'Granica wewn.',type:'list',
+  unit:'list',
+  limits:{ logical:{min:0,max:6}, technical:{min:0,max:6}, note:'zachowanie przy wewn. otworze (gdy worldShape=Koło z wormhole)' },
   opts:['Brak','Wrap same','Wrap flip','Odbicie','Ściana','Śmierć','Tłumienie'],
   get:()=>simState.innerType||0,
   set:v=>{simState.innerType=v; writeSimData(); renderUI(); renderOverlay();}});
 regParam({id:'sim.circleRadius',label:'Promień świata',type:'number',min:10,max:49,step:1,
+  unit:'world',
+  limits:{ logical:{min:0.1,max:0.49}, technical:{min:0.1,max:0.49}, note:'promień okrągłego świata w jednostkach świata; max=0.49 żeby się zmieścić w canvas' },
   fmt:v=>(v/100).toFixed(2),
   get:()=>Math.round((simState.circleRadius??0.45)*100),
   set:v=>{simState.circleRadius=v/100;}});
 regParam({id:'sim.circleSensorMode',label:'Percepcja krawędzi',type:'list',
+  unit:'list',
+  limits:{ logical:{min:0,max:2}, technical:{min:0,max:2}, note:'jak sensor "widzi" przez krawędź okrągłego świata: 0=antypoda(sfera), 1=clamp, 2=odbicie' },
   opts:['Antypoda · sfera','Clamp · wyspa','Odbicie · zwierciadło'],
   get:()=>simState.circleSensorMode??0,
   set:v=>{simState.circleSensorMode=v|0; if(device) writeSimData();}});
 regParam({id:'sim.wormholeR',label:'Promień wewn.',type:'number',min:1,max:49,step:1,
+  unit:'world',
+  limits:{ logical:{min:0.01,max:0.4}, technical:{min:0.01,max:0.49}, note:'promień wewn. otworu (wormhole) gdy worldShape=Koło; 0=brak otworu' },
   fmt:v=>(v/100).toFixed(2),
   get:()=>Math.round((simState.wormholeR??0.04)*100),
   set:v=>{simState.wormholeR=v/100;}});
 for(let gi=0; gi<MAX_LAYERS; gi++){
   const g=()=>simState.gases[gi];
   regParam({id:`g${gi}.color`,label:'Kolor',type:'color',
+    unit:'color',
+    limits:{ note:'kolor cząstek tego gazu (hex), wpływa na trail i identyfikację' },
     get:()=>g().color,
     set:v=>{g().color=v; layersDirty=true; writeLayerData(false); renderUI();}});
-  regParam({id:`g${gi}.f.dna`,label:'Reguła DNA',type:'list',opts:DNA_OPTIONS.map(o=>o.lbl),get:()=>g().field.dna,set:v=>{g().field.dna=v; layersDirty=true; writeLayerData(false); invalidateCommonGpuCache(); updateSensorViz();}});
-  regParam({id:`g${gi}.fnPreset`,label:'Wzór',type:'list',opts:FN_DNA_PRESETS.map(p=>p.label),get:()=>g()._fnPresetIdx ?? 0,set:v=>{ g()._fnPresetIdx = v|0; }});
-  regParam({id:`g${gi}.partOfCommon`,label:'Część wspólnej mapy',type:'switch',get:()=>g().field.partOfCommon ?? false,set:v=>{g().field.partOfCommon = !!v; layersDirty=true; writeLayerData(false);}});
-  regParam({id:`g${gi}.particleCount`,label:'Cząstki',type:'number',min:1,max:()=>getGasParticleBudget(gi),step:1000,get:()=>g().particleCount||1,set:v=>{g().particleCount=clamp(Math.round(v)||1,1,getGasParticleBudget(gi)); sanitizeGasParticleCounts(); rebuildDebounced(120); renderUI();}});
-  regParam({id:`g${gi}.f.bits`,label:'Głębia bitowa',type:'number',min:1,max:28,step:1,get:()=>g().field.bits,set:v=>{g().field.bits=v; layersDirty=true; writeLayerData(false); invalidateCommonGpuCache(); updateSensorViz();}});
-  regParam({id:`g${gi}.s.preset`,label:'Preset sensora',type:'list',opts:SENSOR_PRESETS.map(p=>p.lbl),get:()=>SENSOR_PRESETS.findIndex(p=>p.id===g().sampler.preset),set:v=>{g().sampler.preset=SENSOR_PRESETS[v].id; layersDirty=true; writeLayerData(false); updateSensorViz(); renderUI();}});
+  regParam({id:`g${gi}.f.dna`,label:'Reguła DNA',type:'list',opts:DNA_OPTIONS.map(o=>o.lbl),
+    unit:'list',
+    limits:{ note:'reguła generująca pole DNA gazu: XOR-fraktal, OPMAP, Funkcja, Bitmap...' },
+    get:()=>g().field.dna,set:v=>{g().field.dna=v; layersDirty=true; writeLayerData(false); invalidateCommonGpuCache(); updateSensorViz();}});
+  regParam({id:`g${gi}.fnPreset`,label:'Wzór',type:'list',opts:FN_DNA_PRESETS.map(p=>p.label),
+    unit:'list',
+    limits:{ note:'preset funkcji generującej DNA dla tego gazu (gdy f.dna=Funkcja)' },
+    get:()=>g()._fnPresetIdx ?? 0,set:v=>{ g()._fnPresetIdx = v|0; }});
+  regParam({id:`g${gi}.partOfCommon`,label:'Część wspólnej mapy',type:'switch',
+    unit:'switch',
+    limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'czy gaz wlicza się do wspólnej mapy DNA (suma pól wszystkich gazów)' },
+    get:()=>g().field.partOfCommon ?? false,set:v=>{g().field.partOfCommon = !!v; layersDirty=true; writeLayerData(false);}});
+  regParam({id:`g${gi}.particleCount`,label:'Cząstki',type:'number',min:1,max:()=>getGasParticleBudget(gi),step:1000,
+    unit:'count',
+    limits:{ logical:{min:1000,max:1000000}, technical:{min:1,max:12000000}, note:'cząstek w tym gazie; ograniczone budżetem total (suma wszystkich gazów)' },
+    get:()=>g().particleCount||1,set:v=>{g().particleCount=clamp(Math.round(v)||1,1,getGasParticleBudget(gi)); sanitizeGasParticleCounts(); rebuildDebounced(120); renderUI();}});
+  regParam({id:`g${gi}.f.bits`,label:'Głębia bitowa',type:'number',min:1,max:28,step:1,
+    unit:'integer',
+    limits:{ logical:{min:4,max:16}, technical:{min:1,max:28}, note:'głębia bitowa OPMAP/XOR-fraktala; więcej = więcej detalu w polu DNA' },
+    get:()=>g().field.bits,set:v=>{g().field.bits=v; layersDirty=true; writeLayerData(false); invalidateCommonGpuCache(); updateSensorViz();}});
+  regParam({id:`g${gi}.s.preset`,label:'Preset sensora',type:'list',opts:SENSOR_PRESETS.map(p=>p.lbl),
+    unit:'list',
+    limits:{ note:'legacy preset sensora (pre-drzewo); obecnie drzewo zastępuje te presety' },
+    get:()=>SENSOR_PRESETS.findIndex(p=>p.id===g().sampler.preset),set:v=>{g().sampler.preset=SENSOR_PRESETS[v].id; layersDirty=true; writeLayerData(false); updateSensorViz(); renderUI();}});
   regParam({id:`g${gi}.s.wDna`,label:'DNA · waga',type:'number',min:-100,max:100,step:1,
     unit:'bias',
     limits:{ logical:{min:-1,max:+1}, technical:{min:-10,max:+10},
@@ -6452,6 +6513,8 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
   const _ensureTree = ()=>{ const gg=g(); if(!gg.sampler.tree) gg.sampler.tree = {enabled:false,depth:1,spread:90,length:1.0,scale:1.0,subAngle:1.0,rotation:0,mask:'',spawnHeading:'branch',copies:1,drawMode:0}; return gg.sampler.tree; };
   const _treeChanged = ()=>{ writeTreePresetSlot(gi); layersDirty=true; writeLayerData(false); updateSensorViz(); };
   regParam({id:`g${gi}.s.tree.enabled`,label:'Drzewo · ON/OFF',type:'list',opts:['OFF · preset','ON · drzewo'],
+    unit:'list',
+    limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'0=legacy sensor preset, 1=drzewo tempoluxowe (forma=czucie=render)' },
     get:()=>_ensureTree().enabled?1:0,
     set:v=>{ _ensureTree().enabled = !!v; _treeChanged(); renderUI(); }});
   regParam({id:`g${gi}.s.tree.depth`,label:'głębokość czucia',type:'number',min:0,max:TREE_MAX_DEPTH,step:1,
@@ -6532,19 +6595,30 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
              note:'kierunek startowy nowej cząstki: 0=heading emitera, 1=heading z gałęzi sensora' },
     get:()=>_ensureTree().spawnHeading==='emitter'?0:1,
     set:v=>{ _ensureTree().spawnHeading = v?'branch':'emitter'; _treeChanged(); }});
-  regParam({id:`g${gi}.d.beh`,label:'Zachowanie',chaotic:'conditional',type:'list',opts:BEH_OPTIONS.map(o=>o.lbl),get:()=>g().dec.behavior,set:v=>{g().dec.behavior=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
+  regParam({id:`g${gi}.d.beh`,label:'Zachowanie',chaotic:'conditional',type:'list',opts:BEH_OPTIONS.map(o=>o.lbl),
+    unit:'list',
+    limits:{ note:'tryb decyzyjny cząstki: Doliniarz/Wspinacz/Surfer/Egoista itp. — jak interpretuje sygnał sensora' },
+    get:()=>g().dec.behavior,set:v=>{g().dec.behavior=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
   regParam({id:`g${gi}.m.lifespan`,label:'Długość życia',type:'number',min:0,max:36000,step:30,
+    unit:'integer',
+    limits:{ logical:{min:0,max:36000}, technical:{min:0,max:36000}, note:'klatek życia cząstki przed śmiercią; 0=∞ (nieśmiertelne)' },
     fmt:v=>v===0?'∞':String(v),
     get:()=>g().motion.lifespan||0,
     set:v=>{g().motion.lifespan=Math.max(0,Math.round(v)); layersDirty=true; writeLayerData(false);}});
   regParam({id:`g${gi}.life.preset`,label:'Preset życia',type:'list',
+    unit:'list',
+    limits:{ note:'gotowy preset cyklu życia: Nieśmiertelne, Rebirth, Fade, Bloom...' },
     opts:LIFE_PRESETS.map(p=>p.lbl),
     get:()=>{ const id=(g().life&&g().life.preset)||'immortal'; const i=LIFE_PRESETS.findIndex(p=>p.id===id); return i<0?0:i; },
     set:v=>{ applyLifePreset(g(), LIFE_PRESETS[v].id); layersDirty=true; writeLayerData(false); renderUI(); }});
   regParam({id:`g${gi}.life.info`,label:'opis',type:'info',
+    unit:'string',
+    limits:{ note:'tekstowy opis aktualnego presetu życia (read-only)' },
     get:()=>{ const id=(g().life&&g().life.preset)||'immortal'; const p=LIFE_PRESETS.find(x=>x.id===id); return p?p.note:''; }});
 
   regParam({id:`g${gi}.life.mode`,label:'Tryb życia',type:'list',
+    unit:'list',
+    limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'0=wieczna (lifespan ignorowany), 1=śmiertelna (cząstka umiera po lifespan klatek)' },
     opts:['Wieczna','Śmiertelna'],
     get:()=>gasLife(g()).mode==='mortal'?1:0,
     set:v=>{
@@ -6555,10 +6629,14 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
       layersDirty=true; writeLayerData(false); renderUI();
     }});
   regParam({id:`g${gi}.life.onDeath`,label:'Po śmierci',type:'list',
+    unit:'list',
+    limits:{ logical:{min:0,max:3}, technical:{min:0,max:3}, note:'co robi cząstka po śmierci: 0=znika, 1=wraca do emitera, 2=reset w miejscu, 3=teleport' },
     opts:['Gaśnie · znika','Emiter · wraca do źródła','Tu · reset w miejscu','Kwant · losowe miejsce'],
     get:()=>{ const m=gasLife(g()).onDeath; return m==='emitter'?1:m==='here'?2:m==='scatter'?3:0; },
     set:v=>{ if(!g().life) g().life={}; g().life.onDeath=['vanish','emitter','here','scatter'][v]; layersDirty=true; writeLayerData(false); }});
   regParam({id:`g${gi}.life.birth`,label:'Narodziny',type:'list',
+    unit:'list',
+    limits:{ logical:{min:0,max:2}, technical:{min:0,max:2}, note:'gdzie startuje nowa cząstka: 0=losowo w świecie, 1=stara pozycja, 2=z emitera' },
     opts:['Losowa','Zachowana','Emiter'],
     get:()=>{ const m=gasLife(g()).birth; return m==='keep'?1:m==='emitter'?2:0; },
     set:v=>{ if(!g().life) g().life={}; g().life.birth=['random','keep','emitter'][v]; layersDirty=true; writeLayerData(false); }});
@@ -6641,12 +6719,21 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     set:v=>{ g().particleShape=clamp(Math.round(v),0,12); layersDirty=true; writeLayerData(false); }});
   // Rozmiar × Energia + Rozmiar × Wiek — USUNIĘTE (drzewo zastąpi te role)
   // Śmierć-przez-rozmiar + Migracja usunięte — pokrywają je Reguły (Zabij / Migruj→gaz).
-  regParam({id:`g${gi}.l.mode`,label:'Tryb spawnu',type:'list',opts:SPAWN_OPTIONS.map(o=>o.lbl),get:()=>SPAWN_OPTIONS.findIndex(o=>o.v===g().lc.mode),set:v=>{g().lc.mode=SPAWN_OPTIONS[v].v; layersDirty=true; rebuild(); updateSensorViz(); renderUI();}});
-  regParam({id:`g${gi}.p.x`,label:'Pozycja X',type:'number',min:0,max:1000,step:10,fmt:v=>(v/1000).toFixed(3),get:()=>Math.round(g().emitter.x*1000),set:v=>{
+  regParam({id:`g${gi}.l.mode`,label:'Tryb spawnu',type:'list',opts:SPAWN_OPTIONS.map(o=>o.lbl),
+    unit:'list',
+    limits:{ note:'tryb startowy cząstek: punkt, losowo, linia, grid, kółko...' },
+    get:()=>SPAWN_OPTIONS.findIndex(o=>o.v===g().lc.mode),set:v=>{g().lc.mode=SPAWN_OPTIONS[v].v; layersDirty=true; rebuild(); updateSensorViz(); renderUI();}});
+  regParam({id:`g${gi}.p.x`,label:'Pozycja X',type:'number',min:0,max:1000,step:10,
+    unit:'world',
+    limits:{ logical:{min:0,max:1.0}, technical:{min:0,max:1.0}, note:'pozycja X emitera w świecie [0..1]; 0.5=środek' },
+    fmt:v=>(v/1000).toFixed(3),get:()=>Math.round(g().emitter.x*1000),set:v=>{
     g().emitter.x=clamp(v/1000,0,1); layersDirty=true; writeLayerData(false);
     if(device&&particleBuffer) device.queue.writeBuffer(particleBuffer, gi*PARTICLE_FLOATS*4, new Float32Array([g().emitter.x]));
     updateSensorViz(); renderOverlay();}});
-  regParam({id:`g${gi}.p.y`,label:'Pozycja Y',type:'number',min:0,max:1000,step:10,fmt:v=>(v/1000).toFixed(3),get:()=>Math.round(g().emitter.y*1000),set:v=>{
+  regParam({id:`g${gi}.p.y`,label:'Pozycja Y',type:'number',min:0,max:1000,step:10,
+    unit:'world',
+    limits:{ logical:{min:0,max:1.0}, technical:{min:0,max:1.0}, note:'pozycja Y emitera w świecie [0..1]; 0.5=środek' },
+    fmt:v=>(v/1000).toFixed(3),get:()=>Math.round(g().emitter.y*1000),set:v=>{
     g().emitter.y=clamp(v/1000,0,1); layersDirty=true; writeLayerData(false);
     if(device&&particleBuffer) device.queue.writeBuffer(particleBuffer, gi*PARTICLE_FLOATS*4+4, new Float32Array([g().emitter.y]));
     updateSensorViz(); renderOverlay();}});
@@ -6654,24 +6741,34 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
 
 // ── Audio params ──────────────────────────────────────────────────────
 regParam({id:'audio.targetGas', label:'Gaz docelowy', type:'list',
+  unit:'list',
+  limits:{ logical:{min:0,max:6}, technical:{min:0,max:6}, note:'na który gaz audio wpływa: G0-G5 lub Wszystkie (6)' },
   opts:['G0','G1','G2','G3','G4','G5','Wszystkie'],
   get:()=>audioState.targetGas,
   set:v=>{ audioState.targetGas = v <= 5 ? clamp(v, 0, simState.layerCount - 1) : 6; }});
 regParam({id:'audio.driveEnabled', label:'Powiąż', type:'list',
+  unit:'list',
+  limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'czy audio (RMS/BPM/onset) wpływa na fizykę cząstek' },
   opts:['Nie','Tak'],
   get:()=> audioState.driveEnabled ? 1 : 0,
   set:v=>{ audioState.driveEnabled = (v === 1); }});
 regParam({id:'audio.strength', label:'Siła efektów', type:'number',
+  unit:'multiplier',
+  limits:{ logical:{min:0,max:2.0}, technical:{min:0,max:2.0}, note:'mnożnik wpływu audio na fizykę; 0=off, 1=naturalny, 2=ekstremalny' },
   min:0, max:200, step:5,
   fmt:v=>v+'%',
   get:()=>audioState.strength,
   set:v=>{ audioState.strength=v; }});
 regParam({id:'audio.smoothing', label:'Wygładzenie', type:'number',
+  unit:'world',
+  limits:{ logical:{min:0,max:0.95}, technical:{min:0,max:0.95}, note:'wygładzenie sygnału audio (low-pass); 0=ostre reakcje, 0.95=bardzo gładkie' },
   min:0, max:95, step:5,
   fmt:v=>v+'%',
   get:()=>audioState.smoothing,
   set:v=>{ audioState.smoothing=v; }});
 regParam({id:'audio.onsetNote', label:'Onset = nuta', type:'list',
+  unit:'list',
+  limits:{ logical:{min:0,max:4}, technical:{min:0,max:4}, note:'rozdzielczość detekcji onsetów: 1=całość, 1/2, 1/4, 1/8, 1/16 nuty' },
   opts:['1 (całość)','1/2','1/4','1/8','1/16'],
   get:()=>audioState.onsetNote??2,
   set:v=>{ audioState.onsetNote=v; }});
