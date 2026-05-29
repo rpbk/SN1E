@@ -111,6 +111,9 @@ canvas#uiCanvas{
   color:#cce6ff;
   z-index:99999;
   flex-direction:column;
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), opacity 180ms ease, background 200ms ease, color 200ms ease;
+  transform:translateY(-100%);
+  opacity:0;
 ">
   <div id="qcLog" style="
     flex:1;
@@ -120,6 +123,7 @@ canvas#uiCanvas{
     white-space:pre-wrap;
     word-break:break-word;
     line-height:1.45;
+    scroll-behavior:smooth;
   "></div>
   <div style="display:flex; align-items:center; padding:6px 12px 10px 12px; border-top:1px solid rgba(120,180,255,0.15);">
     <span style="color:#22c55e; margin-right:8px; user-select:none; font-weight:600;">&gt;</span>
@@ -132,7 +136,7 @@ canvas#uiCanvas{
       font-family:inherit;
       font-size:14px;
       caret-color:#22c55e;
-    " placeholder="USTAW GAZ 1 JA +0.55 · ? aktywne · ?? wszystkie · ??? manual · ?id info">
+    " placeholder="USTAW GAZ 1 JA +0.55 · ? aktywne · ?? wszystkie · ??? manual · EKSPORT zapis · CZYŚĆ">
     <div id="qcSuggest" style="
       position:absolute;
       bottom:42px;
@@ -1786,6 +1790,8 @@ function applyTheme(name){
   SYNTAX_COLORS = SYNTAX_THEMES[name === 'dark' ? 'dark' : 'light'];
   // Canvas background
   document.body.style.background = name === 'dark' ? '#0a0a10' : '#111';
+  // Sync konsoli tyldowej z motywem
+  if(typeof qcApplyTheme === 'function') try { qcApplyTheme(); } catch(_){}
   if(typeof renderUI === 'function') renderUI();
 }
 
@@ -5981,12 +5987,26 @@ function _unitFmt(unit, v, p){
 
 // Eksport — listuje wszystkie parametry, format user-facing.
 // Wywołać z konsoli tyldowej: `REG.dump()` lub komendą `?param` (TODO).
+// Pomocnik — limity mogą być statyczne lub funkcjami (dla dynamicznych jak getMaxParticlesByApi)
+function _resolveLimits(limits){
+  if(!limits) return null;
+  const r = (v)=>(typeof v === 'function' ? v() : v);
+  const out = { ...limits };
+  if(limits.logical){
+    out.logical = { min: r(limits.logical.min), max: r(limits.logical.max) };
+  }
+  if(limits.technical){
+    out.technical = { min: r(limits.technical.min), max: r(limits.technical.max) };
+  }
+  return out;
+}
+
 function _regDump(){
   return Object.entries(REG.params).map(([id, p]) => ({
     id,
     label: p.label,
     unit: p.unit || (p.type==='list' ? 'list' : p.type==='color' ? 'color' : p.type==='string' ? 'string' : 'unknown'),
-    limits: p.limits || null,
+    limits: _resolveLimits(p.limits),
     current: (typeof p.get === 'function') ? p.get() : null,
     formatted: (typeof p.get === 'function')
       ? (p.fmt ? p.fmt(p.get()) : _unitFmt(p.unit, p.get(), p))
@@ -6018,13 +6038,14 @@ function rebuildDebounced(delay=180){
 
 regParam({id:'sim.layers',label:'Gazy',type:'number',min:1,max:MAX_LAYERS,step:1,
   unit:'integer',
-  limits:{ logical:{min:1,max:8}, technical:{min:1,max:32},
-           note:'liczba aktywnych gazów; więcej = wolniej (każdy ma własną fizykę i sensory)' },
+  limits:{ logical:{min:1,max:MAX_LAYERS}, technical:{min:1,max:MAX_LAYERS},
+           note:'liczba aktywnych gazów (1..32); więcej = wolniej (każdy ma własną fizykę i sensory)' },
   get:()=>simState.layerCount,set:v=>{simState.layerCount=clamp(Math.round(v),1,MAX_LAYERS); if(selectedLayer>=simState.layerCount) selectedLayer=simState.layerCount-1; sanitizeGasParticleCounts(); invalidateCommonGpuCache(); rebuildDebounced(120); renderUI();}});
 regParam({id:'sim.perLayer',label:'Cząstki / gaz',type:'number',min:1,max:()=>getMaxPerLayerByApi(simState.layerCount),step:10000,
   unit:'count',
-  limits:{ logical:{min:1000,max:1000000}, technical:{min:1,max:12000000},
-           note:'cząstek na gaz; mnóż przez sim.layers dla totalu; ~12M total to plafon GPU' },
+  limits:{ logical:{min:1, max:()=>getMaxPerLayerByApi(simState.layerCount)},
+           technical:{min:1, max:()=>getMaxParticlesByApi()},
+           note:'cząstek na gaz; logical max = MAX_GPU/layers, technical = MAX_GPU; mnóż przez sim.layers dla totalu' },
   get:()=>Math.round(getTotalParticles()/Math.max(1,simState.layerCount)),set:v=>{const next=clamp(Math.round(v),1,getMaxPerLayerByApi(simState.layerCount)); for(let i=0;i<simState.layerCount;i++) simState.gases[i].particleCount=next; sanitizeGasParticleCounts(); rebuildDebounced(180); renderUI();}});
 regParam({id:'sim.decay',label:'Zanikanie śladu',type:'number',min:0,max:255,step:1,
   unit:'integer',
@@ -6251,7 +6272,7 @@ function registerRuleParams(){
         fmt:v=>(v/100).toFixed(2),
         get:()=>Math.round((rule().actVal??0)*100), set:v=>{ rule().actVal=v/100; changed(); }});
       regParam({id:`g${gi}.rule${ri}.actTargetGas`,label:'Gaz docelowy',type:'number',min:1,max:MAX_LAYERS,step:1,
-        unit:'integer', limits:{ logical:{min:1,max:8}, technical:{min:1,max:32}, note:'docelowy gaz dla akcji MIGRUJ' },
+        unit:'integer', limits:{ logical:{min:1,max:MAX_LAYERS}, technical:{min:1,max:MAX_LAYERS}, note:'docelowy gaz dla akcji MIGRUJ (1..32)' },
         fmt:v=>`gaz ${v}`,
         get:()=>(rule().actTarget|0)+1, set:v=>{ rule().actTarget=(v|0)-1; changed(); }});
       regParam({id:`g${gi}.rule${ri}.actTargetTele`,label:'Cel teleportu',type:'list',opts:RULE_TELEPORT_OPTS,
@@ -6444,7 +6465,9 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     get:()=>g().field.partOfCommon ?? false,set:v=>{g().field.partOfCommon = !!v; layersDirty=true; writeLayerData(false);}});
   regParam({id:`g${gi}.particleCount`,label:'Cząstki',type:'number',min:1,max:()=>getGasParticleBudget(gi),step:1000,
     unit:'count',
-    limits:{ logical:{min:1000,max:1000000}, technical:{min:1,max:12000000}, note:'cząstek w tym gazie; ograniczone budżetem total (suma wszystkich gazów)' },
+    limits:{ logical:{min:1, max:()=>getGasParticleBudget(gi)},
+             technical:{min:1, max:()=>getMaxParticlesByApi()},
+             note:'cząstek w tym gazie; logical max = MAX_GPU − cząstki innych gazów; technical = MAX_GPU sam dla siebie' },
     get:()=>g().particleCount||1,set:v=>{g().particleCount=clamp(Math.round(v)||1,1,getGasParticleBudget(gi)); sanitizeGasParticleCounts(); rebuildDebounced(120); renderUI();}});
   regParam({id:`g${gi}.f.bits`,label:'Głębia bitowa',type:'number',min:1,max:28,step:1,
     unit:'integer',
@@ -12412,21 +12435,34 @@ let _qcSugIdx = 0;
 let _qcSugList = [];
 let _qcExecuting = false;   // true gdy konsola właśnie wykonuje komendę — żeby uniknąć podwójnego renderu
 
+// Theme-aware color palette for log entries. Switched by qcApplyTheme().
+const _qcPalettes = {
+  dark: {
+    cmd:'#fff', ok:'#22c55e', out:'#9bd1ff', err:'#f87171',
+    user:'#fbbf24', scheduler:'#a78bfa', fiszka:'#34d399',
+    rule:'#f472b6', import:'#60a5fa', genesis:'#94a3b8',
+    dim:'#7a9bb8', accent:'#fbbf24', body:'#cce6ff',
+  },
+  light: {
+    cmd:'#0a0e16', ok:'#16a34a', out:'#33507a', err:'#dc2626',
+    user:'#d97706', scheduler:'#7c3aed', fiszka:'#059669',
+    rule:'#db2777', import:'#2563eb', genesis:'#64748b',
+    dim:'#94a3b8', accent:'#d97706', body:'#1a2233',
+  }
+};
+
 function qcRenderLog(){
   if(!qcLog) return;
-  const colors = { cmd:'#fff', ok:'#22c55e', out:'#9bd1ff', err:'#f87171' };
+  const pal = _qcPalettes[qcConsoleTheme] || _qcPalettes.dark;
+  const colors = { cmd:pal.cmd, ok:pal.ok, out:pal.out, err:pal.err };
   const srcColors = {
-    user:'#fbbf24',      // żółty — z konsoli/terminala
-    scheduler:'#a78bfa', // fiolet — Biblia odtwarza
-    fiszka:'#34d399',    // mięta — z fiszki
-    rule:'#f472b6',      // róż — z reguły
-    import:'#60a5fa',    // niebieski — import
-    genesis:'#94a3b8',   // szary — genesis dump
+    user:pal.user, scheduler:pal.scheduler, fiszka:pal.fiszka,
+    rule:pal.rule, import:pal.import, genesis:pal.genesis,
   };
   const html = termState.history.slice(-200).map(e => {
-    const c = colors[e.type] || '#cce6ff';
-    const prefix = e.type === 'cmd' ? '<span style="color:#22c55e">&gt; </span>' : '';
-    const srcCol = srcColors[e.source] || '#6b7280';
+    const c = colors[e.type] || pal.body;
+    const prefix = e.type === 'cmd' ? `<span style="color:${pal.ok}">&gt; </span>` : '';
+    const srcCol = srcColors[e.source] || pal.dim;
     const srcTag = e.source ? `<span style="color:${srcCol}; font-size:10px; opacity:0.75;">[${e.source}${e.frame!=null?' f'+e.frame:''}]</span> ` : '';
     const txt = String(e.text || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
     return `<div style="color:${c}">${srcTag}${prefix}${txt}</div>`;
@@ -12454,22 +12490,65 @@ function qcUpdateSuggest(){
 }
 
 function qcOpen(){
-  // Defensywnie odbieramy focus innym inputom — żeby nie dublować Enter handlera
   if(termInput && document.activeElement === termInput) termInput.blur();
   if(termState) termState.inputFocused = false;
+  // Theme sync — read current app theme and adjust console colors
+  qcApplyTheme();
   quakeConsole.style.display = 'flex';
+  // Smooth slide-down animation (CSS transition wire'd via transform)
+  quakeConsole.style.transform = 'translateY(-100%)';
+  quakeConsole.style.opacity = '0';
+  requestAnimationFrame(()=>{
+    quakeConsole.style.transform = 'translateY(0)';
+    quakeConsole.style.opacity = '1';
+  });
   qcRenderLog();
-  setTimeout(()=>qcInput.focus(), 20);
+  setTimeout(()=>qcInput.focus(), 60);
 }
 function qcClose(){
-  quakeConsole.style.display = 'none';
-  qcSuggest.style.display = 'none';
+  // Slide-up animation, then hide
+  quakeConsole.style.transform = 'translateY(-100%)';
+  quakeConsole.style.opacity = '0';
+  setTimeout(()=>{
+    quakeConsole.style.display = 'none';
+    qcSuggest.style.display = 'none';
+  }, 180);
   qcInput.blur();
 }
 function qcToggle(){
-  if(quakeConsole.style.display === 'flex') qcClose();
+  if(quakeConsole.style.display === 'flex' && quakeConsole.style.transform !== 'translateY(-100%)') qcClose();
   else qcOpen();
 }
+
+// Sync console color scheme with app theme (light/dark)
+function qcApplyTheme(){
+  const dark = (typeof themeState !== 'undefined' && themeState && themeState.dark);
+  if(dark){
+    quakeConsole.style.background = 'rgba(8, 10, 16, 0.93)';
+    quakeConsole.style.borderBottom = '2px solid rgba(120, 180, 255, 0.35)';
+    quakeConsole.style.color = '#cce6ff';
+    qcInput.style.color = '#fff';
+    qcInput.style.caretColor = '#22c55e';
+    qcSuggest.style.background = 'rgba(20, 24, 32, 0.96)';
+    qcSuggest.style.border = '1px solid rgba(120, 180, 255, 0.25)';
+    qcSuggest.style.color = '#9bd1ff';
+    qcConsoleTheme = 'dark';
+  } else {
+    quakeConsole.style.background = 'rgba(248, 250, 254, 0.96)';
+    quakeConsole.style.borderBottom = '2px solid rgba(40, 80, 160, 0.25)';
+    quakeConsole.style.color = '#1a2233';
+    qcInput.style.color = '#0a0e16';
+    qcInput.style.caretColor = '#16a34a';
+    qcSuggest.style.background = 'rgba(255, 255, 255, 0.98)';
+    qcSuggest.style.border = '1px solid rgba(40, 80, 160, 0.15)';
+    qcSuggest.style.color = '#33507a';
+    qcConsoleTheme = 'light';
+  }
+  // Re-render log to apply new colors
+  qcRenderLog();
+}
+
+let qcConsoleTheme = 'dark';
 
 // Tylda globalnie otwiera/zamyka — działa nawet gdy focus jest gdzie indziej
 window.addEventListener('keydown', (e)=>{
@@ -12491,13 +12570,67 @@ qcInput.addEventListener('keydown', (e)=>{
     e.stopPropagation();   // zablokuj bubbling do innych listenerów (termInput, LabTextArea)
     const cmd = qcInput.value.trim();
     if(cmd){
+      // ── EKSPORT / SAVE LOG — pobierz log konsoli jako .txt ───────────
+      const cmdU = cmd.toUpperCase();
+      if(cmdU === 'EKSPORT' || cmdU === 'SAVE LOG' || cmdU === 'EXPORT' || cmdU === 'DUMP'){
+        _qcCmdHistory.push(cmd);
+        try {
+          // Złóż tekst — wszystko co jest w qcLog (DOM elementy) plus historia termState
+          const lines = [];
+          lines.push(`# ŚN1E TPX — eksport konsoli`);
+          lines.push(`# data:  ${new Date().toISOString()}`);
+          lines.push(`# seed:  ${(typeof sessionSeedHex === 'function') ? sessionSeedHex() : 'unknown'}`);
+          lines.push(`# frame: f${(typeof _frameCount !== 'undefined') ? _frameCount : '?'}`);
+          lines.push(`# gazy:  ${(typeof simState !== 'undefined') ? simState.layerCount : '?'}`);
+          lines.push('');
+          lines.push('─── LOG ───');
+          // Iteruj po DOM elementach qcLog — to są wszystkie wyświetlone wpisy
+          // (włącznie z dumpami ?/??/??? które omijają termState.history)
+          for(const child of qcLog.children){
+            const txt = child.textContent || '';
+            lines.push(txt);
+          }
+          const blob = new Blob([lines.join('\n')], {type:'text/plain;charset=utf-8'});
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          const seedFrag = (typeof sessionSeedHex === 'function') ? sessionSeedHex().slice(0,8) : 'session';
+          const stamp = new Date().toISOString().replace(/[:T.]/g,'-').slice(0,19);
+          a.href = url;
+          a.download = `snie-konsola-${seedFrag}-${stamp}.txt`;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          setTimeout(()=>URL.revokeObjectURL(url), 1000);
+          _qcPushDirect(`✓ Wyeksportowano log: ${a.download} (${lines.length} linii)`, 'header');
+        } catch(err){
+          _qcPushDirect(`Błąd eksportu: ${err.message || err}`, 'err');
+        }
+        qcInput.value = ''; _qcHistoryIdx = -1;
+        return;
+      }
+      // ── CZYŚĆ / CLEAR — wyczyść qcLog (zostawia termState.history nietknięte) ─
+      if(cmdU === 'CZYŚĆ' || cmdU === 'CZYSC' || cmdU === 'CLEAR' || cmdU === 'CLS'){
+        _qcCmdHistory.push(cmd);
+        qcLog.innerHTML = '';
+        _qcPushDirect('Konsola wyczyszczona. (termState.history zachowane)', 'dim');
+        qcInput.value = ''; _qcHistoryIdx = -1;
+        return;
+      }
       // ── Komendy ? — hierarchia pomocy (renderują się BEZPOŚREDNIO do qcLog,
       //   omijając termState.history żeby nie cięło na 120 wpisach) ────────
-      const _qcPushDirect = (text, color)=>{
+      const _qcPushDirect = (text, semantic)=>{
         if(!qcLog) return;
+        const pal = _qcPalettes[qcConsoleTheme] || _qcPalettes.dark;
+        // semantic: 'header' (accent), 'body' (main), 'dim' (note) — falls back to hex if exact color
+        const color = (typeof semantic === 'string' && semantic.startsWith('#')) ? semantic
+                    : semantic === 'header' ? pal.accent
+                    : semantic === 'body'   ? pal.body
+                    : semantic === 'dim'    ? pal.dim
+                    : semantic === 'err'    ? pal.err
+                    : pal.body;
         const txt = String(text||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
         const div = document.createElement('div');
-        div.style.color = color || '#9bd1ff';
+        div.style.color = color;
         div.style.whiteSpace = 'pre';
         div.style.fontFamily = '"JetBrains Mono","Courier New",ui-monospace,monospace';
         div.textContent = txt;
@@ -12514,10 +12647,10 @@ qcInput.addEventListener('keydown', (e)=>{
           if(!m) return true;
           return parseInt(m[1]) < activeN;
         });
-        _qcPushDirect(`── ? · ${filtered.length} params (${activeN} aktywnych gazów) · '??' = wszystkie sloty · '???' = manual ──`, '#9bd1ff');
+        _qcPushDirect(`── ? · ${filtered.length} params (${activeN} aktywnych gazów) · '??' = wszystkie sloty · '???' = manual ──`, 'header');
         for(const p of filtered){
           const lim = p.limits?.logical ? `[${p.limits.logical.min}..${p.limits.logical.max}]` : '';
-          _qcPushDirect(`  ${p.id.padEnd(34)} ${(p.unit||'?').padEnd(11)} ${(p.formatted ?? '—').padEnd(14)} ${lim}`, '#cce6ff');
+          _qcPushDirect(`  ${p.id.padEnd(34)} ${(p.unit||'?').padEnd(11)} ${(p.formatted ?? '—').padEnd(14)} ${lim}`, 'body');
         }
         qcInput.value = ''; _qcHistoryIdx = -1;
         return;
@@ -12525,10 +12658,10 @@ qcInput.addEventListener('keydown', (e)=>{
       if(cmd === '??'){
         _qcCmdHistory.push(cmd);
         const dump = REG.dump();
-        _qcPushDirect(`── ?? · ${dump.length} params (wszystkie ${MAX_LAYERS} slotów gazów) ──`, '#9bd1ff');
+        _qcPushDirect(`── ?? · ${dump.length} params (wszystkie ${MAX_LAYERS} slotów gazów) ──`, 'header');
         for(const p of dump){
           const lim = p.limits?.logical ? `[${p.limits.logical.min}..${p.limits.logical.max}]` : '';
-          _qcPushDirect(`  ${p.id.padEnd(34)} ${(p.unit||'?').padEnd(11)} ${(p.formatted ?? '—').padEnd(14)} ${lim}`, '#cce6ff');
+          _qcPushDirect(`  ${p.id.padEnd(34)} ${(p.unit||'?').padEnd(11)} ${(p.formatted ?? '—').padEnd(14)} ${lim}`, 'body');
         }
         qcInput.value = ''; _qcHistoryIdx = -1;
         return;
@@ -12538,15 +12671,21 @@ qcInput.addEventListener('keydown', (e)=>{
         const dump = REG.dump();
         const seen = new Map();
         for(const p of dump){
-          const canon = p.id.replace(/^g\d+\./, 'g*.');
+          // Canonicalize: g\d+ → g*, goal\d+ → goal*, rule\d+ → rule*
+          // (per-gas / per-goal / per-rule sloty pokazujemy jako jeden wpis)
+          const canon = p.id
+            .replace(/^g\d+\./, 'g*.')
+            .replace(/^goal\d+\./, 'goal*.')
+            .replace(/\.rule\d+\./, '.rule*.')
+            .replace(/\.w\d+$/, '.w*');   // goal*.w<N> → goal*.w*
           if(!seen.has(canon)) seen.set(canon, { ...p, id: canon });
         }
         const manual = Array.from(seen.values());
-        _qcPushDirect(`── ??? · MANUAL · ${manual.length} unikalnych parametrów ──`, '#9bd1ff');
+        _qcPushDirect(`── ??? · MANUAL · ${manual.length} unikalnych parametrów ──`, 'header');
         for(const p of manual){
           const lim = p.limits?.logical ? `[${p.limits.logical.min}..${p.limits.logical.max}]` : '';
-          _qcPushDirect(`  ${p.id.padEnd(36)} ${(p.unit||'?').padEnd(11)} ${lim}`, '#cce6ff');
-          if(p.limits?.note) _qcPushDirect(`      ${p.limits.note}`, '#7a9bb8');
+          _qcPushDirect(`  ${p.id.padEnd(36)} ${(p.unit||'?').padEnd(11)} ${lim}`, 'body');
+          if(p.limits?.note) _qcPushDirect(`      ${p.limits.note}`, 'dim');
         }
         qcInput.value = ''; _qcHistoryIdx = -1;
         return;
@@ -12557,17 +12696,18 @@ qcInput.addEventListener('keydown', (e)=>{
         const id = rawId.replace(/^g\*\./, 'g0.');
         const p = REG.params[id];
         if(p){
-          _qcPushDirect(`── ${p.id} ──`, '#fbbf24');
-          _qcPushDirect(`  label:   ${p.label}`, '#cce6ff');
-          _qcPushDirect(`  unit:    ${p.unit || '?'}`, '#cce6ff');
-          _qcPushDirect(`  current: ${p.fmt ? p.fmt(p.get()) : _unitFmt(p.unit, p.get(), p)}`, '#cce6ff');
-          if(p.limits){
-            if(p.limits.logical)   _qcPushDirect(`  logical: [${p.limits.logical.min}..${p.limits.logical.max}]`, '#cce6ff');
-            if(p.limits.technical) _qcPushDirect(`  tech:    [${p.limits.technical.min}..${p.limits.technical.max}]`, '#cce6ff');
-            if(p.limits.note)      _qcPushDirect(`  note:    ${p.limits.note}`, '#7a9bb8');
+          const lim = _resolveLimits(p.limits);
+          _qcPushDirect(`── ${p.id} ──`, 'header');
+          _qcPushDirect(`  label:   ${p.label}`, 'body');
+          _qcPushDirect(`  unit:    ${p.unit || '?'}`, 'body');
+          _qcPushDirect(`  current: ${p.fmt ? p.fmt(p.get()) : _unitFmt(p.unit, p.get(), p)}`, 'body');
+          if(lim){
+            if(lim.logical)   _qcPushDirect(`  logical: [${lim.logical.min}..${lim.logical.max}]`, 'body');
+            if(lim.technical) _qcPushDirect(`  tech:    [${lim.technical.min}..${lim.technical.max}]`, 'body');
+            if(lim.note)      _qcPushDirect(`  note:    ${lim.note}`, 'dim');
           }
         } else {
-          _qcPushDirect(`Nieznany parametr: ${id}`, '#f87171');
+          _qcPushDirect(`Nieznany parametr: ${id}`, 'err');
         }
         qcInput.value = ''; _qcHistoryIdx = -1;
         return;
