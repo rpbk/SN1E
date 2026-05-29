@@ -132,7 +132,7 @@ canvas#uiCanvas{
       font-family:inherit;
       font-size:14px;
       caret-color:#22c55e;
-    " placeholder="USTAW GAZ 1 JA +0.55 · Tab=podpowiedź · ↑↓=historia · Esc=zamknij">
+    " placeholder="USTAW GAZ 1 JA +0.55 · ? = audyt params · ?id = info o param · Esc = zamknij">
     <div id="qcSuggest" style="
       position:absolute;
       bottom:42px;
@@ -5895,7 +5895,95 @@ let _probkaDebounce = null;
 function updateSensorViz(){ const gi=selectedLayer; drawDnaVizInto(dnaMini, gi, 100, 'toroid'); drawSensorVizInto(sensorMini, gi, 100); drawCommonVizInto(commonMini, 100); }
 function mountPreviewCanvases(){} // IMGUI handles previews directly
 
-const REG = {params:{}};
+// ══════════════════════════════════════════════════════════════════════════
+//  SYSTEM JEDNOSTEK ŚN1E (UNITS)  — refactor 1.1 ku porządkowi semantycznemu
+// ══════════════════════════════════════════════════════════════════════════
+//
+//  Każdy parametr w `regParam` może deklarować `unit` i `limits`. Format
+//  wyświetlania jest auto-wybierany na podstawie unit, ale custom `fmt` ma
+//  pierwszeństwo (kompatybilność wstecz). `limits.logical` to sensowne
+//  granice; `limits.technical` to bezpieczne granice (overrun = bug/crash).
+//
+//  KLASY semantyczne (filozofia):
+//   A  · 'bias'        — [-1, 0, +1] float. Bias percepcyjny / waga znormalizowana.
+//                        Format: '+0.55' / '-0.30' / 'obojętny'.
+//                        Sens: -1=max niechęć, 0=obojętność, +1=max pociąg.
+//   B  · 'world'       — [0, 1] float. Pozycja w świecie, kolor, energia, alpha.
+//                        Format: '0.450'.
+//   A' · 'multiplier'  — float > 0 (typ. 0.05..20). Mnożnik wokół 1 (×).
+//                        Format: '×1.00'.
+//   C  · 'integer'     — int z limitami. Liczba obiektów, głębokość drzewa.
+//                        Format: '12' lub custom (np. 'd3 · 15 węzłów').
+//   C  · 'angle'       — int w stopniach, -360..+360. Format: '90°'.
+//   C  · 'count'       — int (zwykle 0..N). Format: lokalizowana liczba.
+//   D  · 'switch'      — bool 0/1. Ma opts: ['—', '✓'].
+//   D  · 'list'        — int index w opts[].
+//   E  · 'emergent'    — float, akumulator (anxiety/character/age/memory).
+//                        Może być log/linear. Format zależny od subUnit.
+//   X  · 'string'      — tekst (np. maska bitowa).
+//   X  · 'color'       — hex string.
+//
+//  LIMITY:
+//   {
+//     logical:   {min, max},   // sensowne, semantyczne — może oznaczać "to już bez sensu"
+//     technical: {min, max},   // sztywne, GPU/JS — przekroczenie = crash/glitch
+//     note: 'opis dlaczego taki limit'
+//   }
+//
+//  Przykład:
+//   regParam({
+//     id: 'g0.s.selfBias', label: 'JA · chcę swoich',
+//     unit: 'bias',
+//     limits: { logical:{min:-1,max:+1}, technical:{min:-10,max:+10},
+//               note: 'poza ±1 traci sens semantyczny (max już osiągnięty)' },
+//     type: 'number', min:-100, max:100, step:1,   // UI sliderowy
+//     get: ()=>..., set: v=>...
+//   });
+//
+//  DUMP — `REG.dump()` zwraca array zrozumiały dla user-facing dokumentacji:
+//   [{id, label, unit, limits, currentValue}, ...]
+//   Otwarte w konsoli tyldowej komendą `?` (TODO).
+//
+// ══════════════════════════════════════════════════════════════════════════
+
+// Autoformat na podstawie unit. Custom `fmt` ma pierwszeństwo.
+function _unitFmt(unit, v){
+  if(v === undefined || v === null) return '—';
+  switch(unit){
+    case 'bias': {
+      const n = Number(v);
+      if(!Number.isFinite(n) || n === 0) return 'obojętny';
+      return (n > 0 ? '+' : '') + n.toFixed(2);
+    }
+    case 'world':      return Number(v).toFixed(3);
+    case 'multiplier': return '×' + Number(v).toFixed(2);
+    case 'angle':      return Math.round(Number(v)) + '°';
+    case 'integer':
+    case 'count':      return Number(v).toLocaleString('en-US').replace(/,/g,' ');
+    case 'switch':     return v ? 'ON' : 'OFF';
+    case 'emergent':   return Number(v).toFixed(3);
+    case 'string':     return String(v);
+    case 'color':      return String(v);
+    default:           return String(v);
+  }
+}
+
+// Eksport — listuje wszystkie parametry, format user-facing.
+// Wywołać z konsoli tyldowej: `REG.dump()` lub komendą `?param` (TODO).
+function _regDump(){
+  return Object.entries(REG.params).map(([id, p]) => ({
+    id,
+    label: p.label,
+    unit: p.unit || (p.type==='list' ? 'list' : p.type==='color' ? 'color' : p.type==='string' ? 'string' : 'unknown'),
+    limits: p.limits || null,
+    current: (typeof p.get === 'function') ? p.get() : null,
+    formatted: (typeof p.get === 'function')
+      ? (p.fmt ? p.fmt(p.get()) : _unitFmt(p.unit, p.get()))
+      : null,
+  }));
+}
+
+const REG = {params:{}, dump: _regDump, fmt: _unitFmt};
 function regParam(def){
   // Auto-wrap setter to log every param change into session log
   if(def.set){
@@ -5904,7 +5992,7 @@ function regParam(def){
   }
   REG.params[def.id]=def;
 }
-function pRow(id,extra){ const p=REG.params[id]; if(!p) return null; const base={label:p.label,_pid:id,...(extra||{})}; if(p.type==='list') return {...base,type:'list',opts:p.opts,get:p.get,set:p.set}; if(p.type==='number') return {...base,type:'number',min:typeof p.min==='function'?p.min():p.min,max:typeof p.max==='function'?p.max():p.max,step:p.step||1,fmt:p.fmt,get:p.get,set:p.set}; if(p.type==='color') return {...base,type:'color',get:p.get,set:p.set}; return null; }
+function pRow(id,extra){ const p=REG.params[id]; if(!p) return null; const base={label:p.label,_pid:id,...(extra||{})}; const _fmt = p.fmt || (p.unit ? (v)=>_unitFmt(p.unit, v) : undefined); if(p.type==='list') return {...base,type:'list',opts:p.opts,get:p.get,set:p.set}; if(p.type==='number') return {...base,type:'number',min:typeof p.min==='function'?p.min():p.min,max:typeof p.max==='function'?p.max():p.max,step:p.step||1,fmt:_fmt,get:p.get,set:p.set}; if(p.type==='color') return {...base,type:'color',get:p.get,set:p.set}; return null; }
 
 // Debounced rebuild — prevents stuttering when dragging perLayer/layers slider
 let _rebuildTimer = null;
@@ -6211,31 +6299,55 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
   regParam({id:`g${gi}.f.bits`,label:'Głębia bitowa',type:'number',min:1,max:28,step:1,get:()=>g().field.bits,set:v=>{g().field.bits=v; layersDirty=true; writeLayerData(false); invalidateCommonGpuCache(); updateSensorViz();}});
   regParam({id:`g${gi}.s.preset`,label:'Preset sensora',type:'list',opts:SENSOR_PRESETS.map(p=>p.lbl),get:()=>SENSOR_PRESETS.findIndex(p=>p.id===g().sampler.preset),set:v=>{g().sampler.preset=SENSOR_PRESETS[v].id; layersDirty=true; writeLayerData(false); updateSensorViz(); renderUI();}});
   regParam({id:`g${gi}.s.wDna`,label:'DNA · waga',type:'number',min:-100,max:100,step:1,
+    unit:'bias',
+    limits:{ logical:{min:-1,max:+1}, technical:{min:-10,max:+10},
+             note:'-1=maxymalnie odpychany od DNA, 0=ignorowany, +1=maxymalnie pociągany' },
     fmt:v=>v===0?'ignore':(v>0?'+':'')+(v/100).toFixed(2),
     get:()=>Math.round((g().sampler.wDna||0)*100/500*100),  // skala starych do -100..100
     set:v=>{g().sampler.wDna=v/100*5; layersDirty=true; writeLayerData(false); updateSensorViz();}});
   regParam({id:`g${gi}.s.normDna`,label:'Normalizuj DNA',type:'list',opts:['OFF · surowy','ON · [-1,+1]'],
+    unit:'switch',
+    limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'OFF: signal raw, ON: znormalizowany do [-1,+1]' },
     get:()=>(g().sampler.normalizeDna) ? 1 : 0,
     set:v=>{ g().sampler.normalizeDna=!!v; layersDirty=true; writeLayerData(false); }});
   regParam({id:`g${gi}.s.wTrail`,label:'Ślad · waga',type:'number',min:-100,max:100,step:1,
+    unit:'bias',
+    limits:{ logical:{min:-1,max:+1}, technical:{min:-10,max:+10},
+             note:'-1=uciekam od śladów, 0=ignoruję, +1=podążam za śladami' },
     fmt:v=>v===0?'ignore':(v>0?'+':'')+(v/100).toFixed(2),
     get:()=>Math.round((g().sampler.wTrail||0)*100/500*100),
     set:v=>{g().sampler.wTrail=v/100*5; layersDirty=true; writeLayerData(false); updateSensorViz();}});
-  regParam({id:`g${gi}.s.trailMode`,label:'Tryb śladu',type:'list',opts:TRAIL_OPTIONS.map(o=>o.lbl),get:()=>Math.max(0,TRAIL_OPTIONS.findIndex(o=>o.v===(g().sampler.trailMode||'raw'))),set:v=>{g().sampler.trailMode=TRAIL_OPTIONS[v].v; layersDirty=true; writeLayerData(false);}});
-  regParam({id:`g${gi}.s.zeroSense`,label:'Czujnik zera',type:'list',opts:['Surowy','Bezwładność'],get:()=>g().sampler.zeroSense==='inertia'?1:0,set:v=>{g().sampler.zeroSense=v?'inertia':'raw'; layersDirty=true; writeLayerData(false); renderUI();}});
-  // TRYB ŚLADU — jak interpretuję cudzą obecność w trail
-  // raw: absolutna wartość kanału (dotychczasowe zachowanie, nigdy nie usuwać)
-  // territory: dominacja mojego kanału — szukam gdzie jestem u siebie (moje terytorium)
-  regParam({id:`g${gi}.s.scale`,label:'Zasięg sensora',type:'number',min:5,max:1000,step:5,fmt:v=>(v/100).toFixed(2)+'x',get:()=>Math.round((g().sampler.sensorScale||1)*100),set:v=>{g().sampler.sensorScale=v/100; layersDirty=true; writeLayerData(false); updateSensorViz();}});
+  regParam({id:`g${gi}.s.trailMode`,label:'Tryb śladu',type:'list',opts:TRAIL_OPTIONS.map(o=>o.lbl),
+    unit:'list',
+    limits:{ logical:{min:0,max:3}, technical:{min:0,max:3}, note:'0=Surowy 1=Terytorium 2=Mieszanina 3=Cosinus' },
+    get:()=>Math.max(0,TRAIL_OPTIONS.findIndex(o=>o.v===(g().sampler.trailMode||'raw'))),set:v=>{g().sampler.trailMode=TRAIL_OPTIONS[v].v; layersDirty=true; writeLayerData(false);}});
+  regParam({id:`g${gi}.s.zeroSense`,label:'Czujnik zera',type:'list',opts:['Surowy','Bezwładność'],
+    unit:'list',
+    limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'jak reagować gdy signal sensora = 0' },
+    get:()=>g().sampler.zeroSense==='inertia'?1:0,set:v=>{g().sampler.zeroSense=v?'inertia':'raw'; layersDirty=true; writeLayerData(false); renderUI();}});
+  regParam({id:`g${gi}.s.scale`,label:'Zasięg sensora',type:'number',min:5,max:1000,step:5,
+    unit:'multiplier',
+    limits:{ logical:{min:0.05,max:5.0}, technical:{min:0.05,max:10.0},
+             note:'mnożnik długości ramion drzewa sensora; poza ~5× drzewo wychodzi z ekranu' },
+    fmt:v=>(v/100).toFixed(2)+'×',get:()=>Math.round((g().sampler.sensorScale||1)*100),set:v=>{g().sampler.sensorScale=v/100; layersDirty=true; writeLayerData(false); updateSensorViz();}});
   regParam({id:`g${gi}.s.selfBias`,label:'JA · chcę swoich',type:'number',min:-100,max:100,step:1,
+    unit:'bias',
+    limits:{ logical:{min:-1,max:+1}, technical:{min:-10,max:+10},
+             note:'-1=stronię od kolonii własnego koloru, 0=obojętny, +1=lecę do swoich' },
     fmt:v=>v===0?'obojętny':(v>0?'+':'')+(v/100).toFixed(2),
     get:()=>Math.round((g().sampler.selfBias??1.0)*100),
     set:v=>{g().sampler.selfBias=v/100; layersDirty=true; writeLayerData(false);}});
   regParam({id:`g${gi}.s.otherBias`,label:'NIE JA · chcę obcych',type:'number',min:-100,max:100,step:1,
+    unit:'bias',
+    limits:{ logical:{min:-1,max:+1}, technical:{min:-10,max:+10},
+             note:'-1=terytorialny (odpycham obcych), 0=obojętny, +1=towarzyski (lecę do obcych)' },
     fmt:v=>v===0?'obojętny':(v>0?'+':'')+(v/100).toFixed(2),
     get:()=>Math.round((g().sampler.otherBias??-0.3)*100),
     set:v=>{g().sampler.otherBias=v/100; layersDirty=true; writeLayerData(false);}});
   regParam({id:`g${gi}.s.emptyBias`,label:'NIC · chcę pustki',type:'number',min:-100,max:100,step:1,
+    unit:'bias',
+    limits:{ logical:{min:-1,max:+1}, technical:{min:-10,max:+10},
+             note:'-1=boję się pustki, 0=obojętny, +1=eksplorator (lecę do pustych miejsc)' },
     fmt:v=>v===0?'obojętny':(v>0?'+':'')+(v/100).toFixed(2),
     get:()=>Math.round((g().sampler.emptyBias??0.0)*100),
     set:v=>{g().sampler.emptyBias=v/100; layersDirty=true; writeLayerData(false);}});
@@ -12109,6 +12221,43 @@ qcInput.addEventListener('keydown', (e)=>{
     e.stopPropagation();   // zablokuj bubbling do innych listenerów (termInput, LabTextArea)
     const cmd = qcInput.value.trim();
     if(cmd){
+      // Komenda specjalna ? = audyt parametrów (lista wszystkich z unitami/limitami)
+      if(cmd === '?' || cmd.toUpperCase() === 'POMOC' || cmd.toUpperCase() === 'HELP'){
+        _qcCmdHistory.push(cmd);
+        const dump = REG.dump();
+        termPush(`── ${dump.length} parametrów (id · unit · current · limits) ──`, 'out', 'user');
+        for(const p of dump){
+          const lim = p.limits?.logical ? `[${p.limits.logical.min}..${p.limits.logical.max}]` : '';
+          termPush(`  ${p.id.padEnd(34)} ${(p.unit||'?').padEnd(11)} ${p.formatted ?? '—'} ${lim}`, 'out', 'user');
+        }
+        qcInput.value = '';
+        _qcHistoryIdx = -1;
+        qcRenderLog();
+        return;
+      }
+      // Komenda specjalna ?<id> = info o konkretnym parametrze
+      if(cmd.startsWith('?')){
+        _qcCmdHistory.push(cmd);
+        const id = cmd.slice(1).trim();
+        const p = REG.params[id];
+        if(p){
+          termPush(`── ${p.id} ──`, 'out', 'user');
+          termPush(`  label:   ${p.label}`, 'out', 'user');
+          termPush(`  unit:    ${p.unit || '?'}`, 'out', 'user');
+          termPush(`  current: ${p.fmt ? p.fmt(p.get()) : _unitFmt(p.unit, p.get())}`, 'out', 'user');
+          if(p.limits){
+            if(p.limits.logical)   termPush(`  logical: [${p.limits.logical.min}..${p.limits.logical.max}]`, 'out', 'user');
+            if(p.limits.technical) termPush(`  tech:    [${p.limits.technical.min}..${p.limits.technical.max}]`, 'out', 'user');
+            if(p.limits.note)      termPush(`  note:    ${p.limits.note}`, 'out', 'user');
+          }
+        } else {
+          termPush(`Nieznany parametr: ${id}`, 'err', 'user');
+        }
+        qcInput.value = '';
+        _qcHistoryIdx = -1;
+        qcRenderLog();
+        return;
+      }
       _qcCmdHistory.push(cmd);
       if(_qcCmdHistory.length > 200) _qcCmdHistory.shift();
       _qcExecuting = true;
