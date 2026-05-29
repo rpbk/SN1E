@@ -1639,7 +1639,47 @@ const UI_COLORS = {
 //  inne kolory derywują się od niego — pełna parametryczność.
 // ══════════════════════════════════════════════════════════════════════════
 
-// Domyślne ustawienia palety — zachowują "obecny" wygląd (graphit/żółty/róż)
+// ══════════════════════════════════════════════════════════════════════════
+//  BRAND PALETTE — sztywne kolory dla "diagnostic surface":
+//   · Konsola tyldowa (~) — komunikacja z silnikiem
+//   · Biblia syntax — log poleceń i wyników
+//   · Sensor preview — drzewo cząstki (overlay)
+//   · Overlay symulacji — cele, emitery, granice świata
+//
+//  Te 4 powierzchnie tworzą "system info layer" — diagnostykę, nie content.
+//  Sztywna paleta = stała czytelność niezależnie od kolorystyki UI usera.
+//  Semantyka: kolory są związane z TYPEM komunikacji, nie estetyką.
+//
+//  SEMANTYKA:
+//   info       — niebieski (#5BA3D9)    standardowa informacja, czytelna
+//   accent     — żółty   (#F0C13B)      "ja to wpisałem", podświetlenie
+//   ok         — zielony (#5FBA7D)      sukces, OK, działa
+//   warn       — pomarańczowy (#E89545) ostrzeżenie, niewykonane
+//   err        — czerwony (#D85555)     błąd, sprzeczność
+//   replay     — fiolet  (#A578D9)      odtwarzane z biblii/scheduler
+//   ghost      — szary   (#7A8597)      drugorzędne, dim, metadata
+//   self       — różowy  (#E07AB0)      "fiszka", "moje", autorskie
+//   spirit     — turkus  (#5FB4B4)      cel, emiter, "esencja symulacji"
+//   bg-dark    — grafit  (#1A1F2A)      tło konsoli na ciemnym
+//   bg-light   — papier  (#F4F6FA)      tło konsoli na jasnym
+// ══════════════════════════════════════════════════════════════════════════
+const BRAND = {
+  info:    '#5BA3D9',
+  accent:  '#F0C13B',
+  ok:      '#5FBA7D',
+  warn:    '#E89545',
+  err:     '#D85555',
+  replay:  '#A578D9',
+  ghost:   '#7A8597',
+  self:    '#E07AB0',
+  spirit:  '#5FB4B4',
+  bgDark:  '#1A1F2A',
+  bgLight: '#F4F6FA',
+  textDark:  '#E2E8F0',   // tekst na bg-dark
+  textLight: '#1A1F2A',   // tekst na bg-light
+  borderDark:  'rgba(122, 133, 151, 0.25)',
+  borderLight: 'rgba(26, 31, 42, 0.15)',
+};
 const PALETTE_DEFAULTS = {
   light: { mode:'light', hue:45,  contrast:88, saturation:55, lightness:50 },
   dark:  { mode:'dark',  hue:45,  contrast:88, saturation:55, lightness:50 },
@@ -6153,7 +6193,7 @@ function regParam(def){
   }
   REG.params[def.id]=def;
 }
-function pRow(id,extra){ const p=REG.params[id]; if(!p) return null; const base={label:p.label,_pid:id,...(extra||{})}; const _fmt = p.fmt || (p.unit ? (v)=>_unitFmt(p.unit, v) : undefined); if(p.type==='list') return {...base,type:'list',opts:p.opts,get:p.get,set:p.set}; if(p.type==='number') return {...base,type:'number',min:typeof p.min==='function'?p.min():p.min,max:typeof p.max==='function'?p.max():p.max,step:p.step||1,fmt:_fmt,get:p.get,set:p.set}; if(p.type==='color') return {...base,type:'color',get:p.get,set:p.set}; return null; }
+function pRow(id,extra){ const p=REG.params[id]; if(!p) return null; const base={label:p.label,_pid:id,...(extra||{})}; const _fmt = p.fmt || (p.unit ? (v)=>_unitFmt(p.unit, v, p) : undefined); if(p.type==='list') return {...base,type:'list',opts:p.opts,get:p.get,set:p.set}; if(p.type==='number') return {...base,type:'number',min:typeof p.min==='function'?p.min():p.min,max:typeof p.max==='function'?p.max():p.max,step:p.step||1,fmt:_fmt,get:p.get,set:p.set}; if(p.type==='color') return {...base,type:'color',get:p.get,set:p.set}; return null; }
 
 // Debounced rebuild — prevents stuttering when dragging perLayer/layers slider
 let _rebuildTimer = null;
@@ -6527,12 +6567,12 @@ regParam({id:'sim.bgColor',label:'Kolor tła',type:'color',
     simState.bgColor=[parseInt(h.slice(0,2),16)/255,parseInt(h.slice(2,4),16)/255,parseInt(h.slice(4,6),16)/255];
     if(device) writeSimData(); renderUI();
   }});
-regParam({id:'sim.bgAlpha',label:'Przezroczystość tła',type:'number',min:0,max:100,step:5,
+regParam({id:'sim.bgAlpha',label:'Przezroczystość tła',type:'number',min:0,max:1,step:0.01,
   unit:'world',
   limits:{ logical:{min:0,max:1.0}, technical:{min:0,max:1.0}, note:'1=tło pełne (zakrywa), 0=tło pełna przezroczystość (widać poprzedni klatki)' },
-  fmt:v=>v===0?'PEŁNA':v===100?'BRAK':(100-v)+'%',
-  get:()=>Math.round((simState.bgAlpha??1)*100),
-  set:v=>{simState.bgAlpha=v/100; if(device) writeSimData(); renderUI();}});
+  fmt:v=>v.toFixed(2),
+  get:()=>simState.bgAlpha??1,
+  set:v=>{simState.bgAlpha=Math.max(0,Math.min(1,v)); if(device) writeSimData(); renderUI();}});
 regParam({id:'sim.reversed',label:'Kierunek czasu',type:'list',opts:['→ Przód','← Wstecz'],
   unit:'list',
   limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'globalna strzałka czasu; 1=cały świat biegnie wstecz' },
@@ -6612,7 +6652,7 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     limits:{ logical:{min:-1,max:+1}, technical:{min:-10,max:+10},
              note:'-1=maxymalnie odpychany od DNA, 0=ignorowany, +1=maxymalnie pociągany' },
     fmt:v=>v===0?'ignore':(v>0?'+':'')+(v/100).toFixed(2),
-    get:()=>Math.round((g().sampler.wDna||0)*100/500*100),  // skala starych do -100..100
+    get:()=>Math.round((g().sampler.wDna||0)*100/500*100),
     set:v=>{g().sampler.wDna=v/100*5; layersDirty=true; writeLayerData(false); updateSensorViz();}});
   regParam({id:`g${gi}.s.normDna`,label:'Normalizuj DNA',type:'list',opts:['OFF · surowy','ON · [-1,+1]'],
     unit:'switch',
@@ -6639,27 +6679,27 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     limits:{ logical:{min:0.05,max:5.0}, technical:{min:0.05,max:10.0},
              note:'mnożnik długości ramion drzewa sensora; poza ~5× drzewo wychodzi z ekranu' },
     fmt:v=>(v/100).toFixed(2)+'×',get:()=>Math.round((g().sampler.sensorScale||1)*100),set:v=>{g().sampler.sensorScale=v/100; layersDirty=true; writeLayerData(false); updateSensorViz();}});
-  regParam({id:`g${gi}.s.selfBias`,label:'JA · chcę swoich',type:'number',min:-100,max:100,step:1,
+  regParam({id:`g${gi}.s.selfBias`,label:'JA · chcę swoich',type:'number',min:-1,max:1,step:0.01,
     unit:'bias',
     limits:{ logical:{min:-1,max:+1}, technical:{min:-10,max:+10},
              note:'-1=stronię od kolonii własnego koloru, 0=obojętny, +1=lecę do swoich' },
-    fmt:v=>v===0?'obojętny':(v>0?'+':'')+(v/100).toFixed(2),
-    get:()=>Math.round((g().sampler.selfBias??1.0)*100),
-    set:v=>{g().sampler.selfBias=v/100; layersDirty=true; writeLayerData(false);}});
-  regParam({id:`g${gi}.s.otherBias`,label:'NIE JA · chcę obcych',type:'number',min:-100,max:100,step:1,
+    fmt:v=>v===0?'obojętny':(v>0?'+':'')+v.toFixed(2),
+    get:()=>g().sampler.selfBias??1.0,
+    set:v=>{g().sampler.selfBias=Math.max(-1,Math.min(1,v)); layersDirty=true; writeLayerData(false);}});
+  regParam({id:`g${gi}.s.otherBias`,label:'NIE JA · chcę obcych',type:'number',min:-1,max:1,step:0.01,
     unit:'bias',
     limits:{ logical:{min:-1,max:+1}, technical:{min:-10,max:+10},
              note:'-1=terytorialny (odpycham obcych), 0=obojętny, +1=towarzyski (lecę do obcych)' },
-    fmt:v=>v===0?'obojętny':(v>0?'+':'')+(v/100).toFixed(2),
-    get:()=>Math.round((g().sampler.otherBias??-0.3)*100),
-    set:v=>{g().sampler.otherBias=v/100; layersDirty=true; writeLayerData(false);}});
-  regParam({id:`g${gi}.s.emptyBias`,label:'NIC · chcę pustki',type:'number',min:-100,max:100,step:1,
+    fmt:v=>v===0?'obojętny':(v>0?'+':'')+v.toFixed(2),
+    get:()=>g().sampler.otherBias??-0.3,
+    set:v=>{g().sampler.otherBias=Math.max(-1,Math.min(1,v)); layersDirty=true; writeLayerData(false);}});
+  regParam({id:`g${gi}.s.emptyBias`,label:'NIC · chcę pustki',type:'number',min:-1,max:1,step:0.01,
     unit:'bias',
     limits:{ logical:{min:-1,max:+1}, technical:{min:-10,max:+10},
              note:'-1=boję się pustki, 0=obojętny, +1=eksplorator (lecę do pustych miejsc)' },
-    fmt:v=>v===0?'obojętny':(v>0?'+':'')+(v/100).toFixed(2),
-    get:()=>Math.round((g().sampler.emptyBias??0.0)*100),
-    set:v=>{g().sampler.emptyBias=v/100; layersDirty=true; writeLayerData(false);}});
+    fmt:v=>v===0?'obojętny':(v>0?'+':'')+v.toFixed(2),
+    get:()=>g().sampler.emptyBias??0.0,
+    set:v=>{g().sampler.emptyBias=Math.max(-1,Math.min(1,v)); layersDirty=true; writeLayerData(false);}});
 
   // ── DRZEWO SENSORÓW ─────────────────────────────────────────────────
   // Ensure tree obj exists (na wypadek starych .light bez tree)
@@ -12623,18 +12663,20 @@ let _qcSugList = [];
 let _qcExecuting = false;   // true gdy konsola właśnie wykonuje komendę — żeby uniknąć podwójnego renderu
 
 // Theme-aware color palette for log entries. Switched by qcApplyTheme().
+// Używa BRAND (sztywna paleta diagnostyczna) — kolory KOMUNIKACJI, nie UI.
+// Mode (dark/light) zmienia tylko tło + tekst bazowy.
 const _qcPalettes = {
   dark: {
-    cmd:'#fff', ok:'#22c55e', out:'#9bd1ff', err:'#f87171',
-    user:'#fbbf24', scheduler:'#a78bfa', fiszka:'#34d399',
-    rule:'#f472b6', import:'#60a5fa', genesis:'#94a3b8',
-    dim:'#7a9bb8', accent:'#fbbf24', body:'#cce6ff',
+    cmd: BRAND.textDark, ok: BRAND.ok, out: BRAND.info, err: BRAND.err,
+    user: BRAND.accent, scheduler: BRAND.replay, fiszka: BRAND.self,
+    rule: BRAND.self, import: BRAND.info, genesis: BRAND.ghost,
+    dim: BRAND.ghost, accent: BRAND.accent, body: BRAND.textDark,
   },
   light: {
-    cmd:'#0a0e16', ok:'#16a34a', out:'#33507a', err:'#dc2626',
-    user:'#d97706', scheduler:'#7c3aed', fiszka:'#059669',
-    rule:'#db2777', import:'#2563eb', genesis:'#64748b',
-    dim:'#94a3b8', accent:'#d97706', body:'#1a2233',
+    cmd: BRAND.textLight, ok: BRAND.ok, out: BRAND.info, err: BRAND.err,
+    user: BRAND.accent, scheduler: BRAND.replay, fiszka: BRAND.self,
+    rule: BRAND.self, import: BRAND.info, genesis: BRAND.ghost,
+    dim: BRAND.ghost, accent: BRAND.accent, body: BRAND.textLight,
   }
 };
 
@@ -12707,31 +12749,31 @@ function qcToggle(){
   else qcOpen();
 }
 
-// Sync console color scheme with app theme (light/dark)
+// Sync console color scheme with app theme (light/dark).
+// Konsola używa BRAND (sztywna paleta diagnostyczna) — niezależna od hue UI.
 function qcApplyTheme(){
   const dark = (typeof themeState !== 'undefined' && themeState && themeState.dark);
   if(dark){
-    quakeConsole.style.background = 'rgba(8, 10, 16, 0.93)';
-    quakeConsole.style.borderBottom = '2px solid rgba(120, 180, 255, 0.35)';
-    quakeConsole.style.color = '#cce6ff';
-    qcInput.style.color = '#fff';
-    qcInput.style.caretColor = '#22c55e';
-    qcSuggest.style.background = 'rgba(20, 24, 32, 0.96)';
-    qcSuggest.style.border = '1px solid rgba(120, 180, 255, 0.25)';
-    qcSuggest.style.color = '#9bd1ff';
+    quakeConsole.style.background = BRAND.bgDark + 'EE';   // 93% opacity
+    quakeConsole.style.borderBottom = `2px solid ${BRAND.borderDark}`;
+    quakeConsole.style.color = BRAND.textDark;
+    qcInput.style.color = BRAND.textDark;
+    qcInput.style.caretColor = BRAND.ok;
+    qcSuggest.style.background = BRAND.bgDark + 'F5';
+    qcSuggest.style.border = `1px solid ${BRAND.borderDark}`;
+    qcSuggest.style.color = BRAND.info;
     qcConsoleTheme = 'dark';
   } else {
-    quakeConsole.style.background = 'rgba(248, 250, 254, 0.96)';
-    quakeConsole.style.borderBottom = '2px solid rgba(40, 80, 160, 0.25)';
-    quakeConsole.style.color = '#1a2233';
-    qcInput.style.color = '#0a0e16';
-    qcInput.style.caretColor = '#16a34a';
-    qcSuggest.style.background = 'rgba(255, 255, 255, 0.98)';
-    qcSuggest.style.border = '1px solid rgba(40, 80, 160, 0.15)';
-    qcSuggest.style.color = '#33507a';
+    quakeConsole.style.background = BRAND.bgLight + 'F5';
+    quakeConsole.style.borderBottom = `2px solid ${BRAND.borderLight}`;
+    quakeConsole.style.color = BRAND.textLight;
+    qcInput.style.color = BRAND.textLight;
+    qcInput.style.caretColor = BRAND.ok;
+    qcSuggest.style.background = BRAND.bgLight + 'FA';
+    qcSuggest.style.border = `1px solid ${BRAND.borderLight}`;
+    qcSuggest.style.color = BRAND.info;
     qcConsoleTheme = 'light';
   }
-  // Re-render log to apply new colors
   qcRenderLog();
 }
 
