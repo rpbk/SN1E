@@ -132,7 +132,7 @@ canvas#uiCanvas{
       font-family:inherit;
       font-size:14px;
       caret-color:#22c55e;
-    " placeholder="USTAW GAZ 1 JA +0.55 · ? = audyt params · ?id = info o param · Esc = zamknij">
+    " placeholder="USTAW GAZ 1 JA +0.55 · ? aktywne · ?? wszystkie · ??? manual · ?id info">
     <div id="qcSuggest" style="
       position:absolute;
       bottom:42px;
@@ -5905,9 +5905,14 @@ function mountPreviewCanvases(){} // IMGUI handles previews directly
 //  granice; `limits.technical` to bezpieczne granice (overrun = bug/crash).
 //
 //  KLASY semantyczne (filozofia):
-//   A  · 'bias'        — [-1, 0, +1] float. Bias percepcyjny / waga znormalizowana.
-//                        Format: '+0.55' / '-0.30' / 'obojętny'.
-//                        Sens: -1=max niechęć, 0=obojętność, +1=max pociąg.
+//   A  · 'bias'        — float w zakresie [-K, +K] gdzie K = limits.logical.max.
+//                        Domyślnie K=1, ale można ustawić K=5 dla biasów z większym
+//                        wpływem. Format auto-normalizuje na [-1, +1] (procent maxa):
+//                          K=1, v=+0.5 → '+0.50'
+//                          K=5, v=+2.5 → '+0.50' (50% maxa)
+//                        Flaga `formatNormalized: false` wyłącza normalizację formatu
+//                        (pokazuje raw value, np. '+2.50').
+//                        Sens: -1=max niechęć, 0=obojętność, +1=max pociąg (po norm).
 //   B  · 'world'       — [0, 1] float. Pozycja w świecie, kolor, energia, alpha.
 //                        Format: '0.450'.
 //   A' · 'multiplier'  — float > 0 (typ. 0.05..20). Mnożnik wokół 1 (×).
@@ -5947,13 +5952,19 @@ function mountPreviewCanvases(){} // IMGUI handles previews directly
 // ══════════════════════════════════════════════════════════════════════════
 
 // Autoformat na podstawie unit. Custom `fmt` ma pierwszeństwo.
-function _unitFmt(unit, v){
+// p = pełny param def (dla dostępu do limits/range/flag) — opcjonalny.
+function _unitFmt(unit, v, p){
   if(v === undefined || v === null) return '—';
   switch(unit){
     case 'bias': {
       const n = Number(v);
       if(!Number.isFinite(n) || n === 0) return 'obojętny';
-      return (n > 0 ? '+' : '') + n.toFixed(2);
+      // Normalizacja: jeśli param ma logical.max, normalizujemy do [-1,+1]
+      // chyba że jawnie wyłączone (formatNormalized: false → raw value)
+      const norm = p?.formatNormalized !== false;
+      const range = p?.limits?.logical?.max || 1;
+      const display = norm ? (n / range) : n;
+      return (display > 0 ? '+' : '') + display.toFixed(2);
     }
     case 'world':      return Number(v).toFixed(3);
     case 'multiplier': return '×' + Number(v).toFixed(2);
@@ -5978,7 +5989,7 @@ function _regDump(){
     limits: p.limits || null,
     current: (typeof p.get === 'function') ? p.get() : null,
     formatted: (typeof p.get === 'function')
-      ? (p.fmt ? p.fmt(p.get()) : _unitFmt(p.unit, p.get()))
+      ? (p.fmt ? p.fmt(p.get()) : _unitFmt(p.unit, p.get(), p))
       : null,
   }));
 }
@@ -12221,30 +12232,71 @@ qcInput.addEventListener('keydown', (e)=>{
     e.stopPropagation();   // zablokuj bubbling do innych listenerów (termInput, LabTextArea)
     const cmd = qcInput.value.trim();
     if(cmd){
-      // Komenda specjalna ? = audyt parametrów (lista wszystkich z unitami/limitami)
+      // ── Komendy ? — hierarchia pomocy ────────────────────────────────
+      // ?     → aktywne gazy (g0..g(layerCount-1)) + globalne param
+      // ??    → wszystkie sloty gazów (g0..g31) + globalne
+      // ???   → manual abstrakcyjny: param z rejestru, deduplikowane per gaz
+      // ?<id> → karta konkretnego parametru
       if(cmd === '?' || cmd.toUpperCase() === 'POMOC' || cmd.toUpperCase() === 'HELP'){
         _qcCmdHistory.push(cmd);
         const dump = REG.dump();
-        termPush(`── ${dump.length} parametrów (id · unit · current · limits) ──`, 'out', 'user');
+        const activeN = simState.layerCount|0;
+        const gasRe = /^g(\d+)\./;
+        const filtered = dump.filter(p => {
+          const m = p.id.match(gasRe);
+          if(!m) return true;             // globalne — zawsze
+          return parseInt(m[1]) < activeN; // gazy tylko aktywne
+        });
+        termPush(`── ? · ${filtered.length} params (${activeN} aktywnych gazów) · '??' = wszystkie sloty · '???' = manual ──`, 'out', 'user');
+        for(const p of filtered){
+          const lim = p.limits?.logical ? `[${p.limits.logical.min}..${p.limits.logical.max}]` : '';
+          termPush(`  ${p.id.padEnd(34)} ${(p.unit||'?').padEnd(11)} ${p.formatted ?? '—'} ${lim}`, 'out', 'user');
+        }
+        qcInput.value = ''; _qcHistoryIdx = -1; qcRenderLog();
+        return;
+      }
+      if(cmd === '??'){
+        _qcCmdHistory.push(cmd);
+        const dump = REG.dump();
+        termPush(`── ?? · ${dump.length} params (wszystkie ${MAX_LAYERS} slotów gazów) ──`, 'out', 'user');
         for(const p of dump){
           const lim = p.limits?.logical ? `[${p.limits.logical.min}..${p.limits.logical.max}]` : '';
           termPush(`  ${p.id.padEnd(34)} ${(p.unit||'?').padEnd(11)} ${p.formatted ?? '—'} ${lim}`, 'out', 'user');
         }
-        qcInput.value = '';
-        _qcHistoryIdx = -1;
-        qcRenderLog();
+        qcInput.value = ''; _qcHistoryIdx = -1; qcRenderLog();
         return;
       }
-      // Komenda specjalna ?<id> = info o konkretnym parametrze
+      if(cmd === '???'){
+        _qcCmdHistory.push(cmd);
+        const dump = REG.dump();
+        // Deduplikuj per gaz: g\d+\.foo → g*.foo. Globalne (sim.*, app.*) bez zmian.
+        const seen = new Map();   // canonical id → param
+        for(const p of dump){
+          const canon = p.id.replace(/^g\d+\./, 'g*.');
+          if(!seen.has(canon)) seen.set(canon, { ...p, id: canon });
+        }
+        const manual = Array.from(seen.values());
+        termPush(`── ??? · MANUAL · ${manual.length} unikalnych parametrów (g*.<...> = per-gaz, sim.* = globalne) ──`, 'out', 'user');
+        for(const p of manual){
+          const lim = p.limits?.logical ? `[${p.limits.logical.min}..${p.limits.logical.max}]` : '';
+          const note = p.limits?.note ? ` · ${p.limits.note}` : '';
+          termPush(`  ${p.id.padEnd(36)} ${(p.unit||'?').padEnd(11)} ${lim}${note}`, 'out', 'user');
+        }
+        qcInput.value = ''; _qcHistoryIdx = -1; qcRenderLog();
+        return;
+      }
+      // ?<id> = info o konkretnym parametrze (działa z g*.* i z konkretnym g0.*)
       if(cmd.startsWith('?')){
         _qcCmdHistory.push(cmd);
-        const id = cmd.slice(1).trim();
+        const rawId = cmd.slice(1).trim();
+        // Jeśli ktoś pisze g*.foo, podaj jako przykład g0.foo
+        const id = rawId.replace(/^g\*\./, 'g0.');
         const p = REG.params[id];
         if(p){
           termPush(`── ${p.id} ──`, 'out', 'user');
           termPush(`  label:   ${p.label}`, 'out', 'user');
           termPush(`  unit:    ${p.unit || '?'}`, 'out', 'user');
-          termPush(`  current: ${p.fmt ? p.fmt(p.get()) : _unitFmt(p.unit, p.get())}`, 'out', 'user');
+          termPush(`  current: ${p.fmt ? p.fmt(p.get()) : _unitFmt(p.unit, p.get(), p)}`, 'out', 'user');
           if(p.limits){
             if(p.limits.logical)   termPush(`  logical: [${p.limits.logical.min}..${p.limits.logical.max}]`, 'out', 'user');
             if(p.limits.technical) termPush(`  tech:    [${p.limits.technical.min}..${p.limits.technical.max}]`, 'out', 'user');
@@ -12253,9 +12305,7 @@ qcInput.addEventListener('keydown', (e)=>{
         } else {
           termPush(`Nieznany parametr: ${id}`, 'err', 'user');
         }
-        qcInput.value = '';
-        _qcHistoryIdx = -1;
-        qcRenderLog();
+        qcInput.value = ''; _qcHistoryIdx = -1; qcRenderLog();
         return;
       }
       _qcCmdHistory.push(cmd);
