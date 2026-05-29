@@ -6371,47 +6371,81 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     get:()=>_ensureTree().enabled?1:0,
     set:v=>{ _ensureTree().enabled = !!v; _treeChanged(); renderUI(); }});
   regParam({id:`g${gi}.s.tree.depth`,label:'głębokość czucia',type:'number',min:0,max:TREE_MAX_DEPTH,step:1,
+    unit:'integer',
+    limits:{ logical:{min:0,max:6}, technical:{min:0,max:6},
+             note:'ile poziomów drzewa CZUJE (sensuje pole); może być > renderDepth — czuje więcej niż widać' },
     fmt:v=>`d${v} · ${(1<<(v+1))-1} węzłów`,
     get:()=>_ensureTree().depth|0,
     set:v=>{ _ensureTree().depth = clamp(Math.round(v),0,TREE_MAX_DEPTH); _treeChanged(); }});
   regParam({id:`g${gi}.s.tree.spread`,label:'kąt',type:'number',min:0,max:720,step:1,
+    unit:'angle',
+    limits:{ logical:{min:0,max:360}, technical:{min:0,max:720},
+             note:'kąt rozejścia dzieci od rodzica; >360° = pętla wokół; 90° = naturalny T-kształt' },
     fmt:v=>`${v}°`,
     get:()=>Math.round(_ensureTree().spread||0),
     set:v=>{ _ensureTree().spread = clamp(Number(v),0,720); _treeChanged(); }});
-  // ŚN1E TPX — render formy
   regParam({id:`g${gi}.s.tree.renderDepth`,label:'głębokość renderu',type:'number',min:0,max:6,step:1,
+    unit:'integer',
+    limits:{ logical:{min:0,max:6}, technical:{min:0,max:6},
+             note:'ile poziomów rysujemy; 0=kropka, 6=63 węzły; wpływa na vertex budget!' },
     fmt:v=>v===0?'kropka':`d${v} · ${(1<<(v+1))-1} węzłów`,
     get:()=>_ensureTree().renderDepth ?? 4,
     set:v=>{ _ensureTree().renderDepth = clamp(Math.round(v),0,6); _treeChanged(); }});
   regParam({id:`g${gi}.s.tree.twist`,label:'SKRĘT (spirala)',type:'switch',opts:['—','spin'],
+    unit:'switch',
+    limits:{ logical:{min:0,max:1}, technical:{min:0,max:1},
+             note:'akumulacja skrętu na każdym poziomie → spiralne ramiona drzewa' },
     get:()=>_ensureTree().twist?1:0, set:v=>{ _ensureTree().twist=!!v; _treeChanged(); }});
   regParam({id:`g${gi}.s.tree.copies`,label:'Kopie (mandala)',type:'number',min:1,max:16,step:1,
+    unit:'integer',
+    limits:{ logical:{min:1,max:16}, technical:{min:1,max:16},
+             note:'N kopii drzewa wokół centrum, 360/N rozkład; 1=zwykłe, 2=planaria, 8=oktagram' },
     fmt:v=>v===1?'pojedyncze':`×${v}`,
     get:()=>_ensureTree().copies ?? 1,
     set:v=>{ _ensureTree().copies = Math.max(1, Math.min(16, v|0)); _treeChanged(); }});
   regParam({id:`g${gi}.s.tree.drawMode`,label:'Render',type:'list',opts:['Owoce','Gałęzie','Owocogałęzie'],
+    unit:'list',
+    limits:{ logical:{min:0,max:2}, technical:{min:0,max:2},
+             note:'0=tylko węzły(kropki), 1=tylko gałęzie(linie), 2=oba' },
     get:()=>_ensureTree().drawMode ?? 1, set:v=>{ _ensureTree().drawMode=v|0; _treeChanged(); }});
   regParam({id:`g${gi}.s.tree.length`,label:'długość',type:'number',min:5,max:2000,step:5,
+    unit:'multiplier',
+    limits:{ logical:{min:0.1,max:5.0}, technical:{min:0.05,max:20.0},
+             note:'długość bazowa gałęzi (×); 1.00=1 jednostka SENSOR_UNIT_PX' },
     fmt:v=>(v/100).toFixed(2)+'×',
     get:()=>Math.round((_ensureTree().length??1)*100),
     set:v=>{ _ensureTree().length = Math.max(0.05, v/100); _treeChanged(); }});
   regParam({id:`g${gi}.s.tree.scale`,label:'skala',type:'number',min:5,max:600,step:5,
+    unit:'multiplier',
+    limits:{ logical:{min:0.3,max:1.5}, technical:{min:0.05,max:6.0},
+             note:'mnożnik długości per kolejny poziom; <1=zwężające się, >1=rozszerzające' },
     fmt:v=>(v/100).toFixed(2)+'×',
     get:()=>Math.round((_ensureTree().scale??1)*100),
     set:v=>{ _ensureTree().scale = Math.max(0.1, v/100); _treeChanged(); }});
   regParam({id:`g${gi}.s.tree.subAngle`,label:'podkąt',type:'number',min:0,max:600,step:5,
+    unit:'multiplier',
+    limits:{ logical:{min:0.3,max:1.5}, technical:{min:0,max:6.0},
+             note:'mnożnik kąta rozejścia per poziom; 1=stały, <1=zbieżne, >1=rozbieżne' },
     fmt:v=>(v/100).toFixed(2)+'×',
     get:()=>Math.round((_ensureTree().subAngle??1)*100),
     set:v=>{ _ensureTree().subAngle = Math.max(0, v/100); _treeChanged(); }});
   regParam({id:`g${gi}.s.tree.rotation`,label:'obrót',type:'number',min:-360,max:360,step:1,
+    unit:'angle',
+    limits:{ logical:{min:-180,max:180}, technical:{min:-360,max:360},
+             note:'obrót pnia drzewa względem heading cząstki; 0°=do przodu' },
     fmt:v=>`${v}°`,
     get:()=>Math.round(_ensureTree().rotation||0),
     set:v=>{ _ensureTree().rotation = clamp(Number(v),-360,360); _treeChanged(); }});
   regParam({id:`g${gi}.s.tree.mask`,label:'maska aktywności',type:'string',
+    unit:'string',
+    limits:{ note:'ciąg 0/1 w kolejności BFS; pusty = wszystkie węzły aktywne' },
     promptMsg:'Maska węzłów (ciąg 0/1, BFS od korzenia).\nbit0=korzeń, bity1-2=poziom1, bity3-6=poziom2...\nPusta = wszystkie aktywne.\n\nnp. 1011001',
     get:()=>_ensureTree().mask || '',
     set:v=>{ _ensureTree().mask = String(v||'').replace(/[^01]/g,''); _treeChanged(); }});
   regParam({id:`g${gi}.s.tree.spawnHeading`,label:'Drzewo · heading spawnu',type:'list',opts:['Z emitera','Z gałęzi'],
+    unit:'list',
+    limits:{ logical:{min:0,max:1}, technical:{min:0,max:1},
+             note:'kierunek startowy nowej cząstki: 0=heading emitera, 1=heading z gałęzi sensora' },
     get:()=>_ensureTree().spawnHeading==='emitter'?0:1,
     set:v=>{ _ensureTree().spawnHeading = v?'branch':'emitter'; _treeChanged(); }});
   regParam({id:`g${gi}.d.beh`,label:'Zachowanie',chaotic:'conditional',type:'list',opts:BEH_OPTIONS.map(o=>o.lbl),get:()=>g().dec.behavior,set:v=>{g().dec.behavior=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
@@ -6445,46 +6479,79 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     get:()=>{ const m=gasLife(g()).birth; return m==='keep'?1:m==='emitter'?2:0; },
     set:v=>{ if(!g().life) g().life={}; g().life.birth=['random','keep','emitter'][v]; layersDirty=true; writeLayerData(false); }});
   regParam({id:`g${gi}.life.spawnRate`,label:'Tempo spawnu',type:'number',min:0,max:100,step:0.5,
+    unit:'world',
+    limits:{ logical:{min:0,max:1.0}, technical:{min:0,max:1.0},
+             note:'frakcja cząstek odradzanych per klatka; 0=spawn off, 1=wszystkie naraz' },
     fmt:v=>Number(v).toFixed(1)+'%',
     get:()=>Math.round((((g().life&&g().life.spawnRate)||0)*1000))/10,
     set:v=>{ if(!g().life) applyLifePreset(g(),'rebirth'); g().life.spawnRate=Math.max(0,Math.min(1.0, Number(v)/100)); layersDirty=true; writeLayerData(false); }});
   regParam({id:`g${gi}.b.stepFraction`,label:'Krok ruchu',type:'number',min:0.1,max:1000,step:1,
+    unit:'multiplier',
+    limits:{ logical:{min:0.1,max:5.0}, technical:{min:0.001,max:10.0},
+             note:'mnożnik wektora ruchu per klatka; 1=naturalny, <1=ślimak, >1=teleport' },
     fmt:v=>(v/100).toFixed(2)+'×',
     get:()=>Math.round((g().body.stepFraction||1.0)*100),
     set:v=>{g().body.stepFraction=v/100; layersDirty=true; writeLayerData(false);}});
   regParam({id:`g${gi}.m.speed`,label:'Prędkość',type:'number',min:1,max:2000,step:5,
+    unit:'multiplier',
+    limits:{ logical:{min:10,max:500}, technical:{min:1,max:2000},
+             note:'prędkość bazowa cząstki (%); 100=naturalna; wpływa na wielkość kroku' },
     fmt:v=>v+'%',
     get:()=>Math.round(g().motion.speed??100),
     set:v=>{g().motion.speed=Math.max(1,v); layersDirty=true; writeLayerData(false);}});
   regParam({id:`g${gi}.b.ageFade`,label:'Zanik z wiekiem',type:'number',min:-100,max:100,step:5,
+    unit:'bias',
+    limits:{ logical:{min:-1,max:+1}, technical:{min:-1,max:+1},
+             note:'-1=jaśnieje z wiekiem, 0=stała jasność, +1=ciemnieje' },
     fmt:v=>v===0?'OFF':(v>0?'→ ciemnieje':' → jaśnieje')+' '+Math.abs(v)+'%',
     get:()=>Math.round((g().body.ageFade??0)*100),
     set:v=>{g().body.ageFade=v/100; layersDirty=true; writeLayerData(false);}});
   regParam({id:`g${gi}.b.opacity`,label:'Opacity',type:'number',min:0,max:100,step:1,
+    unit:'world',
+    limits:{ logical:{min:0,max:1.0}, technical:{min:0,max:1.0},
+             note:'przezroczystość koloru cząstki; 0=niewidoczna, 1=pełna' },
     fmt:v=>v+'%',
     get:()=>Math.round((g().body.opacity??1.0)*100),
     set:v=>{g().body.opacity=v/100; layersDirty=true; writeLayerData(false);}});
   // BODY / MIND / SOUL
   regParam({id:`g${gi}.b.bodyRange`,label:'Ciało · głębokość',type:'number',min:0,max:6,step:1,
+    unit:'integer',
+    limits:{ logical:{min:0,max:6}, technical:{min:0,max:6},
+             note:'do której głębokości drzewa węzły są ciałem (fizyka); głębsze = umysł (percepcja)' },
     fmt:v=>v===0?'tylko korzeń':`węzły ≤ d${v}`,
     get:()=>g().body.bodyRange??0, set:v=>{g().body.bodyRange=clamp(Math.round(v),0,6); layersDirty=true; writeLayerData(false);}});
   regParam({id:`g${gi}.b.threshold`,label:'Próg grawitacji',type:'number',min:0,max:999,step:1,
+    unit:'integer',
+    limits:{ logical:{min:0,max:100}, technical:{min:0,max:999},
+             note:'minimalny signal sensora żeby uznać że "coś tam jest"; 0=off (zawsze reaguj)' },
     fmt:v=>v===0?'OFF':v.toFixed(2),
     get:()=>g().body.threshold||0, set:v=>{g().body.threshold=v; layersDirty=true; writeLayerData(false);}});
 
   regParam({id:`g${gi}.reversed`,label:'Kierunek czasu',type:'list',
+    unit:'list',
+    limits:{ logical:{min:0,max:1}, technical:{min:0,max:1},
+             note:'0=cząstka biegnie do przodu (heading), 1=wstecz (do tyłu)' },
     opts:['→ Przód','← Wstecz'],
     get:()=>(g().reversed ? 1 : 0),
     set:v=>{ g().reversed=(v===1); layersDirty=true; writeLayerData(false); }});
   regParam({id:`g${gi}.wspolnota`,label:'Wspólnota',type:'list',
+    unit:'list',
+    limits:{ logical:{min:0,max:1}, technical:{min:0,max:1},
+             note:'0=czyta własne DNA, 1=czyta wspólną pulę wszystkich gazów (wspolnota)' },
     opts:['Własna DNA','Wspólna pula'],
     get:()=>(g().wspolnota ? 1 : 0),
     set:v=>{ g().wspolnota = !!v; layersDirty=true; writeLayerData(false); writeSimData(); updateSensorViz(); renderUI(); }});
   regParam({id:`g${gi}.particleSize`,label:'Rozmiar cząstki',type:'number',min:0.5,max:200,step:1,
+    unit:'multiplier',
+    limits:{ logical:{min:0.5,max:20}, technical:{min:0.1,max:200},
+             note:'rozmiar cząstki SDF (tylko Render:SDF); ignorowane w trybie Tempolux' },
     fmt:v=>v<10?v.toFixed(1)+'×':Math.round(v)+'×',
     get:()=>g().particleSize??1.0,
     set:v=>{ g().particleSize=clamp(v,0.5,200); layersDirty=true; writeLayerData(false); }});
   regParam({id:`g${gi}.particleShape`,label:'Kształt',type:'number',min:0,max:12,step:1,
+    unit:'integer',
+    limits:{ logical:{min:0,max:12}, technical:{min:0,max:12},
+             note:'0=koło, 3-12=N-gon (trójkąt, kwadrat, pięciokąt...); tylko Render:SDF' },
     fmt:v=>v===0?'Koło':v<3?`(${v})`:v+'-gon',
     get:()=>g().particleShape??0,
     set:v=>{ g().particleShape=clamp(Math.round(v),0,12); layersDirty=true; writeLayerData(false); }});
@@ -12232,11 +12299,19 @@ qcInput.addEventListener('keydown', (e)=>{
     e.stopPropagation();   // zablokuj bubbling do innych listenerów (termInput, LabTextArea)
     const cmd = qcInput.value.trim();
     if(cmd){
-      // ── Komendy ? — hierarchia pomocy ────────────────────────────────
-      // ?     → aktywne gazy (g0..g(layerCount-1)) + globalne param
-      // ??    → wszystkie sloty gazów (g0..g31) + globalne
-      // ???   → manual abstrakcyjny: param z rejestru, deduplikowane per gaz
-      // ?<id> → karta konkretnego parametru
+      // ── Komendy ? — hierarchia pomocy (renderują się BEZPOŚREDNIO do qcLog,
+      //   omijając termState.history żeby nie cięło na 120 wpisach) ────────
+      const _qcPushDirect = (text, color)=>{
+        if(!qcLog) return;
+        const txt = String(text||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+        const div = document.createElement('div');
+        div.style.color = color || '#9bd1ff';
+        div.style.whiteSpace = 'pre';
+        div.style.fontFamily = '"JetBrains Mono","Courier New",ui-monospace,monospace';
+        div.textContent = txt;
+        qcLog.appendChild(div);
+        qcLog.scrollTop = qcLog.scrollHeight;
+      };
       if(cmd === '?' || cmd.toUpperCase() === 'POMOC' || cmd.toUpperCase() === 'HELP'){
         _qcCmdHistory.push(cmd);
         const dump = REG.dump();
@@ -12244,68 +12319,65 @@ qcInput.addEventListener('keydown', (e)=>{
         const gasRe = /^g(\d+)\./;
         const filtered = dump.filter(p => {
           const m = p.id.match(gasRe);
-          if(!m) return true;             // globalne — zawsze
-          return parseInt(m[1]) < activeN; // gazy tylko aktywne
+          if(!m) return true;
+          return parseInt(m[1]) < activeN;
         });
-        termPush(`── ? · ${filtered.length} params (${activeN} aktywnych gazów) · '??' = wszystkie sloty · '???' = manual ──`, 'out', 'user');
+        _qcPushDirect(`── ? · ${filtered.length} params (${activeN} aktywnych gazów) · '??' = wszystkie sloty · '???' = manual ──`, '#9bd1ff');
         for(const p of filtered){
           const lim = p.limits?.logical ? `[${p.limits.logical.min}..${p.limits.logical.max}]` : '';
-          termPush(`  ${p.id.padEnd(34)} ${(p.unit||'?').padEnd(11)} ${p.formatted ?? '—'} ${lim}`, 'out', 'user');
+          _qcPushDirect(`  ${p.id.padEnd(34)} ${(p.unit||'?').padEnd(11)} ${(p.formatted ?? '—').padEnd(14)} ${lim}`, '#cce6ff');
         }
-        qcInput.value = ''; _qcHistoryIdx = -1; qcRenderLog();
+        qcInput.value = ''; _qcHistoryIdx = -1;
         return;
       }
       if(cmd === '??'){
         _qcCmdHistory.push(cmd);
         const dump = REG.dump();
-        termPush(`── ?? · ${dump.length} params (wszystkie ${MAX_LAYERS} slotów gazów) ──`, 'out', 'user');
+        _qcPushDirect(`── ?? · ${dump.length} params (wszystkie ${MAX_LAYERS} slotów gazów) ──`, '#9bd1ff');
         for(const p of dump){
           const lim = p.limits?.logical ? `[${p.limits.logical.min}..${p.limits.logical.max}]` : '';
-          termPush(`  ${p.id.padEnd(34)} ${(p.unit||'?').padEnd(11)} ${p.formatted ?? '—'} ${lim}`, 'out', 'user');
+          _qcPushDirect(`  ${p.id.padEnd(34)} ${(p.unit||'?').padEnd(11)} ${(p.formatted ?? '—').padEnd(14)} ${lim}`, '#cce6ff');
         }
-        qcInput.value = ''; _qcHistoryIdx = -1; qcRenderLog();
+        qcInput.value = ''; _qcHistoryIdx = -1;
         return;
       }
       if(cmd === '???'){
         _qcCmdHistory.push(cmd);
         const dump = REG.dump();
-        // Deduplikuj per gaz: g\d+\.foo → g*.foo. Globalne (sim.*, app.*) bez zmian.
-        const seen = new Map();   // canonical id → param
+        const seen = new Map();
         for(const p of dump){
           const canon = p.id.replace(/^g\d+\./, 'g*.');
           if(!seen.has(canon)) seen.set(canon, { ...p, id: canon });
         }
         const manual = Array.from(seen.values());
-        termPush(`── ??? · MANUAL · ${manual.length} unikalnych parametrów (g*.<...> = per-gaz, sim.* = globalne) ──`, 'out', 'user');
+        _qcPushDirect(`── ??? · MANUAL · ${manual.length} unikalnych parametrów ──`, '#9bd1ff');
         for(const p of manual){
           const lim = p.limits?.logical ? `[${p.limits.logical.min}..${p.limits.logical.max}]` : '';
-          const note = p.limits?.note ? ` · ${p.limits.note}` : '';
-          termPush(`  ${p.id.padEnd(36)} ${(p.unit||'?').padEnd(11)} ${lim}${note}`, 'out', 'user');
+          _qcPushDirect(`  ${p.id.padEnd(36)} ${(p.unit||'?').padEnd(11)} ${lim}`, '#cce6ff');
+          if(p.limits?.note) _qcPushDirect(`      ${p.limits.note}`, '#7a9bb8');
         }
-        qcInput.value = ''; _qcHistoryIdx = -1; qcRenderLog();
+        qcInput.value = ''; _qcHistoryIdx = -1;
         return;
       }
-      // ?<id> = info o konkretnym parametrze (działa z g*.* i z konkretnym g0.*)
       if(cmd.startsWith('?')){
         _qcCmdHistory.push(cmd);
         const rawId = cmd.slice(1).trim();
-        // Jeśli ktoś pisze g*.foo, podaj jako przykład g0.foo
         const id = rawId.replace(/^g\*\./, 'g0.');
         const p = REG.params[id];
         if(p){
-          termPush(`── ${p.id} ──`, 'out', 'user');
-          termPush(`  label:   ${p.label}`, 'out', 'user');
-          termPush(`  unit:    ${p.unit || '?'}`, 'out', 'user');
-          termPush(`  current: ${p.fmt ? p.fmt(p.get()) : _unitFmt(p.unit, p.get(), p)}`, 'out', 'user');
+          _qcPushDirect(`── ${p.id} ──`, '#fbbf24');
+          _qcPushDirect(`  label:   ${p.label}`, '#cce6ff');
+          _qcPushDirect(`  unit:    ${p.unit || '?'}`, '#cce6ff');
+          _qcPushDirect(`  current: ${p.fmt ? p.fmt(p.get()) : _unitFmt(p.unit, p.get(), p)}`, '#cce6ff');
           if(p.limits){
-            if(p.limits.logical)   termPush(`  logical: [${p.limits.logical.min}..${p.limits.logical.max}]`, 'out', 'user');
-            if(p.limits.technical) termPush(`  tech:    [${p.limits.technical.min}..${p.limits.technical.max}]`, 'out', 'user');
-            if(p.limits.note)      termPush(`  note:    ${p.limits.note}`, 'out', 'user');
+            if(p.limits.logical)   _qcPushDirect(`  logical: [${p.limits.logical.min}..${p.limits.logical.max}]`, '#cce6ff');
+            if(p.limits.technical) _qcPushDirect(`  tech:    [${p.limits.technical.min}..${p.limits.technical.max}]`, '#cce6ff');
+            if(p.limits.note)      _qcPushDirect(`  note:    ${p.limits.note}`, '#7a9bb8');
           }
         } else {
-          termPush(`Nieznany parametr: ${id}`, 'err', 'user');
+          _qcPushDirect(`Nieznany parametr: ${id}`, '#f87171');
         }
-        qcInput.value = ''; _qcHistoryIdx = -1; qcRenderLog();
+        qcInput.value = ''; _qcHistoryIdx = -1;
         return;
       }
       _qcCmdHistory.push(cmd);
