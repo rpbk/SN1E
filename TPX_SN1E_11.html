@@ -266,7 +266,7 @@ function createDefaultGas(index){
       normalizeDna: false,
       tree: {
         enabled: true,
-        depth: 1,
+        depth: 3,            // czujemy 15 węzłów (głębiej niż widzimy — to się opłaca)
         spread: 90,          // deg, rozpiętość L/R poziomu 1
         length: 1.0,         // multiplier of SENSOR_UNIT_PX dla gałęzi poziomu 1
         scale: 1.0,          // mnożnik długości per kolejny poziom
@@ -275,16 +275,16 @@ function createDefaultGas(index){
         mask: '',            // BFS bin string; '' = wszystkie aktywne
         spawnHeading: 'branch', // 'branch' | 'emitter'
         // ŚN1E TPX — render formy (osobna głębokość niż sensowanie)
-        renderDepth: 4,      // 0 = kropka (korzeń), 1-6 = drzewo. Niezależne od sensowania.
+        renderDepth: 2,      // rysujemy 7 węzłów — mniej niż czujemy
         twist: false,        // SKRĘT: akumulacja skrętu (spin) → spirala
-        pulsar: false,       // PULSAR: co druga gałąź obrócona o π
-        rekat: false,        // REKĄT: radialny rozrzut startowych headingów
-        drawMode: 1,         // 0=Owoce(punkty) 1=Gałęzie(linie) 2=Owocogałęzie(oba)
+        pulsar: false,       // PULSAR: drugie drzewo planaria w tył
+        rekat: false,        // NAPRZEMIENNOŚĆ: flip kierunku skrętu co poziom
+        drawMode: 0,         // Owoce(punkty) — gałęzie zasłaniają, owoce widać lepiej
       },
     },
     dec: { behavior: index===1 ? 1 : 0 },
     motion: { speed: 100, lifespan: 0 },
-    body: { bodyRange: 1, threshold: 0, stepFraction: 1.0, ageFade: 0, opacity: 1.0 },
+    body: { bodyRange: 0, threshold: 0, stepFraction: 1.0, ageFade: 0, opacity: 1.0 },
     lc: { mode:'chaos' },
     emitter: { x: 0.5, y: 0.5, vx: 0.001, vy: 0 },
     life: { preset: 'immortal', mode:'eternal', onDeath:'vanish', birth:'emitter', spawnRate: 0.0 },
@@ -339,7 +339,7 @@ function applyStartupPreset(presetIndex = 0){
       },
       dec: { behavior: 0 },
       motion: { speed: 100, lifespan: 0 },
-      body: { bodyRange: 1, threshold: 0, stepFraction: 1.0, ageFade: 0, opacity: 1.0 },
+      body: { bodyRange: 0, threshold: 0, stepFraction: 1.0, ageFade: 0, opacity: 1.0 },
       lc: { mode: 'chaos' },
       emitter: { x: 0.5, y: 0.5, vx: 0.001, vy: 0.0003 },
       life: { preset: 'immortal', mode:'eternal', onDeath:'vanish', birth:'emitter', spawnRate: 0.0 },
@@ -468,25 +468,25 @@ function ensureGasStorage(){
     if(g.sampler){
       // DRZEWO-FIRST: zawsze zapewniamy obiekt tree z domyślnymi wartościami
       if(!g.sampler.tree){
-        g.sampler.tree = { enabled:true, depth:1, spread:90, length:1.0, scale:1.0,
+        g.sampler.tree = { enabled:true, depth:3, spread:90, length:1.0, scale:1.0,
           subAngle:1.0, rotation:0, mask:'', spawnHeading:'branch',
-          renderDepth:4, twist:false, pulsar:false, rekat:false, drawMode:1 };
+          renderDepth:2, twist:false, pulsar:false, rekat:false, drawMode:0 };
       } else {
         const t = g.sampler.tree;
         if(t.enabled === undefined) t.enabled = true;
         if(t.spawnHeading === undefined) t.spawnHeading = 'branch';
-        if(t.depth === undefined) t.depth = 1;
+        if(t.depth === undefined) t.depth = 3;
         if(t.spread === undefined) t.spread = 90;
         if(t.length === undefined) t.length = 1.0;
         if(t.scale === undefined) t.scale = 1.0;
         if(t.subAngle === undefined) t.subAngle = 1.0;
         if(t.rotation === undefined) t.rotation = 0;
         if(t.mask === undefined) t.mask = '';
-        if(t.renderDepth === undefined) t.renderDepth = 4;
+        if(t.renderDepth === undefined) t.renderDepth = 2;
         if(t.twist  === undefined) t.twist  = false;
         if(t.pulsar === undefined) t.pulsar = false;
         if(t.rekat  === undefined) t.rekat  = false;
-        if(t.drawMode === undefined) t.drawMode = 1;
+        if(t.drawMode === undefined) t.drawMode = 0;
       }
     }
   }
@@ -13757,10 +13757,31 @@ function frame(t){
       trailPass.setBindGroup(0, rbg);
       if(useTree){
         const _bi = (simState.blendMode|0) % 3;
-        trailPass.draw(248, particleCount, 0, 0);   // 2× budżet linii dla PULSAR mirror
+        // ── ADAPTIVE BUDGET ──────────────────────────────────────────────
+        // Sztywne 248/126 było MAX (depth=6 × pulsar). Skanujemy aktywne gazy,
+        // znajdujemy MAX renderDepth i czy KTÓRYŚ ma pulsar. Liczymy budżet.
+        // Min vertices: 2 dla linii (rDepth==0 = kropka via 1 segment), 1 dla punktów.
+        // 
+        // UWAGA: globalny budżet — wszystkie cząstki płacą wg najgłębszego gaza.
+        // Per-gaz draw call to refactor planowany na koniec 1.1 lub 1.2.
+        let _maxRD = 0, _anyPulsar = false;
+        const _gases = simState.gases;
+        const _gc = Math.min(_gases.length, simState.layerCount|0);
+        for(let _gi=0; _gi<_gc; _gi++){
+          const _t = _gases[_gi] && _gases[_gi].sampler && _gases[_gi].sampler.tree;
+          if(!_t) continue;
+          if((_t.renderDepth|0) > _maxRD) _maxRD = _t.renderDepth|0;
+          if(_t.pulsar) _anyPulsar = true;
+        }
+        const _nodeCount = (1 << (_maxRD + 1)) - 1;
+        const _edgeCount = Math.max(1, _nodeCount - 1);   // ≥1 dla rDepth=0 (fake segment)
+        const _mirrorMul = _anyPulsar ? 2 : 1;
+        const _lineVerts  = Math.max(2, _edgeCount * 2 * _mirrorMul);
+        const _pointVerts = Math.max(1, _nodeCount * _mirrorMul);
+        trailPass.draw(_lineVerts, particleCount, 0, 0);
         trailPass.setPipeline(treePointPipelines[_bi]);
         trailPass.setBindGroup(0, rbg);
-        trailPass.draw(126, particleCount, 0, 0);   // 2× budżet punktów
+        trailPass.draw(_pointVerts, particleCount, 0, 0);
       } else {
         trailPass.draw(6, particleCount, 0, 0);
       }
