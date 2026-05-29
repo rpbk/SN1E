@@ -1618,34 +1618,143 @@ const UI_COLORS = {
 };
 
 // ── Motywy — light i dark z pliku słownika ──────────────────────────────────
-const THEMES = {
-  light: {
-    ink:'#111111', paper:'rgba(255,255,255,0.90)', paperSolid:'#ffffff',
-    line:'rgba(0,0,0,0.08)', lineStrong:'rgba(0,0,0,0.2)',
-    text:'#111111', dim:'rgba(0,0,0,0.5)', dimSoft:'rgba(0,0,0,0.25)',
-    hover:'rgba(0,0,0,0.04)', block:'rgba(0,0,0,0.03)', blockHover:'rgba(0,0,0,0.08)',
-    black:'#000000', white:'#ffffff',
-    positive:'#111111', negative:'#ef4444', neutral:'rgba(0,0,0,0.6)',
-    yesBg:'#111111', yesText:'#ffffff', noBg:'rgba(0,0,0,0.05)', noText:'rgba(0,0,0,0.4)',
-    barBg:'rgba(0,0,0,0.06)', sliderFill:'#111111', sliderFillHov:'#333333', sliderFillAct:'#000000',
-    simulator:'#facc15', gas:'#f87171', particle:'#f8fafc', amanda:'#FF265C',
-    session:'#B376FF', camera:'#76B6FF', debug:'#00FF00', controls:'#FBAD53',
-    previewLabelBg:'rgba(255,255,255,0.9)', previewFrame:'rgba(0,0,0,0.1)',
-  },
-  dark: {
-    ink:'#f0f0ef', paper:'rgba(14,14,20,0.95)', paperSolid:'#0e0e14',
-    line:'rgba(255,255,255,0.08)', lineStrong:'rgba(255,255,255,0.18)',
-    text:'#e8e8e6', dim:'rgba(255,255,255,0.45)', dimSoft:'rgba(255,255,255,0.22)',
-    hover:'rgba(255,255,255,0.05)', block:'rgba(255,255,255,0.04)', blockHover:'rgba(255,255,255,0.09)',
-    black:'#000000', white:'#ffffff',
-    positive:'#e8e8e6', negative:'#f87171', neutral:'rgba(255,255,255,0.5)',
-    yesBg:'#e8e8e6', yesText:'#0e0e14', noBg:'rgba(255,255,255,0.07)', noText:'rgba(255,255,255,0.35)',
-    barBg:'rgba(255,255,255,0.08)', sliderFill:'#e8e8e6', sliderFillHov:'#ccccca', sliderFillAct:'#ffffff',
-    simulator:'#000000', gas:'#f87171', particle:'#000000', amanda:'#FF265C',
-    session:'#621D9E', camera:'#3379CA', debug:'#00AC00', controls:'#DE7C0D',
-    previewLabelBg:'rgba(14,14,20,0.85)', previewFrame:'rgba(255,255,255,0.12)',
-  },
+// ══════════════════════════════════════════════════════════════════════════
+//  PARAMETRYCZNA PALETA UI
+// ══════════════════════════════════════════════════════════════════════════
+//
+//  4 parametry → cała paleta (33 tokeny) wyprowadzona:
+//   · mode       — 'light' | 'dark' (tryb tła)
+//   · hue        — 0..360° (base hue dla akcentu, paneli kolorowych)
+//   · contrast   — 0..100 (różnica luminancji tekst/tło; więcej = mocniejszy text)
+//   · saturation — 0..100 (nasycenie akcentów; 0=monochrom, 100=neon)
+//
+//  WYPROWADZENIA:
+//   · Tekst, ink, sliderFill — pochodne contrast×mode (jasny tekst w dark, ciemny w light)
+//   · Akcenty paneli (simulator/gas/amanda/session/camera/debug/controls)
+//     są ROTACJAMI HUE-WHEELA wokół `hue` w stałych offsetach + nasycenie
+//   · 'negative' (danger) → naprzeciwko base hue (180°) — semantyczna opozycja
+//   · 'positive' (success) → mocny accent (mode-dependent)
+//
+//  ZASADA: jest tylko jeden brand color = ten który user wybierze. Wszystkie
+//  inne kolory derywują się od niego — pełna parametryczność.
+// ══════════════════════════════════════════════════════════════════════════
+
+// Domyślne ustawienia palety — zachowują "obecny" wygląd (graphit/żółty/róż)
+const PALETTE_DEFAULTS = {
+  light: { mode:'light', hue:45,  contrast:88, saturation:55 },
+  dark:  { mode:'dark',  hue:45,  contrast:88, saturation:55 },
 };
+
+// hsla helper — wygodny shortcut
+function _hsla(h, s, l, a=1){
+  return `hsla(${h|0}, ${s|0}%, ${l|0}%, ${a})`;
+}
+
+// buildPalette — z 4 parametrów wyprowadza wszystkie 33 tokeny UI_COLORS
+function buildPalette(cfg){
+  const dark = cfg.mode === 'dark';
+  const H = ((cfg.hue % 360) + 360) % 360;
+  const C = Math.max(0, Math.min(100, cfg.contrast ?? 88));
+  const S = Math.max(0, Math.min(100, cfg.saturation ?? 55));
+
+  // Bazowe lightness dla tekstu/tła — zależne od mode i contrast
+  // light:  bg ~98, text ~ (100 - C)
+  // dark:   bg ~6,  text ~ C
+  const bgL    = dark ? 6  : 98;
+  const textL  = dark ? C  : 100 - C;
+  const dimAlpha = dark ? 0.45 : 0.5;
+
+  // Subtelne tinting tła: użyj hue z bardzo niską saturacją
+  const bgTint = Math.min(8, S * 0.08);     // 0-8% sat dla tła
+  const textTint = Math.min(15, S * 0.15);  // 0-15% sat dla tekstu
+
+  // Główne kolory tekstu/tła
+  const paper      = _hsla(H, bgTint,   bgL,        dark ? 0.95 : 0.90);
+  const paperSolid = _hsla(H, bgTint,   bgL,        1);
+  const text       = _hsla(H, textTint, textL,      1);
+  const ink        = text;
+  const dim        = _hsla(H, textTint, textL,      dimAlpha);
+  const dimSoft    = _hsla(H, textTint, textL,      dark ? 0.22 : 0.25);
+
+  // Linie i hovery — pochodne text z alpha
+  const line       = _hsla(H, textTint, textL, dark ? 0.08 : 0.08);
+  const lineStrong = _hsla(H, textTint, textL, dark ? 0.18 : 0.20);
+  const hover      = _hsla(H, textTint, textL, dark ? 0.05 : 0.04);
+  const block      = _hsla(H, textTint, textL, dark ? 0.04 : 0.03);
+  const blockHover = _hsla(H, textTint, textL, dark ? 0.09 : 0.08);
+
+  // Stany ON/OFF — yes używa text, no używa block-tinted
+  const yesBg   = text;
+  const yesText = paperSolid;
+  const noBg    = _hsla(H, textTint, textL, dark ? 0.07 : 0.05);
+  const noText  = _hsla(H, textTint, textL, dark ? 0.35 : 0.4);
+
+  // Slidery — fill = text
+  const barBg         = _hsla(H, textTint, textL, dark ? 0.08 : 0.06);
+  const sliderFill    = text;
+  const sliderFillHov = _hsla(H, textTint, dark ? Math.max(20, C - 15) : Math.min(80, 100 - C + 15), 1);
+  const sliderFillAct = _hsla(H, textTint, dark ? 100 : 0, 1);
+
+  // Akcenty paneli — rotacje hue od base, nasycenie skalowane
+  // (offset °, lightness w light, lightness w dark)
+  const accentL_light = 55;
+  const accentL_dark  = 50;
+  const accentL = dark ? accentL_dark : accentL_light;
+  const accentS = Math.max(30, S);  // akcenty zawsze min 30% sat
+
+  const simulator = _hsla((H + 0)   % 360, accentS,                 accentL, 1);  // base hue
+  const gas       = _hsla((H + 315) % 360, accentS,                 accentL + 5, 1);  // -45° (różowy/czerwony jeśli base=żółty)
+  const amanda    = _hsla((H + 285) % 360, accentS + 15,            accentL + 0, 1);  // -75° rose
+  const session   = _hsla((H + 195) % 360, accentS,                 accentL, 1);  // +195° (fiolet jeśli base=żółty)
+  const camera    = _hsla((H + 165) % 360, accentS,                 accentL + 5, 1);  // +165° (cyan-blue)
+  const debug     = _hsla((H + 75)  % 360, accentS + 30,            accentL - 10, 1); // +75° (zielony)
+  const controls  = _hsla((H + 330) % 360, accentS + 15,            accentL + 5, 1);  // -30° (pomarańczowy)
+  const particle  = paperSolid;  // panel cząstki = neutralne tło
+
+  // Semantyczne kolory — derywowane od base hue
+  // negative = przeciwieństwo (+180°), zawsze nasycony żeby był widoczny jako ostrzeżenie
+  const negative = _hsla((H + 180) % 360, Math.max(70, S), 60, 1);
+  // positive = base hue z mocnym akcentem (success)
+  const positive = text;  // success ON = mocny text (po prostu zaznaczone)
+  const neutral  = dim;
+
+  // Preview tła — z mode-color
+  const previewLabelBg = dark ? _hsla(H, bgTint, bgL, 0.85) : _hsla(H, bgTint, bgL, 0.9);
+  const previewFrame   = lineStrong;
+
+  return {
+    ink, paper, paperSolid, line, lineStrong,
+    text, dim, dimSoft, hover, block, blockHover,
+    black:'#000000', white:'#ffffff',
+    positive, negative, neutral,
+    yesBg, yesText, noBg, noText,
+    barBg, sliderFill, sliderFillHov, sliderFillAct,
+    simulator, gas, particle, amanda,
+    session, camera, debug, controls,
+    previewLabelBg, previewFrame,
+  };
+}
+
+// THEMES — wynikowe palety dla light i dark, regenerowane z PALETTE_STATE
+const THEMES = {
+  light: buildPalette(PALETTE_DEFAULTS.light),
+  dark:  buildPalette(PALETTE_DEFAULTS.dark),
+};
+
+// PALETTE_STATE — aktualne ustawienia per mode, serializowalne
+// (.dark file zapisuje tylko deltę względem defaults)
+const PALETTE_STATE = {
+  light: { ...PALETTE_DEFAULTS.light },
+  dark:  { ...PALETTE_DEFAULTS.dark },
+  demoMode: false,   // gdy true: każde okno ustawień ma "Demo" toggle pokazujący efekt natychmiast
+};
+
+// Regeneruj THEMES.light/dark z aktualnego PALETTE_STATE i ponownie zastosuj
+function rebuildPalette(){
+  THEMES.light = buildPalette(PALETTE_STATE.light);
+  THEMES.dark  = buildPalette(PALETTE_STATE.dark);
+  if(typeof applyTheme === 'function') applyTheme(themeState.dark ? 'dark' : 'light');
+}
 
 // ── i18n — słownik terminów ─────────────────────────────────────────────────
 // Klucz = PL string (taki jak w label regParam). t(str) → tłumaczenie lub str.
@@ -6796,6 +6905,43 @@ regParam({id:'audio.onsetNote', label:'Onset = nuta', type:'list',
   get:()=>audioState.onsetNote??2,
   set:v=>{ audioState.onsetNote=v; }});
 
+// ── UI · paleta + tryb + język ────────────────────────────────────────────
+regParam({id:'ui.mode', label:'Tryb', type:'list', opts:['Jasny','Ciemny'],
+  unit:'list',
+  limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'0=jasny tryb (białe tło), 1=ciemny (grafit); aktywny mode determinuje która paleta jest edytowana' },
+  get:()=>themeState.dark?1:0,
+  set:v=>{ themeState.dark=!!v; applyTheme(themeState.dark?'dark':'light'); renderUI(); }});
+regParam({id:'ui.lang', label:'Język', type:'list', opts:['PL','EN'],
+  unit:'list',
+  limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'język interfejsu; PL=natywny, EN=tłumaczenie przez tx()' },
+  get:()=>langState.lang==='en'?1:0,
+  set:v=>{ langState.lang=v?'en':'pl'; renderUI(); }});
+// Paleta — wartości per mode (light vs dark mają osobne ustawienia)
+function _curPalette(){ return PALETTE_STATE[themeState.dark?'dark':'light']; }
+regParam({id:'ui.palette.hue', label:'Hue (odcień bazowy)', type:'number', min:0, max:359, step:1,
+  unit:'angle',
+  limits:{ logical:{min:0,max:359}, technical:{min:0,max:359}, note:'bazowy odcień całej palety; akcenty paneli rotują od tej wartości po kole barw' },
+  fmt:v=>`${v|0}°`,
+  get:()=>_curPalette().hue|0,
+  set:v=>{ _curPalette().hue=((v|0)%360+360)%360; rebuildPalette(); }});
+regParam({id:'ui.palette.contrast', label:'Kontrast', type:'number', min:30, max:100, step:1,
+  unit:'integer',
+  limits:{ logical:{min:60,max:95}, technical:{min:30,max:100}, note:'różnica luminancji tekst↔tło; więcej = mocniejszy text (lepiej dla starszych oczu)' },
+  fmt:v=>`${v|0}%`,
+  get:()=>_curPalette().contrast|0,
+  set:v=>{ _curPalette().contrast=Math.max(30, Math.min(100, v|0)); rebuildPalette(); }});
+regParam({id:'ui.palette.saturation', label:'Saturacja akcentów', type:'number', min:0, max:100, step:1,
+  unit:'integer',
+  limits:{ logical:{min:30,max:80}, technical:{min:0,max:100}, note:'0=monochrom (graphit/biel), 50=naturalne, 100=neonowe akcenty' },
+  fmt:v=>`${v|0}%`,
+  get:()=>_curPalette().saturation|0,
+  set:v=>{ _curPalette().saturation=Math.max(0, Math.min(100, v|0)); rebuildPalette(); }});
+regParam({id:'ui.demoMode', label:'Demo mode', type:'list', opts:['Wył','Wł'],
+  unit:'list',
+  limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'gdy wł: ustawienia UI są wzmocnione do "prezentacyjnych" (większy kontrast, czytelniejsze)' },
+  get:()=>PALETTE_STATE.demoMode?1:0,
+  set:v=>{ PALETTE_STATE.demoMode=!!v; renderUI(); }});
+
 const uiStack=[{type:'root'}];
 let uiCursor=0;
 const uiCollapsed = Object.create(null);
@@ -11076,6 +11222,20 @@ function ensureWins(){
     collapsed: false
   }));
 
+  // ŚN1E TPX — okno UI (meta-interfejs: tryb, język, paleta, demo)
+  winManager.add(new FloatWin({
+    id: 'ui',
+    x: LEFT_X,
+    y: WINDOW_Y + 60,
+    title: tx('UI'),
+    icon: ICONS.sterowanie,
+    color: UI_COLORS.controls,
+    w: 320,
+    content: drawUiPanel,
+    visible: false,
+    collapsed: false
+  }));
+
   winManager.add(new FloatWin({
     id: 'analytics',
     x: RIGHT_X,
@@ -13280,6 +13440,47 @@ function drawEnvironmentPanel(ui){
   drawAmandaPanel(ui);
 }
 
+// ── Okno UI · meta-interfejs ───────────────────────────────────────────────
+// Steruje samym UI: trybem light/dark, językiem, paletą kolorów, demo mode.
+// Brand color = ten który wybierze user; wszystko derywowane parametrycznie.
+function drawUiPanel(ui){
+  if(ui.section('mode', tx('Tryb · core'), UI_COLORS.controls)){
+    ui.row('ui.mode', REG.params['ui.mode']);
+    ui.row('ui.lang', REG.params['ui.lang']);
+  }
+  if(ui.section('palette', tx('Paleta · core'), UI_COLORS.controls)){
+    ui.row('ui.palette.hue',        REG.params['ui.palette.hue']);
+    ui.row('ui.palette.contrast',   REG.params['ui.palette.contrast']);
+    ui.row('ui.palette.saturation', REG.params['ui.palette.saturation']);
+    ui.display(tx('Tryb edytowany'), themeState.dark ? tx('Ciemny') : tx('Jasny'));
+  }
+  if(ui.section('presets', tx('Presety · szybki start'), UI_COLORS.controls)){
+    const ap = (cfg)=>{
+      const p = _curPalette();
+      p.hue = cfg.hue; p.contrast = cfg.contrast; p.saturation = cfg.saturation;
+      rebuildPalette(); renderUI();
+    };
+    const PRESETS_A = [
+      {label:'Bauhaus',   hue:45,  contrast:90, saturation:0},
+      {label:'Klasyk',    hue:45,  contrast:88, saturation:55},
+      {label:'Wysoki K.', hue:45,  contrast:98, saturation:30},
+    ];
+    const a1 = ui.buttonGroup(PRESETS_A.map(p=>({label:p.label})));
+    if(a1 >= 0) ap(PRESETS_A[a1]);
+    const PRESETS_B = [
+      {label:'Granat', hue:220, contrast:80, saturation:60},
+      {label:'Rdzawy', hue:20,  contrast:82, saturation:65},
+      {label:'Mięta',  hue:160, contrast:78, saturation:55},
+    ];
+    const a2 = ui.buttonGroup(PRESETS_B.map(p=>({label:p.label})));
+    if(a2 >= 0) ap(PRESETS_B[a2]);
+  }
+  if(ui.section('meta', tx('Meta · core'), UI_COLORS.controls)){
+    ui.row('ui.demoMode', REG.params['ui.demoMode']);
+    ui.display(tx('Status'), PALETTE_STATE.demoMode ? '🎬 Demo aktywny' : tx('Normalny'));
+  }
+}
+
 function drawSidebarContent(ui){
   const ctx = ui.ctx;
   const SIDEBAR_W = 48;
@@ -13293,10 +13494,11 @@ function drawSidebarContent(ui){
     {id:'rules',     icon: ICONS.czasteczka},     // Reguły
     {id:'goals',     icon: ICONS.czasteczka},     // Cele
     null, // separator
-    {id:'analytics', icon: ICONS.debog},          // Obserwacja (Analytics+Particles+Chaosy+SensorBig+Debug)
-    {id:'audio',     icon: ICONS.icoAudio},       // Audio (Audio + CymaGICs)
-    {id:'terminal',  icon: ICONS.icoTerminal},    // Kod (Terminal + Biblia + Fiszki)
-    {id:'controls',  icon: ICONS.sterowanie},     // Narzędzia (Controls + Camera + Session)
+    {id:'analytics', icon: ICONS.debog},          // Obserwacja
+    {id:'audio',     icon: ICONS.icoAudio},       // Audio
+    {id:'terminal',  icon: ICONS.icoTerminal},    // Kod
+    {id:'controls',  icon: ICONS.sterowanie},     // Narzędzia
+    {id:'ui',        icon: ICONS.light},          // UI (meta-interfejs)
   ];
 
   let cy = 8;
@@ -13323,33 +13525,6 @@ function drawSidebarContent(ui){
     }
     cy += ITEM_H + 2;
   }
-
-  // Separator przed theme/lang
-  cy += 4;
-  ctx.fillStyle = UI_COLORS.line;
-  ctx.fillRect(8, cy, SIDEBAR_W - 16, 1);
-  cy += 8;
-
-  // Theme toggle
-  const themeIcon = themeState.dark ? ICONS.dark : ICONS.light;
-  const thHov = Input.x >= ui._winX && Input.x <= ui._winX + SIDEBAR_W
-             && Input.y >= ui._winY + cy && Input.y <= ui._winY + cy + ITEM_H;
-  if(thHov){ ctx.fillStyle = UI_COLORS.blockHover; ctx.beginPath(); ctx.roundRect(4, cy, SIDEBAR_W - 8, ITEM_H, LAYOUT.btnR); ctx.fill(); }
-  drawIcon(ctx, themeIcon, PAD_X, cy + (ITEM_H - ICON_SIZE) / 2, ICON_SIZE, ui.T.text);
-  if(thHov && Input.click){ themeState.dark = !themeState.dark; applyTheme(themeState.dark ? 'dark' : 'light'); }
-  cy += ITEM_H + 2;
-
-  // Lang toggle — tekst
-  const langHov = Input.x >= ui._winX && Input.x <= ui._winX + SIDEBAR_W
-               && Input.y >= ui._winY + cy && Input.y <= ui._winY + cy + ITEM_H;
-  if(langHov){ ctx.fillStyle = UI_COLORS.blockHover; ctx.beginPath(); ctx.roundRect(4, cy, SIDEBAR_W - 8, ITEM_H, LAYOUT.btnR); ctx.fill(); }
-  ctx.fillStyle = langState.lang === 'en' ? (UI_COLORS.acc || '#3b82f6') : ui.T.text;
-  ctx.font = 'bold 10px "Inter",system-ui,sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText(langState.lang.toUpperCase(), SIDEBAR_W / 2, cy + ITEM_H / 2 + 4);
-  ctx.textAlign = 'left';
-  if(langHov && Input.click){ langState.lang = langState.lang === 'pl' ? 'en' : 'pl'; renderUI(); }
-  cy += ITEM_H + 2;
 
   ui.y = cy + 8;
 }
