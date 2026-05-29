@@ -7367,8 +7367,16 @@ const Input = { x:-100, y:-100, isDown:false, wasDown:false, clicked:false, whee
 let _uiPending = { rebuild: false, randomize: false };  // deferred actions
 let _drawingUI = false;  // re-entrancy guard
 window.addEventListener('pointermove', e => { Input.x = e.clientX; Input.y = e.clientY; winManager.onPointerMove(e.clientX, e.clientY); });
-window.addEventListener('pointerdown', e => { Input.x = e.clientX; Input.y = e.clientY; Input.isDown = true; winManager.onPointerDown(e.clientX, e.clientY); });
-window.addEventListener('pointerup',   e => { Input.isDown = false; winManager.onPointerUp(); });
+window.addEventListener('pointerdown', e => {
+  Input.x = e.clientX; Input.y = e.clientY; Input.isDown = true;
+  const consumedByWin = winManager.onPointerDown(e.clientX, e.clientY);
+  // Jeśli klik trafił w title bar (zaczął drag), kasujemy też Input.click
+  // żeby content okna nie zinterpretował tego jako swojego kliknięcia.
+  if(consumedByWin && winManager._drag){
+    Input._titleBarConsumed = true;
+  }
+});
+window.addEventListener('pointerup',   e => { Input.isDown = false; Input._titleBarConsumed = false; winManager.onPointerUp(); });
 window.addEventListener('pointercancel',e=>{ Input.isDown = false; winManager.onPointerUp(); });
 window.addEventListener('wheel', e => { Input.wheelDelta += e.deltaY; }, {passive:true});
 // Context menu — prawy klik. preventDefault tylko nad canvasem (nie psujemy systemowego menu w textarea/input)
@@ -7413,7 +7421,12 @@ function inputTick(){
 }
 // Używaj zamiast Input.clicked gdy chcesz "zjeść" klik
 Object.defineProperty(Input, 'click', {
-  get(){ if(Input._clickConsumed) return false; if(Input.clicked){ Input._clickConsumed=true; return true; } return false; },
+  get(){
+    if(Input._titleBarConsumed) return false;
+    if(Input._clickConsumed) return false;
+    if(Input.clicked){ Input._clickConsumed=true; return true; }
+    return false;
+  },
   configurable: true
 });
 
@@ -7534,35 +7547,31 @@ const Components = {
   // ── SLIDER ────────────────────────────────────────────────────────────
   // Master slider z semantyką: bias (zero w środku), multiplier (1.0 środek), linear, integer.
   //
-  // spec: { x, y, w, h, value, min, max, step?,
+  // spec: { x, y, w, h,                       — rect w LOCAL space (po ctx.translate)
+  //         cursorX, cursorY,                 — pozycja kursora w LOCAL space (przekonwertowana przez caller'a)
+  //         value, min, max, step?,
   //         mode: 'bias'|'multiplier'|'linear'|'integer',
-  //         active?, hov?, palette,
-  //         valueLabelX?, valueLabelY?, valueLabel?,   — gdzie i co rysować jako display
-  //         onCommit: (v) => void,
-  //         activeId?, setActive?: (id)=>void, id }   — dla drag tracking
+  //         palette, onCommit, id,
+  //         activeId, setActive }
   //
   // returns: { rightClick, hov }
   slider(ctx, spec){
-    const { x, y, w, h, value, min, max, step, mode, palette, onCommit, id } = spec;
+    const { x, y, w, h, cursorX, cursorY, value, min, max, step, mode, palette, onCommit, id } = spec;
     const pal = palette || {};
     const M = mode || 'linear';
-    const hov = Components.inside(Input.x, Input.y, x, y, w, h);
+    const hov = Components.inside(cursorX, cursorY, x, y, w, h);
     const rightClick = hov && Input.rightClick;
 
-    // Aktywacja drag — używa zewn. tracking activeId, fallback na lokalną logikę
     if(hov && Input.click) spec.setActive?.(id);
     const isActive = spec.activeId === id;
     if(isActive && Input.isDown){
-      const t = Math.max(0, Math.min(1, (Input.x - x - (spec.xOff||0)) / w));
+      const t = Math.max(0, Math.min(1, (cursorX - x) / w));
       let nv = min + t * (max - min);
       if(step) nv = Math.round(nv / step) * step;
-      // Snap to zero w trybie bias jeśli blisko
       if(M === 'bias' && Math.abs(nv) < (Math.abs(max-min) * 0.025)) nv = 0;
-      // Snap to 1.0 w multiplier (środek)
       if(M === 'multiplier'){
-        const center = 1.0;
         const range = max - min;
-        if(Math.abs(nv - center) < range * 0.025) nv = center;
+        if(Math.abs(nv - 1.0) < range * 0.025) nv = 1.0;
       }
       onCommit(nv);
     }
@@ -7571,28 +7580,22 @@ const Components = {
     ctx.fillStyle = pal.bg || 'rgba(0,0,0,0.06)';
     ctx.beginPath(); ctx.roundRect(x, y, w, h, h/2); ctx.fill();
 
-    // Fill — semantyczny
     const fillColor = isActive ? (pal.fillAct || pal.fill) : (hov ? (pal.fillHov || pal.fill) : pal.fill || '#333');
 
     if(M === 'bias'){
-      // BIAS: zero w środku, fill od środka w stronę value
-      const zeroX = x + w * (-min / (max - min));      // pixel gdzie value=0
+      const zeroX = x + w * (-min / (max - min));
       const valX = x + w * ((value - min) / (max - min));
-      // Marker zera (cienka pionowa kreska)
       ctx.fillStyle = pal.zero || pal.dim || 'rgba(0,0,0,0.3)';
       ctx.fillRect(zeroX - 0.5, y + 2, 1, h - 4);
-      // Fill — bipolarny
       ctx.fillStyle = fillColor;
       if(value > 0){
         ctx.beginPath(); ctx.roundRect(zeroX, y, valX - zeroX, h, h/2); ctx.fill();
       } else if(value < 0){
         ctx.beginPath(); ctx.roundRect(valX, y, zeroX - valX, h, h/2); ctx.fill();
       }
-      // Thumb na pozycji value
       ctx.fillStyle = isActive ? (pal.thumbAct || fillColor) : fillColor;
       ctx.beginPath(); ctx.arc(valX, y + h/2, h*0.45, 0, Math.PI*2); ctx.fill();
     } else if(M === 'multiplier'){
-      // MULTIPLIER: 1.0 w środku, fill od 1.0 w stronę value
       const oneT = (1.0 - min) / (max - min);
       const oneX = x + w * oneT;
       const valX = x + w * ((value - min) / (max - min));
@@ -7607,12 +7610,9 @@ const Components = {
       ctx.fillStyle = isActive ? (pal.thumbAct || fillColor) : fillColor;
       ctx.beginPath(); ctx.arc(valX, y + h/2, h*0.45, 0, Math.PI*2); ctx.fill();
     } else if(M === 'integer'){
-      // INTEGER: znaczniki dla każdej dyskretnej pozycji + fill od początku
       const t = (value - min) / (max - min);
-      const valX = x + w * t;
       ctx.fillStyle = fillColor;
       ctx.beginPath(); ctx.roundRect(x, y, Math.max(h, w * t), h, h/2); ctx.fill();
-      // Tick marks (subtelne)
       const steps = Math.min(20, max - min);
       if(steps > 1 && steps <= 20){
         ctx.fillStyle = pal.dim || 'rgba(0,0,0,0.15)';
@@ -7622,7 +7622,6 @@ const Components = {
         }
       }
     } else {
-      // LINEAR: standardowy fill od początku
       const t = (value - min) / (max - min);
       ctx.fillStyle = fillColor;
       ctx.beginPath(); ctx.roundRect(x, y, Math.max(h, w * t), h, h/2); ctx.fill();
@@ -8096,7 +8095,6 @@ class LabUI {
     const display = param.fmt ? param.fmt(val) : (Number.isInteger(val) ? String(val) : val.toFixed(2));
     const ctx = this.ctx;
     
-    // Wartość w lewym slocie (etykieta value)
     ctx.fillStyle = this.T.text;
     ctx.font = '11px "Inter",system-ui,sans-serif';
     ctx.fillText(display.substring(0,10), x2, this.y + 16);
@@ -8104,23 +8102,27 @@ class LabUI {
     const barH = 14;
     const barY = this.y + Math.floor((this.rowH - barH)/2);
 
-    // Wyprowadź mode semantyczny z unit paramu (jeśli REG.params ma metadane)
-    // bias → bipolarny z zerem; multiplier → bipolarny wokół 1.0; integer → tick marks; reszta → linear
     let mode = 'linear';
     const reg = REG.params[param._pid || id];
     const unit = reg?.unit;
     if(unit === 'bias' && min < 0 && max > 0) mode = 'bias';
     else if(unit === 'multiplier' && min < 1 && max > 1) mode = 'multiplier';
     else if(unit === 'integer' || unit === 'count' || unit === 'angle') mode = 'integer';
-    
+
+    // Cursor w LOCAL space (ctx jest po translate o (_winX, contentY))
+    // isHov() już to robi, ale my potrzebujemy raw lx/ly.
+    // Plus respect topmost — gdy okno nie jest top, slider się nie aktywuje.
+    const lx = this._isTopmost ? (Input.x - this._winX) : -9999;
+    const ly = this._isTopmost ? (Input.y - this._winY - this._titleH) : -9999;
+
     Components.slider(ctx, {
       x: x3, y: barY, w: this.wCtrl, h: barH,
+      cursorX: lx, cursorY: ly,
       value: val, min, max, step: param.step,
       mode,
       id,
       activeId: this.activeId,
       setActive: (i)=>{ this.activeId = i; },
-      xOff: this.xOff,
       onCommit: (nv)=>{ param.set(nv); },
       palette: {
         bg:       UI_COLORS.barBg,
@@ -13676,20 +13678,15 @@ function _isMobile(){ return window.innerWidth < 768; }
 
 function _safeArea(){
   const cs = getComputedStyle(document.documentElement);
-  // Bazowy safe area (notch, gesture bars na mobile)
-  const base = {
+  // TYLKO natywne safe-areas (notch, gesture bars na mobile).
+  // Pad UI od krawędzi: 0 — bo aktywnie walczył z przesuwaniem okien.
+  // Domyślne pozycje okien (przez _anchorWin oraz w winManager.add{x,y})
+  // są ustawione tak, że i tak mają oddech od krawędzi.
+  return {
     left:   parseInt(cs.getPropertyValue('--safe-left'))  || 0,
     right:  parseInt(cs.getPropertyValue('--safe-right')) || 0,
     top:    parseInt(cs.getPropertyValue('--safe-top'))   || 0,
     bottom: parseInt(cs.getPropertyValue('--safe-bottom'))|| 0,
-  };
-  // Dodatkowy pad UI: 32px desktop / 16px mobile, dla oddechu od krawędzi
-  const userPad = _isMobile() ? 16 : 32;
-  return {
-    left:   base.left   + userPad,
-    right:  base.right  + userPad,
-    top:    base.top    + userPad,
-    bottom: base.bottom + userPad,
   };
 }
 
