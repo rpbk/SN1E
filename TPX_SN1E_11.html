@@ -7546,6 +7546,7 @@ const Components = {
 
   // ── SLIDER ────────────────────────────────────────────────────────────
   // Master slider z semantyką: bias (zero w środku), multiplier (1.0 środek), linear, integer.
+  // Master slider z semantyką: bias (zero w środku), multiplier (1.0 środek), linear, integer.
   //
   // spec: { x, y, w, h,                       — rect w LOCAL space (po ctx.translate)
   //         cursorX, cursorY,                 — pozycja kursora w LOCAL space (przekonwertowana przez caller'a)
@@ -7627,6 +7628,145 @@ const Components = {
       ctx.beginPath(); ctx.roundRect(x, y, Math.max(h, w * t), h, h/2); ctx.fill();
     }
     return { hov, rightClick };
+  },
+
+  // ── TOGGLE SEGMENT ────────────────────────────────────────────────────
+  // Pojedynczy segment switcha (toggle/list 2-opt). Spec:
+  // { x, y, w, h, cursorX, cursorY, active, label, position, palette, click? }
+  // position: 'left'|'middle'|'right'|'only' — dla zaokrąglenia
+  // returns: { hov, click, rightClick }
+  toggleSegment(ctx, spec){
+    const { x, y, w, h, cursorX, cursorY, active, label, position, palette } = spec;
+    const pal = palette || {};
+    const hov = Components.inside(cursorX, cursorY, x, y, w, h);
+    const click = hov && Input.click;
+    const rightClick = hov && Input.rightClick;
+
+    const r = pal.radius ?? 4;
+    let rad;
+    if(position === 'left')        rad = [r, 0, 0, r];
+    else if(position === 'right')  rad = [0, r, r, 0];
+    else if(position === 'only')   rad = r;
+    else                            rad = 0;   // middle
+
+    // Tło
+    ctx.fillStyle = active ? (pal.activeBg || pal.blockHover || 'rgba(0,0,0,0.08)')
+                          : (hov ? (pal.hoverBg || pal.block || 'rgba(0,0,0,0.04)') : 'transparent');
+    ctx.beginPath(); ctx.roundRect(x, y, w, h, rad); ctx.fill();
+
+    // Ramka
+    ctx.strokeStyle = active ? (pal.borderStrong || 'rgba(0,0,0,0.2)') : (pal.border || 'rgba(0,0,0,0.08)');
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.roundRect(x, y, w, h, rad); ctx.stroke();
+
+    // Tekst
+    ctx.fillStyle = active ? (pal.text || '#111') : (pal.textDim || 'rgba(0,0,0,0.5)');
+    ctx.font = (active ? 'bold ' : '') + '11px "Inter",system-ui,sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label || '', x + w/2, y + h/2 + 1);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+
+    return { hov, click, rightClick };
+  },
+
+  // ── DROPDOWN BUTTON ───────────────────────────────────────────────────
+  // Zamknięty stan dropdowna — klik otwiera listę. Spec:
+  // { x, y, w, h, cursorX, cursorY, label, indexLabel?, palette, isOpen }
+  // returns: { hov, click, rightClick }
+  dropdownButton(ctx, spec){
+    const { x, y, w, h, cursorX, cursorY, label, palette, isOpen } = spec;
+    const pal = palette || {};
+    const hov = Components.inside(cursorX, cursorY, x, y, w, h);
+    const click = hov && Input.click;
+    const rightClick = hov && Input.rightClick;
+
+    const r = pal.radius ?? 4;
+    ctx.fillStyle = (isOpen || hov) ? (pal.hoverBg || pal.blockHover || 'rgba(0,0,0,0.08)') : (pal.bg || pal.noBg || 'rgba(0,0,0,0.04)');
+    ctx.beginPath(); ctx.roundRect(x, y, w, h, r); ctx.fill();
+
+    ctx.strokeStyle = pal.border || 'rgba(0,0,0,0.08)';
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.roundRect(x, y, w, h, r); ctx.stroke();
+
+    // Label
+    ctx.fillStyle = pal.text || '#111';
+    ctx.font = '11px "Inter",system-ui,sans-serif';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText(String(label || '').substring(0, 22), x + 6, y + 17);
+    // Strzałka
+    ctx.fillText(isOpen ? '▲' : '▼', x + w - 14, y + 17);
+
+    return { hov, click, rightClick };
+  },
+
+  // ── BUTTON GROUP ──────────────────────────────────────────────────────
+  // Pełna grupa przycisków, równe szerokości. Spec:
+  // { x, y, w, h, gap?, cursorX, cursorY, buttons: [{label, icon?, active?, danger?, disabled?, color?, activeColor?}],
+  //   palette }
+  // returns: { clickedIdx, rightClickIdx }
+  buttonGroup(ctx, spec){
+    const { x, y, w, h, gap = 4, cursorX, cursorY, buttons, palette } = spec;
+    const pal = palette || {};
+    const n = buttons.length;
+    const bw = Math.floor((w - gap * (n - 1)) / n);
+    let clickedIdx = -1, rightClickIdx = -1;
+    let bx = x;
+
+    for(let i = 0; i < n; i++){
+      const btn = typeof buttons[i] === 'string' ? { label: buttons[i] } : buttons[i];
+      const isDanger   = !!btn.danger;
+      const isActive   = !!btn.active;
+      const isDisabled = !!btn.disabled;
+      const accent     = btn.activeColor || (isDanger ? (pal.danger || '#D85555') : (pal.accent || pal.text || '#111'));
+      const contentCol = btn.color
+        || (isActive   ? (isDanger ? '#fff' : (pal.btnText || '#fff'))
+          : (isDanger ? (pal.danger || '#D85555')
+          : (pal.text || '#111')));
+
+      const this_w = i < n - 1 ? bw : (x + w - bx);
+      const hov = !isDisabled && Components.inside(cursorX, cursorY, bx, y, this_w, h);
+
+      if(isDisabled) ctx.globalAlpha = 0.38;
+
+      // Tło
+      ctx.fillStyle = isActive ? accent : (hov ? (pal.blockHover || 'rgba(0,0,0,0.08)') : 'transparent');
+      ctx.beginPath(); ctx.roundRect(bx, y, this_w, h, pal.radius ?? 4); ctx.fill();
+      // Ramka
+      ctx.strokeStyle = isDanger ? (pal.danger || '#D85555')
+                      : ((isActive || hov) ? (pal.borderStrong || 'rgba(0,0,0,0.2)') : (pal.border || 'rgba(0,0,0,0.08)'));
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.roundRect(bx, y, this_w, h, pal.radius ?? 4); ctx.stroke();
+
+      // Tekst + ikona
+      const label = btn.label || '';
+      ctx.fillStyle = contentCol;
+      ctx.font = '500 11px "Inter",system-ui,sans-serif';
+      ctx.textBaseline = 'middle';
+      if(btn.icon && label){
+        const textW = ctx.measureText(label).width;
+        const iconSize = 16, gapInner = 6;
+        const groupW = iconSize + gapInner + textW;
+        const startX = bx + (this_w - groupW) / 2;
+        drawIcon(ctx, btn.icon, startX, y + (h - iconSize)/2, iconSize, contentCol);
+        ctx.textAlign = 'left';
+        ctx.fillText(label, startX + iconSize + gapInner, y + h/2 + 0.5);
+      } else if(btn.icon){
+        drawIcon(ctx, btn.icon, bx + (this_w - 16)/2, y + (h - 16)/2, 16, contentCol);
+      } else {
+        ctx.textAlign = 'center';
+        ctx.fillText(label, bx + this_w/2, y + h/2 + 0.5);
+      }
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      if(isDisabled) ctx.globalAlpha = 1.0;
+
+      if(hov && Input.click) clickedIdx = i;
+      if(hov && Input.rightClick) rightClickIdx = i;
+      bx += this_w + gap;
+    }
+    return { clickedIdx, rightClickIdx };
   },
 };
 
@@ -7905,70 +8045,29 @@ class LabUI {
   buttonGroup(btns){
     const n = btns.length;
     const { p, gap } = this;
-    const w = Math.floor((this.W - p*2 - gap*(n-1)) / n);
+    const w = this.W - p * 2;
     const h = 26;
-    let clickedIdx = -1;
-    let bx = p;
-    const ctx = this.ctx;
 
-    for(let i=0; i<n; i++){
-      const btn = typeof btns[i] === 'string' ? {label: btns[i]} : btns[i];
-      const isDanger   = !!btn.danger;
-      const isActive   = !!btn.active;
-      const isDisabled = !!btn.disabled;
+    const lx = this._isTopmost ? (Input.x - this._winX) : -9999;
+    const ly = this._isTopmost ? (Input.y - this._winY - this._titleH) : -9999;
 
-      // kolor akcentu przycisku: activeColor > danger-red > system acc
-      const accentColor = btn.activeColor || (isDanger ? UI_COLORS.negative : this.T.acc);
-
-      // kolor contentu (ikona + label)
-      const contentColor = btn.color
-        || (isActive   ? (isDanger ? UI_COLORS.white : this.T.btnText)
-          : (isDanger  ? UI_COLORS.negative
-          :              UI_COLORS.text));
-
-      const hov = !isDisabled && this.isHov(bx, this.y, w, h);
-
-      if(isDisabled) ctx.globalAlpha = 0.38;
-
-      // tło: active = wypełnione accentem, hover = blockHover, reszta = transparent
-      ctx.fillStyle = isActive ? accentColor : (hov ? UI_COLORS.blockHover : 'transparent');
-      ctx.beginPath(); ctx.roundRect(bx, this.y, w, h, LAYOUT.btnR); ctx.fill();
-
-      // border: danger zawsze czerwony, active/hover = lineStrong, reszta = line
-      ctx.strokeStyle = isDanger ? UI_COLORS.negative
-                      : (isActive || hov) ? UI_COLORS.lineStrong
-                      : UI_COLORS.line;
-      ctx.lineWidth = 1; ctx.stroke();
-
-      const label = tx(btn.label || '');
-      ctx.fillStyle = contentColor;
-      ctx.font = '500 11px "Inter",system-ui,sans-serif';
-      ctx.textBaseline = 'middle';
-
-      if(btn.icon && label){
-        const textW = ctx.measureText(label).width;
-        const iconSize = 16, gapInner = 6;
-        const groupW = iconSize + gapInner + textW;
-        const startX = bx + (w - groupW) / 2;
-        drawIcon(ctx, btn.icon, startX, this.y + (h - iconSize)/2, iconSize, contentColor);
-        ctx.textAlign = 'left';
-        ctx.fillText(label, startX + iconSize + gapInner, this.y + h/2 + 0.5);
-      } else if(btn.icon){
-        drawIcon(ctx, btn.icon, bx + (w - 16)/2, this.y + (h - 16)/2, 16, contentColor);
-      } else {
-        ctx.textAlign = 'center';
-        ctx.fillText(label, bx + w/2, this.y + h/2 + 0.5);
+    const res = Components.buttonGroup(this.ctx, {
+      x: p, y: this.y, w, h, gap,
+      cursorX: lx, cursorY: ly,
+      buttons: btns,
+      palette: {
+        accent:       this.T.acc,
+        text:         UI_COLORS.text,
+        btnText:      this.T.btnText,
+        danger:       UI_COLORS.negative,
+        blockHover:   UI_COLORS.blockHover,
+        border:       UI_COLORS.line,
+        borderStrong: UI_COLORS.lineStrong,
+        radius:       LAYOUT.btnR,
       }
-
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'alphabetic';
-      if(isDisabled) ctx.globalAlpha = 1.0;
-
-      if(hov && Input.click && !this.dropdown) clickedIdx = i;
-      bx += w + gap;
-    }
+    });
     this.y += h + gap + 4;
-    return clickedIdx;
+    return res.clickedIdx;
   }
 
   btn(label, x, y, w, h, icon=null){
@@ -8142,29 +8241,32 @@ class LabUI {
     const n   = o.length;
     const hw  = Math.floor(this.wCtrl / n);
 
+    // Cursor w LOCAL space
+    const lx = this._isTopmost ? (Input.x - this._winX) : -9999;
+    const ly = this._isTopmost ? (Input.y - this._winY - this._titleH) : -9999;
+
+    const palette = {
+      activeBg:     UI_COLORS.blockHover,
+      hoverBg:      UI_COLORS.block,
+      border:       UI_COLORS.line,
+      borderStrong: UI_COLORS.lineStrong,
+      text:         UI_COLORS.text,
+      textDim:      UI_COLORS.dim,
+      radius:       LAYOUT.btnR,
+    };
+
     for(let i = 0; i < n; i++){
       const bx     = x3 + i * hw;
       const bw     = i < n - 1 ? hw - 1 : this.wCtrl - i * hw;
       const active = vi === i;
-      const hov    = this.isHov(bx, this.y, bw, this.rowH);
-      const rad    = i === 0           ? [LAYOUT.btnR, 0, 0, LAYOUT.btnR]
-                   : i === n - 1       ? [0, LAYOUT.btnR, LAYOUT.btnR, 0]
-                   :                     0;
-
-      ctx.fillStyle = active ? UI_COLORS.blockHover : (hov ? UI_COLORS.block : 'transparent');
-      ctx.beginPath(); ctx.roundRect(bx, this.y, bw, this.rowH, rad); ctx.fill();
-
-      ctx.strokeStyle = active ? UI_COLORS.lineStrong : UI_COLORS.line;
-      ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.roundRect(bx, this.y, bw, this.rowH, rad); ctx.stroke();
-
-      ctx.fillStyle = active ? UI_COLORS.text : UI_COLORS.dim;
-      ctx.font = (active ? LAYOUT.fontBold : '') + '11px "Inter",system-ui,sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(tx((o[i] || '')).substring(0, 10), bx + bw / 2, this.y + 16);
-      ctx.textAlign = 'left';
-
-      if(hov && Input.click && !this.dropdown) param.set(i);
+      const position = n === 1 ? 'only' : (i === 0 ? 'left' : (i === n - 1 ? 'right' : 'middle'));
+      const res = Components.toggleSegment(ctx, {
+        x: bx, y: this.y, w: bw, h: this.rowH,
+        cursorX: lx, cursorY: ly,
+        active, position, palette,
+        label: tx((o[i] || '')).substring(0, 10),
+      });
+      if(res.click && !this.dropdown) param.set(i);
     }
   }
 
@@ -8173,14 +8275,26 @@ class LabUI {
     const ctx = this.ctx;
     ctx.fillStyle = this.T.text; ctx.font = '11px "Inter",system-ui,sans-serif';
     ctx.fillText(`[${vi}]`, x2, this.y + 17);
-    const hov = this.isHov(x3, this.y, this.wCtrl, this.rowH);
-    ctx.fillStyle = hov ? UI_COLORS.blockHover : UI_COLORS.noBg;
-    ctx.beginPath(); ctx.roundRect(x3, this.y, this.wCtrl, this.rowH, LAYOUT.btnR); ctx.fill();
-    ctx.strokeStyle = this.T.border; ctx.stroke();
-    ctx.fillStyle = this.T.text;
-    ctx.fillText(tx(vs).substring(0, 22), x3 + 6, this.y + 17);
-    ctx.fillText('▼', x3 + this.wCtrl - 14, this.y + 17);
-    if(hov && Input.click && !this.dropdown){
+
+    const lx = this._isTopmost ? (Input.x - this._winX) : -9999;
+    const ly = this._isTopmost ? (Input.y - this._winY - this._titleH) : -9999;
+
+    const isOpen = !!(this.dropdown && this.dropdown.id === id);
+    const res = Components.dropdownButton(ctx, {
+      x: x3, y: this.y, w: this.wCtrl, h: this.rowH,
+      cursorX: lx, cursorY: ly,
+      label: tx(vs),
+      isOpen,
+      palette: {
+        bg:           UI_COLORS.noBg,
+        hoverBg:      UI_COLORS.blockHover,
+        border:       this.T.border,
+        text:         this.T.text,
+        radius:       LAYOUT.btnR,
+      }
+    });
+
+    if(res.click && !this.dropdown){
       const ddH = Math.max(this.rowH, (param.opts?.length || 1) * this.rowH);
       const belowY = this.y + this.rowH + 2;
       const aboveY = this.y - ddH - 2;
