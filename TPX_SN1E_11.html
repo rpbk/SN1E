@@ -7447,21 +7447,35 @@ Object.defineProperty(Input, 'click', {
 Input.consumeClick = function(){ Input._clickConsumed = true; };
 
 // Reverse alias lookup: paramId → human alias (w wybranym języku)
-// Definiowane jako lazy stub (TERM_GLOBAL i TERM_GAS są niżej w pliku)
+// Definiowane jako lazy stub (TERM_GLOBAL i TERM_GAS są niżej w pliku).
+// Format wyniku: czysta nazwa aliasu bez ozdobników/separatorów, bo to ma być
+// kopiowane wprost do konsoli (np. "GAZ 1 PRĘDKOŚĆ SIM 100"). Prefix gaz/cel
+// wstawiamy tylko gdy konsola sama go obsługuje — na razie zwracamy alias czysty.
 function _paramHumanAlias(paramId){
   if(!paramId) return paramId;
-  let key = paramId, gasPrefix = '';
+  let key = paramId;
   const gMatch = paramId.match(/^g(\d+)\.(.+)$/);
-  if(gMatch){ gasPrefix = `gaz ${(+gMatch[1])+1} · `; key = gMatch[2]; }
+  if(gMatch) key = gMatch[2];
   const goalMatch = paramId.match(/^goal(\d+)\.(.+)$/);
-  if(goalMatch){ gasPrefix = `cel ${(+goalMatch[1])+1} · `; key = goalMatch[2]; }
+  if(goalMatch) key = goalMatch[2];
   const dict = (typeof TERM_GAS !== 'undefined' && gMatch) ? TERM_GAS
              : (typeof TERM_GLOBAL !== 'undefined' ? TERM_GLOBAL : null);
   if(!dict) return paramId;
   for(const [alias, target] of Object.entries(dict)){
-    if(target === key) return gasPrefix + alias;
+    if(target === key) return alias;
   }
   return paramId;
+}
+
+// Pełna ścieżka komendy: dla gas-prefixed paramów buduje "GAZ N <alias>", reszta = goły alias
+function _paramCommandPath(paramId){
+  if(!paramId) return paramId;
+  const gMatch = paramId.match(/^g(\d+)\.(.+)$/);
+  const alias = _paramHumanAlias(paramId);
+  if(gMatch && alias !== paramId){
+    return `GAZ ${(+gMatch[1])+1} ${alias}`;
+  }
+  return alias;
 }
 
 // ══════════════════════════════════════════════════════════════════════
@@ -7953,20 +7967,17 @@ const _contextMenu = {
 function _openParamContextMenu(paramId, x, y){
   const p = REG.params[paramId];
   if(!p) return;
-  const alias = _paramHumanAlias(paramId);
-  // Konwertuj na user-facing przyjazną formę. Gdy alias jest dostępny,
-  // używamy go w komendach (np. "USTAW PRĘDKOŚĆ SIM 30" zamiast surowego id).
-  const friendly = alias !== paramId ? alias : paramId;
-  // Header item (klikalny ale tylko kopiuje alias)
+  const alias   = _paramHumanAlias(paramId);
+  const cmdPath = _paramCommandPath(paramId);
   const items = [
-    { label: tx('Kopiuj alias'),  hint: friendly,
-      action: ()=>{ try{ navigator.clipboard.writeText(friendly); }catch(_){} }},
+    { label: tx('Kopiuj alias'),  hint: alias,
+      action: ()=>{ try{ navigator.clipboard.writeText(alias); }catch(_){} }},
     { label: tx('Kopiuj ID'),     hint: paramId,
       action: ()=>{ try{ navigator.clipboard.writeText(paramId); }catch(_){} }},
     { label: tx('Kopiuj komendę'), hint: 'USTAW ...',
       action: ()=>{
         const v = p.get?.();
-        const cmd = `USTAW ${friendly} ${v ?? ''}`.trim();
+        const cmd = `USTAW ${cmdPath} ${v ?? ''}`.trim();
         try{ navigator.clipboard.writeText(cmd); }catch(_){}
       }},
     '---',
@@ -7974,8 +7985,7 @@ function _openParamContextMenu(paramId, x, y){
       action: ()=>{
         if(typeof qcOpen === 'function'){ qcOpen(); }
         if(typeof qcInput !== 'undefined' && qcInput){
-          // ?alias bez spacji; fallback do paramId
-          qcInput.value = '?' + (friendly !== paramId ? friendly : paramId);
+          qcInput.value = '?' + (alias !== paramId ? alias : paramId);
           setTimeout(()=>qcInput.focus(), 50);
         }
       }},
@@ -7984,7 +7994,7 @@ function _openParamContextMenu(paramId, x, y){
         if(typeof qcOpen === 'function'){ qcOpen(); }
         if(typeof qcInput !== 'undefined' && qcInput){
           const v = p.get?.();
-          qcInput.value = `USTAW ${friendly} ${v ?? ''}`.trim() + ' ';
+          qcInput.value = `USTAW ${cmdPath} ${v ?? ''}`.trim() + ' ';
           setTimeout(()=>qcInput.focus(), 50);
         }
       }},
@@ -8000,11 +8010,16 @@ class LabUI {
     this._winY   = 0;
     this._titleH = 0;    
     this._maxH   = null; 
-    this.wLabel = LAYOUT.labelW; this.wVal = LAYOUT.valW; this.wCtrl = LAYOUT.ctrlW;
-    this.p = LAYOUT.padding;
+    this.wLabel = LAYOUT.labelW;
+    this.wVal   = LAYOUT.valW;
+    this.p   = LAYOUT.padding;
     this.gap = LAYOUT.rowGap;
     this.rowH = LAYOUT.rowH;
-    this.totalW = this.p*2 + this.wLabel + this.wVal + this.wCtrl + this.gap*2; 
+    // Bazowa szerokość okna = stałe + minimalny ctrlW (140).
+    // Realna ctrlW liczy się dynamicznie z totalW (getter poniżej).
+    // Dzięki temu okna o różnych szerokościach (300, 320, 380...) automatycznie
+    // dostosowują pole kontrolki, a label+val zostają stałe = wizualna spójność.
+    this.totalW = this.p*2 + this.wLabel + this.wVal + LAYOUT.ctrlW + this.gap*2;
     this.T = {
       panelBg: LAYOUT.theme.bg,
       rowHov:  LAYOUT.theme.rowHov,
@@ -8041,6 +8056,11 @@ class LabUI {
   set xOff(v){ this._winX = v; }
   get H(){ return this._maxH ?? this.ctx.canvas.height; }
   get W(){ return this.totalW; }
+  // ctrlW = reszta okna po label+val+padding+gaps. Dynamiczny, reaguje na zmiany totalW.
+  get wCtrl(){
+    return Math.max(80, this.totalW - this.p*2 - this.wLabel - this.wVal - this.gap*2);
+  }
+  set wCtrl(v){ /* ignorowane — wartość derywowana */ }
 
   beginFrame(){
     const lx = Input.x - this._winX;
@@ -9408,6 +9428,18 @@ class FloatWin {
     return cx >= this.x && cx <= this.x + this.totalW && cy >= this.y && cy <= this.y + this.titleH;
   }
 
+  // Czy punkt trafia w strefę "action cells" title baru (min/close)? Te ZAWSZE klikalne,
+  // nie startują draga. Drag startuje TYLKO gdy klik na czysty title (poza action cells).
+  actionCellsHit(cx, cy){
+    if(!this.headerVisible) return false;
+    if(cy < this.y || cy > this.y + this.titleH) return false;
+    const canClose = !String(this.id || '').startsWith('__');
+    const closeW    = LAYOUT.closeW || 32;
+    const collapseW = LAYOUT.collapseW || 32;
+    const actionsLeft = this.x + this.totalW - (canClose ? (closeW + collapseW) : collapseW);
+    return cx >= actionsLeft;
+  }
+
   drawTitleBar(ctx){
     if(!this.headerVisible) return;
     const {x, y, totalW: w, title, color, collapsed, titleH} = this;
@@ -9599,7 +9631,9 @@ const winManager = {
     const win = this.hitTest(cx, cy);
     if(!win) return false;
     this.bringToFront(win.id);
-    if(win.titleBarHit(cx, cy)){
+    // Drag startuje TYLKO gdy klik na title bar POZA action cells (min/close).
+    // Action cells dostają klik bezpośrednio przez Input.click.
+    if(win.titleBarHit(cx, cy) && !win.actionCellsHit(cx, cy)){
       this._drag = { win, offX: cx - win.x, offY: cy - win.y };
     }
     return true; // consumed
@@ -10397,17 +10431,17 @@ function drawSimPanel(ui){
   if(action === 2){ resetParticles();
     _logBibliaEvent({ gasIdx: null, cardId: null, lineIdx: null, raw: 'TASUJ', source: 'INTERFACE' }); }
 
-  if(ui.section('sim','Symulacja',UI_COLORS.simulator)){
+  if(ui.section('sim','Symulacja · core',UI_COLORS.simulator)){
     ui.row('sim.substeps', REG.params['sim.substeps']);
     ui.row('sim.simFps',   REG.params['sim.simFps']);
     ui.row('sim.seed',     REG.params['sim.seed']);
   }
-  if(ui.section('proj','Projekcja',UI_COLORS.simulator)){
+  if(ui.section('proj','Projekcja · core',UI_COLORS.simulator)){
     ui.row('sim.projPreset', REG.params['sim.projPreset']);
     ui.row('sim.projW',      REG.params['sim.projW']);
     ui.row('sim.projH',      REG.params['sim.projH']);
   }
-  if(ui.section('world','Świat',UI_COLORS.simulator)){
+  if(ui.section('world','Świat · core',UI_COLORS.simulator)){
     ui.row('sim.simRes',          REG.params['sim.simRes']);
     ui.row('sim.dnaRes',          REG.params['sim.dnaRes']);
     ui.row('sim.worldScale',      REG.params['sim.worldScale']);
@@ -10425,12 +10459,12 @@ function drawSimPanel(ui){
     if(_sh >= 1 && (simState.outer|0) === 0) ui.row('sim.circleSensorMode', REG.params['sim.circleSensorMode']);
     if((simState.innerType||0) >= 1) ui.row('sim.wormholeR', REG.params['sim.wormholeR']);
   }
-  if(ui.section('disp','Obraz',UI_COLORS.simulator)){
+  if(ui.section('disp','Obraz · core',UI_COLORS.simulator)){
     ui.row('sim.decay',   REG.params['sim.decay']);
     ui.row('sim.bgColor', REG.params['sim.bgColor']);
     ui.row('sim.bgAlpha', REG.params['sim.bgAlpha']);
   }
-  if(ui.section('modes','Tryby',UI_COLORS.amanda)){
+  if(ui.section('modes','Tryby · core',UI_COLORS.amanda)){
     ui.row('sim.treeRender',  REG.params['sim.treeRender']);
     ui.row('sim.blendMode',   REG.params['sim.blendMode']);
     ui.row('sim.brownMode',   REG.params['sim.brownMode']);
@@ -11380,14 +11414,15 @@ function drawParticlesPanel(ui){
   const gasName = 'Gaz '+(op.gasLayer+1);
 
   // 3. Reszta paneli i statystyk
-  ui.section('cp.info','Tożsamość', opColor);
-  ui.display('Indeks',   '#'+op.idx);
-  ui.display('Warstwa',  gasName);
-  ui.display('Pozycja',  L ? `${L.x.toFixed(3)}, ${L.y.toFixed(3)}` : '—');
-  const speed = L ? Math.hypot(L.vx, L.vy) : 0;
-  ui.display('Prędkość', L ? speed.toFixed(5) : '—');
+  if(ui.section('cp.info','Tożsamość · core', opColor)){
+    ui.display('Indeks',   '#'+op.idx);
+    ui.display('Warstwa',  gasName);
+    ui.display('Pozycja',  L ? `${L.x.toFixed(3)}, ${L.y.toFixed(3)}` : '—');
+    const speed = L ? Math.hypot(L.vx, L.vy) : 0;
+    ui.display('Prędkość', L ? speed.toFixed(5) : '—');
+  }
 
-  if(ui.section('cp.vitals','Parametry', UI_COLORS.particle)){
+  if(ui.section('cp.vitals','Parametry · core', UI_COLORS.particle)){
     if(L){
       ui.bar('Energia',   L.energy,    0, 1, UI_COLORS.positive);
       ui.bar('Wiek',      L.age,       0, 6000, UI_COLORS.camera);
@@ -11487,22 +11522,21 @@ function drawGoalsPanel(ui){
   if(selectedGoal >= n) selectedGoal = n-1;
   const gi = selectedGoal;
 
-  ui.section('goal.pos','Pozycja celu', ui.T.acc);
-  ui.row(`goal${gi}.x`, REG.params[`goal${gi}.x`]);
-  ui.row(`goal${gi}.y`, REG.params[`goal${gi}.y`]);
-  ui.row(`goal${gi}.radius`, REG.params[`goal${gi}.radius`]);
-  ui.row(`goal${gi}.falloff`, REG.params[`goal${gi}.falloff`]);
-  ui.display('Tip', 'przeciągnij ◆ na canvas');
+  if(ui.section('goal.pos','Pozycja celu · core', ui.T.acc)){
+    ui.row(`goal${gi}.x`, REG.params[`goal${gi}.x`]);
+    ui.row(`goal${gi}.y`, REG.params[`goal${gi}.y`]);
+    ui.row(`goal${gi}.radius`, REG.params[`goal${gi}.radius`]);
+    ui.row(`goal${gi}.falloff`, REG.params[`goal${gi}.falloff`]);
+  }
 
   // Wagi per gaz — tylko aktywne warstwy
-  if(ui.section('goal.weights','Wagi gazów', UI_COLORS.gas)){
+  if(ui.section('goal.weights','Wagi gazów · core', UI_COLORS.gas)){
     for(let l=0; l<simState.layerCount; l++){
       const gp = REG.params[`goal${gi}.w${l}`];
       if(!gp) continue;
       const col = simState.gases[l]?.color || '#888';
       ui.row(`goal${gi}.w${l}`, {...gp, label:`Gaz ${l+1}`, _accent: col});
     }
-    ui.display('−1 strach', '+1 dążenie');
   }
 }
 
@@ -11524,58 +11558,56 @@ function drawRulesPanel(ui){
   if(act0 === 0) loadFactoryRules(gi);
   if(act0 === 1){ g.rules.forEach(r=>Object.assign(r, createDefaultRule())); writeRuleData(); }
 
-  // Zakładki reguł R1..R8, kolor = aktywna/pusta
-  const ctx = ui.ctx, p = ui.p;
-  const perRow = 8;
-  const tw = Math.floor((ui.W - p*2) / perRow);
-  const th = 20;
-  for(let i=0;i<RULES_PER_GAS;i++){
-    const tx = p + i*tw, ty = ui.y;
+  // Zakładki reguł R1..R8 — buttonGroup master (jednolite z resztą UI)
+  const ruleBtns = [];
+  for(let i = 0; i < RULES_PER_GAS; i++){
     const r = g.rules[i];
-    const active = i === selectedRule;
-    const on = r.on && r.action > 0;
-    const hov = ui.isHov(tx, ty, tw-2, th);
-    if(hov && Input.click && !ui.dropdown) selectedRule = i;
-    ctx.fillStyle = active ? ui.T.acc : (on ? UI_COLORS.gas : (hov ? ui.T.line : ui.T.block));
-    ctx.fillRect(tx, ty, tw-2, th);
-    ctx.fillStyle = active ? '#000' : (on ? '#fff' : ui.T.textDim || ui.T.text);
-    ctx.font = (active?'bold ':'')+'10px "Inter",system-ui,sans-serif';
-    ctx.textAlign='center';
-    ctx.fillText('R'+(i+1), tx+(tw-2)/2, ty+13);
-    ctx.textAlign='left';
+    const isActive = i === selectedRule;
+    const isOn = r.on && r.action > 0;
+    ruleBtns.push({
+      label: 'R' + (i + 1),
+      active: isActive,
+      // Aktywna z włączoną akcją = kolor "gas" jako wzmocnienie
+      activeColor: isActive ? (isOn ? UI_COLORS.gas : ui.T.acc) : undefined,
+      // Włączona ale nieaktywna = subtelny color
+      color: !isActive && isOn ? UI_COLORS.gas : undefined,
+    });
   }
-  ui.y += th + 8;
+  const rClicked = ui.buttonGroup(ruleBtns);
+  if(rClicked >= 0) selectedRule = rClicked;
 
   const ri = selectedRule;
   const r = g.rules[ri];
   const pre = `g${gi}.rule${ri}`;
 
   ui.row(`${pre}.on`, REG.params[`${pre}.on`]);
+  const act = RULE_ACTIONS[r.action];
 
   // ── WARUNEK ──
-  ui.section('rule.cond','JEŻELI', ui.T.acc);
-  ui.row(`${pre}.param`,   REG.params[`${pre}.param`]);
-  ui.row(`${pre}.op`,      REG.params[`${pre}.op`]);
-  ui.row(`${pre}.rhsMode`, REG.params[`${pre}.rhsMode`]);
-  if(r.rhsMode === 1) ui.row(`${pre}.rhsParam`, REG.params[`${pre}.rhsParam`]);
-  else                ui.row(`${pre}.rhsVal`,   REG.params[`${pre}.rhsVal`]);
+  if(ui.section('rule.cond','Jeżeli · warunek', ui.T.acc)){
+    ui.row(`${pre}.param`,   REG.params[`${pre}.param`]);
+    ui.row(`${pre}.op`,      REG.params[`${pre}.op`]);
+    ui.row(`${pre}.rhsMode`, REG.params[`${pre}.rhsMode`]);
+    if(r.rhsMode === 1) ui.row(`${pre}.rhsParam`, REG.params[`${pre}.rhsParam`]);
+    else                ui.row(`${pre}.rhsVal`,   REG.params[`${pre}.rhsVal`]);
+  }
 
   // ── AKCJA ──
-  ui.section('rule.act','TO', UI_COLORS.gas);
-  ui.row(`${pre}.action`, REG.params[`${pre}.action`]);
-  const act = RULE_ACTIONS[r.action];
-  if(act){
-    if(act.needsParam) ui.row(`${pre}.actParam`, REG.params[`${pre}.actParam`]);
-    if(act.needsVal)   ui.row(`${pre}.actVal`,   REG.params[`${pre}.actVal`]);
-    if(act.needsTarget){
-      if(act.id === 'migruj')   ui.row(`${pre}.actTargetGas`,  REG.params[`${pre}.actTargetGas`]);
-      else if(act.id === 'teleport') ui.row(`${pre}.actTargetTele`, REG.params[`${pre}.actTargetTele`]);
-      else if(act.id === 'glosuj')   ui.row(`${pre}.actTargetVote`, REG.params[`${pre}.actTargetVote`]);
+  if(ui.section('rule.act','To · akcja', UI_COLORS.gas)){
+    ui.row(`${pre}.action`, REG.params[`${pre}.action`]);
+    if(act){
+      if(act.needsParam) ui.row(`${pre}.actParam`, REG.params[`${pre}.actParam`]);
+      if(act.needsVal)   ui.row(`${pre}.actVal`,   REG.params[`${pre}.actVal`]);
+      if(act.needsTarget){
+        if(act.id === 'migruj')   ui.row(`${pre}.actTargetGas`,  REG.params[`${pre}.actTargetGas`]);
+        else if(act.id === 'teleport') ui.row(`${pre}.actTargetTele`, REG.params[`${pre}.actTargetTele`]);
+        else if(act.id === 'glosuj')   ui.row(`${pre}.actTargetVote`, REG.params[`${pre}.actTargetVote`]);
+      }
     }
   }
 
   // Czytelne podsumowanie reguły jednym zdaniem
-  if(r.on && r.action > 0){
+  if(r.on && r.action > 0 && act){
     const lhs = RULE_PARAMS[r.param]?.label || '?';
     const opS = RULE_OPS[r.op];
     const rhs = r.rhsMode===1 ? (RULE_PARAMS[r.rhsParam]?.label||'?') : (r.rhsVal).toFixed(2);
@@ -11614,33 +11646,33 @@ function drawAnalyticsPanel(ui){
   const vr = _voteRatios[gi];
   if(vr) ui.display('Głos TAK', `${(vr.ratio*100).toFixed(0)}%`);
 
-  ui.section('ana.ranges','Rozpiętości parametrów', ui.T.acc);
+  if(ui.section('ana.ranges','Rozpiętości parametrów · core', ui.T.acc)){
 
-  // Własny rysownik: min──[średnia]──max na pasku dziedziny
-  const drawRange = (key)=>{
-    const s = a.params[key];
-    if(!s) return;
-    const [dmin,dmax] = ANA_RANGES[key] || [0,1];
-    const span = Math.max(0.0001, dmax-dmin);
-    const x2 = p + Math.floor((ui.W - p*2)*0.30);
-    const barX = x2;
-    const barW = ui.W - barX - p - 4;
-    const rowH = ui.rowH;
-    const y = ui.y;
-    // label
-    ctx.fillStyle = ui.T.dim;
-    ctx.font = '11px "Inter",system-ui,sans-serif';
-    ctx.fillText(ANA_LABELS[key]||key, p+4, y+15);
-    // tor
-    ctx.fillStyle = UI_COLORS.barBg;
-    ctx.beginPath(); ctx.roundRect(barX, y+5, barW, rowH-10, 3); ctx.fill();
-    // min-max span
-    const tMin = Math.max(0,Math.min(1,(s.min-dmin)/span));
-    const tMax = Math.max(0,Math.min(1,(s.max-dmin)/span));
-    const tMean= Math.max(0,Math.min(1,(s.mean-dmin)/span));
-    ctx.fillStyle = simState.gases[gi]?.color || ui.T.accDim;
-    ctx.globalAlpha = 0.35;
-    ctx.beginPath(); ctx.roundRect(barX + barW*tMin, y+5, Math.max(2,barW*(tMax-tMin)), rowH-10, 3); ctx.fill();
+    // Własny rysownik: min──[średnia]──max na pasku dziedziny
+    const drawRange = (key)=>{
+      const s = a.params[key];
+      if(!s) return;
+      const [dmin,dmax] = ANA_RANGES[key] || [0,1];
+      const span = Math.max(0.0001, dmax-dmin);
+      const x2 = p + Math.floor((ui.W - p*2)*0.30);
+      const barX = x2;
+      const barW = ui.W - barX - p - 4;
+      const rowH = ui.rowH;
+      const y = ui.y;
+      // label
+      ctx.fillStyle = ui.T.dim;
+      ctx.font = '11px "Inter",system-ui,sans-serif';
+      ctx.fillText(ANA_LABELS[key]||key, p+4, y+15);
+      // tor
+      ctx.fillStyle = UI_COLORS.barBg;
+      ctx.beginPath(); ctx.roundRect(barX, y+5, barW, rowH-10, 3); ctx.fill();
+      // min-max span
+      const tMin = Math.max(0,Math.min(1,(s.min-dmin)/span));
+      const tMax = Math.max(0,Math.min(1,(s.max-dmin)/span));
+      const tMean= Math.max(0,Math.min(1,(s.mean-dmin)/span));
+      ctx.fillStyle = simState.gases[gi]?.color || ui.T.accDim;
+      ctx.globalAlpha = 0.35;
+      ctx.beginPath(); ctx.roundRect(barX + barW*tMin, y+5, Math.max(2,barW*(tMax-tMin)), rowH-10, 3); ctx.fill();
     ctx.globalAlpha = 1;
     // znacznik średniej
     ctx.fillStyle = ui.T.text;
@@ -11655,9 +11687,7 @@ function drawAnalyticsPanel(ui){
   };
 
   for(const k of ['energia','wiek','charakter','niepokoj','predkosc','pamiec','glos']) drawRange(k);
-
-  ui.display('', 'jasny pas = min–max');
-  ui.display('', 'kreska = średnia');
+  }
 }
 
 // ── Panel Debug — live stats ─────────────────────────────────────────
@@ -11843,7 +11873,7 @@ function ensureWins(){
     title: tx('Cele'),
     icon: ICONS.czasteczka,
     color: UI_COLORS.particle || UI_COLORS.gas,
-    w: 300,
+    w: LAYOUT.winW,
     content: drawGoalsPanel,
     visible: false,
     collapsed: false
@@ -11857,7 +11887,7 @@ function ensureWins(){
     title: tx('UI'),
     icon: ICONS.sterowanie,
     color: UI_COLORS.controls,
-    w: 320,
+    w: LAYOUT.winW,
     content: drawUiPanel,
     visible: false,
     collapsed: false
@@ -11870,7 +11900,7 @@ function ensureWins(){
     title: tx('Obserwacja'),
     icon: ICONS.debog,
     color: UI_COLORS.debug,
-    w: 320,
+    w: LAYOUT.winW,
     content: drawObservationPanel,
     visible: false,
     collapsed: false
@@ -11883,7 +11913,7 @@ function ensureWins(){
     title: tx('Reguły'),
     icon: ICONS.czasteczka,
     color: UI_COLORS.gas,
-    w: 320,
+    w: LAYOUT.winW,
     content: drawRulesPanel,
     visible: false,
     collapsed: false
@@ -11908,7 +11938,7 @@ function ensureWins(){
     title: tx('Narzędzia'),
     icon: ICONS.sterowanie,
     color: UI_COLORS.controls,
-    w: 300,
+    w: LAYOUT.winW,
     content: drawToolsPanel,
     visible: false,
     collapsed: false
@@ -11921,7 +11951,7 @@ function ensureWins(){
     title: tx('Sensor (→ Obserwacja)'),
     icon: ICONS.czasteczka,
     color: UI_COLORS.camera,
-    w: 336,
+    w: LAYOUT.winW,
     maxH: 380,
     content: (ui)=>{ ui.display('Przeniesione', 'Obserwacja › Sensor'); },
     visible: false,
@@ -12413,43 +12443,45 @@ function drawCymagicsPanel(ui) {
   const pc    = bytes.length ? (cymState.pcFrame % bytes.length) : 0;
   const cur   = bytes[pc];
 
-  // ── Nagłówek PC ──────────────────────────────────────────────────
-  ui.header('PC STATUS');
-  if (cur) {
-    ui.display('PC',    `${pc} / ${bytes.length}`, UI_COLORS.text);
-    ui.display('bx/by', `${cur.bx}, ${cur.by}`,    UI_COLORS.dim);
-    const result = fieldValueForMode(cur.bx, cur.by, cymState.dna, cymState.bits);
-    const spin   = spinFromValue(result, cymState.bits);
-    const norm   = (spin + cymState.bits) / (2 * cymState.bits);
-    const freq   = (cymState.baseFreq + norm * cymState.freqRange).toFixed(1);
-    ui.display('freq',  `${freq} Hz`,              '#FFD93D');
-  } else {
-    ui.display('PC', '— brak tekstu —', UI_COLORS.dim);
+  // ── PC STATUS ─────────────────────────────────────────────────────
+  if(ui.section('cym.pc', tx('Stan PC · live'), UI_COLORS.camera)){
+    if (cur) {
+      ui.display('PC',    `${pc} / ${bytes.length}`, UI_COLORS.text);
+      ui.display('bx/by', `${cur.bx}, ${cur.by}`,    UI_COLORS.dim);
+      const result = fieldValueForMode(cur.bx, cur.by, cymState.dna, cymState.bits);
+      const spin   = spinFromValue(result, cymState.bits);
+      const norm   = (spin + cymState.bits) / (2 * cymState.bits);
+      const freq   = (cymState.baseFreq + norm * cymState.freqRange).toFixed(1);
+      ui.display('freq',  `${freq} Hz`,              '#FFD93D');
+    } else {
+      ui.display('PC', '— brak tekstu —', UI_COLORS.dim);
+    }
   }
 
   // ── Transport ─────────────────────────────────────────────────────
-  ui.header('TRANSPORT');
-  const act0 = ui.buttonGroup([
-    { label: cymState.playing ? '⏸ Pauza' : '▶ Graj' },
-    { label: '↺ Reset' },
-    { label: cymState.audioEnabled ? '♪ ON' : '♪ OFF',
-      color: cymState.audioEnabled ? '#22c55e' : UI_COLORS.dim },
-  ]);
-  if (act0 === 0) {
-    cymState.playing = !cymState.playing;
-    if (!cymState.playing) cymStopAudio();
-  }
-  if (act0 === 1) {
-    cymState.pcFrame = 0; cymState._lastPcPlayed = -1; cymState._framesSince = 0;
-  }
-  if (act0 === 2) {
-    cymState.audioEnabled = !cymState.audioEnabled;
-    if (!cymState.audioEnabled) cymStopAudio();
-    else if (_cymACtx.state !== 'running') _cymACtx.resume().catch(() => {});
+  if(ui.section('cym.transport', tx('Transport · core'), UI_COLORS.camera)){
+    const act0 = ui.buttonGroup([
+      { label: cymState.playing ? '⏸ Pauza' : '▶ Graj' },
+      { label: '↺ Reset' },
+      { label: cymState.audioEnabled ? '♪ ON' : '♪ OFF',
+        color: cymState.audioEnabled ? '#22c55e' : UI_COLORS.dim },
+    ]);
+    if (act0 === 0) {
+      cymState.playing = !cymState.playing;
+      if (!cymState.playing) cymStopAudio();
+    }
+    if (act0 === 1) {
+      cymState.pcFrame = 0; cymState._lastPcPlayed = -1; cymState._framesSince = 0;
+    }
+    if (act0 === 2) {
+      cymState.audioEnabled = !cymState.audioEnabled;
+      if (!cymState.audioEnabled) cymStopAudio();
+      else if (_cymACtx.state !== 'running') _cymACtx.resume().catch(() => {});
+    }
   }
 
   // ── Tekst + Mapping ───────────────────────────────────────────────
-  if (ui.section('cym.text', '⌨ Tekst & Mapping', '#FFD93D')) {
+  if (ui.section('cym.text', tx('Tekst & mapping · core'), UI_COLORS.camera)) {
     const actTA = ui.buttonGroup([{
       label: cymState._taVisible ? '▲ Ukryj pole tekstowe' : '▼ Otwórz pole tekstowe',
     }]);
@@ -12485,7 +12517,7 @@ function drawCymagicsPanel(ui) {
   }
 
   // ── Audio ─────────────────────────────────────────────────────────
-  if (ui.section('cym.audio', '♪ Audio', '#FFD93D')) {
+  if (ui.section('cym.audio', tx('Audio · core'), UI_COLORS.camera)) {
     ui.row('cym.wave', {
       label: 'Fala', type: 'list',
       opts: CYM_WAVE_LABELS,
@@ -12510,7 +12542,7 @@ function drawCymagicsPanel(ui) {
   }
 
   // ── Routing ───────────────────────────────────────────────────────
-  if (ui.section('cym.routing', '→ Routing emitera', UI_COLORS.simulator)) {
+  if (ui.section('cym.routing', tx('Routing emitera · core'), UI_COLORS.simulator)) {
     ui.row('cym.gas', {
       label: 'Gaz', type: 'number',
       min: 0, max: () => simState.layerCount - 1, step: 1,
@@ -12525,37 +12557,8 @@ function drawCymagicsPanel(ui) {
   }
 
   // ── Help ──────────────────────────────────────────────────────────
-  if (ui.section('cym.help', '? Jak to działa', UI_COLORS.dim)) {
-    const ctx = ui.ctx, p = ui.p, lh = 15;
-    const lines = [
-      ['Każdy znak w tekście to bajt.',             UI_COLORS.text],
-      ['Para (bajt[i], bajt[i-1]) tworzy',          UI_COLORS.text],
-      ['punkt (x,y) na mapie DNA.',                 UI_COLORS.text],
-      ['', null],
-      ['spin = popcount( DNA(x,y) ) × 2 − bits',   '#FFD93D'],
-      ['Im więcej jedynek → wyższy spin',           UI_COLORS.dim],
-      ['→ wyższa częstotliwość.',                   UI_COLORS.dim],
-      ['', null],
-      ['bits→wave:', '#FFD93D'],
-      ['Bity wyniku DNA = próbki fali.',            UI_COLORS.dim],
-      ['DNA robi DFT → PeriodicWave.',              UI_COLORS.dim],
-      ['Każda wartość pola = inny tembr.',          UI_COLORS.dim],
-      ['NAND(72,101) ≠ XOR(72,101)',                '#FFD93D'],
-      ['', null],
-      ['To samo słowo → ta sama melodia.',          UI_COLORS.text],
-      ['"Dzień" gra zawsze tak samo.',              UI_COLORS.text],
-    ];
-    ctx.save();
-    for (const [line, color] of lines) {
-      if (!line) { ui.y += lh * 0.5; continue; }
-      ctx.fillStyle = color || UI_COLORS.dim;
-      ctx.font = '10px "Inter",system-ui,sans-serif';
-      ctx.fillText(line, p + 4, ui.y + 11);
-      ui.y += lh;
-    }
-    ctx.restore();
-    ui.y += 6;
-  }
+  // Sekcja "Jak to działa" wycięta — wyjaśnienia będą pochodzić z notek REG.params
+  // (sprawdź ?cymagics w konsoli tyldowej żeby zobaczyć notatki parametrów)
 }
 
 // ══════════════════════════════════════════════════════════════════════
@@ -13822,7 +13825,7 @@ function drawTerminalPanel(ui) {
 function drawAmandaPanel(ui){
   ui.row('sim.amanda', REG.params['sim.amanda']);
   if(simState.amandaMode){
-    if(ui.section('amanda.cycle','Cykle automatyczne',UI_COLORS.amanda)){
+    if(ui.section('amanda.cycle','Cykle automatyczne · core',UI_COLORS.amanda)){
       ui.row('sim.amandaInterval', REG.params['sim.amandaInterval']);
       ui.row('sim.amandaBits',     REG.params['sim.amandaBits']);
       ui.row('sim.amandaDna',      REG.params['sim.amandaDna']);
