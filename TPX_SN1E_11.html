@@ -11038,7 +11038,7 @@ function drawFiszkaEditPanel(ui){
 // ── Sekcja fiszki w panelu GAZU — uproszczona ───────────────────────
 function drawFiszkaSection(ui, gi){
   const gasColor = simState.gases[gi].color || UI_COLORS.simulator;
-  if(!ui.section(`g${gi}.fiszka`, '📋 Fiszka', gasColor)) return;
+  if(!ui.section(`g${gi}.fiszka`, 'Fiszka · core', gasColor)) return;
 
   // Otwórz okno FISZKI
   const actOpen = ui.buttonGroup([
@@ -11227,14 +11227,14 @@ function drawGasPanel(ui){
   }
   // ── RENDER SDF — tylko gdy aktywny tryb SDF (Sprite/Quad) ──────────────
   if(!simState.treeRender){
-    if(ui.section('g.render_sdf','Render · SDF (cząstka)', UI_COLORS.particle)){
+    if(ui.section('g.render_sdf','Render · SDF', UI_COLORS.particle)){
       ui.row(`g${gi}.particleSize`,      REG.params[`g${gi}.particleSize`]);
       ui.row(`g${gi}.particleShape`,     REG.params[`g${gi}.particleShape`]);
     }
   }
   // ── Sensory preset legacy — USUNIĘTE (drzewo zastępuje całkowicie) ────
   // ── DRZEWO — jedno źródło: forma = czucie = render (tylko Tempolux) ────
-  if(simState.treeRender && ui.section('g.tree','Drzewo · core (forma=czucie=render)',UI_COLORS.simulator)){
+  if(simState.treeRender && ui.section('g.tree','Drzewo · core',UI_COLORS.simulator)){
     // GŁĘBOKOŚCI — najważniejsze, na górze
     ui.row(`g${gi}.s.tree.depth`,        REG.params[`g${gi}.s.tree.depth`]);
     ui.row(`g${gi}.s.tree.renderDepth`,  REG.params[`g${gi}.s.tree.renderDepth`]);
@@ -11433,7 +11433,7 @@ function drawParticlesPanel(ui){
     }
   }
 
-  if(ui.section('cp.trail','Kreska', '#aaaaaa')){
+  if(ui.section('cp.trail','Kreska · core', UI_COLORS.particle)){
     ui.row('trl.length', {
       label:'Długość śladu', type:'number', min:2, max:MAX_TRAIL, step:50,
       fmt: v=>Math.round(v)+' pkt',
@@ -11711,7 +11711,7 @@ function drawDebugPanel(ui){
 }
 
 function drawControlsPanel(ui){
-  if(ui.section('ctrl.keys', 'Skróty', UI_COLORS.controls)){
+  if(ui.section('ctrl.keys', 'Skróty · core', UI_COLORS.controls)){
     ui.display('MMB drag',  tx('pan widoku'));
     ui.display('Scroll',    tx('zoom'));
     ui.display('Q / E',     tx('obróć'));
@@ -11750,7 +11750,7 @@ function drawSessionPanel(ui){
   const isRec     = mode === 'recording';
 
   // ── Pełnia — ciemna materia, pełny stan GPU ───────────────────────────
-  if(ui.section('ses.dark', '🌑 Pełnia .dark', UI_COLORS.text)){
+  if(ui.section('ses.dark', 'Pełnia .dark · core', UI_COLORS.text)){
     const actD = ui.buttonGroup([
       { label: isRec ? 'Stop' : 'Nagraj',
         icon: isRec ? ICONS.stopRec : ICONS.rec,
