@@ -3868,23 +3868,6 @@ function writeLayerData(randomize=false){
     layerData[base+28] = Math.max(0.01, (g.motion.speed ?? 100) / 100);
     layerData[base+29] = clamp(g.body.ageFade ?? 0, -1, 1);
     layerData[base+30] = (g.sampler.normalizeDna) ? 1.0 : 0.0;
-    layerData[base+31] = 0;
-    // perGas: base+32=reversed base+33=wspolnota base+34=particleSize base+35=particleShapePacked
-    layerData[base+34] = Math.max(0.5, g.particleSize  ?? 1.0);
-    layerData[base+35] = Math.max(0, g.particleShape ?? 0);
-    layerData[base+36] = clamp(g.energySizeScale ?? 0.0, -1, 1);
-    layerData[base+37] = clamp(g.ageSizeScale ?? 0.0, -1, 1);
-    layerData[base+38] = Math.max(0, g.sizeDeathMin ?? 0.0);  // 0=wyłączony
-    layerData[base+39] = Math.max(0, g.sizeDeathMax ?? 0.0);
-    const mg = g.migration ?? {};
-    layerData[base+40] = mg.param     ?? 0;
-    layerData[base+41] = clamp(mg.threshold ?? 0.5, 0, 1);
-    layerData[base+42] = mg.op        ?? 1;
-    layerData[base+43] = (mg.target   ?? -1);
-    layerData[base+44] = (g.coordMode ?? 0);  // coord.x: 0=Gray, 1=Hamming
-    layerData[base+46] = (g.field?.source ?? 0);        // coord.z: 0=opmap 1=funkcja 2=bitmap
-    layerData[base+47] = (g.field?.partOfCommon ?? false) ? 1.0 : 0.0;  // coord.w
-    _packTreeForm(layerData, base, g);
     const deathModeIdx   = life.mode    === 'mortal'   ? 1 : 0;
     const respawnModeIdx = life.onDeath === 'emitter'  ? 1 : life.onDeath === 'here' ? 2 : life.onDeath === 'scatter' ? 3 : 0;
     layerData[base+24] = trailModeIdx;
