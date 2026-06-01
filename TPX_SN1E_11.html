@@ -8884,7 +8884,7 @@ function bibliaGenesis(){
   for(const [id, reg] of Object.entries(REG.params)){
     if(skip.has(id) || typeof reg.get !== 'function') continue;
     // Pomiń gazy których nie ma w symulacji
-    const gm = id.match(/^g(\d+)\./);
+    const gm = id.match(/^gaz(\d+)\./);
     if(gm && parseInt(gm[1]) >= simState.layerCount) continue;
     const val = reg.get();
     if(val === undefined || val === null) continue;
@@ -12308,7 +12308,7 @@ function cymTick() {
 // theme: 'light' — Jeff's Cymagics ma jasne tło celowo (tekst na jasnym tle = kontrast dla zapisu)
 const _cymLabTA = createLabTextArea({
   id:          'cym-textarea',
-  winId:       'cymagics',
+  winId:       'audio',
   lines:       5,
   theme:       'light',
   placeholder: 'wpisz → emiter tańczy, DNA gra...',
@@ -13402,7 +13402,7 @@ qcInput.addEventListener('keydown', (e)=>{
         _qcCmdHistory.push(cmd);
         const dump = REG.dump();
         const activeN = simState.layerCount|0;
-        const gasRe = /^g(\d+)\./;
+        const gasRe = /^gaz(\d+)\./;
         const filtered = dump.filter(p => {
           const m = p.id.match(gasRe);
           if(!m) return true;
