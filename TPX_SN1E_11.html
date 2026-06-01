@@ -6096,7 +6096,7 @@ function mountPreviewCanvases(){} // IMGUI handles previews directly
 //
 //  Przykład:
 //   regParam({
-//     id: 'g0.s.selfBias', label: 'JA · chcę swoich',
+//     id: 'g0.s.selfBias', label: 'Swoi',
 //     unit: 'bias',
 //     limits: { logical:{min:-1,max:+1}, technical:{min:-10,max:+10},
 //               note: 'poza ±1 traci sens semantyczny (max już osiągnięty)' },
@@ -6194,7 +6194,7 @@ regParam({id:'gaz.lista.ile',label:'Gazy',type:'number',min:1,max:MAX_LAYERS,ste
   limits:{ logical:{min:1,max:MAX_LAYERS}, technical:{min:1,max:MAX_LAYERS},
            note:'liczba aktywnych gazów (1..32); więcej = wolniej (każdy ma własną fizykę i sensory)' },
   get:()=>simState.layerCount,set:v=>{simState.layerCount=clamp(Math.round(v),1,MAX_LAYERS); if(selectedLayer>=simState.layerCount) selectedLayer=simState.layerCount-1; sanitizeGasParticleCounts(); invalidateCommonGpuCache(); rebuildDebounced(120); renderUI();}});
-regParam({id:'swiat.symulacja.czastkiNaGaz',label:'Cząstki / gaz',type:'number',min:1,max:()=>getMaxPerLayerByApi(simState.layerCount),step:10000,
+regParam({id:'swiat.symulacja.czastkiNaGaz',label:'Cząstki/gaz',type:'number',min:1,max:()=>getMaxPerLayerByApi(simState.layerCount),step:10000,
   unit:'count',
   limits:{ logical:{min:1, max:()=>getMaxPerLayerByApi(simState.layerCount)},
            technical:{min:1, max:()=>getMaxParticlesByApi()},
@@ -6205,7 +6205,7 @@ regParam({id:'swiat.obraz.zanikSladu',label:'Zanikanie śladu',type:'number',min
   limits:{ logical:{min:0,max:120}, technical:{min:0,max:255},
            note:'tempo zanikania trail bufora; 0=trwałe, 255=instant fade; ~30-60 daje "akwarela"' },
   fmt:v=>saneDecay(v)+' · '+(saneDecay(v)/255).toFixed(3),get:()=>simState.blurDecay,set:v=>{simState.blurDecay=saneDecay(v);}});
-regParam({id:'swiat.dna.bitmapWlacz',label:'Bitmap DNA',type:'switch',
+regParam({id:'swiat.dna.bitmapWlacz',label:'Bitmap',type:'switch',
   unit:'switch',
   limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'czy używać bitmap'+'y jako źródła DNA gazu' },
   opts:['Nie','Tak'],
@@ -6220,7 +6220,7 @@ regParam({id:'swiat.dna.bitmapProg',label:'Midpoint',type:'number',min:0,max:100
   fmt:v=>v+'%',
   get:()=>Math.round((simState.bitmapMidpoint??0.5)*100),
   set:v=>{ simState.bitmapMidpoint=v/100; invalidateCommonGpuCache(); writeSimData(); }});
-regParam({id:'swiat.dna.bitmapPreset',label:'Ikona preset',type:'list',
+regParam({id:'swiat.dna.bitmapPreset',label:'Ikona',type:'list',
   unit:'list',
   limits:{ note:'lista wbudowanych bitmap'+' do szybkiego załadowania jako DNA' },
   opts:['— wybierz —',...BITMAP_ICON_PRESETS.map(p=>p.lbl)],
@@ -6237,7 +6237,7 @@ regParam({id:'swiat.amanda.tryb',label:'Tryb Amandy',type:'list',opts:['Nie','Ta
   limits:{ logical:{min:0,max:1}, technical:{min:0,max:1},
            note:'auto-mutator: losowo modyfikuje wybrane parametry co N klatek (generative chaos)' },
   get:()=>simState.amandaMode?1:0,set:v=>{simState.amandaMode=!!v; renderUI();}});
-regParam({id:'swiat.amanda.interwal',label:'Klatek między zmianą',type:'number',min:0,max:600,step:1,
+regParam({id:'swiat.amanda.interwal',label:'Interwał',type:'number',min:0,max:600,step:1,
   unit:'integer',
   limits:{ logical:{min:30,max:300}, technical:{min:0,max:600},
            note:'interwał mutacji Amanda; 0=∞ (off); 60=co sekundę przy 60fps' },
@@ -6278,13 +6278,13 @@ regParam({id:'swiat.tryby.brown',label:'Tryb Browna',type:'list',opts:['Wył','K
            note:'losowe odchylenia ruchu: 0=off, 1=kolonia (wspólny szum), 2=indywidualny (per cząstka)' },
   get:()=>['off','colony','individual'].indexOf(simState.brownMode),
   set:v=>{simState.brownMode=['off','colony','individual'][v]; renderUI();}});
-regParam({id:'swiat.tryby.brownNoga',label:'Browna · pierwsza noga',type:'list',opts:['Lewo','Prawo'],
+regParam({id:'swiat.tryby.brownNoga',label:'Pierwsza noga',type:'list',opts:['Lewo','Prawo'],
   unit:'list',
   limits:{ logical:{min:0,max:1}, technical:{min:0,max:1},
            note:'kierunek pierwszego kroku Browna; wpływa na symetrię ruchu kolonii' },
   get:()=>simState.brownFirst==='right'?1:0,
   set:v=>{simState.brownFirst=v?'right':'left';}});
-regParam({id:'swiat.tryby.powiazZoom',label:'👁 powiąż zoom z obserwatorem',type:'list',opts:['OFF','ON'],
+regParam({id:'swiat.tryby.powiazZoom',label:'Powiąż zoom',type:'list',opts:['OFF','ON'],
   unit:'list',
   limits:{ logical:{min:0,max:1}, technical:{min:0,max:1},
            note:'czy zoom kamery wpływa na zasięg sensora (parallax/cinematic effect)' },
@@ -6320,13 +6320,13 @@ regParam({id:'swiat.swiat.wysokoscZrodlo',label:'Źródło wysokości',type:'lis
   opts:['Energia','Trail · pole','Charakter','Teren · R','Audio · RMS'],
   get:()=>simState.isoHeight??0,
   set:v=>{simState.isoHeight=v; writeSimData();}});
-regParam({id:'swiat.swiat.rozdzielczoscSym',label:'Rozdzielczość symulacji',type:'list',
+regParam({id:'swiat.swiat.rozdzielczoscSym',label:'Rozdzielczość',type:'list',
   unit:'list',
   limits:{ logical:{min:0,max:4}, technical:{min:0,max:4}, note:'rozdzielczość trail bufora; wyższe = wolniej, ale więcej detalu' },
   opts:['Auto · ekran','1K · 1024px','2K · 2048px','4K · 4096px','8K · 8192px'],
   get:()=>['auto','1K','2K','4K','8K'].indexOf(simState.simRes||'auto'),
   set:v=>{simState.simRes=['auto','1K','2K','4K','8K'][v]; simState.worldW=null; simState.worldH=null; createTrailTargets(); createCommonMapTarget(); rebuildTrailBindGroups(); writeSimData(); renderUI();}});
-regParam({id:'swiat.swiat.rozdzielczoscDna',label:'Rozdzielczość DNA',type:'list',
+regParam({id:'swiat.swiat.rozdzielczoscDna',label:'Rozdz. DNA',type:'list',
   unit:'list',
   limits:{ logical:{min:0,max:3}, technical:{min:0,max:3}, note:'rozdzielczość OPMAP/funkcji DNA: 128/256/512/1024' },
   opts:['128','256','512','1024'],
@@ -6354,31 +6354,31 @@ regParam({id:'cel.glowne.sila',label:'Siła celów',type:'number',min:0,max:800,
 function registerGoalParams(){
   for(let gi=0; gi<MAX_GOALS; gi++){
     const goal = ()=>simState.goals[gi];
-    regParam({id:`cel${gi}.pozycja.x`,label:`Cel ${gi} · X`,type:'number',min:0,max:1000,step:5,
+    regParam({id:`cel${gi}.pozycja.x`,label:`X`,type:'number',min:0,max:1000,step:5,
       unit:'world',
       limits:{ logical:{min:0,max:1.0}, technical:{min:0,max:1.0}, note:'pozycja X celu w świecie [0..1]' },
       fmt:v=>(v/1000).toFixed(3),
       get:()=>Math.round(((goal()?.x)??0.5)*1000),
       set:v=>{ if(goal()){ goal().x = clamp(v/1000,0,1); writeGoalData(); renderOverlay(); } }});
-    regParam({id:`cel${gi}.pozycja.y`,label:`Cel ${gi} · Y`,type:'number',min:0,max:1000,step:5,
+    regParam({id:`cel${gi}.pozycja.y`,label:`Y`,type:'number',min:0,max:1000,step:5,
       unit:'world',
       limits:{ logical:{min:0,max:1.0}, technical:{min:0,max:1.0}, note:'pozycja Y celu w świecie [0..1]' },
       fmt:v=>(v/1000).toFixed(3),
       get:()=>Math.round(((goal()?.y)??0.5)*1000),
       set:v=>{ if(goal()){ goal().y = clamp(v/1000,0,1); writeGoalData(); renderOverlay(); } }});
-    regParam({id:`cel${gi}.pozycja.promien`,label:`Cel ${gi} · promień`,type:'number',min:1,max:200,step:1,
+    regParam({id:`cel${gi}.pozycja.promien`,label:`Promień`,type:'number',min:1,max:200,step:1,
       unit:'world',
       limits:{ logical:{min:0.01,max:1.0}, technical:{min:0.01,max:2.0}, note:'promień wpływu celu w jednostkach świata' },
       fmt:v=>(v/100).toFixed(2),
       get:()=>Math.round(((goal()?.radius)??0.5)*100),
       set:v=>{ if(goal()){ goal().radius = Math.max(0.01, v/100); writeGoalData(); renderOverlay(); } }});
-    regParam({id:`cel${gi}.pozycja.tlumienie`,label:`Cel ${gi} · tłumienie`,type:'list',opts:GOAL_FALLOFF_OPTS,
+    regParam({id:`cel${gi}.pozycja.tlumienie`,label:`Tłumienie`,type:'list',opts:GOAL_FALLOFF_OPTS,
       unit:'list',
       limits:{ logical:{min:0,max:3}, technical:{min:0,max:3}, note:'krzywa wpływu z odległością; 0=liniowe, więcej=ostrzejsze' },
       get:()=>(goal()?.falloff)??0,
       set:v=>{ if(goal()){ goal().falloff = v|0; writeGoalData(); renderOverlay(); } }});
     for(let l=0; l<MAX_LAYERS; l++){
-      regParam({id:`cel${gi}.wagi.gazN${l}`,label:`Cel ${gi} · waga gaz ${l}`,type:'number',min:-100,max:100,step:5,
+      regParam({id:`cel${gi}.wagi.gazN${l}`,label:`Gaz ${l}`,type:'number',min:-100,max:100,step:5,
         unit:'bias',
         limits:{ logical:{min:-1,max:+1}, technical:{min:-1,max:+1}, note:'-1=ucieka od celu, 0=ignoruje, +1=goni za celem' },
         fmt:v=>(v/100).toFixed(2),
@@ -6411,7 +6411,7 @@ function registerRuleParams(){
         unit:'bias', limits:{ logical:{min:-2,max:+2}, technical:{min:-2,max:+2}, note:'próg porównania jako stała (gdy rhsMode=0)' },
         fmt:v=>(v/100).toFixed(2),
         get:()=>Math.round((rule().rhsVal??0.5)*100), set:v=>{ rule().rhsVal=v/100; changed(); }});
-      regParam({id:`gaz${gi}.regula${ri}.progParam`,label:'Próg = param',type:'list',opts:RULE_PARAMS.map(p=>p.label),
+      regParam({id:`gaz${gi}.regula${ri}.progParam`,label:'Próg param',type:'list',opts:RULE_PARAMS.map(p=>p.label),
         unit:'list', limits:{ note:'który parametr cząstki użyć jako próg (gdy rhsMode=1)' },
         get:()=>rule().rhsParam, set:v=>{ rule().rhsParam=v|0; changed(); }});
       regParam({id:`gaz${gi}.regula${ri}.akcja`,label:'Akcja',type:'list',opts:RULE_ACTIONS.map(a=>a.label),
@@ -6478,19 +6478,19 @@ regParam({id:'swiat.projekcja.format',label:'Format',type:'list',
     return i >= 0 ? i : PROJ_PRESETS.length - 1;
   },
   set:v=>{ applyProjPreset(PROJ_PRESETS[v].v); }});
-regParam({id:'swiat.projekcja.szerokosc',label:'Szerokość projekcji',type:'number',min:320,max:3840,step:1,
+regParam({id:'swiat.projekcja.szerokosc',label:'Szerokość',type:'number',min:320,max:3840,step:1,
   unit:'integer',
   limits:{ logical:{min:720,max:3840}, technical:{min:320,max:3840}, note:'szerokość projekcji w pikselach CSS; wpływa na aspect ratio' },
   fmt:v=>v+'px',
   get:()=>simState.projW||1280,
   set:v=>{ simState.projW=clamp(Math.round(v),320,3840); applyProjectionViewport(); }});
-regParam({id:'swiat.projekcja.wysokosc',label:'Wysokość projekcji',type:'number',min:180,max:2160,step:1,
+regParam({id:'swiat.projekcja.wysokosc',label:'Wysokość',type:'number',min:180,max:2160,step:1,
   unit:'integer',
   limits:{ logical:{min:480,max:2160}, technical:{min:180,max:2160}, note:'wysokość projekcji w pikselach CSS' },
   fmt:v=>v+'px',
   get:()=>simState.projH||720,
   set:v=>{ simState.projH=clamp(Math.round(v),180,2160); applyProjectionViewport(); }});
-regParam({id:'swiat.symulacja.substepy',label:'Substepy / klatka',type:'number',min:1,max:32,step:1,
+regParam({id:'swiat.symulacja.substepy',label:'Substepy',type:'number',min:1,max:32,step:1,
   unit:'integer',
   limits:{ logical:{min:1,max:8}, technical:{min:1,max:32}, note:'ile razy fizyka się aktualizuje per klatka renderu; >1 = wolniejszy fps ale gładszy ruch' },
   fmt:v=>`${Math.round(v)}× sim`,
@@ -6530,7 +6530,7 @@ regParam({id:'swiat.symulacja.klatka',label:'Klatka',type:'number',min:0,max:999
     if(bibliaState._schedIdx < 0) bibliaState._schedIdx = bibliaLog._entries().length;
   }
 });
-regParam({id:'swiat.symulacja.predkosc',label:'Prędkość sym.',type:'number',min:1,max:60,step:1,
+regParam({id:'swiat.symulacja.predkosc',label:'Prędkość',type:'number',min:1,max:60,step:1,
   unit:'integer',
   limits:{ logical:{min:1,max:60}, technical:{min:1,max:60}, note:'ile klatek fizyki na sekundę; 60=realtime, 1=krok/s do debugu' },
   fmt: v => v >= 60 ? '60 fps · max' : v === 1 ? '1 fps · krok/s' : v + ' fps',
@@ -6550,7 +6550,7 @@ regParam({id:'swiat.obraz.kolorTla',label:'Kolor tła',type:'tozsamosc.kolor',
     simState.bgColor=[parseInt(h.slice(0,2),16)/255,parseInt(h.slice(2,4),16)/255,parseInt(h.slice(4,6),16)/255];
     if(device) writeSimData(); renderUI();
   }});
-regParam({id:'swiat.obraz.przezroczystoscTla',label:'Przezroczystość tła',type:'number',min:0,max:1,step:0.01,
+regParam({id:'swiat.obraz.przezroczystoscTla',label:'Krycie tła',type:'number',min:0,max:1,step:0.01,
   unit:'world',
   limits:{ logical:{min:0,max:1.0}, technical:{min:0,max:1.0}, note:'1=tło pełne (zakrywa), 0=tło pełna przezroczystość (widać poprzedni klatki)' },
   fmt:v=>v.toFixed(2),
@@ -6567,13 +6567,13 @@ regParam({id:'swiat.swiat.ksztalt',label:'Kształt świata',type:'list',
   opts:['Prostokąt','Koło'],
   get:()=>simState.worldShape||0,
   set:v=>{simState.worldShape=v; writeSimData(); renderUI(); renderOverlay();}});
-regParam({id:'swiat.swiat.granicaZewn',label:'Granica zewn.',type:'list',
+regParam({id:'swiat.swiat.granicaZewn',label:'Granica zewn',type:'list',
   unit:'list',
   limits:{ logical:{min:0,max:6}, technical:{min:0,max:6}, note:'co się dzieje gdy cząstka dotyka brzegu: Wrap/Odbicie/Ściana/Mobius/Klein/Śmierć/Tłumienie' },
   opts:['Wrap','Odbicie','Ściana','Mobius','Klein','Śmierć','Tłumienie'],
   get:()=>simState.outer ?? simState.outerParticles ?? 0,
   set:v=>{ simState.outer = v|0; simState.outerParticles = v|0; simState.outerSensors = v|0; writeSimData(); }});
-regParam({id:'swiat.swiat.granicaWewn',label:'Granica wewn.',type:'list',
+regParam({id:'swiat.swiat.granicaWewn',label:'Granica wewn',type:'list',
   unit:'list',
   limits:{ logical:{min:0,max:6}, technical:{min:0,max:6}, note:'zachowanie przy wewn. otworze (gdy worldShape=Koło z wormhole)' },
   opts:['Brak','Wrap same','Wrap flip','Odbicie','Ściana','Śmierć','Tłumienie'],
@@ -6585,13 +6585,13 @@ regParam({id:'swiat.swiat.promien',label:'Promień świata',type:'number',min:10
   fmt:v=>(v/100).toFixed(2),
   get:()=>Math.round((simState.circleRadius??0.45)*100),
   set:v=>{simState.circleRadius=v/100;}});
-regParam({id:'swiat.swiat.percepcjaKrawedzi',label:'Percepcja krawędzi',type:'list',
+regParam({id:'swiat.swiat.percepcjaKrawedzi',label:'Krawędzie',type:'list',
   unit:'list',
   limits:{ logical:{min:0,max:2}, technical:{min:0,max:2}, note:'jak sensor "widzi" przez krawędź okrągłego świata: 0=antypoda(sfera), 1=clamp, 2=odbicie' },
   opts:['Antypoda · sfera','Clamp · wyspa','Odbicie · zwierciadło'],
   get:()=>simState.circleSensorMode??0,
   set:v=>{simState.circleSensorMode=v|0; if(device) writeSimData();}});
-regParam({id:'swiat.swiat.promienWewn',label:'Promień wewn.',type:'number',min:1,max:49,step:1,
+regParam({id:'swiat.swiat.promienWewn',label:'Promień wewn',type:'number',min:1,max:49,step:1,
   unit:'world',
   limits:{ logical:{min:0.01,max:0.4}, technical:{min:0.01,max:0.49}, note:'promień wewn. otworu (wormhole) gdy worldShape=Koło; 0=brak otworu' },
   fmt:v=>(v/100).toFixed(2),
@@ -6612,7 +6612,7 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     unit:'list',
     limits:{ note:'preset funkcji generującej DNA dla tego gazu (gdy f.dna=Funkcja)' },
     get:()=>g()._fnPresetIdx ?? 0,set:v=>{ g()._fnPresetIdx = v|0; }});
-  regParam({id:`gaz${gi}.pole.czescWspolnej`,label:'Część wspólnej mapy',type:'switch',
+  regParam({id:`gaz${gi}.pole.czescWspolnej`,label:'Część wspólnej',type:'switch',
     unit:'switch',
     limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'czy gaz wlicza się do wspólnej mapy DNA (suma pól wszystkich gazów)' },
     get:()=>g().field.partOfCommon ?? false,set:v=>{g().field.partOfCommon = !!v; layersDirty=true; writeLayerData(false);}});
@@ -6630,7 +6630,7 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     unit:'list',
     limits:{ note:'legacy preset sensora (pre-drzewo); obecnie drzewo zastępuje te presety' },
     get:()=>SENSOR_PRESETS.findIndex(p=>p.id===g().sampler.preset),set:v=>{g().sampler.preset=SENSOR_PRESETS[v].id; layersDirty=true; writeLayerData(false); updateSensorViz(); renderUI();}});
-  regParam({id:`gaz${gi}.czucie.wagaDna`,label:'DNA · waga',type:'number',min:-100,max:100,step:1,
+  regParam({id:`gaz${gi}.czucie.wagaDna`,label:'Waga DNA',type:'number',min:-100,max:100,step:1,
     unit:'bias',
     limits:{ logical:{min:-1,max:+1}, technical:{min:-10,max:+10},
              note:'-1=maxymalnie odpychany od DNA, 0=ignorowany, +1=maxymalnie pociągany' },
@@ -6642,7 +6642,7 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'OFF: signal raw, ON: znormalizowany do [-1,+1]' },
     get:()=>(g().sampler.normalizeDna) ? 1 : 0,
     set:v=>{ g().sampler.normalizeDna=!!v; layersDirty=true; writeLayerData(false); }});
-  regParam({id:`gaz${gi}.czucie.wagaSladu`,label:'Ślad · waga',type:'number',min:-100,max:100,step:1,
+  regParam({id:`gaz${gi}.czucie.wagaSladu`,label:'Waga śladu',type:'number',min:-100,max:100,step:1,
     unit:'bias',
     limits:{ logical:{min:-1,max:+1}, technical:{min:-10,max:+10},
              note:'-1=uciekam od śladów, 0=ignoruję, +1=podążam za śladami' },
@@ -6662,21 +6662,21 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     limits:{ logical:{min:0.05,max:5.0}, technical:{min:0.05,max:10.0},
              note:'mnożnik długości ramion drzewa sensora; poza ~5× drzewo wychodzi z ekranu' },
     fmt:v=>(v/100).toFixed(2)+'×',get:()=>Math.round((g().sampler.sensorScale||1)*100),set:v=>{g().sampler.sensorScale=v/100; layersDirty=true; writeLayerData(false); updateSensorViz();}});
-  regParam({id:`gaz${gi}.decyzja.chceSwoich`,label:'JA · chcę swoich',type:'number',min:-1,max:1,step:0.01,
+  regParam({id:`gaz${gi}.decyzja.chceSwoich`,label:'Swoi',type:'number',min:-1,max:1,step:0.01,
     unit:'bias',
     limits:{ logical:{min:-1,max:+1}, technical:{min:-10,max:+10},
              note:'-1=stronię od kolonii własnego koloru, 0=obojętny, +1=lecę do swoich' },
     fmt:v=>v===0?'obojętny':(v>0?'+':'')+v.toFixed(2),
     get:()=>g().sampler.selfBias??1.0,
     set:v=>{g().sampler.selfBias=Math.max(-1,Math.min(1,v)); layersDirty=true; writeLayerData(false);}});
-  regParam({id:`gaz${gi}.decyzja.chceObcych`,label:'NIE JA · chcę obcych',type:'number',min:-1,max:1,step:0.01,
+  regParam({id:`gaz${gi}.decyzja.chceObcych`,label:'Obcy',type:'number',min:-1,max:1,step:0.01,
     unit:'bias',
     limits:{ logical:{min:-1,max:+1}, technical:{min:-10,max:+10},
              note:'-1=terytorialny (odpycham obcych), 0=obojętny, +1=towarzyski (lecę do obcych)' },
     fmt:v=>v===0?'obojętny':(v>0?'+':'')+v.toFixed(2),
     get:()=>g().sampler.otherBias??-0.3,
     set:v=>{g().sampler.otherBias=Math.max(-1,Math.min(1,v)); layersDirty=true; writeLayerData(false);}});
-  regParam({id:`gaz${gi}.decyzja.chcePustki`,label:'NIC · chcę pustki',type:'number',min:-1,max:1,step:0.01,
+  regParam({id:`gaz${gi}.decyzja.chcePustki`,label:'Pustka',type:'number',min:-1,max:1,step:0.01,
     unit:'bias',
     limits:{ logical:{min:-1,max:+1}, technical:{min:-10,max:+10},
              note:'-1=boję się pustki, 0=obojętny, +1=eksplorator (lecę do pustych miejsc)' },
@@ -6688,38 +6688,38 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
   // Ensure tree obj exists (na wypadek starych .light bez tree)
   const _ensureTree = ()=>{ const gg=g(); if(!gg.sampler.tree) gg.sampler.tree = {enabled:false,depth:1,spread:90,length:1.0,scale:1.0,subAngle:1.0,rotation:0,mask:'',spawnHeading:'branch',copies:1,drawMode:0}; return gg.sampler.tree; };
   const _treeChanged = ()=>{ writeTreePresetSlot(gi); layersDirty=true; writeLayerData(false); updateSensorViz(); };
-  regParam({id:`gaz${gi}.forma.wlacz`,label:'Drzewo · ON/OFF',type:'list',opts:['OFF · preset','ON · drzewo'],
+  regParam({id:`gaz${gi}.forma.wlacz`,label:'Forma',type:'list',opts:['OFF · preset','ON · drzewo'],
     unit:'list',
     limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'0=legacy sensor preset, 1=drzewo tempoluxowe (forma=czucie=render)' },
     get:()=>_ensureTree().enabled?1:0,
     set:v=>{ _ensureTree().enabled = !!v; _treeChanged(); renderUI(); }});
-  regParam({id:`gaz${gi}.forma.glebokoscCzucia`,label:'głębokość czucia',type:'number',min:0,max:TREE_MAX_DEPTH,step:1,
+  regParam({id:`gaz${gi}.forma.glebokoscCzucia`,label:'Głębokość czucia',type:'number',min:0,max:TREE_MAX_DEPTH,step:1,
     unit:'integer',
     limits:{ logical:{min:0,max:6}, technical:{min:0,max:6},
              note:'ile poziomów drzewa CZUJE (sensuje pole); może być > renderDepth — czuje więcej niż widać' },
     fmt:v=>`d${v} · ${(1<<(v+1))-1} węzłów`,
     get:()=>_ensureTree().depth|0,
     set:v=>{ _ensureTree().depth = clamp(Math.round(v),0,TREE_MAX_DEPTH); _treeChanged(); }});
-  regParam({id:`gaz${gi}.forma.kat`,label:'kąt',type:'number',min:0,max:720,step:1,
+  regParam({id:`gaz${gi}.forma.kat`,label:'Kąt',type:'number',min:0,max:720,step:1,
     unit:'angle',
     limits:{ logical:{min:0,max:360}, technical:{min:0,max:720},
              note:'kąt rozejścia dzieci od rodzica; >360° = pętla wokół; 90° = naturalny T-kształt' },
     fmt:v=>`${v}°`,
     get:()=>Math.round(_ensureTree().spread||0),
     set:v=>{ _ensureTree().spread = clamp(Number(v),0,720); _treeChanged(); }});
-  regParam({id:`gaz${gi}.forma.glebokoscRenderu`,label:'głębokość renderu',type:'number',min:0,max:6,step:1,
+  regParam({id:`gaz${gi}.forma.glebokoscRenderu`,label:'Głębokość renderu',type:'number',min:0,max:6,step:1,
     unit:'integer',
     limits:{ logical:{min:0,max:6}, technical:{min:0,max:6},
              note:'ile poziomów rysujemy; 0=kropka, 6=63 węzły; wpływa na vertex budget!' },
     fmt:v=>v===0?'kropka':`d${v} · ${(1<<(v+1))-1} węzłów`,
     get:()=>_ensureTree().renderDepth ?? 4,
     set:v=>{ _ensureTree().renderDepth = clamp(Math.round(v),0,6); _treeChanged(); }});
-  regParam({id:`gaz${gi}.forma.skret`,label:'SKRĘT (spirala)',type:'switch',opts:['—','spin'],
+  regParam({id:`gaz${gi}.forma.skret`,label:'Skręt',type:'switch',opts:['—','spin'],
     unit:'switch',
     limits:{ logical:{min:0,max:1}, technical:{min:0,max:1},
              note:'akumulacja skrętu na każdym poziomie → spiralne ramiona drzewa' },
     get:()=>_ensureTree().twist?1:0, set:v=>{ _ensureTree().twist=!!v; _treeChanged(); }});
-  regParam({id:`gaz${gi}.forma.kopie`,label:'Kopie (mandala)',type:'number',min:1,max:16,step:1,
+  regParam({id:`gaz${gi}.forma.kopie`,label:'Kopie',type:'number',min:1,max:16,step:1,
     unit:'integer',
     limits:{ logical:{min:1,max:16}, technical:{min:1,max:16},
              note:'N kopii drzewa wokół centrum, 360/N rozkład; 1=zwykłe, 2=planaria, 8=oktagram' },
@@ -6731,41 +6731,41 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     limits:{ logical:{min:0,max:2}, technical:{min:0,max:2},
              note:'0=tylko węzły(kropki), 1=tylko gałęzie(linie), 2=oba' },
     get:()=>_ensureTree().drawMode ?? 1, set:v=>{ _ensureTree().drawMode=v|0; _treeChanged(); }});
-  regParam({id:`gaz${gi}.forma.dlugosc`,label:'długość',type:'number',min:5,max:2000,step:5,
+  regParam({id:`gaz${gi}.forma.dlugosc`,label:'Długość',type:'number',min:5,max:2000,step:5,
     unit:'multiplier',
     limits:{ logical:{min:0.1,max:5.0}, technical:{min:0.05,max:20.0},
              note:'długość bazowa gałęzi (×); 1.00=1 jednostka SENSOR_UNIT_PX' },
     fmt:v=>(v/100).toFixed(2)+'×',
     get:()=>Math.round((_ensureTree().length??1)*100),
     set:v=>{ _ensureTree().length = Math.max(0.05, v/100); _treeChanged(); }});
-  regParam({id:`gaz${gi}.forma.skala`,label:'skala',type:'number',min:5,max:600,step:5,
+  regParam({id:`gaz${gi}.forma.skala`,label:'Skala',type:'number',min:5,max:600,step:5,
     unit:'multiplier',
     limits:{ logical:{min:0.3,max:1.5}, technical:{min:0.05,max:6.0},
              note:'mnożnik długości per kolejny poziom; <1=zwężające się, >1=rozszerzające' },
     fmt:v=>(v/100).toFixed(2)+'×',
     get:()=>Math.round((_ensureTree().scale??1)*100),
     set:v=>{ _ensureTree().scale = Math.max(0.1, v/100); _treeChanged(); }});
-  regParam({id:`gaz${gi}.forma.podkat`,label:'podkąt',type:'number',min:0,max:600,step:5,
+  regParam({id:`gaz${gi}.forma.podkat`,label:'Podkąt',type:'number',min:0,max:600,step:5,
     unit:'multiplier',
     limits:{ logical:{min:0.3,max:1.5}, technical:{min:0,max:6.0},
              note:'mnożnik kąta rozejścia per poziom; 1=stały, <1=zbieżne, >1=rozbieżne' },
     fmt:v=>(v/100).toFixed(2)+'×',
     get:()=>Math.round((_ensureTree().subAngle??1)*100),
     set:v=>{ _ensureTree().subAngle = Math.max(0, v/100); _treeChanged(); }});
-  regParam({id:`gaz${gi}.forma.obrot`,label:'obrót',type:'number',min:-360,max:360,step:1,
+  regParam({id:`gaz${gi}.forma.obrot`,label:'Obrót',type:'number',min:-360,max:360,step:1,
     unit:'angle',
     limits:{ logical:{min:-180,max:180}, technical:{min:-360,max:360},
              note:'obrót pnia drzewa względem heading cząstki; 0°=do przodu' },
     fmt:v=>`${v}°`,
     get:()=>Math.round(_ensureTree().rotation||0),
     set:v=>{ _ensureTree().rotation = clamp(Number(v),-360,360); _treeChanged(); }});
-  regParam({id:`gaz${gi}.forma.maska`,label:'maska aktywności',type:'string',
+  regParam({id:`gaz${gi}.forma.maska`,label:'Maska',type:'string',
     unit:'string',
     limits:{ note:'ciąg 0/1 w kolejności BFS; pusty = wszystkie węzły aktywne' },
     promptMsg:'Maska węzłów (ciąg 0/1, BFS od korzenia).\nbit0=korzeń, bity1-2=poziom1, bity3-6=poziom2...\nPusta = wszystkie aktywne.\n\nnp. 1011001',
     get:()=>_ensureTree().mask || '',
     set:v=>{ _ensureTree().mask = String(v||'').replace(/[^01]/g,''); _treeChanged(); }});
-  regParam({id:`gaz${gi}.forma.headingSpawnu`,label:'Drzewo · heading spawnu',type:'list',opts:['Z emitera','Z gałęzi'],
+  regParam({id:`gaz${gi}.forma.headingSpawnu`,label:'Heading spawnu',type:'list',opts:['Z emitera','Z gałęzi'],
     unit:'list',
     limits:{ logical:{min:0,max:1}, technical:{min:0,max:1},
              note:'kierunek startowy nowej cząstki: 0=heading emitera, 1=heading z gałęzi sensora' },
@@ -6787,7 +6787,7 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     opts:LIFE_PRESETS.map(p=>p.lbl),
     get:()=>{ const id=(g().life&&g().life.preset)||'immortal'; const i=LIFE_PRESETS.findIndex(p=>p.id===id); return i<0?0:i; },
     set:v=>{ applyLifePreset(g(), LIFE_PRESETS[v].id); layersDirty=true; writeLayerData(false); renderUI(); }});
-  regParam({id:`gaz${gi}.zycie.opis`,label:'opis',type:'info',
+  regParam({id:`gaz${gi}.zycie.opis`,label:'Opis',type:'info',
     unit:'string',
     limits:{ note:'tekstowy opis aktualnego presetu życia (read-only)' },
     get:()=>{ const id=(g().life&&g().life.preset)||'immortal'; const p=LIFE_PRESETS.find(x=>x.id===id); return p?p.note:''; }});
@@ -6844,7 +6844,7 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     fmt:v=>v===0?'OFF':(v>0?'→ ciemnieje':' → jaśnieje')+' '+Math.abs(v)+'%',
     get:()=>Math.round((g().body.ageFade??0)*100),
     set:v=>{g().body.ageFade=v/100; layersDirty=true; writeLayerData(false);}});
-  regParam({id:`gaz${gi}.ksztalt.przezroczystosc`,label:'Opacity',type:'number',min:0,max:100,step:1,
+  regParam({id:`gaz${gi}.ksztalt.przezroczystosc`,label:'Krycie',type:'number',min:0,max:100,step:1,
     unit:'world',
     limits:{ logical:{min:0,max:1.0}, technical:{min:0,max:1.0},
              note:'przezroczystość koloru cząstki; 0=niewidoczna, 1=pełna' },
@@ -6852,7 +6852,7 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     get:()=>Math.round((g().body.opacity??1.0)*100),
     set:v=>{g().body.opacity=v/100; layersDirty=true; writeLayerData(false);}});
   // BODY / MIND / SOUL
-  regParam({id:`gaz${gi}.forma.glebokoscCiala`,label:'Ciało · głębokość',type:'number',min:0,max:6,step:1,
+  regParam({id:`gaz${gi}.forma.glebokoscCiala`,label:'Głębokość ciała',type:'number',min:0,max:6,step:1,
     unit:'integer',
     limits:{ logical:{min:0,max:6}, technical:{min:0,max:6},
              note:'do której głębokości drzewa węzły są ciałem (fizyka); głębsze = umysł (percepcja)' },
@@ -6942,7 +6942,7 @@ regParam({id:'audio.glowne.wygladzenie', label:'Wygładzenie', type:'number',
   fmt:v=>v+'%',
   get:()=>audioState.smoothing,
   set:v=>{ audioState.smoothing=v; }});
-regParam({id:'audio.glowne.onsetNuta', label:'Onset = nuta', type:'list',
+regParam({id:'audio.glowne.onsetNuta', label:'Onset', type:'list',
   unit:'list',
   limits:{ logical:{min:0,max:4}, technical:{min:0,max:4}, note:'rozdzielczość detekcji onsetów: 1=całość, 1/2, 1/4, 1/8, 1/16 nuty' },
   opts:['1 (całość)','1/2','1/4','1/8','1/16'],
@@ -6962,7 +6962,7 @@ regParam({id:'ui.tryb.jezyk', label:'Język', type:'list', opts:['PL','EN'],
   set:v=>{ langState.lang=v?'en':'pl'; renderUI(); }});
 // Paleta — wartości per mode (light vs dark mają osobne ustawienia)
 function _curPalette(){ return PALETTE_STATE[themeState.dark?'dark':'light']; }
-regParam({id:'ui.paleta.hue', label:'Hue (odcień bazowy)', type:'number', min:0, max:359, step:1,
+regParam({id:'ui.paleta.hue', label:'Hue', type:'number', min:0, max:359, step:1,
   unit:'angle',
   limits:{ logical:{min:0,max:359}, technical:{min:0,max:359}, note:'bazowy odcień całej palety; akcenty paneli rotują od tej wartości po kole barw' },
   fmt:v=>`${v|0}°`,
@@ -6974,19 +6974,19 @@ regParam({id:'ui.paleta.kontrast', label:'Kontrast', type:'number', min:30, max:
   fmt:v=>`${v|0}%`,
   get:()=>_curPalette().contrast|0,
   set:v=>{ _curPalette().contrast=Math.max(30, Math.min(100, v|0)); rebuildPalette(); }});
-regParam({id:'ui.paleta.saturacja', label:'Saturacja akcentów', type:'number', min:0, max:100, step:1,
+regParam({id:'ui.paleta.saturacja', label:'Saturacja', type:'number', min:0, max:100, step:1,
   unit:'integer',
   limits:{ logical:{min:30,max:80}, technical:{min:0,max:100}, note:'0=monochrom (graphit/biel), 50=naturalne, 100=neonowe akcenty' },
   fmt:v=>`${v|0}%`,
   get:()=>_curPalette().saturation|0,
   set:v=>{ _curPalette().saturation=Math.max(0, Math.min(100, v|0)); rebuildPalette(); }});
-regParam({id:'ui.paleta.jasnosc', label:'Jasność globalna', type:'number', min:0, max:100, step:1,
+regParam({id:'ui.paleta.jasnosc', label:'Jasność', type:'number', min:0, max:100, step:1,
   unit:'integer',
   limits:{ logical:{min:30,max:70}, technical:{min:0,max:100}, note:'przesuwa tła i akcenty: 0=ekstremalnie ciemne, 50=naturalne, 100=ekstremalnie jasne' },
   fmt:v=>`${v|0}%`,
   get:()=>_curPalette().lightness|0,
   set:v=>{ _curPalette().lightness=Math.max(0, Math.min(100, v|0)); rebuildPalette(); }});
-regParam({id:'ui.meta.demo', label:'Demo mode', type:'list', opts:['Wył','Wł'],
+regParam({id:'ui.meta.demo', label:'Demo', type:'list', opts:['Wył','Wł'],
   unit:'list',
   limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'gdy wł: ustawienia UI są wzmocnione do "prezentacyjnych" (większy kontrast, czytelniejsze)' },
   get:()=>PALETTE_STATE.demoMode?1:0,
@@ -10414,17 +10414,17 @@ function drawSimPanel(ui){
   if(action === 2){ resetParticles();
     _logBibliaEvent({ gasIdx: null, cardId: null, lineIdx: null, raw: 'TASUJ', source: 'INTERFACE' }); }
 
-  if(ui.section('sim','Symulacja · core',UI_COLORS.simulator)){
+  if(ui.section('sim','Symulacja',UI_COLORS.simulator)){
     ui.row('swiat.symulacja.substepy', REG.params['swiat.symulacja.substepy']);
     ui.row('swiat.symulacja.predkosc',   REG.params['swiat.symulacja.predkosc']);
     ui.row('swiat.symulacja.seed',     REG.params['swiat.symulacja.seed']);
   }
-  if(ui.section('proj','Projekcja · core',UI_COLORS.simulator)){
+  if(ui.section('proj','Projekcja',UI_COLORS.simulator)){
     ui.row('swiat.projekcja.format', REG.params['swiat.projekcja.format']);
     ui.row('swiat.projekcja.szerokosc',      REG.params['swiat.projekcja.szerokosc']);
     ui.row('swiat.projekcja.wysokosc',      REG.params['swiat.projekcja.wysokosc']);
   }
-  if(ui.section('world','Świat · core',UI_COLORS.simulator)){
+  if(ui.section('world','Świat',UI_COLORS.simulator)){
     ui.row('swiat.swiat.rozdzielczoscSym',          REG.params['swiat.swiat.rozdzielczoscSym']);
     ui.row('swiat.swiat.rozdzielczoscDna',          REG.params['swiat.swiat.rozdzielczoscDna']);
     ui.row('sim.worldScale',      REG.params['sim.worldScale']);
@@ -10442,12 +10442,12 @@ function drawSimPanel(ui){
     if(_sh >= 1 && (simState.outer|0) === 0) ui.row('swiat.swiat.percepcjaKrawedzi', REG.params['swiat.swiat.percepcjaKrawedzi']);
     if((simState.innerType||0) >= 1) ui.row('swiat.swiat.promienWewn', REG.params['swiat.swiat.promienWewn']);
   }
-  if(ui.section('disp','Obraz · core',UI_COLORS.simulator)){
+  if(ui.section('disp','Obraz',UI_COLORS.simulator)){
     ui.row('swiat.obraz.zanikSladu',   REG.params['swiat.obraz.zanikSladu']);
     ui.row('swiat.obraz.kolorTla', REG.params['swiat.obraz.kolorTla']);
     ui.row('swiat.obraz.przezroczystoscTla', REG.params['swiat.obraz.przezroczystoscTla']);
   }
-  if(ui.section('modes','Tryby · core',UI_COLORS.amanda)){
+  if(ui.section('modes','Tryby',UI_COLORS.amanda)){
     ui.row('swiat.tryby.render',  REG.params['swiat.tryby.render']);
     ui.row('swiat.tryby.blend',   REG.params['swiat.tryby.blend']);
     ui.row('swiat.tryby.brown',   REG.params['swiat.tryby.brown']);
@@ -11022,7 +11022,7 @@ function drawFiszkaEditPanel(ui){
 // ── Sekcja fiszki w panelu GAZU — uproszczona ───────────────────────
 function drawFiszkaSection(ui, gi){
   const gasColor = simState.gases[gi].color || UI_COLORS.simulator;
-  if(!ui.section(`gaz${gi}.fiszka`, 'Fiszka · core', gasColor)) return;
+  if(!ui.section(`gaz${gi}.fiszka`, 'Fiszka', gasColor)) return;
 
   // Otwórz okno FISZKI
   const actOpen = ui.buttonGroup([
@@ -11133,11 +11133,11 @@ function drawGasPanel(ui){
   }
 
   // 3. Reszta panelu
-  if(ui.section('g.manage','Lista gazów · core', gasColor)){
+  if(ui.section('g.manage','Lista gazów', gasColor)){
     ui.row('gaz.lista.ile', REG.params['gaz.lista.ile']);
   }
 
-  if(ui.section('g.id','Tożsamość · core', gasColor)){
+  if(ui.section('g.id','Tożsamość', gasColor)){
     ui.row(`gas.${gi}.coordMode`, {
       label:'Koord',
       type:'switch',
@@ -11172,7 +11172,7 @@ function drawGasPanel(ui){
     }
   }
   // ── POLE — źródło DNA, bity, wspólnota ─────────────────────────────────
-  if(ui.section('g.field','Pole · core', gasColor)){
+  if(ui.section('g.field','Pole', gasColor)){
     {
       const _src = simState.gases[gi].field.source ?? 0;
       const srcAct = ui.buttonGroup([
@@ -11218,7 +11218,7 @@ function drawGasPanel(ui){
   }
   // ── Sensory preset legacy — USUNIĘTE (drzewo zastępuje całkowicie) ────
   // ── DRZEWO — jedno źródło: forma = czucie = render (tylko Tempolux) ────
-  if(simState.treeRender && ui.section('g.tree','Drzewo · core',UI_COLORS.simulator)){
+  if(simState.treeRender && ui.section('g.tree','Drzewo',UI_COLORS.simulator)){
     // GŁĘBOKOŚCI — najważniejsze, na górze
     ui.row(`gaz${gi}.forma.glebokoscCzucia`,        REG.params[`gaz${gi}.forma.glebokoscCzucia`]);
     ui.row(`gaz${gi}.forma.glebokoscRenderu`,  REG.params[`gaz${gi}.forma.glebokoscRenderu`]);
@@ -11237,14 +11237,14 @@ function drawGasPanel(ui){
     ui.row(`gaz${gi}.forma.maska`,         REG.params[`gaz${gi}.forma.maska`]);
     ui.row(`gaz${gi}.forma.headingSpawnu`, REG.params[`gaz${gi}.forma.headingSpawnu`]);
   }
-  if(ui.section('g.perc','Obserwacja · core',UI_COLORS.camera)){
+  if(ui.section('g.perc','Obserwacja',UI_COLORS.camera)){
     ui.row(`gaz${gi}.czucie.wagaDna`,      REG.params[`gaz${gi}.czucie.wagaDna`]);
     ui.row(`gaz${gi}.czucie.normalizujDna`,   REG.params[`gaz${gi}.czucie.normalizujDna`]);
     ui.row(`gaz${gi}.czucie.wagaSladu`,    REG.params[`gaz${gi}.czucie.wagaSladu`]);
     ui.row(`gaz${gi}.czucie.trybSladu`, REG.params[`gaz${gi}.czucie.trybSladu`]);
     ui.row(`gaz${gi}.czucie.czujnikZera`, REG.params[`gaz${gi}.czucie.czujnikZera`]);
   }
-  if(ui.section('g.rel','Decyzja · core',UI_COLORS.particle)){
+  if(ui.section('g.rel','Decyzja',UI_COLORS.particle)){
     ui.row(`gaz${gi}.decyzja.zachowanie`,          REG.params[`gaz${gi}.decyzja.zachowanie`]);
     ui.row(`gaz${gi}.decyzja.kierunekCzasu`,       REG.params[`gaz${gi}.decyzja.kierunekCzasu`]);
     ui.row(`gaz${gi}.decyzja.chceSwoich`,     REG.params[`gaz${gi}.decyzja.chceSwoich`]);
@@ -11257,7 +11257,7 @@ function drawGasPanel(ui){
     ui.row(`gaz${gi}.ksztalt.zanikZWiekiem`,      REG.params[`gaz${gi}.ksztalt.zanikZWiekiem`]);
     ui.row(`gaz${gi}.ksztalt.przezroczystosc`,      REG.params[`gaz${gi}.ksztalt.przezroczystosc`]);
   }
-  if(ui.section('g.life','Cykl życia · core',UI_COLORS.amanda)){
+  if(ui.section('g.life','Cykl życia',UI_COLORS.amanda)){
     ui.row(`gaz${gi}.zycie.trybSpawnu`,        REG.params[`gaz${gi}.zycie.trybSpawnu`]);
     ui.row(`gaz${gi}.zycie.preset`,   REG.params[`gaz${gi}.zycie.preset`]);
     ui.row(`gaz${gi}.zycie.tryb`,     REG.params[`gaz${gi}.zycie.tryb`]);
@@ -11279,26 +11279,10 @@ function drawCameraPanel(ui){
   const action = ui.buttonGroup([
     {label: 'Resetuj widok', icon: ICONS.resetwidok}
   ]);
-  ui.row('cam.zoom', {
-    label:'Zoom', type:'number', min:10, max:2000, step:5,
-    fmt: v => (v/100).toFixed(2)+'×',
-    get: () => Math.round(scale*100),
-    set: v  => { const s=Math.max(0.1,Math.min(20,v/100)); zoomAtClient(uiCanvas.width/2,uiCanvas.height/2,s/scale); },
-  });
-  ui.row('cam.panX', {
-    label:'Pan X', type:'number', min:-4000, max:4000, step:10,
-    get: () => Math.round(panX), set: v=>{ panX=v; applyTransform(); },
-  });
-  ui.row('cam.panY', {
-    label:'Pan Y', type:'number', min:-4000, max:4000, step:10,
-    get: () => Math.round(panY), set: v=>{ panY=v; applyTransform(); },
-  });
-  ui.row('cam.rot', {
-    label:'Obrót', type:'number', min:-180, max:180, step:1,
-    fmt: v => v+'°',
-    get: () => Math.round(rotation*180/Math.PI),
-    set: v  => { rotation=v*Math.PI/180; applyTransform(); },
-  });
+  ui.row('kamera.zoom', REG.params['kamera.zoom']);
+  ui.row('kamera.panX', REG.params['kamera.panX']);
+  ui.row('kamera.panY', REG.params['kamera.panY']);
+  ui.row('kamera.obrot', REG.params['kamera.obrot']);
   
   
   
@@ -11398,7 +11382,7 @@ function drawParticlesPanel(ui){
   const gasName = 'Gaz '+(op.gasLayer+1);
 
   // 3. Reszta paneli i statystyk
-  if(ui.section('cp.info','Tożsamość · core', opColor)){
+  if(ui.section('cp.info','Tożsamość', opColor)){
     ui.display('Indeks',   '#'+op.idx);
     ui.display('Warstwa',  gasName);
     ui.display('Pozycja',  L ? `${L.x.toFixed(3)}, ${L.y.toFixed(3)}` : '—');
@@ -11406,7 +11390,7 @@ function drawParticlesPanel(ui){
     ui.display('Prędkość', L ? speed.toFixed(5) : '—');
   }
 
-  if(ui.section('cp.vitals','Parametry · core', UI_COLORS.particle)){
+  if(ui.section('cp.vitals','Parametry', UI_COLORS.particle)){
     if(L){
       ui.bar('Energia',   L.energy,    0, 1, UI_COLORS.positive);
       ui.bar('Wiek',      L.age,       0, 6000, UI_COLORS.camera);
@@ -11417,32 +11401,12 @@ function drawParticlesPanel(ui){
     }
   }
 
-  if(ui.section('cp.trail','Kreska · core', UI_COLORS.particle)){
-    ui.row('trl.length', {
-      label:'Długość śladu', type:'number', min:2, max:MAX_TRAIL, step:50,
-      fmt: v=>Math.round(v)+' pkt',
-      get:()=>trailStyle.length, set:v=>{trailStyle.length=Math.round(v);}
-    });
-    ui.row('trl.width', {
-      label:'Grubość', type:'number', min:5, max:100, step:5,
-      fmt: v=>(v/10).toFixed(1)+'px',
-      get:()=>Math.round(trailStyle.width*10), set:v=>{trailStyle.width=v/10;}
-    });
-    ui.row('trl.opacity', {
-      label:'Przeźroczystość', type:'number', min:0, max:100, step:5,
-      fmt: v=>v+'%',
-      get:()=>Math.round(trailStyle.opacity*100), set:v=>{trailStyle.opacity=v/100;}
-    });
-    ui.row('trl.glow', {
-      label:'Poświata', type:'number', min:0, max:30, step:1,
-      fmt: v=>v===0?'wył':v+'px',
-      get:()=>Math.round(trailStyle.glow), set:v=>{trailStyle.glow=v;}
-    });
-    ui.row('trl.dotR', {
-      label:'Kółko czubka', type:'number', min:1, max:20, step:1,
-      fmt: v=>v+'px',
-      get:()=>Math.round(trailStyle.dotR), set:v=>{trailStyle.dotR=v;}
-    });
+  if(ui.section('cp.trail','Kreska', UI_COLORS.particle)){
+    ui.row('slad.dlugosc', REG.params['slad.dlugosc']);
+    ui.row('slad.grubosc', REG.params['slad.grubosc']);
+    ui.row('slad.krycie', REG.params['slad.krycie']);
+    ui.row('slad.poswiata', REG.params['slad.poswiata']);
+    ui.row('slad.czubek', REG.params['slad.czubek']);
   }
 }
 
@@ -11506,7 +11470,7 @@ function drawGoalsPanel(ui){
   if(selectedGoal >= n) selectedGoal = n-1;
   const gi = selectedGoal;
 
-  if(ui.section('goal.pos','Pozycja celu · core', ui.T.acc)){
+  if(ui.section('goal.pos','Pozycja celu', ui.T.acc)){
     ui.row(`cel${gi}.pozycja.x`, REG.params[`cel${gi}.pozycja.x`]);
     ui.row(`cel${gi}.pozycja.y`, REG.params[`cel${gi}.pozycja.y`]);
     ui.row(`cel${gi}.pozycja.promien`, REG.params[`cel${gi}.pozycja.promien`]);
@@ -11514,7 +11478,7 @@ function drawGoalsPanel(ui){
   }
 
   // Wagi per gaz — tylko aktywne warstwy
-  if(ui.section('goal.weights','Wagi gazów · core', UI_COLORS.gas)){
+  if(ui.section('goal.weights','Wagi gazów', UI_COLORS.gas)){
     for(let l=0; l<simState.layerCount; l++){
       const gp = REG.params[`cel${gi}.wagi.gazN${l}`];
       if(!gp) continue;
@@ -11630,7 +11594,7 @@ function drawAnalyticsPanel(ui){
   const vr = _voteRatios[gi];
   if(vr) ui.display('Głos TAK', `${(vr.ratio*100).toFixed(0)}%`);
 
-  if(ui.section('ana.ranges','Rozpiętości parametrów · core', ui.T.acc)){
+  if(ui.section('ana.ranges','Rozpiętości parametrów', ui.T.acc)){
 
     // Własny rysownik: min──[średnia]──max na pasku dziedziny
     const drawRange = (key)=>{
@@ -11695,7 +11659,7 @@ function drawDebugPanel(ui){
 }
 
 function drawControlsPanel(ui){
-  if(ui.section('ctrl.keys', 'Skróty · core', UI_COLORS.controls)){
+  if(ui.section('ctrl.keys', 'Skróty', UI_COLORS.controls)){
     ui.display('MMB drag',  tx('pan widoku'));
     ui.display('Scroll',    tx('zoom'));
     ui.display('Q / E',     tx('obróć'));
@@ -11734,7 +11698,7 @@ function drawSessionPanel(ui){
   const isRec     = mode === 'recording';
 
   // ── Pełnia — ciemna materia, pełny stan GPU ───────────────────────────
-  if(ui.section('ses.dark', 'Pełnia .dark · core', UI_COLORS.text)){
+  if(ui.section('ses.dark', 'Pełnia .dark', UI_COLORS.text)){
     const actD = ui.buttonGroup([
       { label: isRec ? 'Stop' : 'Nagraj',
         icon: isRec ? ICONS.stopRec : ICONS.rec,
@@ -12352,6 +12316,67 @@ const _cymLabTA = createLabTextArea({
 });
 const cymTA = _cymLabTA.el;   // kompatybilność z kodem niżej
 
+
+// ── REJESTR: kamera + ślad + cymagics (zmigrowane z inline ui.row) ──
+regParam({ id:'kamera.zoom', label:'Zoom', type:'number', min:10, max:2000, step:5,
+    fmt: v => (v/100).toFixed(2)+'×',
+    get: () => Math.round(scale*100),
+    set: v  => { const s=Math.max(0.1,Math.min(20,v/100)); zoomAtClient(uiCanvas.width/2,uiCanvas.height/2,s/scale); }, });
+regParam({ id:'kamera.panX', label:'Pan X', type:'number', min:-4000, max:4000, step:10,
+    get: () => Math.round(panX), set: v=>{ panX=v; applyTransform(); }, });
+regParam({ id:'kamera.panY', label:'Pan Y', type:'number', min:-4000, max:4000, step:10,
+    get: () => Math.round(panY), set: v=>{ panY=v; applyTransform(); }, });
+regParam({ id:'kamera.obrot', label:'Obrót', type:'number', min:-180, max:180, step:1,
+    fmt: v => v+'°',
+    get: () => Math.round(rotation*180/Math.PI),
+    set: v  => { rotation=v*Math.PI/180; applyTransform(); }, });
+regParam({ id:'slad.dlugosc', label:'Długość', type:'number', min:2, max:MAX_TRAIL, step:50,
+      fmt: v=>Math.round(v)+' pkt',
+      get:()=>trailStyle.length, set:v=>{trailStyle.length=Math.round(v);} });
+regParam({ id:'slad.grubosc', label:'Grubość', type:'number', min:5, max:100, step:5,
+      fmt: v=>(v/10).toFixed(1)+'px',
+      get:()=>Math.round(trailStyle.width*10), set:v=>{trailStyle.width=v/10;} });
+regParam({ id:'slad.krycie', label:'Krycie', type:'number', min:0, max:100, step:5,
+      fmt: v=>v+'%',
+      get:()=>Math.round(trailStyle.opacity*100), set:v=>{trailStyle.opacity=v/100;} });
+regParam({ id:'slad.poswiata', label:'Poświata', type:'number', min:0, max:30, step:1,
+      fmt: v=>v===0?'wył':v+'px',
+      get:()=>Math.round(trailStyle.glow), set:v=>{trailStyle.glow=v;} });
+regParam({ id:'slad.czubek', label:'Czubek', type:'number', min:1, max:20, step:1,
+      fmt: v=>v+'px',
+      get:()=>Math.round(trailStyle.dotR), set:v=>{trailStyle.dotR=v;} });
+regParam({ id:'cymagics.mapping', label: 'Mapping', type: 'list',
+      opts: CYMAGICS_MAPPINGS.map(m => m.label),
+      get: () => cymState.mapping,
+      set: v  => { cymState.mapping = v; cymEncode(); }, });
+regParam({ id:'cymagics.bity', label: 'Bity', type: 'number', min: 3, max: 12, step: 1,
+      get: () => cymState.bits,
+      set: v  => { cymState.bits = v | 0; cymEncode(); }, });
+regParam({ id:'cymagics.dna', label: 'DNA', type: 'list',
+      opts: DNA_OPTIONS.map(o => o.lbl),
+      get: () => cymState.dna,
+      set: v  => { cymState.dna = v; cymState._lastPcPlayed = -1; }, });
+regParam({ id:'cymagics.tempo', label: 'Tempo', type: 'number', min: 1, max: 120, step: 1,
+      get: () => cymState.pcSpeed,
+      set: v  => { cymState.pcSpeed = v | 0; }, });
+regParam({ id:'cymagics.fala', label: 'Fala', type: 'list',
+      opts: CYM_WAVE_LABELS,
+      get: () => cymState.waveType,
+      set: v  => { cymState.waveType = v; cymState._lastPcPlayed = -1; }, });
+regParam({ id:'cymagics.bazaHz', label: 'Baza', type: 'number', min: 40, max: 1200, step: 10,
+      get: () => cymState.baseFreq,
+      set: v  => { cymState.baseFreq = v; }, });
+regParam({ id:'cymagics.zasiegHz', label: 'Zasięg', type: 'number', min: 50, max: 4000, step: 50,
+      get: () => cymState.freqRange,
+      set: v  => { cymState.freqRange = v; }, });
+regParam({ id:'cymagics.glosnosc', label: 'Głośność', type: 'number', min: 0, max: 1, step: 0.01,
+      get: () => cymState.vol,
+      set: v  => { cymState.vol = v; if (_cymMaster) _cymMaster.gain.value = v; }, });
+regParam({ id:'cymagics.gaz', label: 'Gaz', type: 'number',
+      min: 0, max: () => simState.layerCount - 1, step: 1,
+      get: () => cymState.targetGas,
+      set: v  => { cymState.targetGas = v | 0; }, });
+
 function cymSyncTA() {
   _cymLabTA.sync(cymState._taVisible);
 }
@@ -12443,7 +12468,7 @@ function drawCymagicsPanel(ui) {
   }
 
   // ── Transport ─────────────────────────────────────────────────────
-  if(ui.section('cym.transport', tx('Transport · core'), UI_COLORS.camera)){
+  if(ui.section('cym.transport', tx('Transport'), UI_COLORS.camera)){
     const act0 = ui.buttonGroup([
       { label: cymState.playing ? '⏸ Pauza' : '▶ Graj' },
       { label: '↺ Reset' },
@@ -12465,7 +12490,7 @@ function drawCymagicsPanel(ui) {
   }
 
   // ── Tekst + Mapping ───────────────────────────────────────────────
-  if (ui.section('cym.text', tx('Tekst & mapping · core'), UI_COLORS.camera)) {
+  if (ui.section('cym.text', tx('Tekst & mapping'), UI_COLORS.camera)) {
     const actTA = ui.buttonGroup([{
       label: cymState._taVisible ? '▲ Ukryj pole tekstowe' : '▼ Otwórz pole tekstowe',
     }]);
@@ -12476,63 +12501,23 @@ function drawCymagicsPanel(ui) {
     if (cymState.text.length)
       ui.display('tekst', cymState.text.length <= 20 ? `"${cymState.text}"` : `"${cymState.text.slice(0,18)}…"`, UI_COLORS.dim);
     ui.display('znaków', cymState.text.length, UI_COLORS.text);
-    ui.row('cym.mapping', {
-      label: 'Mapping', type: 'list',
-      opts: CYMAGICS_MAPPINGS.map(m => m.label),
-      get: () => cymState.mapping,
-      set: v  => { cymState.mapping = v; cymEncode(); },
-    });
-    ui.row('cym.bits', {
-      label: 'bits', type: 'number', min: 3, max: 12, step: 1,
-      get: () => cymState.bits,
-      set: v  => { cymState.bits = v | 0; cymEncode(); },
-    });
-    ui.row('cym.dna', {
-      label: 'DNA (audio)', type: 'list',
-      opts: DNA_OPTIONS.map(o => o.lbl),
-      get: () => cymState.dna,
-      set: v  => { cymState.dna = v; cymState._lastPcPlayed = -1; },
-    });
-    ui.row('cym.speed', {
-      label: 'Tempo (kl/krok)', type: 'number', min: 1, max: 120, step: 1,
-      get: () => cymState.pcSpeed,
-      set: v  => { cymState.pcSpeed = v | 0; },
-    });
+    ui.row('cymagics.mapping', REG.params['cymagics.mapping']);
+    ui.row('cymagics.bity', REG.params['cymagics.bity']);
+    ui.row('cymagics.dna', REG.params['cymagics.dna']);
+    ui.row('cymagics.tempo', REG.params['cymagics.tempo']);
   }
 
   // ── Audio ─────────────────────────────────────────────────────────
-  if (ui.section('cym.audio', tx('Audio · core'), UI_COLORS.camera)) {
-    ui.row('cym.wave', {
-      label: 'Fala', type: 'list',
-      opts: CYM_WAVE_LABELS,
-      get: () => cymState.waveType,
-      set: v  => { cymState.waveType = v; cymState._lastPcPlayed = -1; },
-    });
-    ui.row('cym.base', {
-      label: 'Baza Hz', type: 'number', min: 40, max: 1200, step: 10,
-      get: () => cymState.baseFreq,
-      set: v  => { cymState.baseFreq = v; },
-    });
-    ui.row('cym.range', {
-      label: 'Zasięg Hz', type: 'number', min: 50, max: 4000, step: 50,
-      get: () => cymState.freqRange,
-      set: v  => { cymState.freqRange = v; },
-    });
-    ui.row('cym.vol', {
-      label: 'Vol', type: 'number', min: 0, max: 1, step: 0.01,
-      get: () => cymState.vol,
-      set: v  => { cymState.vol = v; if (_cymMaster) _cymMaster.gain.value = v; },
-    });
+  if (ui.section('cym.audio', tx('Audio'), UI_COLORS.camera)) {
+    ui.row('cymagics.fala', REG.params['cymagics.fala']);
+    ui.row('cymagics.bazaHz', REG.params['cymagics.bazaHz']);
+    ui.row('cymagics.zasiegHz', REG.params['cymagics.zasiegHz']);
+    ui.row('cymagics.glosnosc', REG.params['cymagics.glosnosc']);
   }
 
   // ── Routing ───────────────────────────────────────────────────────
-  if (ui.section('cym.routing', tx('Routing emitera · core'), UI_COLORS.simulator)) {
-    ui.row('cym.gas', {
-      label: 'Gaz', type: 'number',
-      min: 0, max: () => simState.layerCount - 1, step: 1,
-      get: () => cymState.targetGas,
-      set: v  => { cymState.targetGas = v | 0; },
-    });
+  if (ui.section('cym.routing', tx('Routing emitera'), UI_COLORS.simulator)) {
+    ui.row('cymagics.gaz', REG.params['cymagics.gaz']);
     const gi = cymState.targetGas;
     if (gi < simState.layerCount && cymState.bytes.length) {
       ui.display('emiter X', simState.gases[gi].emitter.x.toFixed(4), '#22c55e');
@@ -13809,7 +13794,7 @@ function drawTerminalPanel(ui) {
 function drawAmandaPanel(ui){
   ui.row('swiat.amanda.tryb', REG.params['swiat.amanda.tryb']);
   if(simState.amandaMode){
-    if(ui.section('amanda.cycle','Cykle automatyczne · core',UI_COLORS.amanda)){
+    if(ui.section('amanda.cycle','Cykle automatyczne',UI_COLORS.amanda)){
       ui.row('swiat.amanda.interwal', REG.params['swiat.amanda.interwal']);
       ui.row('swiat.amanda.bity',     REG.params['swiat.amanda.bity']);
       ui.row('swiat.amanda.dna',      REG.params['swiat.amanda.dna']);
@@ -14055,11 +14040,11 @@ function drawEnvironmentPanel(ui){
 // Steruje samym UI: trybem light/dark, językiem, paletą kolorów, demo mode.
 // Brand color = ten który wybierze user; wszystko derywowane parametrycznie.
 function drawUiPanel(ui){
-  if(ui.section('mode', tx('Tryb · core'), UI_COLORS.controls)){
+  if(ui.section('mode', tx('Tryb'), UI_COLORS.controls)){
     ui.row('ui.tryb.motyw', REG.params['ui.tryb.motyw']);
     ui.row('ui.tryb.jezyk', REG.params['ui.tryb.jezyk']);
   }
-  if(ui.section('palette', tx('Paleta · core'), UI_COLORS.controls)){
+  if(ui.section('palette', tx('Paleta'), UI_COLORS.controls)){
     ui.row('ui.paleta.hue',        REG.params['ui.paleta.hue']);
     ui.row('ui.paleta.kontrast',   REG.params['ui.paleta.kontrast']);
     ui.row('ui.paleta.saturacja', REG.params['ui.paleta.saturacja']);
@@ -14088,7 +14073,7 @@ function drawUiPanel(ui){
     const a2 = ui.buttonGroup(PRESETS_B.map(p=>({label:p.label})));
     if(a2 >= 0) ap(PRESETS_B[a2]);
   }
-  if(ui.section('meta', tx('Meta · core'), UI_COLORS.controls)){
+  if(ui.section('meta', tx('Meta'), UI_COLORS.controls)){
     ui.row('ui.meta.demo', REG.params['ui.meta.demo']);
     ui.display(tx('Status'), PALETTE_STATE.demoMode ? '🎬 Demo aktywny' : tx('Normalny'));
   }
