@@ -2127,16 +2127,16 @@ function audioApplyToSim(){
 
     if(!simState.amandaMode){
       // Biasy: znormalizowane → pełny zakres -1..1
-      rp(`g${gi}.s.selfBias`)?.set(clamp((midN    * 2 - 1) * str, -1, 1));
-      rp(`g${gi}.s.otherBias`)?.set(clamp((trebleN * 2 - 1) * str, -1, 1));
-      rp(`g${gi}.s.emptyBias`)?.set(clamp((bassN   * 2 - 1) * str, -1, 1));
+      rp(`gaz${gi}.decyzja.chceSwoich`)?.set(clamp((midN    * 2 - 1) * str, -1, 1));
+      rp(`gaz${gi}.decyzja.chceObcych`)?.set(clamp((trebleN * 2 - 1) * str, -1, 1));
+      rp(`gaz${gi}.decyzja.chcePustki`)?.set(clamp((bassN   * 2 - 1) * str, -1, 1));
     }
     // Prędkość: RMS znormalizowany → pełny zakres 1-2000
-    rp(`g${gi}.m.speed`)?.set(clamp(Math.round(1 + rmsN * 1999 * str), 1, 2000));
+    rp(`gaz${gi}.ruch.predkosc`)?.set(clamp(Math.round(1 + rmsN * 1999 * str), 1, 2000));
     // Krok: treble znormalizowany → 0.01-5.0
-    rp(`g${gi}.b.stepFraction`)?.set(clamp(trebleN * 5.0 * str, 0.01, 5.0));
+    rp(`gaz${gi}.ruch.krok`)?.set(clamp(trebleN * 5.0 * str, 0.01, 5.0));
     // Bity: centroid → 1-16
-    rp(`g${gi}.f.bits`)?.set(clamp(1 + Math.floor(centroidNorm * 15), 1, 16));
+    rp(`gaz${gi}.pole.bity`)?.set(clamp(1 + Math.floor(centroidNorm * 15), 1, 16));
 
     if(!simState.amandaMode){
       const noteKeys = ['whole','half','quarter','eighth','sixteenth'];
@@ -2146,14 +2146,14 @@ function audioApplyToSim(){
       if(audioState._onsetCooldown > 0){
         audioState._onsetCooldown--;
       } else if(s.onset > 0.35){
-        rp(`g${gi}.d.beh`)?.set((gas.dec.behavior + 1) % BEH_OPTIONS.length);
+        rp(`gaz${gi}.decyzja.zachowanie`)?.set((gas.dec.behavior + 1) % BEH_OPTIONS.length);
         audioState._onsetCooldown = cooldownFrames;
       }
     }
   }
 
   // Napięcie: bass znormalizowany → 0-4× (bez zanikania śladu)
-  rp('sim.voltageScale')?.set(clamp(bassN * 4 * str, 0, 4));
+  rp('swiat.swiat.napiecie')?.set(clamp(bassN * 4 * str, 0, 4));
 
   layersDirty = true;
 }
@@ -6085,7 +6085,7 @@ function mountPreviewCanvases(){} // IMGUI handles previews directly
 //   E  · 'emergent'    — float, akumulator (anxiety/character/age/memory).
 //                        Może być log/linear. Format zależny od subUnit.
 //   X  · 'string'      — tekst (np. maska bitowa).
-//   X  · 'color'       — hex string.
+//   X  · 'tozsamosc.kolor'       — hex string.
 //
 //  LIMITY:
 //   {
@@ -6133,7 +6133,7 @@ function _unitFmt(unit, v, p){
     case 'switch':     return v ? 'ON' : 'OFF';
     case 'emergent':   return Number(v).toFixed(3);
     case 'string':     return String(v);
-    case 'color':      return String(v);
+    case 'tozsamosc.kolor':      return String(v);
     default:           return String(v);
   }
 }
@@ -6158,7 +6158,7 @@ function _regDump(){
   return Object.entries(REG.params).map(([id, p]) => ({
     id,
     label: p.label,
-    unit: p.unit || (p.type==='list' ? 'list' : p.type==='color' ? 'color' : p.type==='string' ? 'string' : 'unknown'),
+    unit: p.unit || (p.type==='list' ? 'list' : p.type==='tozsamosc.kolor' ? 'tozsamosc.kolor' : p.type==='string' ? 'string' : 'unknown'),
     limits: _resolveLimits(p.limits),
     current: (typeof p.get === 'function') ? p.get() : null,
     formatted: (typeof p.get === 'function')
@@ -6176,7 +6176,7 @@ function regParam(def){
   }
   REG.params[def.id]=def;
 }
-function pRow(id,extra){ const p=REG.params[id]; if(!p) return null; const base={label:p.label,_pid:id,...(extra||{})}; const _fmt = p.fmt || (p.unit ? (v)=>_unitFmt(p.unit, v, p) : undefined); if(p.type==='list') return {...base,type:'list',opts:p.opts,get:p.get,set:p.set}; if(p.type==='number') return {...base,type:'number',min:typeof p.min==='function'?p.min():p.min,max:typeof p.max==='function'?p.max():p.max,step:p.step||1,fmt:_fmt,get:p.get,set:p.set}; if(p.type==='color') return {...base,type:'color',get:p.get,set:p.set}; return null; }
+function pRow(id,extra){ const p=REG.params[id]; if(!p) return null; const base={label:p.label,_pid:id,...(extra||{})}; const _fmt = p.fmt || (p.unit ? (v)=>_unitFmt(p.unit, v, p) : undefined); if(p.type==='list') return {...base,type:'list',opts:p.opts,get:p.get,set:p.set}; if(p.type==='number') return {...base,type:'number',min:typeof p.min==='function'?p.min():p.min,max:typeof p.max==='function'?p.max():p.max,step:p.step||1,fmt:_fmt,get:p.get,set:p.set}; if(p.type==='tozsamosc.kolor') return {...base,type:'tozsamosc.kolor',get:p.get,set:p.set}; return null; }
 
 // Debounced rebuild — prevents stuttering when dragging perLayer/layers slider
 let _rebuildTimer = null;
@@ -6189,23 +6189,23 @@ function rebuildDebounced(delay=180){
   _rebuildTimer = setTimeout(()=>{ rebuild(); }, delay);
 }
 
-regParam({id:'sim.layers',label:'Gazy',type:'number',min:1,max:MAX_LAYERS,step:1,
+regParam({id:'gaz.lista.ile',label:'Gazy',type:'number',min:1,max:MAX_LAYERS,step:1,
   unit:'integer',
   limits:{ logical:{min:1,max:MAX_LAYERS}, technical:{min:1,max:MAX_LAYERS},
            note:'liczba aktywnych gazów (1..32); więcej = wolniej (każdy ma własną fizykę i sensory)' },
   get:()=>simState.layerCount,set:v=>{simState.layerCount=clamp(Math.round(v),1,MAX_LAYERS); if(selectedLayer>=simState.layerCount) selectedLayer=simState.layerCount-1; sanitizeGasParticleCounts(); invalidateCommonGpuCache(); rebuildDebounced(120); renderUI();}});
-regParam({id:'sim.perLayer',label:'Cząstki / gaz',type:'number',min:1,max:()=>getMaxPerLayerByApi(simState.layerCount),step:10000,
+regParam({id:'swiat.symulacja.czastkiNaGaz',label:'Cząstki / gaz',type:'number',min:1,max:()=>getMaxPerLayerByApi(simState.layerCount),step:10000,
   unit:'count',
   limits:{ logical:{min:1, max:()=>getMaxPerLayerByApi(simState.layerCount)},
            technical:{min:1, max:()=>getMaxParticlesByApi()},
            note:'cząstek na gaz; logical max = MAX_GPU/layers, technical = MAX_GPU; mnóż przez sim.layers dla totalu' },
   get:()=>Math.round(getTotalParticles()/Math.max(1,simState.layerCount)),set:v=>{const next=clamp(Math.round(v),1,getMaxPerLayerByApi(simState.layerCount)); for(let i=0;i<simState.layerCount;i++) simState.gases[i].particleCount=next; sanitizeGasParticleCounts(); rebuildDebounced(180); renderUI();}});
-regParam({id:'sim.decay',label:'Zanikanie śladu',type:'number',min:0,max:255,step:1,
+regParam({id:'swiat.obraz.zanikSladu',label:'Zanikanie śladu',type:'number',min:0,max:255,step:1,
   unit:'integer',
   limits:{ logical:{min:0,max:120}, technical:{min:0,max:255},
            note:'tempo zanikania trail bufora; 0=trwałe, 255=instant fade; ~30-60 daje "akwarela"' },
   fmt:v=>saneDecay(v)+' · '+(saneDecay(v)/255).toFixed(3),get:()=>simState.blurDecay,set:v=>{simState.blurDecay=saneDecay(v);}});
-regParam({id:'sim.bitmapEnabled',label:'Bitmap DNA',type:'switch',
+regParam({id:'swiat.dna.bitmapWlacz',label:'Bitmap DNA',type:'switch',
   unit:'switch',
   limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'czy używać bitmap'+'y jako źródła DNA gazu' },
   opts:['Nie','Tak'],
@@ -6214,77 +6214,77 @@ regParam({id:'sim.bitmapEnabled',label:'Bitmap DNA',type:'switch',
     simState.bitmapEnabled = !!v;
     invalidateCommonGpuCache(); invalidateCommonCache(); writeSimData(); updateSensorViz(); renderUI();
   }});
-regParam({id:'sim.bitmapMidpoint',label:'Midpoint',type:'number',min:0,max:100,step:1,
+regParam({id:'swiat.dna.bitmapProg',label:'Midpoint',type:'number',min:0,max:100,step:1,
   unit:'world',
   limits:{ logical:{min:0,max:1.0}, technical:{min:0,max:1.0}, note:'próg jasności przy konwersji bitmap→DNA; 50%=naturalny środek' },
   fmt:v=>v+'%',
   get:()=>Math.round((simState.bitmapMidpoint??0.5)*100),
   set:v=>{ simState.bitmapMidpoint=v/100; invalidateCommonGpuCache(); writeSimData(); }});
-regParam({id:'sim.bitmapPreset',label:'Ikona preset',type:'list',
+regParam({id:'swiat.dna.bitmapPreset',label:'Ikona preset',type:'list',
   unit:'list',
   limits:{ note:'lista wbudowanych bitmap'+' do szybkiego załadowania jako DNA' },
   opts:['— wybierz —',...BITMAP_ICON_PRESETS.map(p=>p.lbl)],
   get:()=>0,
   set:v=>{ if(v>0) loadBitmapFromIcon(BITMAP_ICON_PRESETS[v-1].id); }});
-regParam({id:'sim.fnDnaPreset',label:'Wzór',type:'list',
+regParam({id:'swiat.dna.wzor',label:'Wzór',type:'list',
   unit:'list',
   limits:{ note:'preset funkcji generującej DNA (sin/cos/xor itd.); 0=manualny wzór' },
   opts:FN_DNA_PRESETS.map(p=>p.label),
   get:()=>simState.fnDnaPresetIdx ?? 0,
   set:v=>{ simState.fnDnaPresetIdx = v|0; }});
-regParam({id:'sim.amanda',label:'Tryb Amandy',type:'list',opts:['Nie','Tak'],
+regParam({id:'swiat.amanda.tryb',label:'Tryb Amandy',type:'list',opts:['Nie','Tak'],
   unit:'list',
   limits:{ logical:{min:0,max:1}, technical:{min:0,max:1},
            note:'auto-mutator: losowo modyfikuje wybrane parametry co N klatek (generative chaos)' },
   get:()=>simState.amandaMode?1:0,set:v=>{simState.amandaMode=!!v; renderUI();}});
-regParam({id:'sim.amandaInterval',label:'Klatek między zmianą',type:'number',min:0,max:600,step:1,
+regParam({id:'swiat.amanda.interwal',label:'Klatek między zmianą',type:'number',min:0,max:600,step:1,
   unit:'integer',
   limits:{ logical:{min:30,max:300}, technical:{min:0,max:600},
            note:'interwał mutacji Amanda; 0=∞ (off); 60=co sekundę przy 60fps' },
   fmt:v=>v===0?'∞ (brak)':String(v|0),get:()=>simState.amandaIntervalFrames||0,set:v=>{simState.amandaIntervalFrames=Math.round(v);}});
-regParam({id:'sim.amandaBits',   label:'Głębia bitowa',  type:'list',opts:['Nie','Tak'],
+regParam({id:'swiat.amanda.bity',   label:'Głębia bitowa',  type:'list',opts:['Nie','Tak'],
   unit:'list',
   limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'czy Amanda mutuje głębię bitową DNA' },
   get:()=>simState.amandaBits?1:0,  set:v=>{simState.amandaBits=!!v;}});
-regParam({id:'sim.amandaDna',    label:'Reguła DNA',     type:'list',opts:['Nie','Tak'],
+regParam({id:'swiat.amanda.dna',    label:'Reguła DNA',     type:'list',opts:['Nie','Tak'],
   unit:'list',
   limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'czy Amanda mutuje preset reguły DNA gazu' },
   get:()=>simState.amandaDna?1:0,   set:v=>{simState.amandaDna=!!v;}});
-regParam({id:'sim.amandaSensor', label:'Preset sensora', type:'list',opts:['Nie','Tak'],
+regParam({id:'swiat.amanda.sensor', label:'Preset sensora', type:'list',opts:['Nie','Tak'],
   unit:'list',
   limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'czy Amanda mutuje parametry drzewa sensora' },
   get:()=>simState.amandaSensor?1:0,set:v=>{simState.amandaSensor=!!v;}});
-regParam({id:'sim.amandaLife',   label:'Preset życia',   type:'list',opts:['Nie','Tak'],
+regParam({id:'swiat.amanda.zycie',   label:'Preset życia',   type:'list',opts:['Nie','Tak'],
   unit:'list',
   limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'czy Amanda mutuje cykl życia (lifespan/rebirth)' },
   get:()=>simState.amandaLife?1:0,  set:v=>{simState.amandaLife=!!v;}});
-regParam({id:'sim.treeRender',label:'Render',type:'switch',
+regParam({id:'swiat.tryby.render',label:'Render',type:'switch',
   unit:'switch',
   limits:{ logical:{min:0,max:1}, technical:{min:0,max:1},
            note:'0=SDF (kropki/kształty), 1=Tempolux (cząstki jako drzewa); Tempolux ~3× kosztowniejszy' },
   opts:['SDF','Tempolux'],
   get:()=>simState.treeRender?1:0,
   set:v=>{simState.treeRender=!!v; renderUI();}});
-regParam({id:'sim.blendMode',label:'Blend',type:'list',
+regParam({id:'swiat.tryby.blend',label:'Blend',type:'list',
   unit:'list',
   limits:{ logical:{min:0,max:2}, technical:{min:0,max:2},
            note:'tryb mieszania pikseli: 0=Alpha(płaski), 1=Additive(glow), 2=Multiply(atrament); tylko Tempolux' },
   opts:['Alpha · płaski','Additive · glow','Multiply · atrament'],
   get:()=>simState.blendMode|0,
   set:v=>{simState.blendMode=v|0; renderUI();}});
-regParam({id:'sim.brownMode',label:'Tryb Browna',type:'list',opts:['Wył','Kolonia','Indywidualny'],
+regParam({id:'swiat.tryby.brown',label:'Tryb Browna',type:'list',opts:['Wył','Kolonia','Indywidualny'],
   unit:'list',
   limits:{ logical:{min:0,max:2}, technical:{min:0,max:2},
            note:'losowe odchylenia ruchu: 0=off, 1=kolonia (wspólny szum), 2=indywidualny (per cząstka)' },
   get:()=>['off','colony','individual'].indexOf(simState.brownMode),
   set:v=>{simState.brownMode=['off','colony','individual'][v]; renderUI();}});
-regParam({id:'sim.brownFirst',label:'Browna · pierwsza noga',type:'list',opts:['Lewo','Prawo'],
+regParam({id:'swiat.tryby.brownNoga',label:'Browna · pierwsza noga',type:'list',opts:['Lewo','Prawo'],
   unit:'list',
   limits:{ logical:{min:0,max:1}, technical:{min:0,max:1},
            note:'kierunek pierwszego kroku Browna; wpływa na symetrię ruchu kolonii' },
   get:()=>simState.brownFirst==='right'?1:0,
   set:v=>{simState.brownFirst=v?'right':'left';}});
-regParam({id:'sim.observerLink',label:'👁 powiąż zoom z obserwatorem',type:'list',opts:['OFF','ON'],
+regParam({id:'swiat.tryby.powiazZoom',label:'👁 powiąż zoom z obserwatorem',type:'list',opts:['OFF','ON'],
   unit:'list',
   limits:{ logical:{min:0,max:1}, technical:{min:0,max:1},
            note:'czy zoom kamery wpływa na zasięg sensora (parallax/cinematic effect)' },
@@ -6294,39 +6294,39 @@ regParam({id:'sim.observerLink',label:'👁 powiąż zoom z obserwatorem',type:'
     if(v) simState.observerBaseScale=scale;
     renderUI();
   }});
-regParam({id:'sim.voltageScale',label:'Siła napięć',type:'number',min:0,max:2000,step:5,
+regParam({id:'swiat.swiat.napiecie',label:'Siła napięć',type:'number',min:0,max:2000,step:5,
   unit:'multiplier',
   limits:{ logical:{min:0.1,max:5.0}, technical:{min:0,max:20.0},
            note:'mnożnik napięć w polu wspólnym (±voltage); 0=neutralne pole, 1=naturalne' },
   fmt:v=>(v/100).toFixed(2)+'×',
   get:()=>Math.round((simState.voltageScale??1.0)*100),
   set:v=>{simState.voltageScale=Math.max(0, v/100);}});
-regParam({id:'sim.isoZ',label:'Płaskorzeźba',type:'number',min:0,max:100,step:1,
+regParam({id:'swiat.swiat.plaskorzezba',label:'Płaskorzeźba',type:'number',min:0,max:100,step:1,
   unit:'world',
   limits:{ logical:{min:0,max:1.0}, technical:{min:0,max:1.0},
            note:'siła efektu 3D płaskorzeźby; 0=off (płaskie), 1=maksymalna ekstruzja' },
   fmt:v=>v===0?'OFF':v+'%',
   get:()=>Math.round((simState.isoZ??0)*100),
   set:v=>{simState.isoZ=v/100; writeSimData();}});
-regParam({id:'sim.isoScale',label:'Skala wysokości',type:'number',min:10,max:500,step:5,
+regParam({id:'swiat.swiat.wysokoscSkala',label:'Skala wysokości',type:'number',min:10,max:500,step:5,
   unit:'multiplier',
   limits:{ logical:{min:0.5,max:3.0}, technical:{min:0.1,max:5.0}, note:'skala wysokości płaskorzeźby; 1=naturalna' },
   fmt:v=>(v/100).toFixed(2)+'×',
   get:()=>Math.round((simState.isoScale??1.0)*100),
   set:v=>{simState.isoScale=Math.max(0.1,v/100); writeSimData();}});
-regParam({id:'sim.isoHeight',label:'Źródło wysokości',type:'list',
+regParam({id:'swiat.swiat.wysokoscZrodlo',label:'Źródło wysokości',type:'list',
   unit:'list',
   limits:{ logical:{min:0,max:4}, technical:{min:0,max:4}, note:'co modeluje wysokość: 0=energia 1=trail 2=charakter 3=teren 4=audio' },
   opts:['Energia','Trail · pole','Charakter','Teren · R','Audio · RMS'],
   get:()=>simState.isoHeight??0,
   set:v=>{simState.isoHeight=v; writeSimData();}});
-regParam({id:'sim.simRes',label:'Rozdzielczość symulacji',type:'list',
+regParam({id:'swiat.swiat.rozdzielczoscSym',label:'Rozdzielczość symulacji',type:'list',
   unit:'list',
   limits:{ logical:{min:0,max:4}, technical:{min:0,max:4}, note:'rozdzielczość trail bufora; wyższe = wolniej, ale więcej detalu' },
   opts:['Auto · ekran','1K · 1024px','2K · 2048px','4K · 4096px','8K · 8192px'],
   get:()=>['auto','1K','2K','4K','8K'].indexOf(simState.simRes||'auto'),
   set:v=>{simState.simRes=['auto','1K','2K','4K','8K'][v]; simState.worldW=null; simState.worldH=null; createTrailTargets(); createCommonMapTarget(); rebuildTrailBindGroups(); writeSimData(); renderUI();}});
-regParam({id:'sim.dnaRes',label:'Rozdzielczość DNA',type:'list',
+regParam({id:'swiat.swiat.rozdzielczoscDna',label:'Rozdzielczość DNA',type:'list',
   unit:'list',
   limits:{ logical:{min:0,max:3}, technical:{min:0,max:3}, note:'rozdzielczość OPMAP/funkcji DNA: 128/256/512/1024' },
   opts:['128','256','512','1024'],
@@ -6344,7 +6344,7 @@ regParam({id:'sim.dnaRes',label:'Rozdzielczość DNA',type:'list',
   }});
 
 // ── CELE ─────────────────────────────────────────────────────────────────
-regParam({id:'sim.goalStrength',label:'Siła celów',type:'number',min:0,max:800,step:10,
+regParam({id:'cel.glowne.sila',label:'Siła celów',type:'number',min:0,max:800,step:10,
   unit:'multiplier',
   limits:{ logical:{min:0,max:3.0}, technical:{min:0,max:8.0}, note:'globalny mnożnik wpływu wszystkich celów' },
   fmt:v=>(v/100).toFixed(2)+'×',
@@ -6354,31 +6354,31 @@ regParam({id:'sim.goalStrength',label:'Siła celów',type:'number',min:0,max:800
 function registerGoalParams(){
   for(let gi=0; gi<MAX_GOALS; gi++){
     const goal = ()=>simState.goals[gi];
-    regParam({id:`goal${gi}.x`,label:`Cel ${gi} · X`,type:'number',min:0,max:1000,step:5,
+    regParam({id:`cel${gi}.pozycja.x`,label:`Cel ${gi} · X`,type:'number',min:0,max:1000,step:5,
       unit:'world',
       limits:{ logical:{min:0,max:1.0}, technical:{min:0,max:1.0}, note:'pozycja X celu w świecie [0..1]' },
       fmt:v=>(v/1000).toFixed(3),
       get:()=>Math.round(((goal()?.x)??0.5)*1000),
       set:v=>{ if(goal()){ goal().x = clamp(v/1000,0,1); writeGoalData(); renderOverlay(); } }});
-    regParam({id:`goal${gi}.y`,label:`Cel ${gi} · Y`,type:'number',min:0,max:1000,step:5,
+    regParam({id:`cel${gi}.pozycja.y`,label:`Cel ${gi} · Y`,type:'number',min:0,max:1000,step:5,
       unit:'world',
       limits:{ logical:{min:0,max:1.0}, technical:{min:0,max:1.0}, note:'pozycja Y celu w świecie [0..1]' },
       fmt:v=>(v/1000).toFixed(3),
       get:()=>Math.round(((goal()?.y)??0.5)*1000),
       set:v=>{ if(goal()){ goal().y = clamp(v/1000,0,1); writeGoalData(); renderOverlay(); } }});
-    regParam({id:`goal${gi}.radius`,label:`Cel ${gi} · promień`,type:'number',min:1,max:200,step:1,
+    regParam({id:`cel${gi}.pozycja.promien`,label:`Cel ${gi} · promień`,type:'number',min:1,max:200,step:1,
       unit:'world',
       limits:{ logical:{min:0.01,max:1.0}, technical:{min:0.01,max:2.0}, note:'promień wpływu celu w jednostkach świata' },
       fmt:v=>(v/100).toFixed(2),
       get:()=>Math.round(((goal()?.radius)??0.5)*100),
       set:v=>{ if(goal()){ goal().radius = Math.max(0.01, v/100); writeGoalData(); renderOverlay(); } }});
-    regParam({id:`goal${gi}.falloff`,label:`Cel ${gi} · tłumienie`,type:'list',opts:GOAL_FALLOFF_OPTS,
+    regParam({id:`cel${gi}.pozycja.tlumienie`,label:`Cel ${gi} · tłumienie`,type:'list',opts:GOAL_FALLOFF_OPTS,
       unit:'list',
       limits:{ logical:{min:0,max:3}, technical:{min:0,max:3}, note:'krzywa wpływu z odległością; 0=liniowe, więcej=ostrzejsze' },
       get:()=>(goal()?.falloff)??0,
       set:v=>{ if(goal()){ goal().falloff = v|0; writeGoalData(); renderOverlay(); } }});
     for(let l=0; l<MAX_LAYERS; l++){
-      regParam({id:`goal${gi}.w${l}`,label:`Cel ${gi} · waga gaz ${l}`,type:'number',min:-100,max:100,step:5,
+      regParam({id:`cel${gi}.wagi.gazN${l}`,label:`Cel ${gi} · waga gaz ${l}`,type:'number',min:-100,max:100,step:5,
         unit:'bias',
         limits:{ logical:{min:-1,max:+1}, technical:{min:-1,max:+1}, note:'-1=ucieka od celu, 0=ignoruje, +1=goni za celem' },
         fmt:v=>(v/100).toFixed(2),
@@ -6395,43 +6395,43 @@ function registerRuleParams(){
     for(let ri=0; ri<RULES_PER_GAS; ri++){
       const rule = ()=>{ const g=simState.gases[gi]; ensureGasRules(g); return g.rules[ri]; };
       const changed = ()=>{ writeRuleData(); };
-      regParam({id:`g${gi}.rule${ri}.on`,label:'Aktywna',type:'list',opts:['OFF','ON'],
+      regParam({id:`gaz${gi}.regula${ri}.aktywna`,label:'Aktywna',type:'list',opts:['OFF','ON'],
         unit:'list', limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'czy reguła jest aktywna' },
         get:()=>rule().on?1:0, set:v=>{ rule().on=!!v; changed(); renderUI(); }});
-      regParam({id:`g${gi}.rule${ri}.param`,label:'Parametr',type:'list',opts:RULE_PARAMS.map(p=>p.label),
+      regParam({id:`gaz${gi}.regula${ri}.parametr`,label:'Parametr',type:'list',opts:RULE_PARAMS.map(p=>p.label),
         unit:'list', limits:{ note:'który parametr cząstki testować: energia, wiek, charakter, niepokój...' },
         get:()=>rule().param, set:v=>{ rule().param=v|0; changed(); }});
-      regParam({id:`g${gi}.rule${ri}.op`,label:'Operator',type:'list',opts:RULE_OPS,
+      regParam({id:`gaz${gi}.regula${ri}.operator`,label:'Operator',type:'list',opts:RULE_OPS,
         unit:'list', limits:{ note:'operator porównania: >, <, =, !=' },
         get:()=>rule().op, set:v=>{ rule().op=v|0; changed(); }});
-      regParam({id:`g${gi}.rule${ri}.rhsMode`,label:'Próg vs',type:'list',opts:['Stała','Parametr'],
+      regParam({id:`gaz${gi}.regula${ri}.progTryb`,label:'Próg vs',type:'list',opts:['Stała','Parametr'],
         unit:'list', limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'0=próg stały, 1=próg = inny parametr cząstki' },
         get:()=>rule().rhsMode, set:v=>{ rule().rhsMode=v|0; changed(); renderUI(); }});
-      regParam({id:`g${gi}.rule${ri}.rhsVal`,label:'Wartość progu',type:'number',min:-200,max:200,step:1,
+      regParam({id:`gaz${gi}.regula${ri}.progWartosc`,label:'Wartość progu',type:'number',min:-200,max:200,step:1,
         unit:'bias', limits:{ logical:{min:-2,max:+2}, technical:{min:-2,max:+2}, note:'próg porównania jako stała (gdy rhsMode=0)' },
         fmt:v=>(v/100).toFixed(2),
         get:()=>Math.round((rule().rhsVal??0.5)*100), set:v=>{ rule().rhsVal=v/100; changed(); }});
-      regParam({id:`g${gi}.rule${ri}.rhsParam`,label:'Próg = param',type:'list',opts:RULE_PARAMS.map(p=>p.label),
+      regParam({id:`gaz${gi}.regula${ri}.progParam`,label:'Próg = param',type:'list',opts:RULE_PARAMS.map(p=>p.label),
         unit:'list', limits:{ note:'który parametr cząstki użyć jako próg (gdy rhsMode=1)' },
         get:()=>rule().rhsParam, set:v=>{ rule().rhsParam=v|0; changed(); }});
-      regParam({id:`g${gi}.rule${ri}.action`,label:'Akcja',type:'list',opts:RULE_ACTIONS.map(a=>a.label),
+      regParam({id:`gaz${gi}.regula${ri}.akcja`,label:'Akcja',type:'list',opts:RULE_ACTIONS.map(a=>a.label),
         unit:'list', limits:{ note:'akcja po spełnieniu warunku: zabij, migruj, ustaw, głosuj, teleport...' },
         get:()=>rule().action, set:v=>{ rule().action=v|0; changed(); renderUI(); }});
-      regParam({id:`g${gi}.rule${ri}.actParam`,label:'Param akcji',type:'list',opts:RULE_PARAMS.map(p=>p.label),
+      regParam({id:`gaz${gi}.regula${ri}.akcjaParam`,label:'Param akcji',type:'list',opts:RULE_PARAMS.map(p=>p.label),
         unit:'list', limits:{ note:'który parametr ustawić (jeśli akcja=USTAW)' },
         get:()=>rule().actParam, set:v=>{ rule().actParam=v|0; changed(); }});
-      regParam({id:`g${gi}.rule${ri}.actVal`,label:'Wartość',type:'number',min:-300,max:300,step:1,
+      regParam({id:`gaz${gi}.regula${ri}.akcjaWartosc`,label:'Wartość',type:'number',min:-300,max:300,step:1,
         unit:'bias', limits:{ logical:{min:-3,max:+3}, technical:{min:-3,max:+3}, note:'wartość do ustawienia/dodania (zależy od akcji)' },
         fmt:v=>(v/100).toFixed(2),
         get:()=>Math.round((rule().actVal??0)*100), set:v=>{ rule().actVal=v/100; changed(); }});
-      regParam({id:`g${gi}.rule${ri}.actTargetGas`,label:'Gaz docelowy',type:'number',min:1,max:MAX_LAYERS,step:1,
+      regParam({id:`gaz${gi}.regula${ri}.akcjaGaz`,label:'Gaz docelowy',type:'number',min:1,max:MAX_LAYERS,step:1,
         unit:'integer', limits:{ logical:{min:1,max:MAX_LAYERS}, technical:{min:1,max:MAX_LAYERS}, note:'docelowy gaz dla akcji MIGRUJ (1..32)' },
         fmt:v=>`gaz ${v}`,
         get:()=>(rule().actTarget|0)+1, set:v=>{ rule().actTarget=(v|0)-1; changed(); }});
-      regParam({id:`g${gi}.rule${ri}.actTargetTele`,label:'Cel teleportu',type:'list',opts:RULE_TELEPORT_OPTS,
+      regParam({id:`gaz${gi}.regula${ri}.akcjaTeleport`,label:'Cel teleportu',type:'list',opts:RULE_TELEPORT_OPTS,
         unit:'list', limits:{ note:'gdzie teleportować cząstkę (jeśli akcja=TELEPORT)' },
         get:()=>rule().actTarget, set:v=>{ rule().actTarget=v|0; changed(); }});
-      regParam({id:`g${gi}.rule${ri}.actTargetVote`,label:'Tryb głosu',type:'list',opts:RULE_VOTE_OPTS,
+      regParam({id:`gaz${gi}.regula${ri}.akcjaGlos`,label:'Tryb głosu',type:'list',opts:RULE_VOTE_OPTS,
         unit:'list', limits:{ note:'co głosować (jeśli akcja=GŁOSUJ)' },
         get:()=>rule().actTarget, set:v=>{ rule().actTarget=v|0; changed(); }});
     }
@@ -6469,7 +6469,7 @@ function applyProjPreset(v){
   simState.projW = p.w; simState.projH = p.h;
   applyProjectionViewport();
 }
-regParam({id:'sim.projPreset',label:'Format',type:'list',
+regParam({id:'swiat.projekcja.format',label:'Format',type:'list',
   unit:'list',
   limits:{ note:'preset rozmiaru projekcji; ostatnia opcja=Custom (definiowane przez sim.projW/projH)' },
   opts: PROJ_PRESETS.map(p=>p.lbl),
@@ -6478,26 +6478,26 @@ regParam({id:'sim.projPreset',label:'Format',type:'list',
     return i >= 0 ? i : PROJ_PRESETS.length - 1;
   },
   set:v=>{ applyProjPreset(PROJ_PRESETS[v].v); }});
-regParam({id:'sim.projW',label:'Szerokość projekcji',type:'number',min:320,max:3840,step:1,
+regParam({id:'swiat.projekcja.szerokosc',label:'Szerokość projekcji',type:'number',min:320,max:3840,step:1,
   unit:'integer',
   limits:{ logical:{min:720,max:3840}, technical:{min:320,max:3840}, note:'szerokość projekcji w pikselach CSS; wpływa na aspect ratio' },
   fmt:v=>v+'px',
   get:()=>simState.projW||1280,
   set:v=>{ simState.projW=clamp(Math.round(v),320,3840); applyProjectionViewport(); }});
-regParam({id:'sim.projH',label:'Wysokość projekcji',type:'number',min:180,max:2160,step:1,
+regParam({id:'swiat.projekcja.wysokosc',label:'Wysokość projekcji',type:'number',min:180,max:2160,step:1,
   unit:'integer',
   limits:{ logical:{min:480,max:2160}, technical:{min:180,max:2160}, note:'wysokość projekcji w pikselach CSS' },
   fmt:v=>v+'px',
   get:()=>simState.projH||720,
   set:v=>{ simState.projH=clamp(Math.round(v),180,2160); applyProjectionViewport(); }});
-regParam({id:'sim.substeps',label:'Substepy / klatka',type:'number',min:1,max:32,step:1,
+regParam({id:'swiat.symulacja.substepy',label:'Substepy / klatka',type:'number',min:1,max:32,step:1,
   unit:'integer',
   limits:{ logical:{min:1,max:8}, technical:{min:1,max:32}, note:'ile razy fizyka się aktualizuje per klatka renderu; >1 = wolniejszy fps ale gładszy ruch' },
   fmt:v=>`${Math.round(v)}× sim`,
   get:()=>simState.simSubsteps||1,
   set:v=>{simState.simSubsteps=clamp(Math.round(v),1,32); renderUI();}});
 // Seed jako specjalny action-param (klik → prompt z polskihex/hex)
-regParam({id:'sim.seed',label:'Seed',type:'list',
+regParam({id:'swiat.symulacja.seed',label:'Seed',type:'list',
   unit:'string',
   limits:{ note:'seed sesji (deterministyczny RNG); klik = prompt do zmiany (POLSKIHEX/hex/binarny)' },
   opts: [sessionSeedPolski() + '  #' + sessionSeedHex()],
@@ -6511,13 +6511,13 @@ regParam({id:'sim.seed',label:'Seed',type:'list',
       setSessionSeed(input.trim());
       _logSeedEvent('EDYCJA');
       // Odśwież opts z nowym seedem
-      const reg = REG.params['sim.seed'];
+      const reg = REG.params['swiat.symulacja.seed'];
       if(reg) reg.opts = [sessionSeedPolski() + '  #' + sessionSeedHex()];
     }
   },
   _seedParam: true  // marker dla renderowania
 });
-regParam({id:'sim.frame',label:'Klatka',type:'number',min:0,max:9999999,step:1,
+regParam({id:'swiat.symulacja.klatka',label:'Klatka',type:'number',min:0,max:9999999,step:1,
   unit:'integer',
   limits:{ logical:{min:0,max:9999999}, technical:{min:0,max:9999999}, note:'aktualny numer klatki silnika; przesuwa scheduler Biblii do tego momentu' },
   fmt: v => String(Math.round(v)),
@@ -6530,19 +6530,19 @@ regParam({id:'sim.frame',label:'Klatka',type:'number',min:0,max:9999999,step:1,
     if(bibliaState._schedIdx < 0) bibliaState._schedIdx = bibliaLog._entries().length;
   }
 });
-regParam({id:'sim.simFps',label:'Prędkość sym.',type:'number',min:1,max:60,step:1,
+regParam({id:'swiat.symulacja.predkosc',label:'Prędkość sym.',type:'number',min:1,max:60,step:1,
   unit:'integer',
   limits:{ logical:{min:1,max:60}, technical:{min:1,max:60}, note:'ile klatek fizyki na sekundę; 60=realtime, 1=krok/s do debugu' },
   fmt: v => v >= 60 ? '60 fps · max' : v === 1 ? '1 fps · krok/s' : v + ' fps',
   get: () => simState.simFps ?? 60,
   set: v => { simState.simFps = Math.max(1, Math.min(60, Math.round(v))); }});
-regParam({id:'sim.hideHud',label:'HUD',type:'list',opts:['POKAŻ','SCHOWAJ'],
+regParam({id:'swiat.symulacja.hud',label:'HUD',type:'list',opts:['POKAŻ','SCHOWAJ'],
   unit:'list',
   limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'0=widoczny HUD (panele i wskaźniki), 1=tryb kinowy (sam canvas)' },
   get:()=>simState.hideHud?1:0,
   set:v=>{simState.hideHud=!!v; applyHudVisibility(); renderUI();}});
-regParam({id:'sim.bgColor',label:'Kolor tła',type:'color',
-  unit:'color',
+regParam({id:'swiat.obraz.kolorTla',label:'Kolor tła',type:'tozsamosc.kolor',
+  unit:'tozsamosc.kolor',
   limits:{ note:'kolor tła kanwy (hex)' },
   get:()=>bgHex(),
   set:v=>{
@@ -6550,48 +6550,48 @@ regParam({id:'sim.bgColor',label:'Kolor tła',type:'color',
     simState.bgColor=[parseInt(h.slice(0,2),16)/255,parseInt(h.slice(2,4),16)/255,parseInt(h.slice(4,6),16)/255];
     if(device) writeSimData(); renderUI();
   }});
-regParam({id:'sim.bgAlpha',label:'Przezroczystość tła',type:'number',min:0,max:1,step:0.01,
+regParam({id:'swiat.obraz.przezroczystoscTla',label:'Przezroczystość tła',type:'number',min:0,max:1,step:0.01,
   unit:'world',
   limits:{ logical:{min:0,max:1.0}, technical:{min:0,max:1.0}, note:'1=tło pełne (zakrywa), 0=tło pełna przezroczystość (widać poprzedni klatki)' },
   fmt:v=>v.toFixed(2),
   get:()=>simState.bgAlpha??1,
   set:v=>{simState.bgAlpha=Math.max(0,Math.min(1,v)); if(device) writeSimData(); renderUI();}});
-regParam({id:'sim.reversed',label:'Kierunek czasu',type:'list',opts:['→ Przód','← Wstecz'],
+regParam({id:'swiat.tryby.kierunekCzasu',label:'Kierunek czasu',type:'list',opts:['→ Przód','← Wstecz'],
   unit:'list',
   limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'globalna strzałka czasu; 1=cały świat biegnie wstecz' },
   get:()=>simState.reversed?1:0,
   set:v=>{simState.reversed=!!v; renderUI();}});
-regParam({id:'sim.worldShape',label:'Kształt świata',type:'list',
+regParam({id:'swiat.swiat.ksztalt',label:'Kształt świata',type:'list',
   unit:'list',
   limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'0=prostokątny canvas, 1=okrągły (z opcjonalnym wewn. otworem)' },
   opts:['Prostokąt','Koło'],
   get:()=>simState.worldShape||0,
   set:v=>{simState.worldShape=v; writeSimData(); renderUI(); renderOverlay();}});
-regParam({id:'sim.outer',label:'Granica zewn.',type:'list',
+regParam({id:'swiat.swiat.granicaZewn',label:'Granica zewn.',type:'list',
   unit:'list',
   limits:{ logical:{min:0,max:6}, technical:{min:0,max:6}, note:'co się dzieje gdy cząstka dotyka brzegu: Wrap/Odbicie/Ściana/Mobius/Klein/Śmierć/Tłumienie' },
   opts:['Wrap','Odbicie','Ściana','Mobius','Klein','Śmierć','Tłumienie'],
   get:()=>simState.outer ?? simState.outerParticles ?? 0,
   set:v=>{ simState.outer = v|0; simState.outerParticles = v|0; simState.outerSensors = v|0; writeSimData(); }});
-regParam({id:'sim.innerType',label:'Granica wewn.',type:'list',
+regParam({id:'swiat.swiat.granicaWewn',label:'Granica wewn.',type:'list',
   unit:'list',
   limits:{ logical:{min:0,max:6}, technical:{min:0,max:6}, note:'zachowanie przy wewn. otworze (gdy worldShape=Koło z wormhole)' },
   opts:['Brak','Wrap same','Wrap flip','Odbicie','Ściana','Śmierć','Tłumienie'],
   get:()=>simState.innerType||0,
   set:v=>{simState.innerType=v; writeSimData(); renderUI(); renderOverlay();}});
-regParam({id:'sim.circleRadius',label:'Promień świata',type:'number',min:10,max:49,step:1,
+regParam({id:'swiat.swiat.promien',label:'Promień świata',type:'number',min:10,max:49,step:1,
   unit:'world',
   limits:{ logical:{min:0.1,max:0.49}, technical:{min:0.1,max:0.49}, note:'promień okrągłego świata w jednostkach świata; max=0.49 żeby się zmieścić w canvas' },
   fmt:v=>(v/100).toFixed(2),
   get:()=>Math.round((simState.circleRadius??0.45)*100),
   set:v=>{simState.circleRadius=v/100;}});
-regParam({id:'sim.circleSensorMode',label:'Percepcja krawędzi',type:'list',
+regParam({id:'swiat.swiat.percepcjaKrawedzi',label:'Percepcja krawędzi',type:'list',
   unit:'list',
   limits:{ logical:{min:0,max:2}, technical:{min:0,max:2}, note:'jak sensor "widzi" przez krawędź okrągłego świata: 0=antypoda(sfera), 1=clamp, 2=odbicie' },
   opts:['Antypoda · sfera','Clamp · wyspa','Odbicie · zwierciadło'],
   get:()=>simState.circleSensorMode??0,
   set:v=>{simState.circleSensorMode=v|0; if(device) writeSimData();}});
-regParam({id:'sim.wormholeR',label:'Promień wewn.',type:'number',min:1,max:49,step:1,
+regParam({id:'swiat.swiat.promienWewn',label:'Promień wewn.',type:'number',min:1,max:49,step:1,
   unit:'world',
   limits:{ logical:{min:0.01,max:0.4}, technical:{min:0.01,max:0.49}, note:'promień wewn. otworu (wormhole) gdy worldShape=Koło; 0=brak otworu' },
   fmt:v=>(v/100).toFixed(2),
@@ -6599,84 +6599,84 @@ regParam({id:'sim.wormholeR',label:'Promień wewn.',type:'number',min:1,max:49,s
   set:v=>{simState.wormholeR=v/100;}});
 for(let gi=0; gi<MAX_LAYERS; gi++){
   const g=()=>simState.gases[gi];
-  regParam({id:`g${gi}.color`,label:'Kolor',type:'color',
-    unit:'color',
+  regParam({id:`gaz${gi}.tozsamosc.kolor`,label:'Kolor',type:'tozsamosc.kolor',
+    unit:'tozsamosc.kolor',
     limits:{ note:'kolor cząstek tego gazu (hex), wpływa na trail i identyfikację' },
     get:()=>g().color,
     set:v=>{g().color=v; layersDirty=true; writeLayerData(false); renderUI();}});
-  regParam({id:`g${gi}.f.dna`,label:'Reguła DNA',type:'list',opts:DNA_OPTIONS.map(o=>o.lbl),
+  regParam({id:`gaz${gi}.pole.regula`,label:'Reguła DNA',type:'list',opts:DNA_OPTIONS.map(o=>o.lbl),
     unit:'list',
     limits:{ note:'reguła generująca pole DNA gazu: XOR-fraktal, OPMAP, Funkcja, Bitmap...' },
     get:()=>g().field.dna,set:v=>{g().field.dna=v; layersDirty=true; writeLayerData(false); invalidateCommonGpuCache(); updateSensorViz();}});
-  regParam({id:`g${gi}.fnPreset`,label:'Wzór',type:'list',opts:FN_DNA_PRESETS.map(p=>p.label),
+  regParam({id:`gaz${gi}.pole.wzor`,label:'Wzór',type:'list',opts:FN_DNA_PRESETS.map(p=>p.label),
     unit:'list',
     limits:{ note:'preset funkcji generującej DNA dla tego gazu (gdy f.dna=Funkcja)' },
     get:()=>g()._fnPresetIdx ?? 0,set:v=>{ g()._fnPresetIdx = v|0; }});
-  regParam({id:`g${gi}.partOfCommon`,label:'Część wspólnej mapy',type:'switch',
+  regParam({id:`gaz${gi}.pole.czescWspolnej`,label:'Część wspólnej mapy',type:'switch',
     unit:'switch',
     limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'czy gaz wlicza się do wspólnej mapy DNA (suma pól wszystkich gazów)' },
     get:()=>g().field.partOfCommon ?? false,set:v=>{g().field.partOfCommon = !!v; layersDirty=true; writeLayerData(false);}});
-  regParam({id:`g${gi}.particleCount`,label:'Cząstki',type:'number',min:1,max:()=>getGasParticleBudget(gi),step:1000,
+  regParam({id:`gaz${gi}.tozsamosc.czastki`,label:'Cząstki',type:'number',min:1,max:()=>getGasParticleBudget(gi),step:1000,
     unit:'count',
     limits:{ logical:{min:1, max:()=>getGasParticleBudget(gi)},
              technical:{min:1, max:()=>getMaxParticlesByApi()},
              note:'cząstek w tym gazie; logical max = MAX_GPU − cząstki innych gazów; technical = MAX_GPU sam dla siebie' },
     get:()=>g().particleCount||1,set:v=>{g().particleCount=clamp(Math.round(v)||1,1,getGasParticleBudget(gi)); sanitizeGasParticleCounts(); rebuildDebounced(120); renderUI();}});
-  regParam({id:`g${gi}.f.bits`,label:'Głębia bitowa',type:'number',min:1,max:28,step:1,
+  regParam({id:`gaz${gi}.pole.bity`,label:'Głębia bitowa',type:'number',min:1,max:28,step:1,
     unit:'integer',
     limits:{ logical:{min:4,max:16}, technical:{min:1,max:28}, note:'głębia bitowa OPMAP/XOR-fraktala; więcej = więcej detalu w polu DNA' },
     get:()=>g().field.bits,set:v=>{g().field.bits=v; layersDirty=true; writeLayerData(false); invalidateCommonGpuCache(); updateSensorViz();}});
-  regParam({id:`g${gi}.s.preset`,label:'Preset sensora',type:'list',opts:SENSOR_PRESETS.map(p=>p.lbl),
+  regParam({id:`gaz${gi}.czucie.preset`,label:'Preset sensora',type:'list',opts:SENSOR_PRESETS.map(p=>p.lbl),
     unit:'list',
     limits:{ note:'legacy preset sensora (pre-drzewo); obecnie drzewo zastępuje te presety' },
     get:()=>SENSOR_PRESETS.findIndex(p=>p.id===g().sampler.preset),set:v=>{g().sampler.preset=SENSOR_PRESETS[v].id; layersDirty=true; writeLayerData(false); updateSensorViz(); renderUI();}});
-  regParam({id:`g${gi}.s.wDna`,label:'DNA · waga',type:'number',min:-100,max:100,step:1,
+  regParam({id:`gaz${gi}.czucie.wagaDna`,label:'DNA · waga',type:'number',min:-100,max:100,step:1,
     unit:'bias',
     limits:{ logical:{min:-1,max:+1}, technical:{min:-10,max:+10},
              note:'-1=maxymalnie odpychany od DNA, 0=ignorowany, +1=maxymalnie pociągany' },
     fmt:v=>v===0?'ignore':(v>0?'+':'')+(v/100).toFixed(2),
     get:()=>Math.round((g().sampler.wDna||0)*100/500*100),
     set:v=>{g().sampler.wDna=v/100*5; layersDirty=true; writeLayerData(false); updateSensorViz();}});
-  regParam({id:`g${gi}.s.normDna`,label:'Normalizuj DNA',type:'list',opts:['OFF · surowy','ON · [-1,+1]'],
+  regParam({id:`gaz${gi}.czucie.normalizujDna`,label:'Normalizuj DNA',type:'list',opts:['OFF · surowy','ON · [-1,+1]'],
     unit:'switch',
     limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'OFF: signal raw, ON: znormalizowany do [-1,+1]' },
     get:()=>(g().sampler.normalizeDna) ? 1 : 0,
     set:v=>{ g().sampler.normalizeDna=!!v; layersDirty=true; writeLayerData(false); }});
-  regParam({id:`g${gi}.s.wTrail`,label:'Ślad · waga',type:'number',min:-100,max:100,step:1,
+  regParam({id:`gaz${gi}.czucie.wagaSladu`,label:'Ślad · waga',type:'number',min:-100,max:100,step:1,
     unit:'bias',
     limits:{ logical:{min:-1,max:+1}, technical:{min:-10,max:+10},
              note:'-1=uciekam od śladów, 0=ignoruję, +1=podążam za śladami' },
     fmt:v=>v===0?'ignore':(v>0?'+':'')+(v/100).toFixed(2),
     get:()=>Math.round((g().sampler.wTrail||0)*100/500*100),
     set:v=>{g().sampler.wTrail=v/100*5; layersDirty=true; writeLayerData(false); updateSensorViz();}});
-  regParam({id:`g${gi}.s.trailMode`,label:'Tryb śladu',type:'list',opts:TRAIL_OPTIONS.map(o=>o.lbl),
+  regParam({id:`gaz${gi}.czucie.trybSladu`,label:'Tryb śladu',type:'list',opts:TRAIL_OPTIONS.map(o=>o.lbl),
     unit:'list',
     limits:{ logical:{min:0,max:3}, technical:{min:0,max:3}, note:'0=Surowy 1=Terytorium 2=Mieszanina 3=Cosinus' },
     get:()=>Math.max(0,TRAIL_OPTIONS.findIndex(o=>o.v===(g().sampler.trailMode||'raw'))),set:v=>{g().sampler.trailMode=TRAIL_OPTIONS[v].v; layersDirty=true; writeLayerData(false);}});
-  regParam({id:`g${gi}.s.zeroSense`,label:'Czujnik zera',type:'list',opts:['Surowy','Bezwładność'],
+  regParam({id:`gaz${gi}.czucie.czujnikZera`,label:'Czujnik zera',type:'list',opts:['Surowy','Bezwładność'],
     unit:'list',
     limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'jak reagować gdy signal sensora = 0' },
     get:()=>g().sampler.zeroSense==='inertia'?1:0,set:v=>{g().sampler.zeroSense=v?'inertia':'raw'; layersDirty=true; writeLayerData(false); renderUI();}});
-  regParam({id:`g${gi}.s.scale`,label:'Zasięg sensora',type:'number',min:5,max:1000,step:5,
+  regParam({id:`gaz${gi}.czucie.zasieg`,label:'Zasięg sensora',type:'number',min:5,max:1000,step:5,
     unit:'multiplier',
     limits:{ logical:{min:0.05,max:5.0}, technical:{min:0.05,max:10.0},
              note:'mnożnik długości ramion drzewa sensora; poza ~5× drzewo wychodzi z ekranu' },
     fmt:v=>(v/100).toFixed(2)+'×',get:()=>Math.round((g().sampler.sensorScale||1)*100),set:v=>{g().sampler.sensorScale=v/100; layersDirty=true; writeLayerData(false); updateSensorViz();}});
-  regParam({id:`g${gi}.s.selfBias`,label:'JA · chcę swoich',type:'number',min:-1,max:1,step:0.01,
+  regParam({id:`gaz${gi}.decyzja.chceSwoich`,label:'JA · chcę swoich',type:'number',min:-1,max:1,step:0.01,
     unit:'bias',
     limits:{ logical:{min:-1,max:+1}, technical:{min:-10,max:+10},
              note:'-1=stronię od kolonii własnego koloru, 0=obojętny, +1=lecę do swoich' },
     fmt:v=>v===0?'obojętny':(v>0?'+':'')+v.toFixed(2),
     get:()=>g().sampler.selfBias??1.0,
     set:v=>{g().sampler.selfBias=Math.max(-1,Math.min(1,v)); layersDirty=true; writeLayerData(false);}});
-  regParam({id:`g${gi}.s.otherBias`,label:'NIE JA · chcę obcych',type:'number',min:-1,max:1,step:0.01,
+  regParam({id:`gaz${gi}.decyzja.chceObcych`,label:'NIE JA · chcę obcych',type:'number',min:-1,max:1,step:0.01,
     unit:'bias',
     limits:{ logical:{min:-1,max:+1}, technical:{min:-10,max:+10},
              note:'-1=terytorialny (odpycham obcych), 0=obojętny, +1=towarzyski (lecę do obcych)' },
     fmt:v=>v===0?'obojętny':(v>0?'+':'')+v.toFixed(2),
     get:()=>g().sampler.otherBias??-0.3,
     set:v=>{g().sampler.otherBias=Math.max(-1,Math.min(1,v)); layersDirty=true; writeLayerData(false);}});
-  regParam({id:`g${gi}.s.emptyBias`,label:'NIC · chcę pustki',type:'number',min:-1,max:1,step:0.01,
+  regParam({id:`gaz${gi}.decyzja.chcePustki`,label:'NIC · chcę pustki',type:'number',min:-1,max:1,step:0.01,
     unit:'bias',
     limits:{ logical:{min:-1,max:+1}, technical:{min:-10,max:+10},
              note:'-1=boję się pustki, 0=obojętny, +1=eksplorator (lecę do pustych miejsc)' },
@@ -6688,111 +6688,111 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
   // Ensure tree obj exists (na wypadek starych .light bez tree)
   const _ensureTree = ()=>{ const gg=g(); if(!gg.sampler.tree) gg.sampler.tree = {enabled:false,depth:1,spread:90,length:1.0,scale:1.0,subAngle:1.0,rotation:0,mask:'',spawnHeading:'branch',copies:1,drawMode:0}; return gg.sampler.tree; };
   const _treeChanged = ()=>{ writeTreePresetSlot(gi); layersDirty=true; writeLayerData(false); updateSensorViz(); };
-  regParam({id:`g${gi}.s.tree.enabled`,label:'Drzewo · ON/OFF',type:'list',opts:['OFF · preset','ON · drzewo'],
+  regParam({id:`gaz${gi}.forma.wlacz`,label:'Drzewo · ON/OFF',type:'list',opts:['OFF · preset','ON · drzewo'],
     unit:'list',
     limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'0=legacy sensor preset, 1=drzewo tempoluxowe (forma=czucie=render)' },
     get:()=>_ensureTree().enabled?1:0,
     set:v=>{ _ensureTree().enabled = !!v; _treeChanged(); renderUI(); }});
-  regParam({id:`g${gi}.s.tree.depth`,label:'głębokość czucia',type:'number',min:0,max:TREE_MAX_DEPTH,step:1,
+  regParam({id:`gaz${gi}.forma.glebokoscCzucia`,label:'głębokość czucia',type:'number',min:0,max:TREE_MAX_DEPTH,step:1,
     unit:'integer',
     limits:{ logical:{min:0,max:6}, technical:{min:0,max:6},
              note:'ile poziomów drzewa CZUJE (sensuje pole); może być > renderDepth — czuje więcej niż widać' },
     fmt:v=>`d${v} · ${(1<<(v+1))-1} węzłów`,
     get:()=>_ensureTree().depth|0,
     set:v=>{ _ensureTree().depth = clamp(Math.round(v),0,TREE_MAX_DEPTH); _treeChanged(); }});
-  regParam({id:`g${gi}.s.tree.spread`,label:'kąt',type:'number',min:0,max:720,step:1,
+  regParam({id:`gaz${gi}.forma.kat`,label:'kąt',type:'number',min:0,max:720,step:1,
     unit:'angle',
     limits:{ logical:{min:0,max:360}, technical:{min:0,max:720},
              note:'kąt rozejścia dzieci od rodzica; >360° = pętla wokół; 90° = naturalny T-kształt' },
     fmt:v=>`${v}°`,
     get:()=>Math.round(_ensureTree().spread||0),
     set:v=>{ _ensureTree().spread = clamp(Number(v),0,720); _treeChanged(); }});
-  regParam({id:`g${gi}.s.tree.renderDepth`,label:'głębokość renderu',type:'number',min:0,max:6,step:1,
+  regParam({id:`gaz${gi}.forma.glebokoscRenderu`,label:'głębokość renderu',type:'number',min:0,max:6,step:1,
     unit:'integer',
     limits:{ logical:{min:0,max:6}, technical:{min:0,max:6},
              note:'ile poziomów rysujemy; 0=kropka, 6=63 węzły; wpływa na vertex budget!' },
     fmt:v=>v===0?'kropka':`d${v} · ${(1<<(v+1))-1} węzłów`,
     get:()=>_ensureTree().renderDepth ?? 4,
     set:v=>{ _ensureTree().renderDepth = clamp(Math.round(v),0,6); _treeChanged(); }});
-  regParam({id:`g${gi}.s.tree.twist`,label:'SKRĘT (spirala)',type:'switch',opts:['—','spin'],
+  regParam({id:`gaz${gi}.forma.skret`,label:'SKRĘT (spirala)',type:'switch',opts:['—','spin'],
     unit:'switch',
     limits:{ logical:{min:0,max:1}, technical:{min:0,max:1},
              note:'akumulacja skrętu na każdym poziomie → spiralne ramiona drzewa' },
     get:()=>_ensureTree().twist?1:0, set:v=>{ _ensureTree().twist=!!v; _treeChanged(); }});
-  regParam({id:`g${gi}.s.tree.copies`,label:'Kopie (mandala)',type:'number',min:1,max:16,step:1,
+  regParam({id:`gaz${gi}.forma.kopie`,label:'Kopie (mandala)',type:'number',min:1,max:16,step:1,
     unit:'integer',
     limits:{ logical:{min:1,max:16}, technical:{min:1,max:16},
              note:'N kopii drzewa wokół centrum, 360/N rozkład; 1=zwykłe, 2=planaria, 8=oktagram' },
     fmt:v=>v===1?'pojedyncze':`×${v}`,
     get:()=>_ensureTree().copies ?? 1,
     set:v=>{ _ensureTree().copies = Math.max(1, Math.min(16, v|0)); _treeChanged(); }});
-  regParam({id:`g${gi}.s.tree.drawMode`,label:'Render',type:'list',opts:['Owoce','Gałęzie','Owocogałęzie'],
+  regParam({id:`gaz${gi}.forma.render`,label:'Render',type:'list',opts:['Owoce','Gałęzie','Owocogałęzie'],
     unit:'list',
     limits:{ logical:{min:0,max:2}, technical:{min:0,max:2},
              note:'0=tylko węzły(kropki), 1=tylko gałęzie(linie), 2=oba' },
     get:()=>_ensureTree().drawMode ?? 1, set:v=>{ _ensureTree().drawMode=v|0; _treeChanged(); }});
-  regParam({id:`g${gi}.s.tree.length`,label:'długość',type:'number',min:5,max:2000,step:5,
+  regParam({id:`gaz${gi}.forma.dlugosc`,label:'długość',type:'number',min:5,max:2000,step:5,
     unit:'multiplier',
     limits:{ logical:{min:0.1,max:5.0}, technical:{min:0.05,max:20.0},
              note:'długość bazowa gałęzi (×); 1.00=1 jednostka SENSOR_UNIT_PX' },
     fmt:v=>(v/100).toFixed(2)+'×',
     get:()=>Math.round((_ensureTree().length??1)*100),
     set:v=>{ _ensureTree().length = Math.max(0.05, v/100); _treeChanged(); }});
-  regParam({id:`g${gi}.s.tree.scale`,label:'skala',type:'number',min:5,max:600,step:5,
+  regParam({id:`gaz${gi}.forma.skala`,label:'skala',type:'number',min:5,max:600,step:5,
     unit:'multiplier',
     limits:{ logical:{min:0.3,max:1.5}, technical:{min:0.05,max:6.0},
              note:'mnożnik długości per kolejny poziom; <1=zwężające się, >1=rozszerzające' },
     fmt:v=>(v/100).toFixed(2)+'×',
     get:()=>Math.round((_ensureTree().scale??1)*100),
     set:v=>{ _ensureTree().scale = Math.max(0.1, v/100); _treeChanged(); }});
-  regParam({id:`g${gi}.s.tree.subAngle`,label:'podkąt',type:'number',min:0,max:600,step:5,
+  regParam({id:`gaz${gi}.forma.podkat`,label:'podkąt',type:'number',min:0,max:600,step:5,
     unit:'multiplier',
     limits:{ logical:{min:0.3,max:1.5}, technical:{min:0,max:6.0},
              note:'mnożnik kąta rozejścia per poziom; 1=stały, <1=zbieżne, >1=rozbieżne' },
     fmt:v=>(v/100).toFixed(2)+'×',
     get:()=>Math.round((_ensureTree().subAngle??1)*100),
     set:v=>{ _ensureTree().subAngle = Math.max(0, v/100); _treeChanged(); }});
-  regParam({id:`g${gi}.s.tree.rotation`,label:'obrót',type:'number',min:-360,max:360,step:1,
+  regParam({id:`gaz${gi}.forma.obrot`,label:'obrót',type:'number',min:-360,max:360,step:1,
     unit:'angle',
     limits:{ logical:{min:-180,max:180}, technical:{min:-360,max:360},
              note:'obrót pnia drzewa względem heading cząstki; 0°=do przodu' },
     fmt:v=>`${v}°`,
     get:()=>Math.round(_ensureTree().rotation||0),
     set:v=>{ _ensureTree().rotation = clamp(Number(v),-360,360); _treeChanged(); }});
-  regParam({id:`g${gi}.s.tree.mask`,label:'maska aktywności',type:'string',
+  regParam({id:`gaz${gi}.forma.maska`,label:'maska aktywności',type:'string',
     unit:'string',
     limits:{ note:'ciąg 0/1 w kolejności BFS; pusty = wszystkie węzły aktywne' },
     promptMsg:'Maska węzłów (ciąg 0/1, BFS od korzenia).\nbit0=korzeń, bity1-2=poziom1, bity3-6=poziom2...\nPusta = wszystkie aktywne.\n\nnp. 1011001',
     get:()=>_ensureTree().mask || '',
     set:v=>{ _ensureTree().mask = String(v||'').replace(/[^01]/g,''); _treeChanged(); }});
-  regParam({id:`g${gi}.s.tree.spawnHeading`,label:'Drzewo · heading spawnu',type:'list',opts:['Z emitera','Z gałęzi'],
+  regParam({id:`gaz${gi}.forma.headingSpawnu`,label:'Drzewo · heading spawnu',type:'list',opts:['Z emitera','Z gałęzi'],
     unit:'list',
     limits:{ logical:{min:0,max:1}, technical:{min:0,max:1},
              note:'kierunek startowy nowej cząstki: 0=heading emitera, 1=heading z gałęzi sensora' },
     get:()=>_ensureTree().spawnHeading==='emitter'?0:1,
     set:v=>{ _ensureTree().spawnHeading = v?'branch':'emitter'; _treeChanged(); }});
-  regParam({id:`g${gi}.d.beh`,label:'Zachowanie',chaotic:'conditional',type:'list',opts:BEH_OPTIONS.map(o=>o.lbl),
+  regParam({id:`gaz${gi}.decyzja.zachowanie`,label:'Zachowanie',chaotic:'conditional',type:'list',opts:BEH_OPTIONS.map(o=>o.lbl),
     unit:'list',
     limits:{ note:'tryb decyzyjny cząstki: Doliniarz/Wspinacz/Surfer/Egoista itp. — jak interpretuje sygnał sensora' },
     get:()=>g().dec.behavior,set:v=>{g().dec.behavior=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
-  regParam({id:`g${gi}.m.lifespan`,label:'Długość życia',type:'number',min:0,max:36000,step:30,
+  regParam({id:`gaz${gi}.zycie.dlugoscZycia`,label:'Długość życia',type:'number',min:0,max:36000,step:30,
     unit:'integer',
     limits:{ logical:{min:0,max:36000}, technical:{min:0,max:36000}, note:'klatek życia cząstki przed śmiercią; 0=∞ (nieśmiertelne)' },
     fmt:v=>v===0?'∞':String(v),
     get:()=>g().motion.lifespan||0,
     set:v=>{g().motion.lifespan=Math.max(0,Math.round(v)); layersDirty=true; writeLayerData(false);}});
-  regParam({id:`g${gi}.life.preset`,label:'Preset życia',type:'list',
+  regParam({id:`gaz${gi}.zycie.preset`,label:'Preset życia',type:'list',
     unit:'list',
     limits:{ note:'gotowy preset cyklu życia: Nieśmiertelne, Rebirth, Fade, Bloom...' },
     opts:LIFE_PRESETS.map(p=>p.lbl),
     get:()=>{ const id=(g().life&&g().life.preset)||'immortal'; const i=LIFE_PRESETS.findIndex(p=>p.id===id); return i<0?0:i; },
     set:v=>{ applyLifePreset(g(), LIFE_PRESETS[v].id); layersDirty=true; writeLayerData(false); renderUI(); }});
-  regParam({id:`g${gi}.life.info`,label:'opis',type:'info',
+  regParam({id:`gaz${gi}.zycie.opis`,label:'opis',type:'info',
     unit:'string',
     limits:{ note:'tekstowy opis aktualnego presetu życia (read-only)' },
     get:()=>{ const id=(g().life&&g().life.preset)||'immortal'; const p=LIFE_PRESETS.find(x=>x.id===id); return p?p.note:''; }});
 
-  regParam({id:`g${gi}.life.mode`,label:'Tryb życia',type:'list',
+  regParam({id:`gaz${gi}.zycie.tryb`,label:'Tryb życia',type:'list',
     unit:'list',
     limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'0=wieczna (lifespan ignorowany), 1=śmiertelna (cząstka umiera po lifespan klatek)' },
     opts:['Wieczna','Śmiertelna'],
@@ -6804,47 +6804,47 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
       else if(!g().motion.lifespan){ g().motion.lifespan=600; }
       layersDirty=true; writeLayerData(false); renderUI();
     }});
-  regParam({id:`g${gi}.life.onDeath`,label:'Po śmierci',type:'list',
+  regParam({id:`gaz${gi}.zycie.poSmierci`,label:'Po śmierci',type:'list',
     unit:'list',
     limits:{ logical:{min:0,max:3}, technical:{min:0,max:3}, note:'co robi cząstka po śmierci: 0=znika, 1=wraca do emitera, 2=reset w miejscu, 3=teleport' },
     opts:['Gaśnie · znika','Emiter · wraca do źródła','Tu · reset w miejscu','Kwant · losowe miejsce'],
     get:()=>{ const m=gasLife(g()).onDeath; return m==='emitter'?1:m==='here'?2:m==='scatter'?3:0; },
     set:v=>{ if(!g().life) g().life={}; g().life.onDeath=['vanish','emitter','here','scatter'][v]; layersDirty=true; writeLayerData(false); }});
-  regParam({id:`g${gi}.life.birth`,label:'Narodziny',type:'list',
+  regParam({id:`gaz${gi}.zycie.narodziny`,label:'Narodziny',type:'list',
     unit:'list',
     limits:{ logical:{min:0,max:2}, technical:{min:0,max:2}, note:'gdzie startuje nowa cząstka: 0=losowo w świecie, 1=stara pozycja, 2=z emitera' },
     opts:['Losowa','Zachowana','Emiter'],
     get:()=>{ const m=gasLife(g()).birth; return m==='keep'?1:m==='emitter'?2:0; },
     set:v=>{ if(!g().life) g().life={}; g().life.birth=['random','keep','emitter'][v]; layersDirty=true; writeLayerData(false); }});
-  regParam({id:`g${gi}.life.spawnRate`,label:'Tempo spawnu',type:'number',min:0,max:100,step:0.5,
+  regParam({id:`gaz${gi}.zycie.tempoSpawnu`,label:'Tempo spawnu',type:'number',min:0,max:100,step:0.5,
     unit:'world',
     limits:{ logical:{min:0,max:1.0}, technical:{min:0,max:1.0},
              note:'frakcja cząstek odradzanych per klatka; 0=spawn off, 1=wszystkie naraz' },
     fmt:v=>Number(v).toFixed(1)+'%',
     get:()=>Math.round((((g().life&&g().life.spawnRate)||0)*1000))/10,
     set:v=>{ if(!g().life) applyLifePreset(g(),'rebirth'); g().life.spawnRate=Math.max(0,Math.min(1.0, Number(v)/100)); layersDirty=true; writeLayerData(false); }});
-  regParam({id:`g${gi}.b.stepFraction`,label:'Krok ruchu',type:'number',min:0.1,max:1000,step:1,
+  regParam({id:`gaz${gi}.ruch.krok`,label:'Krok ruchu',type:'number',min:0.1,max:1000,step:1,
     unit:'multiplier',
     limits:{ logical:{min:0.1,max:5.0}, technical:{min:0.001,max:10.0},
              note:'mnożnik wektora ruchu per klatka; 1=naturalny, <1=ślimak, >1=teleport' },
     fmt:v=>(v/100).toFixed(2)+'×',
     get:()=>Math.round((g().body.stepFraction||1.0)*100),
     set:v=>{g().body.stepFraction=v/100; layersDirty=true; writeLayerData(false);}});
-  regParam({id:`g${gi}.m.speed`,label:'Prędkość',type:'number',min:1,max:2000,step:5,
+  regParam({id:`gaz${gi}.ruch.predkosc`,label:'Prędkość',type:'number',min:1,max:2000,step:5,
     unit:'multiplier',
     limits:{ logical:{min:10,max:500}, technical:{min:1,max:2000},
              note:'prędkość bazowa cząstki (%); 100=naturalna; wpływa na wielkość kroku' },
     fmt:v=>v+'%',
     get:()=>Math.round(g().motion.speed??100),
     set:v=>{g().motion.speed=Math.max(1,v); layersDirty=true; writeLayerData(false);}});
-  regParam({id:`g${gi}.b.ageFade`,label:'Zanik z wiekiem',type:'number',min:-100,max:100,step:5,
+  regParam({id:`gaz${gi}.ksztalt.zanikZWiekiem`,label:'Zanik z wiekiem',type:'number',min:-100,max:100,step:5,
     unit:'bias',
     limits:{ logical:{min:-1,max:+1}, technical:{min:-1,max:+1},
              note:'-1=jaśnieje z wiekiem, 0=stała jasność, +1=ciemnieje' },
     fmt:v=>v===0?'OFF':(v>0?'→ ciemnieje':' → jaśnieje')+' '+Math.abs(v)+'%',
     get:()=>Math.round((g().body.ageFade??0)*100),
     set:v=>{g().body.ageFade=v/100; layersDirty=true; writeLayerData(false);}});
-  regParam({id:`g${gi}.b.opacity`,label:'Opacity',type:'number',min:0,max:100,step:1,
+  regParam({id:`gaz${gi}.ksztalt.przezroczystosc`,label:'Opacity',type:'number',min:0,max:100,step:1,
     unit:'world',
     limits:{ logical:{min:0,max:1.0}, technical:{min:0,max:1.0},
              note:'przezroczystość koloru cząstki; 0=niewidoczna, 1=pełna' },
@@ -6852,41 +6852,41 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     get:()=>Math.round((g().body.opacity??1.0)*100),
     set:v=>{g().body.opacity=v/100; layersDirty=true; writeLayerData(false);}});
   // BODY / MIND / SOUL
-  regParam({id:`g${gi}.b.bodyRange`,label:'Ciało · głębokość',type:'number',min:0,max:6,step:1,
+  regParam({id:`gaz${gi}.forma.glebokoscCiala`,label:'Ciało · głębokość',type:'number',min:0,max:6,step:1,
     unit:'integer',
     limits:{ logical:{min:0,max:6}, technical:{min:0,max:6},
              note:'do której głębokości drzewa węzły są ciałem (fizyka); głębsze = umysł (percepcja)' },
     fmt:v=>v===0?'tylko korzeń':`węzły ≤ d${v}`,
     get:()=>g().body.bodyRange??0, set:v=>{g().body.bodyRange=clamp(Math.round(v),0,6); layersDirty=true; writeLayerData(false);}});
-  regParam({id:`g${gi}.b.threshold`,label:'Próg grawitacji',type:'number',min:0,max:999,step:1,
+  regParam({id:`gaz${gi}.decyzja.progGrawitacji`,label:'Próg grawitacji',type:'number',min:0,max:999,step:1,
     unit:'integer',
     limits:{ logical:{min:0,max:100}, technical:{min:0,max:999},
              note:'minimalny signal sensora żeby uznać że "coś tam jest"; 0=off (zawsze reaguj)' },
     fmt:v=>v===0?'OFF':v.toFixed(2),
     get:()=>g().body.threshold||0, set:v=>{g().body.threshold=v; layersDirty=true; writeLayerData(false);}});
 
-  regParam({id:`g${gi}.reversed`,label:'Kierunek czasu',type:'list',
+  regParam({id:`gaz${gi}.decyzja.kierunekCzasu`,label:'Kierunek czasu',type:'list',
     unit:'list',
     limits:{ logical:{min:0,max:1}, technical:{min:0,max:1},
              note:'0=cząstka biegnie do przodu (heading), 1=wstecz (do tyłu)' },
     opts:['→ Przód','← Wstecz'],
     get:()=>(g().reversed ? 1 : 0),
     set:v=>{ g().reversed=(v===1); layersDirty=true; writeLayerData(false); }});
-  regParam({id:`g${gi}.wspolnota`,label:'Wspólnota',type:'list',
+  regParam({id:`gaz${gi}.pole.wspolnota`,label:'Wspólnota',type:'list',
     unit:'list',
     limits:{ logical:{min:0,max:1}, technical:{min:0,max:1},
              note:'0=czyta własne DNA, 1=czyta wspólną pulę wszystkich gazów (wspolnota)' },
     opts:['Własna DNA','Wspólna pula'],
     get:()=>(g().wspolnota ? 1 : 0),
     set:v=>{ g().wspolnota = !!v; layersDirty=true; writeLayerData(false); writeSimData(); updateSensorViz(); renderUI(); }});
-  regParam({id:`g${gi}.particleSize`,label:'Rozmiar cząstki',type:'number',min:0.5,max:200,step:1,
+  regParam({id:`gaz${gi}.ksztalt.rozmiar`,label:'Rozmiar cząstki',type:'number',min:0.5,max:200,step:1,
     unit:'multiplier',
     limits:{ logical:{min:0.5,max:20}, technical:{min:0.1,max:200},
              note:'rozmiar cząstki SDF (tylko Render:SDF); ignorowane w trybie Tempolux' },
     fmt:v=>v<10?v.toFixed(1)+'×':Math.round(v)+'×',
     get:()=>g().particleSize??1.0,
     set:v=>{ g().particleSize=clamp(v,0.5,200); layersDirty=true; writeLayerData(false); }});
-  regParam({id:`g${gi}.particleShape`,label:'Kształt',type:'number',min:0,max:12,step:1,
+  regParam({id:`gaz${gi}.ksztalt.ksztalt`,label:'Kształt',type:'number',min:0,max:12,step:1,
     unit:'integer',
     limits:{ logical:{min:0,max:12}, technical:{min:0,max:12},
              note:'0=koło, 3-12=N-gon (trójkąt, kwadrat, pięciokąt...); tylko Render:SDF' },
@@ -6895,18 +6895,18 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     set:v=>{ g().particleShape=clamp(Math.round(v),0,12); layersDirty=true; writeLayerData(false); }});
   // Rozmiar × Energia + Rozmiar × Wiek — USUNIĘTE (drzewo zastąpi te role)
   // Śmierć-przez-rozmiar + Migracja usunięte — pokrywają je Reguły (Zabij / Migruj→gaz).
-  regParam({id:`g${gi}.l.mode`,label:'Tryb spawnu',type:'list',opts:SPAWN_OPTIONS.map(o=>o.lbl),
+  regParam({id:`gaz${gi}.zycie.trybSpawnu`,label:'Tryb spawnu',type:'list',opts:SPAWN_OPTIONS.map(o=>o.lbl),
     unit:'list',
     limits:{ note:'tryb startowy cząstek: punkt, losowo, linia, grid, kółko...' },
     get:()=>SPAWN_OPTIONS.findIndex(o=>o.v===g().lc.mode),set:v=>{g().lc.mode=SPAWN_OPTIONS[v].v; layersDirty=true; rebuild(); updateSensorViz(); renderUI();}});
-  regParam({id:`g${gi}.p.x`,label:'Pozycja X',type:'number',min:0,max:1000,step:10,
+  regParam({id:`gaz${gi}.emiter.x`,label:'Pozycja X',type:'number',min:0,max:1000,step:10,
     unit:'world',
     limits:{ logical:{min:0,max:1.0}, technical:{min:0,max:1.0}, note:'pozycja X emitera w świecie [0..1]; 0.5=środek' },
     fmt:v=>(v/1000).toFixed(3),get:()=>Math.round(g().emitter.x*1000),set:v=>{
     g().emitter.x=clamp(v/1000,0,1); layersDirty=true; writeLayerData(false);
     if(device&&particleBuffer) device.queue.writeBuffer(particleBuffer, gi*PARTICLE_FLOATS*4, new Float32Array([g().emitter.x]));
     updateSensorViz(); renderOverlay();}});
-  regParam({id:`g${gi}.p.y`,label:'Pozycja Y',type:'number',min:0,max:1000,step:10,
+  regParam({id:`gaz${gi}.emiter.y`,label:'Pozycja Y',type:'number',min:0,max:1000,step:10,
     unit:'world',
     limits:{ logical:{min:0,max:1.0}, technical:{min:0,max:1.0}, note:'pozycja Y emitera w świecie [0..1]; 0.5=środek' },
     fmt:v=>(v/1000).toFixed(3),get:()=>Math.round(g().emitter.y*1000),set:v=>{
@@ -6916,33 +6916,33 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
 }
 
 // ── Audio params ──────────────────────────────────────────────────────
-regParam({id:'audio.targetGas', label:'Gaz docelowy', type:'list',
+regParam({id:'audio.glowne.gaz', label:'Gaz docelowy', type:'list',
   unit:'list',
   limits:{ logical:{min:0,max:6}, technical:{min:0,max:6}, note:'na który gaz audio wpływa: G0-G5 lub Wszystkie (6)' },
   opts:['G0','G1','G2','G3','G4','G5','Wszystkie'],
   get:()=>audioState.targetGas,
   set:v=>{ audioState.targetGas = v <= 5 ? clamp(v, 0, simState.layerCount - 1) : 6; }});
-regParam({id:'audio.driveEnabled', label:'Powiąż', type:'list',
+regParam({id:'audio.glowne.powiaz', label:'Powiąż', type:'list',
   unit:'list',
   limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'czy audio (RMS/BPM/onset) wpływa na fizykę cząstek' },
   opts:['Nie','Tak'],
   get:()=> audioState.driveEnabled ? 1 : 0,
   set:v=>{ audioState.driveEnabled = (v === 1); }});
-regParam({id:'audio.strength', label:'Siła efektów', type:'number',
+regParam({id:'audio.glowne.sila', label:'Siła efektów', type:'number',
   unit:'multiplier',
   limits:{ logical:{min:0,max:2.0}, technical:{min:0,max:2.0}, note:'mnożnik wpływu audio na fizykę; 0=off, 1=naturalny, 2=ekstremalny' },
   min:0, max:200, step:5,
   fmt:v=>v+'%',
   get:()=>audioState.strength,
   set:v=>{ audioState.strength=v; }});
-regParam({id:'audio.smoothing', label:'Wygładzenie', type:'number',
+regParam({id:'audio.glowne.wygladzenie', label:'Wygładzenie', type:'number',
   unit:'world',
   limits:{ logical:{min:0,max:0.95}, technical:{min:0,max:0.95}, note:'wygładzenie sygnału audio (low-pass); 0=ostre reakcje, 0.95=bardzo gładkie' },
   min:0, max:95, step:5,
   fmt:v=>v+'%',
   get:()=>audioState.smoothing,
   set:v=>{ audioState.smoothing=v; }});
-regParam({id:'audio.onsetNote', label:'Onset = nuta', type:'list',
+regParam({id:'audio.glowne.onsetNuta', label:'Onset = nuta', type:'list',
   unit:'list',
   limits:{ logical:{min:0,max:4}, technical:{min:0,max:4}, note:'rozdzielczość detekcji onsetów: 1=całość, 1/2, 1/4, 1/8, 1/16 nuty' },
   opts:['1 (całość)','1/2','1/4','1/8','1/16'],
@@ -6950,43 +6950,43 @@ regParam({id:'audio.onsetNote', label:'Onset = nuta', type:'list',
   set:v=>{ audioState.onsetNote=v; }});
 
 // ── UI · paleta + tryb + język ────────────────────────────────────────────
-regParam({id:'ui.mode', label:'Tryb', type:'list', opts:['Jasny','Ciemny'],
+regParam({id:'ui.tryb.motyw', label:'Tryb', type:'list', opts:['Jasny','Ciemny'],
   unit:'list',
   limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'0=jasny tryb (białe tło), 1=ciemny (grafit); aktywny mode determinuje która paleta jest edytowana' },
   get:()=>themeState.dark?1:0,
   set:v=>{ themeState.dark=!!v; applyTheme(themeState.dark?'dark':'light'); renderUI(); }});
-regParam({id:'ui.lang', label:'Język', type:'list', opts:['PL','EN'],
+regParam({id:'ui.tryb.jezyk', label:'Język', type:'list', opts:['PL','EN'],
   unit:'list',
   limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'język interfejsu; PL=natywny, EN=tłumaczenie przez tx()' },
   get:()=>langState.lang==='en'?1:0,
   set:v=>{ langState.lang=v?'en':'pl'; renderUI(); }});
 // Paleta — wartości per mode (light vs dark mają osobne ustawienia)
 function _curPalette(){ return PALETTE_STATE[themeState.dark?'dark':'light']; }
-regParam({id:'ui.palette.hue', label:'Hue (odcień bazowy)', type:'number', min:0, max:359, step:1,
+regParam({id:'ui.paleta.hue', label:'Hue (odcień bazowy)', type:'number', min:0, max:359, step:1,
   unit:'angle',
   limits:{ logical:{min:0,max:359}, technical:{min:0,max:359}, note:'bazowy odcień całej palety; akcenty paneli rotują od tej wartości po kole barw' },
   fmt:v=>`${v|0}°`,
   get:()=>_curPalette().hue|0,
   set:v=>{ _curPalette().hue=((v|0)%360+360)%360; rebuildPalette(); }});
-regParam({id:'ui.palette.contrast', label:'Kontrast', type:'number', min:30, max:100, step:1,
+regParam({id:'ui.paleta.kontrast', label:'Kontrast', type:'number', min:30, max:100, step:1,
   unit:'integer',
   limits:{ logical:{min:60,max:95}, technical:{min:30,max:100}, note:'różnica luminancji tekst↔tło; więcej = mocniejszy text (lepiej dla starszych oczu)' },
   fmt:v=>`${v|0}%`,
   get:()=>_curPalette().contrast|0,
   set:v=>{ _curPalette().contrast=Math.max(30, Math.min(100, v|0)); rebuildPalette(); }});
-regParam({id:'ui.palette.saturation', label:'Saturacja akcentów', type:'number', min:0, max:100, step:1,
+regParam({id:'ui.paleta.saturacja', label:'Saturacja akcentów', type:'number', min:0, max:100, step:1,
   unit:'integer',
   limits:{ logical:{min:30,max:80}, technical:{min:0,max:100}, note:'0=monochrom (graphit/biel), 50=naturalne, 100=neonowe akcenty' },
   fmt:v=>`${v|0}%`,
   get:()=>_curPalette().saturation|0,
   set:v=>{ _curPalette().saturation=Math.max(0, Math.min(100, v|0)); rebuildPalette(); }});
-regParam({id:'ui.palette.lightness', label:'Jasność globalna', type:'number', min:0, max:100, step:1,
+regParam({id:'ui.paleta.jasnosc', label:'Jasność globalna', type:'number', min:0, max:100, step:1,
   unit:'integer',
   limits:{ logical:{min:30,max:70}, technical:{min:0,max:100}, note:'przesuwa tła i akcenty: 0=ekstremalnie ciemne, 50=naturalne, 100=ekstremalnie jasne' },
   fmt:v=>`${v|0}%`,
   get:()=>_curPalette().lightness|0,
   set:v=>{ _curPalette().lightness=Math.max(0, Math.min(100, v|0)); rebuildPalette(); }});
-regParam({id:'ui.demoMode', label:'Demo mode', type:'list', opts:['Wył','Wł'],
+regParam({id:'ui.meta.demo', label:'Demo mode', type:'list', opts:['Wył','Wł'],
   unit:'list',
   limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'gdy wł: ustawienia UI są wzmocnione do "prezentacyjnych" (większy kontrast, czytelniejsze)' },
   get:()=>PALETTE_STATE.demoMode?1:0,
@@ -7036,9 +7036,9 @@ function buildList(){
   if(ctx.type==='root'){
     push([{type:'title',label:'LATENT SPACE WEBGPU'}]);
     pushSection('root','global','global',[
-      pRow('sim.layers'), pRow('sim.perLayer'), pRow('sim.decay'), pRow('sim.bgColor'), pRow('sim.bgAlpha'), pRow('sim.hideHud'), pRow('sim.reversed'),
-      pRow('sim.worldShape'), pRow('sim.outer'), pRow('sim.innerType'), pRow('sim.circleRadius'), pRow('sim.wormholeR'),
-      pRow('sim.amanda'), pRow('sim.brownMode'), pRow('sim.brownFirst'), pRow('sim.observerLink'), pRow('sim.worldScale'), pRow('sim.simRes'), pRow('sim.substeps')
+      pRow('gaz.lista.ile'), pRow('swiat.symulacja.czastkiNaGaz'), pRow('swiat.obraz.zanikSladu'), pRow('swiat.obraz.kolorTla'), pRow('swiat.obraz.przezroczystoscTla'), pRow('swiat.symulacja.hud'), pRow('swiat.tryby.kierunekCzasu'),
+      pRow('swiat.swiat.ksztalt'), pRow('swiat.swiat.granicaZewn'), pRow('swiat.swiat.granicaWewn'), pRow('swiat.swiat.promien'), pRow('swiat.swiat.promienWewn'),
+      pRow('swiat.amanda.tryb'), pRow('swiat.tryby.brown'), pRow('swiat.tryby.brownNoga'), pRow('swiat.tryby.powiazZoom'), pRow('sim.worldScale'), pRow('swiat.swiat.rozdzielczoscSym'), pRow('swiat.symulacja.substepy')
     ]);
     pushSection('root','common','commonmind · wspólny pałac',[
       {type:'preview',kind:'common'},
@@ -7060,30 +7060,30 @@ function buildList(){
     pushSection('gas','identity','tożsamość i percepcja',[
       {type:'preview',kind:'dna'}, {type:'preview',kind:'sensor'}, {type:'preview',kind:'common'},
       {type:'note',label:'Złożoność · '+layerComplexityLabel(gi)},
-      pRow(`g${gi}.color`), pRow(`g${gi}.s.wDna`), pRow(`g${gi}.s.wTrail`), pRow(`g${gi}.s.zeroSense`), pRow(`g${gi}.f.dna`), pRow(`g${gi}.f.bits`)
+      pRow(`gaz${gi}.tozsamosc.kolor`), pRow(`gaz${gi}.czucie.wagaDna`), pRow(`gaz${gi}.czucie.wagaSladu`), pRow(`gaz${gi}.czucie.czujnikZera`), pRow(`gaz${gi}.pole.regula`), pRow(`gaz${gi}.pole.bity`)
     ], gi);
     pushSection('gas','relations','relacja miejsca',[
-      pRow(`g${gi}.s.selfBias`), pRow(`g${gi}.s.otherBias`), pRow(`g${gi}.s.emptyBias`),
+      pRow(`gaz${gi}.decyzja.chceSwoich`), pRow(`gaz${gi}.decyzja.chceObcych`), pRow(`gaz${gi}.decyzja.chcePustki`),
       {type:'note',label:'JA = mój ślad · NIE JA = suma innych · NIC = pustka'}
     ], gi);
     pushSection('gas','motion','ruch i ciało',[
-      pRow(`g${gi}.d.beh`), pRow(`g${gi}.b.stepFraction`), pRow(`g${gi}.b.bodyRange`), pRow(`g${gi}.b.threshold`),
+      pRow(`gaz${gi}.decyzja.zachowanie`), pRow(`gaz${gi}.ruch.krok`), pRow(`gaz${gi}.forma.glebokoscCiala`), pRow(`gaz${gi}.decyzja.progGrawitacji`),
       {type:'note',label:'1.0=pełny skok · <1=ślizg · >1=overshoot'}
     ], gi);
     const lifePreset=LIFE_PRESETS.find(x=>x.id===((simState.gases[gi].life&&simState.gases[gi].life.preset)||'immortal'));
     const lifeIsMortal = gasLife(simState.gases[gi]).mode === 'mortal';
     pushSection('gas','life','życie',[
-      pRow(`g${gi}.l.mode`),
-      pRow(`g${gi}.life.preset`),
+      pRow(`gaz${gi}.zycie.trybSpawnu`),
+      pRow(`gaz${gi}.zycie.preset`),
       lifePreset ? {type:'note',label:`${lifePreset.mode} · po śmierci: ${lifePreset.onDeath} · narodziny: ${lifePreset.birth}${lifePreset.spawnRate>0?' · spawn: '+lifePreset.spawnRate:''}`} : null,
-      pRow(`g${gi}.life.mode`),
-      lifeIsMortal ? pRow(`g${gi}.m.lifespan`) : null,
-      lifeIsMortal ? pRow(`g${gi}.life.onDeath`) : null,
-      lifeIsMortal ? pRow(`g${gi}.life.birth`) : null,
-      pRow(`g${gi}.life.spawnRate`),
+      pRow(`gaz${gi}.zycie.tryb`),
+      lifeIsMortal ? pRow(`gaz${gi}.zycie.dlugoscZycia`) : null,
+      lifeIsMortal ? pRow(`gaz${gi}.zycie.poSmierci`) : null,
+      lifeIsMortal ? pRow(`gaz${gi}.zycie.narodziny`) : null,
+      pRow(`gaz${gi}.zycie.tempoSpawnu`),
     ], gi);
     if(simState.gases[gi].lc.mode==='point') pushSection('gas','emitter','emiter',[
-      pRow(`g${gi}.p.x`), pRow(`g${gi}.p.y`), {type:'action',label:'DRAG punkt na płótnie',key:'~',act:'noop'}
+      pRow(`gaz${gi}.emiter.x`), pRow(`gaz${gi}.emiter.y`), {type:'action',label:'DRAG punkt na płótnie',key:'~',act:'noop'}
     ], gi);
     pushSection('gas','gaslist','lista gazów', Array.from({length:simState.layerCount}, (_,i)=>({type:'nav',label:(i===gi?'● ':'○ ')+'GAS '+GAS_NAMES[i],value:layerComplexityLabel(i),ctx:{type:'gas',gi:i},gas:i})), gi);
   }
@@ -7154,7 +7154,7 @@ window.addEventListener('pointercancel', e=>{
 });
 
 function getFlat(){ return buildList().flat; }
-function isInteractive(row){ return ['nav','action','list','number','color','section'].includes(row.type); }
+function isInteractive(row){ return ['nav','action','list','number','tozsamosc.kolor','section'].includes(row.type); }
 function activateCurrent(){
   const row=getFlat()[uiCursor]; if(!row) return;
   if(row.type==='section'){ toggleSection(row); renderUI(); return; }
@@ -7169,7 +7169,7 @@ function activateCurrent(){
     return;
   }
   if(row.type==='list'){ const c=row.get(),m=row.opts.length-1; row.set(c>=m?0:c+1); renderUI(); return; }
-  if(row.type==='color'){
+  if(row.type==='tozsamosc.kolor'){
     const proxy=document.getElementById('col-proxy');
     proxy.value=row.get();
     proxy.oninput=e=>{row.set(e.target.value); renderUI();};
@@ -7329,8 +7329,8 @@ function moveEmitter(e){
   const ww=projectionCssToWorld(proj.x,proj.y);
   const _cw=clampToWorld(ww.x,ww.y);
   // Przez reg.set żeby biblia zalogowała zmianę
-  REG.params[`g${gi}.p.x`]?.set(Math.round(_cw.x*1000));
-  REG.params[`g${gi}.p.y`]?.set(Math.round(_cw.y*1000));
+  REG.params[`gaz${gi}.emiter.x`]?.set(Math.round(_cw.x*1000));
+  REG.params[`gaz${gi}.emiter.y`]?.set(Math.round(_cw.y*1000));
   // Szybki write do GPU bez pełnego writeLayerData (optymalizacja dla drag)
   const base=gi*LAYER_FLOATS;
   if(device&&layerBuffer){ device.queue.writeBuffer(layerBuffer, base*4, layerData.subarray(base, base+LAYER_FLOATS)); }
@@ -7437,9 +7437,9 @@ Input.consumeClick = function(){ Input._clickConsumed = true; };
 function _paramHumanAlias(paramId){
   if(!paramId) return paramId;
   let key = paramId;
-  const gMatch = paramId.match(/^g(\d+)\.(.+)$/);
+  const gMatch = paramId.match(/^gaz(\d+)\.(.+)$/);
   if(gMatch) key = gMatch[2];
-  const goalMatch = paramId.match(/^goal(\d+)\.(.+)$/);
+  const goalMatch = paramId.match(/^cel(\d+)\.(.+)$/);
   if(goalMatch) key = goalMatch[2];
   const dict = (typeof TERM_GAS !== 'undefined' && gMatch) ? TERM_GAS
              : (typeof TERM_GLOBAL !== 'undefined' ? TERM_GLOBAL : null);
@@ -7453,7 +7453,7 @@ function _paramHumanAlias(paramId){
 // Pełna ścieżka komendy: dla gas-prefixed paramów buduje "GAZ N <alias>", reszta = goły alias
 function _paramCommandPath(paramId){
   if(!paramId) return paramId;
-  const gMatch = paramId.match(/^g(\d+)\.(.+)$/);
+  const gMatch = paramId.match(/^gaz(\d+)\.(.+)$/);
   const alias = _paramHumanAlias(paramId);
   if(gMatch && alias !== paramId){
     return `GAZ ${(+gMatch[1])+1} ${alias}`;
@@ -8290,7 +8290,7 @@ class LabUI {
     else if(param.type === 'switch') this._switch(id, param, x2, x3);
     else if(param.type === 'list' && (param.opts||[]).length === 2) this._switch(id, param, x2, x3);
     else if(param.type === 'list') this._list(id, param, x2, x3);
-    else if(param.type === 'color') this._color(id, param, x2, x3);
+    else if(param.type === 'tozsamosc.kolor') this._color(id, param, x2, x3);
     else if(param.type === 'string') {
       const v = String(param.get() || '');
       const disp = v.length === 0 ? '(kliknij, by wpisać)' : v;
@@ -8304,7 +8304,7 @@ class LabUI {
       }
     }
     this.y += rowH + gap;
-    if(param.type === 'color' && this.expanded[id]){
+    if(param.type === 'tozsamosc.kolor' && this.expanded[id]){
       const hex = param.get();
       const rgb = hex.replace('#','').match(/../g).map(h=>parseInt(h,16));
       const mkC = (lbl, idx) => ({
@@ -8880,7 +8880,7 @@ function bibliaGenesis(){
     { text: '  ' + _genBIT, color: UI_COLORS.dim, _verboseOnly: true },
   ], '0.0');
   { const _gs = bibliaLog._entries()[bibliaLog._entries().length-1]; if(_gs) _gs._raw = `USTAW ZIARNO ${SESSION_SEED}`; }
-  const skip = new Set(['audio.seek', 'sim.seed']);
+  const skip = new Set(['audio.seek', 'swiat.symulacja.seed']);
   for(const [id, reg] of Object.entries(REG.params)){
     if(skip.has(id) || typeof reg.get !== 'function') continue;
     // Pomiń gazy których nie ma w symulacji
@@ -8900,7 +8900,7 @@ function bibliaGenesis(){
 }
 
 function _bibliaParamToCmd(id, val){
-  const gasMatch = id.match(/^g(\d+)\.(.+)$/);
+  const gasMatch = id.match(/^gaz(\d+)\.(.+)$/);
   if(gasMatch){
     const gi    = parseInt(gasMatch[1]);
     const alias = _reverseLookup(TERM_GAS, gasMatch[2]);
@@ -10298,8 +10298,8 @@ function sessionImportDark(){
           let condition = f.condition;
           if(!condition){
             if(f.trigger === 'tick')    condition = `KLATKA %${f.tickN ?? 60} == 0`;
-            else if(f.trigger === 'gt') condition = `${f.param ?? 'sim.voltageScale'} > ${f.threshold ?? 0}`;
-            else if(f.trigger === 'lt') condition = `${f.param ?? 'sim.voltageScale'} < ${f.threshold ?? 0}`;
+            else if(f.trigger === 'gt') condition = `${f.param ?? 'swiat.swiat.napiecie'} > ${f.threshold ?? 0}`;
+            else if(f.trigger === 'lt') condition = `${f.param ?? 'swiat.swiat.napiecie'} < ${f.threshold ?? 0}`;
             else                        condition = 'MANUAL';
           }
           return {
@@ -10415,44 +10415,45 @@ function drawSimPanel(ui){
     _logBibliaEvent({ gasIdx: null, cardId: null, lineIdx: null, raw: 'TASUJ', source: 'INTERFACE' }); }
 
   if(ui.section('sim','Symulacja · core',UI_COLORS.simulator)){
-    ui.row('sim.substeps', REG.params['sim.substeps']);
-    ui.row('sim.simFps',   REG.params['sim.simFps']);
-    ui.row('sim.seed',     REG.params['sim.seed']);
+    ui.row('swiat.symulacja.substepy', REG.params['swiat.symulacja.substepy']);
+    ui.row('swiat.symulacja.predkosc',   REG.params['swiat.symulacja.predkosc']);
+    ui.row('swiat.symulacja.seed',     REG.params['swiat.symulacja.seed']);
   }
   if(ui.section('proj','Projekcja · core',UI_COLORS.simulator)){
-    ui.row('sim.projPreset', REG.params['sim.projPreset']);
-    ui.row('sim.projW',      REG.params['sim.projW']);
-    ui.row('sim.projH',      REG.params['sim.projH']);
+    ui.row('swiat.projekcja.format', REG.params['swiat.projekcja.format']);
+    ui.row('swiat.projekcja.szerokosc',      REG.params['swiat.projekcja.szerokosc']);
+    ui.row('swiat.projekcja.wysokosc',      REG.params['swiat.projekcja.wysokosc']);
   }
   if(ui.section('world','Świat · core',UI_COLORS.simulator)){
-    ui.row('sim.simRes',          REG.params['sim.simRes']);
-    ui.row('sim.dnaRes',          REG.params['sim.dnaRes']);
+    ui.row('swiat.swiat.rozdzielczoscSym',          REG.params['swiat.swiat.rozdzielczoscSym']);
+    ui.row('swiat.swiat.rozdzielczoscDna',          REG.params['swiat.swiat.rozdzielczoscDna']);
     ui.row('sim.worldScale',      REG.params['sim.worldScale']);
-    ui.row('sim.voltageScale',    REG.params['sim.voltageScale']);
-    ui.row('sim.isoZ',            REG.params['sim.isoZ']);
+    ui.row('swiat.swiat.napiecie',    REG.params['swiat.swiat.napiecie']);
+    ui.row('swiat.swiat.plaskorzezba',            REG.params['swiat.swiat.plaskorzezba']);
     if((simState.isoZ??0) > 0){
-      ui.row('sim.isoScale',      REG.params['sim.isoScale']);
-      ui.row('sim.isoHeight',     REG.params['sim.isoHeight']);
+      ui.row('swiat.swiat.wysokoscSkala',      REG.params['swiat.swiat.wysokoscSkala']);
+      ui.row('swiat.swiat.wysokoscZrodlo',     REG.params['swiat.swiat.wysokoscZrodlo']);
     }
-    ui.row('sim.worldShape',       REG.params['sim.worldShape']);
-    ui.row('sim.outer',            REG.params['sim.outer']);
-    ui.row('sim.innerType',        REG.params['sim.innerType']);
+    ui.row('swiat.swiat.ksztalt',       REG.params['swiat.swiat.ksztalt']);
+    ui.row('swiat.swiat.granicaZewn',            REG.params['swiat.swiat.granicaZewn']);
+    ui.row('swiat.swiat.granicaWewn',        REG.params['swiat.swiat.granicaWewn']);
     const _sh = simState.worldShape || 0;
-    if(_sh >= 1) ui.row('sim.circleRadius', REG.params['sim.circleRadius']);
-    if(_sh >= 1 && (simState.outer|0) === 0) ui.row('sim.circleSensorMode', REG.params['sim.circleSensorMode']);
-    if((simState.innerType||0) >= 1) ui.row('sim.wormholeR', REG.params['sim.wormholeR']);
+    if(_sh >= 1) ui.row('swiat.swiat.promien', REG.params['swiat.swiat.promien']);
+    if(_sh >= 1 && (simState.outer|0) === 0) ui.row('swiat.swiat.percepcjaKrawedzi', REG.params['swiat.swiat.percepcjaKrawedzi']);
+    if((simState.innerType||0) >= 1) ui.row('swiat.swiat.promienWewn', REG.params['swiat.swiat.promienWewn']);
   }
   if(ui.section('disp','Obraz · core',UI_COLORS.simulator)){
-    ui.row('sim.decay',   REG.params['sim.decay']);
-    ui.row('sim.bgColor', REG.params['sim.bgColor']);
-    ui.row('sim.bgAlpha', REG.params['sim.bgAlpha']);
+    ui.row('swiat.obraz.zanikSladu',   REG.params['swiat.obraz.zanikSladu']);
+    ui.row('swiat.obraz.kolorTla', REG.params['swiat.obraz.kolorTla']);
+    ui.row('swiat.obraz.przezroczystoscTla', REG.params['swiat.obraz.przezroczystoscTla']);
   }
   if(ui.section('modes','Tryby · core',UI_COLORS.amanda)){
-    ui.row('sim.treeRender',  REG.params['sim.treeRender']);
-    ui.row('sim.blendMode',   REG.params['sim.blendMode']);
-    ui.row('sim.brownMode',   REG.params['sim.brownMode']);
-    ui.row('sim.observerLink',REG.params['sim.observerLink']);
-    ui.row('sim.reversed',    REG.params['sim.reversed']);
+    ui.row('swiat.tryby.render',  REG.params['swiat.tryby.render']);
+    ui.row('swiat.tryby.blend',   REG.params['swiat.tryby.blend']);
+    ui.row('swiat.tryby.brown',   REG.params['swiat.tryby.brown']);
+    ui.row('swiat.tryby.brownNoga', REG.params['swiat.tryby.brownNoga']);
+    ui.row('swiat.tryby.powiazZoom',REG.params['swiat.tryby.powiazZoom']);
+    ui.row('swiat.tryby.kierunekCzasu',    REG.params['swiat.tryby.kierunekCzasu']);
   }
 }
 
@@ -10597,7 +10598,7 @@ function _fiszkiGetParamVal(param, gi){
     case 'centroid': return audioState.smooth.centroid;
     case 'onset':    return audioState.sample.onset;
   }
-  const gasId = `g${gi}.${param}`;
+  const gasId = `gaz${gi}.${param}`;
   if(REG.params[gasId]) return Number(REG.params[gasId].get()) || 0;
   if(REG.params[param]) return Number(REG.params[param].get()) || 0;
   return 0;
@@ -10627,7 +10628,7 @@ function _fiszkiEvalCondition(condStr, gi){
   const nameTokens = rr.slice(0, opIdx);
   const lookup = gasForCond >= 0 ? TERM_GAS : TERM_GLOBAL;
   const found  = termLookupParam(nameTokens, lookup);
-  const paramId = found ? (gasForCond >= 0 ? `g${gasForCond}.${found.id}` : found.id)
+  const paramId = found ? (gasForCond >= 0 ? `gaz${gasForCond}.${found.id}` : found.id)
                         : (nameTokens.length === 1 && REG.params[nameTokens[0].toLowerCase()] ? nameTokens[0].toLowerCase() : null);
   if(!paramId || !REG.params[paramId]) return true;
 
@@ -10735,9 +10736,9 @@ const _GAZJEZ_PARAMS = [
   { label: 'Treble',    id: 'treble'     },
   { label: 'Centroid',  id: 'centroid'   },
   { label: 'Onset',     id: 'onset'      },
-  { label: 'Cząstki',   id: 'particleCount' },
-  { label: 'Prędkość',  id: 'm.speed'    },
-  { label: 'Napięcie',  id: 'sim.voltageScale' },
+  { label: 'Cząstki',   id: 'tozsamosc.czastki' },
+  { label: 'Prędkość',  id: 'ruch.predkosc'    },
+  { label: 'Napięcie',  id: 'swiat.swiat.napiecie' },
 ];
 
 // Cache LabTextArea per (cardId, gasIndex) dla gaz-warunków JEŻELI
@@ -11021,7 +11022,7 @@ function drawFiszkaEditPanel(ui){
 // ── Sekcja fiszki w panelu GAZU — uproszczona ───────────────────────
 function drawFiszkaSection(ui, gi){
   const gasColor = simState.gases[gi].color || UI_COLORS.simulator;
-  if(!ui.section(`g${gi}.fiszka`, 'Fiszka · core', gasColor)) return;
+  if(!ui.section(`gaz${gi}.fiszka`, 'Fiszka · core', gasColor)) return;
 
   // Otwórz okno FISZKI
   const actOpen = ui.buttonGroup([
@@ -11044,7 +11045,7 @@ function drawFiszkaSection(ui, gi){
   // Dla każdej przypisanej fiszki: enable toggle + JEŻELI linia + odpal/edytuj
   for(const card of assigned){
     const shortName = card.name.length > 16 ? card.name.slice(0,14)+'…' : card.name;
-    ui.row(`fiszk.${card.id}.en.g${gi}`, {
+    ui.row(`fiszk.${card.id}.en.gaz${gi}`, {
       label:  `#${card.id.toString(16).toUpperCase().padStart(2,'0')} ${shortName}`,
       type:   'list',
       opts:   ['Nie','Tak'],
@@ -11133,7 +11134,7 @@ function drawGasPanel(ui){
 
   // 3. Reszta panelu
   if(ui.section('g.manage','Lista gazów · core', gasColor)){
-    ui.row('sim.layers', REG.params['sim.layers']);
+    ui.row('gaz.lista.ile', REG.params['gaz.lista.ile']);
   }
 
   if(ui.section('g.id','Tożsamość · core', gasColor)){
@@ -11158,8 +11159,8 @@ function drawGasPanel(ui){
         ? {label:'Wspólna', cvEl:commonMini}
         : {label:'Dna', cvEl:dnaMini};
     ui.previewsRow([_mapPrev,{label:'Sensor',cvEl:sensorMini,onClick:openBigSensorWindow}]);
-    ui.row(`g${gi}.color`,         REG.params[`g${gi}.color`]);
-    ui.row(`g${gi}.particleCount`, REG.params[`g${gi}.particleCount`]);
+    ui.row(`gaz${gi}.tozsamosc.kolor`,         REG.params[`gaz${gi}.tozsamosc.kolor`]);
+    ui.row(`gaz${gi}.tozsamosc.czastki`, REG.params[`gaz${gi}.tozsamosc.czastki`]);
     // Rzeczywista liczba cząstek w GPU (z samplingu, aktualizowana co sekundę)
     const _actualCount = _layerCounts[gi];
     if(_actualCount !== undefined){
@@ -11184,11 +11185,11 @@ function drawGasPanel(ui){
       else if(srcAct===2){ simState.gases[gi].field.source=2; layersDirty=true; writeLayerData(false); renderUI(); }
 
       if(_src===0){
-        ui.row(`g${gi}.f.dna`,  REG.params[`g${gi}.f.dna`]);
-        ui.row(`g${gi}.f.bits`, REG.params[`g${gi}.f.bits`]);
+        ui.row(`gaz${gi}.pole.regula`,  REG.params[`gaz${gi}.pole.regula`]);
+        ui.row(`gaz${gi}.pole.bity`, REG.params[`gaz${gi}.pole.bity`]);
       } else if(_src===1){
-        ui.row(`g${gi}.f.bits`, REG.params[`g${gi}.f.bits`]);
-        ui.row(`g${gi}.fnPreset`, REG.params[`g${gi}.fnPreset`]);
+        ui.row(`gaz${gi}.pole.bity`, REG.params[`gaz${gi}.pole.bity`]);
+        ui.row(`gaz${gi}.pole.wzor`, REG.params[`gaz${gi}.pole.wzor`]);
         const fnAct = ui.buttonGroup([{label:'✓ Zastosuj wzór'}]);
         if(fnAct===0){
           const pre = FN_DNA_PRESETS[simState.gases[gi]._fnPresetIdx ?? 0];
@@ -11198,75 +11199,75 @@ function drawGasPanel(ui){
         if(_ex) ui.display('Wzór', _ex.slice(0,24));
         ui.display('Własny', 'terminal: FUNKCJA <wzór>');
       } else {
-        ui.row(`g${gi}.f.bits`, REG.params[`g${gi}.f.bits`]);
+        ui.row(`gaz${gi}.pole.bity`, REG.params[`gaz${gi}.pole.bity`]);
         const bmAct = ui.buttonGroup([{label:'↑ Plik'},{label:'◆ Ikona'}]);
         if(bmAct===0) loadDnaBitmapToGas(gi);
         if(bmAct===1) loadDnaIconToGas(gi, 'symulator');
         if(!dnaSlotFilled[gi]) ui.display('Slot pusty', UI_COLORS.dim);
       }
-      ui.row(`g${gi}.partOfCommon`, REG.params[`g${gi}.partOfCommon`]);
+      ui.row(`gaz${gi}.pole.czescWspolnej`, REG.params[`gaz${gi}.pole.czescWspolnej`]);
     }
-    ui.row(`g${gi}.wspolnota`, REG.params[`g${gi}.wspolnota`]);
+    ui.row(`gaz${gi}.pole.wspolnota`, REG.params[`gaz${gi}.pole.wspolnota`]);
   }
   // ── RENDER SDF — tylko gdy aktywny tryb SDF (Sprite/Quad) ──────────────
   if(!simState.treeRender){
     if(ui.section('g.render_sdf','Render · SDF', UI_COLORS.particle)){
-      ui.row(`g${gi}.particleSize`,      REG.params[`g${gi}.particleSize`]);
-      ui.row(`g${gi}.particleShape`,     REG.params[`g${gi}.particleShape`]);
+      ui.row(`gaz${gi}.ksztalt.rozmiar`,      REG.params[`gaz${gi}.ksztalt.rozmiar`]);
+      ui.row(`gaz${gi}.ksztalt.ksztalt`,     REG.params[`gaz${gi}.ksztalt.ksztalt`]);
     }
   }
   // ── Sensory preset legacy — USUNIĘTE (drzewo zastępuje całkowicie) ────
   // ── DRZEWO — jedno źródło: forma = czucie = render (tylko Tempolux) ────
   if(simState.treeRender && ui.section('g.tree','Drzewo · core',UI_COLORS.simulator)){
     // GŁĘBOKOŚCI — najważniejsze, na górze
-    ui.row(`g${gi}.s.tree.depth`,        REG.params[`g${gi}.s.tree.depth`]);
-    ui.row(`g${gi}.s.tree.renderDepth`,  REG.params[`g${gi}.s.tree.renderDepth`]);
-    ui.row(`g${gi}.b.bodyRange`,         REG.params[`g${gi}.b.bodyRange`]);
-    ui.row(`g${gi}.s.tree.drawMode`,     REG.params[`g${gi}.s.tree.drawMode`]);
+    ui.row(`gaz${gi}.forma.glebokoscCzucia`,        REG.params[`gaz${gi}.forma.glebokoscCzucia`]);
+    ui.row(`gaz${gi}.forma.glebokoscRenderu`,  REG.params[`gaz${gi}.forma.glebokoscRenderu`]);
+    ui.row(`gaz${gi}.forma.glebokoscCiala`,         REG.params[`gaz${gi}.forma.glebokoscCiala`]);
+    ui.row(`gaz${gi}.forma.render`,     REG.params[`gaz${gi}.forma.render`]);
     // GEOMETRIA
-    ui.row(`g${gi}.s.tree.spread`,       REG.params[`g${gi}.s.tree.spread`]);
-    ui.row(`g${gi}.s.tree.length`,       REG.params[`g${gi}.s.tree.length`]);
-    ui.row(`g${gi}.s.tree.scale`,        REG.params[`g${gi}.s.tree.scale`]);
-    ui.row(`g${gi}.s.tree.subAngle`,     REG.params[`g${gi}.s.tree.subAngle`]);
-    ui.row(`g${gi}.s.tree.rotation`,     REG.params[`g${gi}.s.tree.rotation`]);
+    ui.row(`gaz${gi}.forma.kat`,       REG.params[`gaz${gi}.forma.kat`]);
+    ui.row(`gaz${gi}.forma.dlugosc`,       REG.params[`gaz${gi}.forma.dlugosc`]);
+    ui.row(`gaz${gi}.forma.skala`,        REG.params[`gaz${gi}.forma.skala`]);
+    ui.row(`gaz${gi}.forma.podkat`,     REG.params[`gaz${gi}.forma.podkat`]);
+    ui.row(`gaz${gi}.forma.obrot`,     REG.params[`gaz${gi}.forma.obrot`]);
     // MODYFIKATORY TPX
-    ui.row(`g${gi}.s.tree.twist`,        REG.params[`g${gi}.s.tree.twist`]);
-    ui.row(`g${gi}.s.tree.copies`,       REG.params[`g${gi}.s.tree.copies`]);
+    ui.row(`gaz${gi}.forma.skret`,        REG.params[`gaz${gi}.forma.skret`]);
+    ui.row(`gaz${gi}.forma.kopie`,       REG.params[`gaz${gi}.forma.kopie`]);
     // STRUKTURA
-    ui.row(`g${gi}.s.tree.mask`,         REG.params[`g${gi}.s.tree.mask`]);
-    ui.row(`g${gi}.s.tree.spawnHeading`, REG.params[`g${gi}.s.tree.spawnHeading`]);
+    ui.row(`gaz${gi}.forma.maska`,         REG.params[`gaz${gi}.forma.maska`]);
+    ui.row(`gaz${gi}.forma.headingSpawnu`, REG.params[`gaz${gi}.forma.headingSpawnu`]);
   }
   if(ui.section('g.perc','Obserwacja · core',UI_COLORS.camera)){
-    ui.row(`g${gi}.s.wDna`,      REG.params[`g${gi}.s.wDna`]);
-    ui.row(`g${gi}.s.normDna`,   REG.params[`g${gi}.s.normDna`]);
-    ui.row(`g${gi}.s.wTrail`,    REG.params[`g${gi}.s.wTrail`]);
-    ui.row(`g${gi}.s.trailMode`, REG.params[`g${gi}.s.trailMode`]);
-    ui.row(`g${gi}.s.zeroSense`, REG.params[`g${gi}.s.zeroSense`]);
+    ui.row(`gaz${gi}.czucie.wagaDna`,      REG.params[`gaz${gi}.czucie.wagaDna`]);
+    ui.row(`gaz${gi}.czucie.normalizujDna`,   REG.params[`gaz${gi}.czucie.normalizujDna`]);
+    ui.row(`gaz${gi}.czucie.wagaSladu`,    REG.params[`gaz${gi}.czucie.wagaSladu`]);
+    ui.row(`gaz${gi}.czucie.trybSladu`, REG.params[`gaz${gi}.czucie.trybSladu`]);
+    ui.row(`gaz${gi}.czucie.czujnikZera`, REG.params[`gaz${gi}.czucie.czujnikZera`]);
   }
   if(ui.section('g.rel','Decyzja · core',UI_COLORS.particle)){
-    ui.row(`g${gi}.d.beh`,          REG.params[`g${gi}.d.beh`]);
-    ui.row(`g${gi}.reversed`,       REG.params[`g${gi}.reversed`]);
-    ui.row(`g${gi}.s.selfBias`,     REG.params[`g${gi}.s.selfBias`]);
-    ui.row(`g${gi}.s.otherBias`,    REG.params[`g${gi}.s.otherBias`]);
-    ui.row(`g${gi}.s.emptyBias`,    REG.params[`g${gi}.s.emptyBias`]);
+    ui.row(`gaz${gi}.decyzja.zachowanie`,          REG.params[`gaz${gi}.decyzja.zachowanie`]);
+    ui.row(`gaz${gi}.decyzja.kierunekCzasu`,       REG.params[`gaz${gi}.decyzja.kierunekCzasu`]);
+    ui.row(`gaz${gi}.decyzja.chceSwoich`,     REG.params[`gaz${gi}.decyzja.chceSwoich`]);
+    ui.row(`gaz${gi}.decyzja.chceObcych`,    REG.params[`gaz${gi}.decyzja.chceObcych`]);
+    ui.row(`gaz${gi}.decyzja.chcePustki`,    REG.params[`gaz${gi}.decyzja.chcePustki`]);
     // bodyRange (Ciało · głębokość) przeniesione do sekcji Drzewo
-    ui.row(`g${gi}.b.threshold`,    REG.params[`g${gi}.b.threshold`]);
-    ui.row(`g${gi}.b.stepFraction`, REG.params[`g${gi}.b.stepFraction`]);
-    ui.row(`g${gi}.m.speed`,        REG.params[`g${gi}.m.speed`]);
-    ui.row(`g${gi}.b.ageFade`,      REG.params[`g${gi}.b.ageFade`]);
-    ui.row(`g${gi}.b.opacity`,      REG.params[`g${gi}.b.opacity`]);
+    ui.row(`gaz${gi}.decyzja.progGrawitacji`,    REG.params[`gaz${gi}.decyzja.progGrawitacji`]);
+    ui.row(`gaz${gi}.ruch.krok`, REG.params[`gaz${gi}.ruch.krok`]);
+    ui.row(`gaz${gi}.ruch.predkosc`,        REG.params[`gaz${gi}.ruch.predkosc`]);
+    ui.row(`gaz${gi}.ksztalt.zanikZWiekiem`,      REG.params[`gaz${gi}.ksztalt.zanikZWiekiem`]);
+    ui.row(`gaz${gi}.ksztalt.przezroczystosc`,      REG.params[`gaz${gi}.ksztalt.przezroczystosc`]);
   }
   if(ui.section('g.life','Cykl życia · core',UI_COLORS.amanda)){
-    ui.row(`g${gi}.l.mode`,        REG.params[`g${gi}.l.mode`]);
-    ui.row(`g${gi}.life.preset`,   REG.params[`g${gi}.life.preset`]);
-    ui.row(`g${gi}.life.mode`,     REG.params[`g${gi}.life.mode`]);
+    ui.row(`gaz${gi}.zycie.trybSpawnu`,        REG.params[`gaz${gi}.zycie.trybSpawnu`]);
+    ui.row(`gaz${gi}.zycie.preset`,   REG.params[`gaz${gi}.zycie.preset`]);
+    ui.row(`gaz${gi}.zycie.tryb`,     REG.params[`gaz${gi}.zycie.tryb`]);
     const isMortal = gasLife(simState.gases[gi]).mode === 'mortal';
     if(isMortal){
-      ui.row(`g${gi}.m.lifespan`,   REG.params[`g${gi}.m.lifespan`]);
-      ui.row(`g${gi}.life.onDeath`, REG.params[`g${gi}.life.onDeath`]);
-      ui.row(`g${gi}.life.birth`,   REG.params[`g${gi}.life.birth`]);
+      ui.row(`gaz${gi}.zycie.dlugoscZycia`,   REG.params[`gaz${gi}.zycie.dlugoscZycia`]);
+      ui.row(`gaz${gi}.zycie.poSmierci`, REG.params[`gaz${gi}.zycie.poSmierci`]);
+      ui.row(`gaz${gi}.zycie.narodziny`,   REG.params[`gaz${gi}.zycie.narodziny`]);
     }
-    ui.row(`g${gi}.life.spawnRate`, REG.params[`g${gi}.life.spawnRate`]);
+    ui.row(`gaz${gi}.zycie.tempoSpawnu`, REG.params[`gaz${gi}.zycie.tempoSpawnu`]);
   }
 
   drawFiszkaSection(ui, gi);
@@ -11384,8 +11385,8 @@ function drawParticlesPanel(ui){
   // 2. Logika Akcji
   if(action === 0 && L) { 
     const gi = op.gasLayer % simState.layerCount;
-    REG.params[`g${gi}.p.x`]?.set(Math.round(L.x*1000));
-    REG.params[`g${gi}.p.y`]?.set(Math.round(L.y*1000));
+    REG.params[`gaz${gi}.emiter.x`]?.set(Math.round(L.x*1000));
+    REG.params[`gaz${gi}.emiter.y`]?.set(Math.round(L.y*1000));
     renderOverlay(); updateSensorViz();
   }
   if(action === 1) {
@@ -11451,7 +11452,7 @@ function drawGoalsPanel(ui){
   const goals = simState.goals;
 
   // Globalna siła celów
-  ui.row('sim.goalStrength', REG.params['sim.goalStrength']);
+  ui.row('cel.glowne.sila', REG.params['cel.glowne.sila']);
 
   // Dodawanie / usuwanie
   const act = ui.buttonGroup([
@@ -11506,19 +11507,19 @@ function drawGoalsPanel(ui){
   const gi = selectedGoal;
 
   if(ui.section('goal.pos','Pozycja celu · core', ui.T.acc)){
-    ui.row(`goal${gi}.x`, REG.params[`goal${gi}.x`]);
-    ui.row(`goal${gi}.y`, REG.params[`goal${gi}.y`]);
-    ui.row(`goal${gi}.radius`, REG.params[`goal${gi}.radius`]);
-    ui.row(`goal${gi}.falloff`, REG.params[`goal${gi}.falloff`]);
+    ui.row(`cel${gi}.pozycja.x`, REG.params[`cel${gi}.pozycja.x`]);
+    ui.row(`cel${gi}.pozycja.y`, REG.params[`cel${gi}.pozycja.y`]);
+    ui.row(`cel${gi}.pozycja.promien`, REG.params[`cel${gi}.pozycja.promien`]);
+    ui.row(`cel${gi}.pozycja.tlumienie`, REG.params[`cel${gi}.pozycja.tlumienie`]);
   }
 
   // Wagi per gaz — tylko aktywne warstwy
   if(ui.section('goal.weights','Wagi gazów · core', UI_COLORS.gas)){
     for(let l=0; l<simState.layerCount; l++){
-      const gp = REG.params[`goal${gi}.w${l}`];
+      const gp = REG.params[`cel${gi}.wagi.gazN${l}`];
       if(!gp) continue;
       const col = simState.gases[l]?.color || '#888';
-      ui.row(`goal${gi}.w${l}`, {...gp, label:`Gaz ${l+1}`, _accent: col});
+      ui.row(`cel${gi}.wagi.gazN${l}`, {...gp, label:`Gaz ${l+1}`, _accent: col});
     }
   }
 }
@@ -11561,7 +11562,7 @@ function drawRulesPanel(ui){
 
   const ri = selectedRule;
   const r = g.rules[ri];
-  const pre = `g${gi}.rule${ri}`;
+  const pre = `gaz${gi}.regula${ri}`;
 
   ui.row(`${pre}.on`, REG.params[`${pre}.on`]);
   const act = RULE_ACTIONS[r.action];
@@ -12136,7 +12137,7 @@ function drawAudioPanel(ui){
   // ── Parametry ────────────────────────────────────────────────────────
   // Gaz docelowy — dynamiczna lista: Wszystkie (idx=0) + gazy symulatora
   const gasOpts = _audioGasOpts();
-  ui.row('audio.targetGas', {
+  ui.row('audio.glowne.gaz', {
     label: 'Gaz docelowy',
     type:  'list',
     opts:  gasOpts,
@@ -12144,10 +12145,10 @@ function drawAudioPanel(ui){
     get:   () => audioState.targetGas === 6 ? 0 : audioState.targetGas + 1,
     set:   v  => { audioState.targetGas = v === 0 ? 6 : clamp(v - 1, 0, simState.layerCount - 1); },
   });
-  ui.row('audio.driveEnabled', REG.params['audio.driveEnabled']);
-  ui.row('audio.strength',     REG.params['audio.strength']);
-  ui.row('audio.smoothing',    REG.params['audio.smoothing']);
-  ui.row('audio.onsetNote',    REG.params['audio.onsetNote']);
+  ui.row('audio.glowne.powiaz', REG.params['audio.glowne.powiaz']);
+  ui.row('audio.glowne.sila',     REG.params['audio.glowne.sila']);
+  ui.row('audio.glowne.wygladzenie',    REG.params['audio.glowne.wygladzenie']);
+  ui.row('audio.glowne.onsetNuta',    REG.params['audio.glowne.onsetNuta']);
 
   // ── Live feature bars ───────────────────────────────────────────────
   if(hasFile){
@@ -12575,88 +12576,88 @@ const TERM_VERBS = {
 };
 
 const TERM_GLOBAL = {
-  'RENDER':'sim.treeRender','TRYB RENDERU':'sim.treeRender',
-  'BLEND':'sim.blendMode','TRYB BLENDU':'sim.blendMode','MIESZANIE':'sim.blendMode',
-  'GAZY':'sim.layers','ZANIK':'sim.decay','NAPIĘCIE':'sim.voltageScale',
-  'NAPIECIE':'sim.voltageScale',
+  'RENDER':'swiat.tryby.render','TRYB RENDERU':'swiat.tryby.render',
+  'BLEND':'swiat.tryby.blend','TRYB BLENDU':'swiat.tryby.blend','MIESZANIE':'swiat.tryby.blend',
+  'GAZY':'gaz.lista.ile','ZANIK':'swiat.obraz.zanikSladu','NAPIĘCIE':'swiat.swiat.napiecie',
+  'NAPIECIE':'swiat.swiat.napiecie',
   // MAPA/BITMAP — aliasy do sim.bitmapEnabled USUNIĘTE (globalny bitmap wycięty)
-  'MAPA SRODEK':'sim.bitmapMidpoint','MAPA PRESET':'sim.bitmapPreset',
-  'ROZDZIELCZOŚĆ':'sim.simRes','ROZDZIELCZOSC':'sim.simRes',
-  'FORMAT':'sim.projPreset','SZEROKOŚĆ':'sim.projW','SZEROKOSC':'sim.projW',
-  'WYSOKOŚĆ':'sim.projH','WYSOKOSC':'sim.projH',
-  'SUBSTEPY':'sim.substeps',
-  'SEED':'sim.seed','ZIARNO':'sim.seed',
-  'KLATKA':'sim.frame','FRAME':'sim.frame',
-  'PRĘDKOŚĆ SIM':'sim.simFps','PREDKOSC SIM':'sim.simFps','FPS':'sim.simFps',
-  'TŁO KOLOR':'sim.bgColor','TLO KOLOR':'sim.bgColor',
-  'TŁO ALFA':'sim.bgAlpha','TLO ALFA':'sim.bgAlpha',
-  'CZAS':'sim.reversed','HUD':'sim.hideHud',
-  'IZOMETRIA':'sim.isoZ','ISO':'sim.isoZ','ISO Z':'sim.isoZ',
-  'SKALA WYSOKOŚCI':'sim.isoScale','SKALA WYSOKOSCI':'sim.isoScale','ISO SKALA':'sim.isoScale',
-  'WYSOKOŚĆ':'sim.isoHeight','WYSOKOSC':'sim.isoHeight','ISO WYSOKOŚĆ':'sim.isoHeight',
-  'GRANICA':'sim.outer',
-  'GRANICA CZĄSTKI':'sim.outer','GRANICA SENSORY':'sim.outer',
-  'TOPOLOGIA':'sim.outer',
-  'TOPOLOGIA CZĄSTKI':'sim.outer','TOPOLOGIA CZASTKI':'sim.outer',
-  'TOPOLOGIA SENSORY':'sim.outer',
-  'ŚRODEK':'sim.innerType','SRODEK':'sim.innerType','WORMHOLE TRYB':'sim.innerType',
-  'PROMIEŃ':'sim.circleRadius','PROMIEN':'sim.circleRadius',
-  'WORMHOLE':'sim.wormholeR',
-  'BROWN':'sim.brownMode','BROWN NOGA':'sim.brownFirst',
-  'OBSERWATOR':'sim.observerLink',
-  'AMANDA':'sim.amanda','AMANDA INTERWAŁ':'sim.amandaInterval',
-  'AMANDA INTERWAL':'sim.amandaInterval',
-  'AMANDA BITY':'sim.amandaBits','AMANDA DNA':'sim.amandaDna',
-  'AMANDA SENSOR':'sim.amandaSensor','AMANDA ŻYCIE':'sim.amandaLife',
-  'AMANDA ZYCIE':'sim.amandaLife',
-  'AUDIO GAZ':'audio.targetGas','AUDIO SIŁA':'audio.strength',
-  'AUDIO SILA':'audio.strength','AUDIO WYGŁADZENIE':'audio.smoothing',
-  'AUDIO WYGLADZENIE':'audio.smoothing','AUDIO NUTA':'audio.onsetNote',
-  'POWIĄŻ':'audio.driveEnabled','POWIAZ':'audio.driveEnabled',
-  'CZĄSTKI NA GAZ':'sim.perLayer','CZASTKI NA GAZ':'sim.perLayer',
+  'MAPA SRODEK':'swiat.dna.bitmapProg','MAPA PRESET':'swiat.dna.bitmapPreset',
+  'ROZDZIELCZOŚĆ':'swiat.swiat.rozdzielczoscSym','ROZDZIELCZOSC':'swiat.swiat.rozdzielczoscSym',
+  'FORMAT':'swiat.projekcja.format','SZEROKOŚĆ':'swiat.projekcja.szerokosc','SZEROKOSC':'swiat.projekcja.szerokosc',
+  'WYSOKOŚĆ':'swiat.projekcja.wysokosc','WYSOKOSC':'swiat.projekcja.wysokosc',
+  'SUBSTEPY':'swiat.symulacja.substepy',
+  'SEED':'swiat.symulacja.seed','ZIARNO':'swiat.symulacja.seed',
+  'KLATKA':'swiat.symulacja.klatka','FRAME':'swiat.symulacja.klatka',
+  'PRĘDKOŚĆ SIM':'swiat.symulacja.predkosc','PREDKOSC SIM':'swiat.symulacja.predkosc','FPS':'swiat.symulacja.predkosc',
+  'TŁO KOLOR':'swiat.obraz.kolorTla','TLO KOLOR':'swiat.obraz.kolorTla',
+  'TŁO ALFA':'swiat.obraz.przezroczystoscTla','TLO ALFA':'swiat.obraz.przezroczystoscTla',
+  'CZAS':'swiat.tryby.kierunekCzasu','HUD':'swiat.symulacja.hud',
+  'IZOMETRIA':'swiat.swiat.plaskorzezba','ISO':'swiat.swiat.plaskorzezba','ISO Z':'swiat.swiat.plaskorzezba',
+  'SKALA WYSOKOŚCI':'swiat.swiat.wysokoscSkala','SKALA WYSOKOSCI':'swiat.swiat.wysokoscSkala','ISO SKALA':'swiat.swiat.wysokoscSkala',
+  'WYSOKOŚĆ':'swiat.swiat.wysokoscZrodlo','WYSOKOSC':'swiat.swiat.wysokoscZrodlo','ISO WYSOKOŚĆ':'swiat.swiat.wysokoscZrodlo',
+  'GRANICA':'swiat.swiat.granicaZewn',
+  'GRANICA CZĄSTKI':'swiat.swiat.granicaZewn','GRANICA SENSORY':'swiat.swiat.granicaZewn',
+  'TOPOLOGIA':'swiat.swiat.granicaZewn',
+  'TOPOLOGIA CZĄSTKI':'swiat.swiat.granicaZewn','TOPOLOGIA CZASTKI':'swiat.swiat.granicaZewn',
+  'TOPOLOGIA SENSORY':'swiat.swiat.granicaZewn',
+  'ŚRODEK':'swiat.swiat.granicaWewn','SRODEK':'swiat.swiat.granicaWewn','WORMHOLE TRYB':'swiat.swiat.granicaWewn',
+  'PROMIEŃ':'swiat.swiat.promien','PROMIEN':'swiat.swiat.promien',
+  'WORMHOLE':'swiat.swiat.promienWewn',
+  'BROWN':'swiat.tryby.brown','BROWN NOGA':'swiat.tryby.brownNoga',
+  'OBSERWATOR':'swiat.tryby.powiazZoom',
+  'AMANDA':'swiat.amanda.tryb','AMANDA INTERWAŁ':'swiat.amanda.interwal',
+  'AMANDA INTERWAL':'swiat.amanda.interwal',
+  'AMANDA BITY':'swiat.amanda.bity','AMANDA DNA':'swiat.amanda.dna',
+  'AMANDA SENSOR':'swiat.amanda.sensor','AMANDA ŻYCIE':'swiat.amanda.zycie',
+  'AMANDA ZYCIE':'swiat.amanda.zycie',
+  'AUDIO GAZ':'audio.glowne.gaz','AUDIO SIŁA':'audio.glowne.sila',
+  'AUDIO SILA':'audio.glowne.sila','AUDIO WYGŁADZENIE':'audio.glowne.wygladzenie',
+  'AUDIO WYGLADZENIE':'audio.glowne.wygladzenie','AUDIO NUTA':'audio.glowne.onsetNuta',
+  'POWIĄŻ':'audio.glowne.powiaz','POWIAZ':'audio.glowne.powiaz',
+  'CZĄSTKI NA GAZ':'swiat.symulacja.czastkiNaGaz','CZASTKI NA GAZ':'swiat.symulacja.czastkiNaGaz',
   // BITMAP/BITMAP DNA — aliasy USUNIĘTE
 };
 
 const TERM_GAS = {
-  'CZĄSTKI':'particleCount','CZASTKI':'particleCount',
-  'KOLOR':'color',
-  'DNA':'f.dna','BITY':'f.bits',
+  'CZĄSTKI':'tozsamosc.czastki','CZASTKI':'tozsamosc.czastki',
+  'KOLOR':'tozsamosc.kolor',
+  'DNA':'pole.regula','BITY':'pole.bity',
   // SENSOR preset/scale — usunięte (drzewo zastępuje)
-  'WAGA DNA':'s.wDna','WAGA ŚLAD':'s.wTrail','WAGA SLAD':'s.wTrail',
-  'NORMALIZUJ':'s.normDna','TRYB ŚLADU':'s.trailMode','TRYB SLADU':'s.trailMode',
-  'CZUJNIK ZERA':'s.zeroSense',
-  'JA':'s.selfBias','NIE JA':'s.otherBias','NIC':'s.emptyBias',
-  'PRĘDKOŚĆ':'m.speed','PREDKOSC':'m.speed',
-  'ŻYCIE':'m.lifespan','ZYCIE':'m.lifespan',
-  'KROK':'b.stepFraction','CIAŁO':'b.bodyRange','CIALO':'b.bodyRange',
-  'PRÓG':'b.threshold','PROG':'b.threshold',
-  'WIEK ZANIK':'b.ageFade',
-  'PRZEZROCZYSTOŚĆ':'b.opacity','PRZEZROCZYSTOSC':'b.opacity',
-  'ŻYCIE PRESET':'life.preset','ZYCIE PRESET':'life.preset',
-  'ŻYCIE TRYB':'life.mode','ZYCIE TRYB':'life.mode',
-  'ŚMIERĆ':'life.onDeath','SMIERC':'life.onDeath',
-  'NARODZINY':'life.birth','SPAWN':'life.spawnRate',
-  'ZACHOWANIE':'d.beh','SPAWN TRYB':'l.mode','TRYB SPAWNU':'l.mode',
-  'EMITER X':'p.x','EMITER Y':'p.y',
-  'KIERUNEK':'reversed','CZAS':'reversed',
-  'WSPÓLNOTA':'wspolnota','WSPOLNOTA':'wspolnota',
-  'ROZMIAR':'particleSize','ROZMIAR CZĄSTKI':'particleSize','ROZMIAR CZASTKI':'particleSize',
+  'WAGA DNA':'czucie.wagaDna','WAGA ŚLAD':'czucie.wagaSladu','WAGA SLAD':'czucie.wagaSladu',
+  'NORMALIZUJ':'czucie.normalizujDna','TRYB ŚLADU':'czucie.trybSladu','TRYB SLADU':'czucie.trybSladu',
+  'CZUJNIK ZERA':'czucie.czujnikZera',
+  'JA':'decyzja.chceSwoich','NIE JA':'decyzja.chceObcych','NIC':'decyzja.chcePustki',
+  'PRĘDKOŚĆ':'ruch.predkosc','PREDKOSC':'ruch.predkosc',
+  'ŻYCIE':'zycie.dlugoscZycia','ZYCIE':'zycie.dlugoscZycia',
+  'KROK':'ruch.krok','CIAŁO':'forma.glebokoscCiala','CIALO':'forma.glebokoscCiala',
+  'PRÓG':'decyzja.progGrawitacji','PROG':'decyzja.progGrawitacji',
+  'WIEK ZANIK':'ksztalt.zanikZWiekiem',
+  'PRZEZROCZYSTOŚĆ':'ksztalt.przezroczystosc','PRZEZROCZYSTOSC':'ksztalt.przezroczystosc',
+  'ŻYCIE PRESET':'zycie.preset','ZYCIE PRESET':'zycie.preset',
+  'ŻYCIE TRYB':'zycie.tryb','ZYCIE TRYB':'zycie.tryb',
+  'ŚMIERĆ':'zycie.poSmierci','SMIERC':'zycie.poSmierci',
+  'NARODZINY':'zycie.narodziny','SPAWN':'zycie.tempoSpawnu',
+  'ZACHOWANIE':'decyzja.zachowanie','SPAWN TRYB':'zycie.trybSpawnu','TRYB SPAWNU':'zycie.trybSpawnu',
+  'EMITER X':'emiter.x','EMITER Y':'emiter.y',
+  'KIERUNEK':'decyzja.kierunekCzasu','CZAS':'decyzja.kierunekCzasu',
+  'WSPÓLNOTA':'pole.wspolnota','WSPOLNOTA':'pole.wspolnota',
+  'ROZMIAR':'ksztalt.rozmiar','ROZMIAR CZĄSTKI':'ksztalt.rozmiar','ROZMIAR CZASTKI':'ksztalt.rozmiar',
   // ROZMIAR ENERGIA/WIEK — usunięte (drzewo zastąpi)
-  'KSZTAŁT':'particleShape','KSZTALT':'particleShape',
+  'KSZTAŁT':'ksztalt.ksztalt','KSZTALT':'ksztalt.ksztalt',
   // ── DRZEWO sensorów ─────────────────────────────────────────
-  'DRZEWO':'s.tree.enabled',
-  'DRZEWO GŁĘBOKOŚĆ':'s.tree.depth','DRZEWO GLEBOKOSC':'s.tree.depth',
-  'DRZEWO KĄT':'s.tree.spread','DRZEWO KAT':'s.tree.spread',
-  'DRZEWO DŁUGOŚĆ':'s.tree.length','DRZEWO DLUGOSC':'s.tree.length',
-  'DRZEWO SKALA':'s.tree.scale',
-  'DRZEWO PODKĄT':'s.tree.subAngle','DRZEWO PODKAT':'s.tree.subAngle',
-  'DRZEWO OBRÓT':'s.tree.rotation','DRZEWO OBROT':'s.tree.rotation',
-  'DRZEWO MASKA':'s.tree.mask',
-  'DRZEWO HEADING':'s.tree.spawnHeading','DRZEWO SPAWN':'s.tree.spawnHeading',
-  'DRZEWO FORMA':'s.tree.renderDepth','FORMA GŁĘBOKOŚĆ':'s.tree.renderDepth','FORMA GLEBOKOSC':'s.tree.renderDepth',
-  'DRZEWO RENDER':'s.tree.drawMode','FORMA RENDER':'s.tree.drawMode','RYSUJ':'s.tree.drawMode',
-  'SKRĘT':'s.tree.twist','SKRET':'s.tree.twist',
-  'KOPIE':'s.tree.copies','MANDALA':'s.tree.copies','DRZEWO KOPIE':'s.tree.copies',
+  'DRZEWO':'forma.wlacz',
+  'DRZEWO GŁĘBOKOŚĆ':'forma.glebokoscCzucia','DRZEWO GLEBOKOSC':'forma.glebokoscCzucia',
+  'DRZEWO KĄT':'forma.kat','DRZEWO KAT':'forma.kat',
+  'DRZEWO DŁUGOŚĆ':'forma.dlugosc','DRZEWO DLUGOSC':'forma.dlugosc',
+  'DRZEWO SKALA':'forma.skala',
+  'DRZEWO PODKĄT':'forma.podkat','DRZEWO PODKAT':'forma.podkat',
+  'DRZEWO OBRÓT':'forma.obrot','DRZEWO OBROT':'forma.obrot',
+  'DRZEWO MASKA':'forma.maska',
+  'DRZEWO HEADING':'forma.headingSpawnu','DRZEWO SPAWN':'forma.headingSpawnu',
+  'DRZEWO FORMA':'forma.glebokoscRenderu','FORMA GŁĘBOKOŚĆ':'forma.glebokoscRenderu','FORMA GLEBOKOSC':'forma.glebokoscRenderu',
+  'DRZEWO RENDER':'forma.render','FORMA RENDER':'forma.render','RYSUJ':'forma.render',
+  'SKRĘT':'forma.skret','SKRET':'forma.skret',
+  'KOPIE':'forma.kopie','MANDALA':'forma.kopie','DRZEWO KOPIE':'forma.kopie',
 };
 
 // Aliasy wartości — level 4 operacje + booleans
@@ -12760,7 +12761,7 @@ function termExecute(rawLine) {
     const nameTokens = rr.slice(0, opIdx);
     const lookup = gi >= 0 ? TERM_GAS : TERM_GLOBAL;
     const found2 = termLookupParam(nameTokens, lookup);
-    const paramId = found2 ? (gi >= 0 ? `g${gi}.${found2.id}` : found2.id)
+    const paramId = found2 ? (gi >= 0 ? `gaz${gi}.${found2.id}` : found2.id)
                            : (nameTokens.length === 1 && REG.params[nameTokens[0].toLowerCase()] ? nameTokens[0].toLowerCase() : null);
     if (!paramId || !REG.params[paramId]) {
       termPush(`✗ JEŻELI — nieznany parametr "${nameTokens.join(' ')}"`, 'err'); return;
@@ -13084,7 +13085,7 @@ function termExecute(rawLine) {
   let paramId = null;
   const found = termLookupParam(nameTokens, lookup);
   if (found) {
-    paramId = gasIndex >= 0 ? `g${gasIndex}.${found.id}` : found.id;
+    paramId = gasIndex >= 0 ? `gaz${gasIndex}.${found.id}` : found.id;
   }
 
   // Fallback: bezpośredni id silnikowy (np. g0.f.dna, sim.decay)
@@ -13806,14 +13807,14 @@ function drawTerminalPanel(ui) {
 // Wydzielone z Symulator → Tryby. Włącznik + parametry auto-tuningu.
 // ══════════════════════════════════════════════════════════════════════
 function drawAmandaPanel(ui){
-  ui.row('sim.amanda', REG.params['sim.amanda']);
+  ui.row('swiat.amanda.tryb', REG.params['swiat.amanda.tryb']);
   if(simState.amandaMode){
     if(ui.section('amanda.cycle','Cykle automatyczne · core',UI_COLORS.amanda)){
-      ui.row('sim.amandaInterval', REG.params['sim.amandaInterval']);
-      ui.row('sim.amandaBits',     REG.params['sim.amandaBits']);
-      ui.row('sim.amandaDna',      REG.params['sim.amandaDna']);
-      ui.row('sim.amandaSensor',   REG.params['sim.amandaSensor']);
-      ui.row('sim.amandaLife',     REG.params['sim.amandaLife']);
+      ui.row('swiat.amanda.interwal', REG.params['swiat.amanda.interwal']);
+      ui.row('swiat.amanda.bity',     REG.params['swiat.amanda.bity']);
+      ui.row('swiat.amanda.dna',      REG.params['swiat.amanda.dna']);
+      ui.row('swiat.amanda.sensor',   REG.params['swiat.amanda.sensor']);
+      ui.row('swiat.amanda.zycie',     REG.params['swiat.amanda.zycie']);
     }
   }
 }
@@ -14055,14 +14056,14 @@ function drawEnvironmentPanel(ui){
 // Brand color = ten który wybierze user; wszystko derywowane parametrycznie.
 function drawUiPanel(ui){
   if(ui.section('mode', tx('Tryb · core'), UI_COLORS.controls)){
-    ui.row('ui.mode', REG.params['ui.mode']);
-    ui.row('ui.lang', REG.params['ui.lang']);
+    ui.row('ui.tryb.motyw', REG.params['ui.tryb.motyw']);
+    ui.row('ui.tryb.jezyk', REG.params['ui.tryb.jezyk']);
   }
   if(ui.section('palette', tx('Paleta · core'), UI_COLORS.controls)){
-    ui.row('ui.palette.hue',        REG.params['ui.palette.hue']);
-    ui.row('ui.palette.contrast',   REG.params['ui.palette.contrast']);
-    ui.row('ui.palette.saturation', REG.params['ui.palette.saturation']);
-    ui.row('ui.palette.lightness',  REG.params['ui.palette.lightness']);
+    ui.row('ui.paleta.hue',        REG.params['ui.paleta.hue']);
+    ui.row('ui.paleta.kontrast',   REG.params['ui.paleta.kontrast']);
+    ui.row('ui.paleta.saturacja', REG.params['ui.paleta.saturacja']);
+    ui.row('ui.paleta.jasnosc',  REG.params['ui.paleta.jasnosc']);
     ui.display(tx('Tryb edytowany'), themeState.dark ? tx('Ciemny') : tx('Jasny'));
   }
   if(ui.section('presets', tx('Presety · szybki start'), UI_COLORS.controls)){
@@ -14088,7 +14089,7 @@ function drawUiPanel(ui){
     if(a2 >= 0) ap(PRESETS_B[a2]);
   }
   if(ui.section('meta', tx('Meta · core'), UI_COLORS.controls)){
-    ui.row('ui.demoMode', REG.params['ui.demoMode']);
+    ui.row('ui.meta.demo', REG.params['ui.meta.demo']);
     ui.display(tx('Status'), PALETTE_STATE.demoMode ? '🎬 Demo aktywny' : tx('Normalny'));
   }
 }
