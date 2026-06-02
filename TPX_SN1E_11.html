@@ -7402,8 +7402,11 @@ function inputTick(){
   // i tak nie zostaje na kolejną klatkę)
   if(Input._rightConsumed){ Input.rightClick = false; Input._rightConsumed = false; }
   if(Input.rightClick) Input._rightConsumed = true;
-  // Reset globalnego dropdown rect — będzie ustawiony przez _drawDD jeśli któryś otwarty
-  _dropdownActiveRect = null;
+  // Dropdown rect: zachowaj rect z POPRZEDNIEJ klatki do hit-testu (_dropdownActiveRect),
+  // a bieżący zbieraj do _dropdownNextRect. Inaczej element pod dropdownem (rysowany PRZED
+  // overlayem dropdownu) nie widziałby rect w tej samej klatce → click-leak.
+  _dropdownActiveRect = _dropdownNextRect;
+  _dropdownNextRect = null;
 }
 
 // Globalny rect aktualnie otwartego dropdownu (w canvas-space).
@@ -7411,6 +7414,7 @@ function inputTick(){
 // kursor który jest WEWNĄTRZ tego rect — bo to "teren dropdownu", nie ich.
 // Zapobiega click-leak (klik na opcję listy nie aktywuje elementu pod spodem).
 let _dropdownActiveRect = null;
+let _dropdownNextRect = null;
 function _cursorInDropdown(globalX, globalY){
   if(!_dropdownActiveRect) return false;
   const r = _dropdownActiveRect;
@@ -8489,7 +8493,7 @@ class LabUI {
       // Realnie body już się narysowało, więc fix musi działać przez globalny flag
       // który body sprawdza ZANIM zarejestruje hover. Ustawiamy go i będziemy
       // sprawdzać w masterach — patrz Components.* i isHov.
-      _dropdownActiveRect = { x: clX + this._winX, y: clY + this._winY + this._titleH, w: d.w, h: h };
+      _dropdownNextRect = { x: clX + this._winX, y: clY + this._winY + this._titleH, w: d.w, h: h };
     }
     
     // Cień samego dropdownu, żeby odstawał nad resztą UI
@@ -11084,14 +11088,6 @@ function drawGasPanel(ui){
   const gasWin = winManager.get('gas');
   if(gasWin) gasWin.title = `${tx('Gazy')} ${GAS_NAMES[gi]}  (${gi+1}/${simState.layerCount})`;
 
-  // Gas nav ← → buttons (inside content area)
-  const btnW=22, btnH=18;
-  const bRx = ui.W - ui.p - btnW;
-  const bLx = bRx - btnW - 4;
-  if(ui.btn('', bLx, ui.y, btnW, btnH, ICONS.chLeft)){  selectedLayer=(gi-1+simState.layerCount)%simState.layerCount; updateSensorViz(); }
-  if(ui.btn('', bRx, ui.y, btnW, btnH, ICONS.chRight)){ selectedLayer=(gi+1)%simState.layerCount; updateSensorViz(); }
-  ui.y += btnH + 4;
-
   // Lista gazów: [suwak ile] → [Dodaj/Duplikuj/Usuń] → [gazy buttonGroup]
   if(ui.section('g.manage','Lista gazów', gasColor)){
     ui.row('gaz.lista.ile', REG.params['gaz.lista.ile']);
@@ -11640,27 +11636,6 @@ function drawDebugPanel(ui){
 }
 
 function drawControlsPanel(ui){
-  // Losuj — przeniesione ze Środowiska. LPM: losuj. PPM: menu (Przebuduj/Losuj/Tasuj).
-  {
-    const bw = ui.W - ui.p*2, bh = 24, bx = ui.p, by = ui.y;
-    const hov = ui.isHov(bx, by, bw, bh);
-    if(ui.btn(tx('Losuj'), bx, by, bw, bh, ICONS.losuj)){
-      writeLayerData(true); randomizeEmitters();
-      _logBibliaEvent({ gasIdx:null, cardId:null, lineIdx:null, raw:`LOSUJ #${sessionSeedHex()}`, source:'INTERFACE' });
-    }
-    if(hov && Input.rightClick){
-      Input._rightConsumed = true;
-      _contextMenu.open([
-        { label: tx('Przebuduj'), action: ()=>{ rebuildDebounced(0);
-            _logBibliaEvent({ gasIdx:null, cardId:null, lineIdx:null, raw:'PRZEBUDUJ', source:'INTERFACE' }); } },
-        { label: tx('Losuj'), action: ()=>{ writeLayerData(true); randomizeEmitters();
-            _logBibliaEvent({ gasIdx:null, cardId:null, lineIdx:null, raw:`LOSUJ #${sessionSeedHex()}`, source:'INTERFACE' }); } },
-        { label: tx('Tasuj'), action: ()=>{ resetParticles();
-            _logBibliaEvent({ gasIdx:null, cardId:null, lineIdx:null, raw:'TASUJ', source:'INTERFACE' }); } },
-      ], Input.rightX, Input.rightY);
-    }
-    ui.y += bh + 6;
-  }
   if(ui.section('ctrl.keys', 'Skróty', UI_COLORS.controls)){
     ui.display('MMB drag',  tx('pan widoku'));
     ui.display('Scroll',    tx('zoom'));
@@ -13976,6 +13951,17 @@ function drawSimBar(ui){
     { icon: ICONS.nagraj || ICONS.rec || ICONS.debog,
       active: recState?.mode === 'recording',
       act: () => { recState?.mode === 'recording' ? recStop() : recStart(); } },
+    { icon: ICONS.losuj,
+      act: () => { writeLayerData(true); randomizeEmitters();
+        _logBibliaEvent({ gasIdx:null, cardId:null, lineIdx:null, raw:`LOSUJ #${sessionSeedHex()}`, source:'INTERFACE' }); },
+      actR: () => _contextMenu.open([
+        { label: tx('Przebuduj'), action: ()=>{ rebuildDebounced(0);
+            _logBibliaEvent({ gasIdx:null, cardId:null, lineIdx:null, raw:'PRZEBUDUJ', source:'INTERFACE' }); } },
+        { label: tx('Losuj'), action: ()=>{ writeLayerData(true); randomizeEmitters();
+            _logBibliaEvent({ gasIdx:null, cardId:null, lineIdx:null, raw:`LOSUJ #${sessionSeedHex()}`, source:'INTERFACE' }); } },
+        { label: tx('Tasuj'), action: ()=>{ resetParticles();
+            _logBibliaEvent({ gasIdx:null, cardId:null, lineIdx:null, raw:'TASUJ', source:'INTERFACE' }); } },
+      ], Input.rightX, Input.rightY) },
   ];
 
   let cy = 4;
@@ -14005,6 +13991,7 @@ function drawSimBar(ui){
     const col = item.active ? '#fff' : item.dim ? ui.T.dim : ui.T.text;
     drawIcon(ctx, item.icon, PAD_X, cy + (ITEM_H - ICON_SIZE)/2, ICON_SIZE, col);
     if(hov && Input.click) item.act();
+    if(hov && Input.rightClick && item.actR){ Input._rightConsumed = true; item.actR(); }
     cy += ITEM_H + 2;
   }
   ui.y = cy + 4;
@@ -14240,7 +14227,7 @@ function drawCanvasUI(){
       // pierwsza klatka po otwarciu używa d.x/d.y wprost
       const dX = (d.clampedX ?? d.x) + win._ui._winX;
       const dY = (d.clampedY ?? d.y) + win._ui._winY + win._ui._titleH;
-      _dropdownActiveRect = { x: dX, y: dY, w: d.w, h: ddH };
+      _dropdownNextRect = { x: dX, y: dY, w: d.w, h: ddH };
       break;
     }
     ensureWins();
@@ -14251,6 +14238,27 @@ function drawCanvasUI(){
     const sessionWin = winManager.get('session');
     if(sessionWin) sessionWin.title = `Sesja    ${sessionRec.states.length}`;
     winManager.render(uiCtx);
+
+    // PPM w pustym obszarze symulatora (żadne okno nie złapało kliku) → menu ogólne.
+    // Kluczowe dla mobile: long-press = PPM. Daje "pokaż/chowaj interfejs" pod palcem.
+    if(Input.rightClick && !Input._rightConsumed){
+      Input._rightConsumed = true;
+      _contextMenu.open([
+        { label: tx(simState.hideHud ? 'Pokaż interfejs' : 'Schowaj interfejs'),
+          action: ()=>{ simState.hideHud = !simState.hideHud; applyHudVisibility(); renderUI(); } },
+        { label: tx('Pauza / graj'),
+          action: ()=>{ simState.paused = !simState.paused; } },
+        '---',
+        { label: tx('Losuj'),
+          action: ()=>{ writeLayerData(true); randomizeEmitters();
+            _logBibliaEvent({ gasIdx:null, cardId:null, lineIdx:null, raw:`LOSUJ #${sessionSeedHex()}`, source:'INTERFACE' }); } },
+        { label: tx('Resetuj widok'),
+          action: ()=>{ if(typeof fitToView === 'function') fitToView(); } },
+        '---',
+        { label: 'tempolux.life', hint: '↗',
+          action: ()=>{ window.open('https://www.tempolux.life', '_blank'); } },
+      ], Input.rightX, Input.rightY);
+    }
 
     // Sync DOM overlays — zawsze, niezależnie od tego który panel jest aktywny
     termSyncInput();
