@@ -200,16 +200,16 @@ const RULES_PER_GAS = 8;                  // reguły cząstki — stała pula pe
 // Parametry cząstki dostępne w warunkach reguł (lewa strona / RHS param)
 // Indeks = pozycja w enumie WGSL. NIE zmieniać kolejności (zapisywane w .light).
 const RULE_PARAMS = [
-  {id:'energia',   wgsl:0, label:'Energia'},
-  {id:'wiek',      wgsl:1, label:'Wiek'},
-  {id:'charakter', wgsl:2, label:'Charakter'},
-  {id:'pamiec',    wgsl:3, label:'Pamięć'},
-  {id:'anxiety',   wgsl:4, label:'Niepokój'},
-  {id:'predkosc',  wgsl:5, label:'Prędkość'},
-  {id:'glos',      wgsl:6, label:'Głos'},
-  {id:'x',         wgsl:7, label:'Pozycja X'},
-  {id:'y',         wgsl:8, label:'Pozycja Y'},
-  {id:'zycie',     wgsl:9, label:'Życie'},
+  {id:'energia',   wgsl:0, label:'Energia',   range:[0,1]},
+  {id:'wiek',      wgsl:1, label:'Wiek',      range:[0,15]},
+  {id:'charakter', wgsl:2, label:'Charakter', range:[-1,1]},
+  {id:'pamiec',    wgsl:3, label:'Pamięć',    range:[0,1]},
+  {id:'anxiety',   wgsl:4, label:'Niepokój',  range:[0,1]},
+  {id:'predkosc',  wgsl:5, label:'Prędkość',  range:[0,0.02]},
+  {id:'glos',      wgsl:6, label:'Głos',      range:[0,1]},
+  {id:'x',         wgsl:7, label:'Pozycja X', range:[0,1]},
+  {id:'y',         wgsl:8, label:'Pozycja Y', range:[0,1]},
+  {id:'zycie',     wgsl:9, label:'Życie',     range:[0,15]},
 ];
 const RULE_OPS = ['>', '<', '>=', '<=', '==', '!='];   // wgsl idx = pozycja
 const RULE_ACTIONS = [
@@ -6407,10 +6407,13 @@ function registerRuleParams(){
       regParam({id:`gaz${gi}.regula${ri}.progTryb`,label:'Próg vs',type:'list',opts:['Stała','Parametr'],
         unit:'list', limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'0=próg stały, 1=próg = inny parametr cząstki' },
         get:()=>rule().rhsMode, set:v=>{ rule().rhsMode=v|0; changed(); renderUI(); }});
-      regParam({id:`gaz${gi}.regula${ri}.progWartosc`,label:'Wartość progu',type:'number',min:-200,max:200,step:1,
-        unit:'bias', limits:{ logical:{min:-2,max:+2}, technical:{min:-2,max:+2}, note:'próg porównania jako stała (gdy rhsMode=0)' },
-        fmt:v=>(v/100).toFixed(2),
-        get:()=>Math.round((rule().rhsVal??0.5)*100), set:v=>{ rule().rhsVal=v/100; changed(); }});
+      regParam({id:`gaz${gi}.regula${ri}.progWartosc`,label:'Wartość progu',type:'number',
+        min:()=>{ const r=RULE_PARAMS[rule().param]?.range; return r?r[0]:-2; },
+        max:()=>{ const r=RULE_PARAMS[rule().param]?.range; return r?r[1]:2; },
+        step:()=>{ const r=RULE_PARAMS[rule().param]?.range; const span=r?(r[1]-r[0]):4; return span<=2?0.01:(span<=30?0.1:1); },
+        unit:'world', limits:{ note:'próg porównania jako stała (gdy rhsMode=0); zakres dziedziczony z wybranego parametru' },
+        fmt:v=>{ const r=RULE_PARAMS[rule().param]?.range; const span=r?(r[1]-r[0]):4; return span<=2?(+v).toFixed(2):(span<=30?(+v).toFixed(1):String(Math.round(v))); },
+        get:()=>rule().rhsVal??0.5, set:v=>{ rule().rhsVal=v; changed(); }});
       regParam({id:`gaz${gi}.regula${ri}.progParam`,label:'Próg param',type:'list',opts:RULE_PARAMS.map(p=>p.label),
         unit:'list', limits:{ note:'który parametr cząstki użyć jako próg (gdy rhsMode=1)' },
         get:()=>rule().rhsParam, set:v=>{ rule().rhsParam=v|0; changed(); }});
@@ -8404,7 +8407,7 @@ class LabUI {
       x: x3, y: barY, w: this.wCtrl, h: barH,
       cursorX: lx, cursorY: ly,
       globalX: Input.x, globalY: Input.y,
-      value: val, min, max, step: param.step,
+      value: val, min, max, step: (typeof param.step==='function' ? param.step() : param.step),
       mode,
       id,
       activeId: this.activeId,
@@ -11520,9 +11523,8 @@ function drawRulesPanel(ui){
   const g = simState.gases[gi];
   ensureGasRules(g);
 
-  // Vote ratio tego gazu — żywy podgląd
-  const vr = _voteRatios[gi];
-  ui.display(`Gaz ${gi+1}`, vr ? `głos TAK: ${(vr.ratio*100).toFixed(0)}%` : 'głos: —');
+  // Zaznaczony gaz — swatch koloru zamiast ad-hoc "Gaz 1 / głos TAK"
+  ui.display('Gaz', GAS_NAMES[gi], simState.gases[gi]?.color);
 
   const act0 = ui.buttonGroup([
     {label:'Przykłady'},
@@ -11531,8 +11533,8 @@ function drawRulesPanel(ui){
   if(act0 === 0) loadFactoryRules(gi);
   if(act0 === 1){ g.rules.forEach(r=>Object.assign(r, createDefaultRule())); writeRuleData(); }
 
-  // ── Jedna sekcja REGUŁY: lista 8 reguł, każda zwijalna do wiersza-podsumowania ──
-  if(ui.section('rules.list','Reguły', UI_COLORS.gas)){
+  // Lista 8 reguł bezpośrednio (bez sekcji-wrappera) — każda zwijalna.
+  {
     for(let i = 0; i < RULES_PER_GAS; i++){
       const r   = g.rules[i];
       const pre = `gaz${gi}.regula${i}`;
