@@ -7354,9 +7354,10 @@ window.addEventListener('pointerdown', e => {
   Input.x = e.clientX; Input.y = e.clientY; Input.isDown = true;
   Input._downButton = e.button; // 0=lewy, 2=prawy — by clicked ignorował PPM
   const consumedByWin = winManager.onPointerDown(e.clientX, e.clientY);
-  // Jeśli klik trafił w title bar (zaczął drag), kasujemy też Input.click
-  // żeby content okna nie zinterpretował tego jako swojego kliknięcia.
-  if(consumedByWin && winManager._drag){
+  // Klik w pasek tytułu POZA action cells (czyli strefa drag) → zjedz Input.click,
+  // żeby treść okna pod spodem nie złapała kliku. Action cells (min/close) NIE są
+  // konsumowane — one działają właśnie przez Input.click.
+  if(consumedByWin && winManager._lastHitTitle && !winManager._lastHitAction){
     Input._titleBarConsumed = true;
   }
 });
@@ -7371,6 +7372,8 @@ window.addEventListener('contextmenu', e => {
   Input.rightClick = true;
   Input.rightX = e.clientX;
   Input.rightY = e.clientY;
+  // Czy PPM trafił w jakieś widoczne okno? Jeśli nie — to "pusty obszar" → menu ogólne.
+  Input._rightOverWin = !!(winManager.hitTest && winManager.hitTest(e.clientX, e.clientY));
   if(typeof renderUI === 'function') renderUI();
 });
 
@@ -7397,11 +7400,12 @@ function inputTick(){
   Input.clicked = Input.isDown && !Input.wasDown && Input._downButton !== 2;
   Input.wasDown = Input.isDown;
   Input._clickConsumed = false;
-  // rightClick jest one-shot: ustawiany przez event handler, kasowany po klatce
-  // (jeśli nikt nie obsłużył przez `if(Input.rightClick) { ...; Input.rightClick = false; }`,
-  // i tak nie zostaje na kolejną klatkę)
-  if(Input._rightConsumed){ Input.rightClick = false; Input._rightConsumed = false; }
-  if(Input.rightClick) Input._rightConsumed = true;
+  // rightClick żyje przez CAŁĄ klatkę i kasuje się na początku następnej.
+  // Komponenty/okna które obsłużą PPM ustawiają Input._rightConsumed = true;
+  // handler obszaru symulatora (na końcu drawCanvasUI) odpala gdy nikt nie skonsumował.
+  if(Input._rightHandledLastFrame){ Input.rightClick = false; Input._rightHandledLastFrame = false; }
+  if(Input.rightClick) Input._rightHandledLastFrame = true;
+  Input._rightConsumed = false;
   // Dropdown rect: zachowaj rect z POPRZEDNIEJ klatki do hit-testu (_dropdownActiveRect),
   // a bieżący zbieraj do _dropdownNextRect. Inaczej element pod dropdownem (rysowany PRZED
   // overlayem dropdownu) nie widziałby rect w tej samej klatce → click-leak.
@@ -7950,6 +7954,25 @@ const _contextMenu = {
   }
 };
 
+// ── SIM-AREA CONTEXT MENU — PPM na pustym tle (działa też przy schowanym UI) ──
+function _openSimContextMenu(x, y){
+  _contextMenu.open([
+    { label: tx(simState.hideHud ? 'Pokaż interfejs' : 'Schowaj interfejs'),
+      action: ()=>{ simState.hideHud = !simState.hideHud; applyHudVisibility(); renderUI(); } },
+    { label: tx('Pauza / graj'),
+      action: ()=>{ simState.paused = !simState.paused; } },
+    '---',
+    { label: tx('Losuj'),
+      action: ()=>{ writeLayerData(true); randomizeEmitters();
+        _logBibliaEvent({ gasIdx:null, cardId:null, lineIdx:null, raw:`LOSUJ #${sessionSeedHex()}`, source:'INTERFACE' }); } },
+    { label: tx('Resetuj widok'),
+      action: ()=>{ if(typeof fitToView === 'function') fitToView(); } },
+    '---',
+    { label: 'tempolux.life', hint: '↗',
+      action: ()=>{ window.open('https://www.tempolux.life', '_blank'); } },
+  ], x, y);
+}
+
 // ── PARAM CONTEXT MENU — items per param ──────────────────────────────────
 // Wywoływane przez LabUI._slider/_switch/_list gdy right-click na rowie.
 function _openParamContextMenu(paramId, x, y){
@@ -8143,6 +8166,33 @@ class LabUI {
     }
     this.y += h + 4;
     return isOpen;
+  }
+
+  // Master klocek wiersza reguły: [tag] [● on/off] [podsumowanie] [chevron].
+  // Klik w cały wiersz = toggle rozwinięcia. Zwraca true gdy kliknięto.
+  ruleHeader(tag, summary, isOn, isExpanded, accent){
+    const ctx = this.ctx, p = this.p, h = 22, w = this.W - p*2;
+    const hov = this.isHov(p, this.y, w, h) && !this.dropdown && this._isTopmost;
+    const y = this.y;
+    // tło wiersza
+    ctx.fillStyle = hov ? this.T.rowHov : (isExpanded ? this.T.rowHov : 'transparent');
+    if(hov || isExpanded){ ctx.beginPath(); ctx.roundRect(p, y, w, h, LAYOUT.btnR); ctx.fill(); }
+    // tag R{n}
+    ctx.fillStyle = accent || this.T.text;
+    ctx.font = '600 11px "Inter",system-ui,sans-serif'; ctx.textAlign = 'left';
+    ctx.fillText(tag, p + 8, y + 15);
+    // kropka on/off
+    ctx.beginPath(); ctx.arc(p + 34, y + h/2, 3.5, 0, Math.PI*2);
+    ctx.fillStyle = isOn ? (accent || UI_COLORS.gas) : this.T.dim; ctx.fill();
+    // podsumowanie
+    ctx.fillStyle = isOn ? this.T.text : this.T.dim;
+    ctx.font = '11px "Inter",system-ui,sans-serif';
+    const maxChars = Math.floor((w - 80) / 6);
+    ctx.fillText((summary||'').substring(0, maxChars), p + 46, y + 15);
+    // chevron
+    drawIcon(ctx, isExpanded ? ICONS.chDown : ICONS.chRight, p + w - 22, y + (h-14)/2, 14, this.T.dim);
+    this.y += h + 2;
+    return hov && Input.click;
   }
 
   gasTabs(gases, selected){
@@ -9481,19 +9531,7 @@ class FloatWin {
       ctx.fill();
     }
 
-    // separator between title area and action cells
-    ctx.strokeStyle = 'rgba(255,255,255,0.16)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(collapseX, y + 6);
-    ctx.lineTo(collapseX, y + h - 6);
-    ctx.stroke();
-    if(canClose){
-      ctx.beginPath();
-      ctx.moveTo(closeX, y + 6);
-      ctx.lineTo(closeX, y + h - 6);
-      ctx.stroke();
-    }
+    // (separatory pionowe między przyciskami usunięte — czystszy header)
 
     // Explicit icons: chevron from icon list, x from icon list.
     drawIcon(ctx, collapsed ? ICONS.chRight : ICONS.chDown, collapseX + (collapseW - 16)/2, y + (h - 16)/2, 16, contentColor);
@@ -9552,10 +9590,14 @@ class FloatWin {
     ctx.beginPath(); ctx.roundRect(this.x, this.y, this.totalW, this.visibleH, LAYOUT.borderR); ctx.fill();
     ctx.restore();
 
-    // 2. Maska CLIPPINGOWA i Rysowanie zawartości 
+    // 2. Maska CLIPPINGOWA i Rysowanie zawartości
     if(!this.collapsed){
       ctx.save();
-      ctx.beginPath(); ctx.roundRect(this.x, this.y, this.totalW, this.visibleH, LAYOUT.borderR); ctx.clip();
+      // Clip TYLKO obszaru contentu (poniżej headera) — content nie wchodzi pod pasek tytułu.
+      // Górne rogi obszaru contentu proste (zaokrąglenie tylko u dołu okna).
+      const cTop = this.y + this.titleH;
+      const cH   = this.visibleH - this.titleH;
+      ctx.beginPath(); ctx.roundRect(this.x, cTop, this.totalW, cH, [0, 0, LAYOUT.borderR, LAYOUT.borderR]); ctx.clip();
 
       const effectiveMaxH = this.maxH ?? (uiCanvas.height - this.y - this.titleH - 10);
       this._ui.setWindow(this.x, this.y, this.titleH, effectiveMaxH, this.totalW);
@@ -9616,13 +9658,19 @@ const winManager = {
   },
 
   onPointerDown(cx, cy){
+    this._lastHitTitle = false;
+    this._lastHitAction = false;
     const win = this.hitTest(cx, cy);
     if(!win) return false;
     this.bringToFront(win.id);
-    // Drag startuje TYLKO gdy klik na title bar POZA action cells (min/close).
-    // Action cells dostają klik bezpośrednio przez Input.click.
-    if(win.titleBarHit(cx, cy) && !win.actionCellsHit(cx, cy)){
-      this._drag = { win, offX: cx - win.x, offY: cy - win.y };
+    // Klik w pasek tytułu? (obejmuje action cells min/close oraz pole drag)
+    if(win.titleBarHit(cx, cy)){
+      this._lastHitTitle = true;
+      if(win.actionCellsHit(cx, cy)){
+        this._lastHitAction = true;   // X/min — klikalne przez Input.click, NIE drag, NIE consume
+      } else {
+        this._drag = { win, offX: cx - win.x, offY: cy - win.y };  // drag tylko poza przyciskami
+      }
     }
     return true; // consumed
   },
@@ -11483,69 +11531,59 @@ function drawRulesPanel(ui){
   if(act0 === 0) loadFactoryRules(gi);
   if(act0 === 1){ g.rules.forEach(r=>Object.assign(r, createDefaultRule())); writeRuleData(); }
 
-  // Zakładki reguł R1..R8 — buttonGroup master (jednolite z resztą UI)
-  const ruleBtns = [];
-  for(let i = 0; i < RULES_PER_GAS; i++){
-    const r = g.rules[i];
-    const isActive = i === selectedRule;
-    const isOn = r.on && r.action > 0;
-    ruleBtns.push({
-      label: 'R' + (i + 1),
-      active: isActive,
-      // Aktywna z włączoną akcją = kolor "gas" jako wzmocnienie
-      activeColor: isActive ? (isOn ? UI_COLORS.gas : ui.T.acc) : undefined,
-      // Włączona ale nieaktywna = subtelny color
-      color: !isActive && isOn ? UI_COLORS.gas : undefined,
-    });
-  }
-  const rClicked = ui.buttonGroup(ruleBtns);
-  if(rClicked >= 0) selectedRule = rClicked;
+  // ── Jedna sekcja REGUŁY: lista 8 reguł, każda zwijalna do wiersza-podsumowania ──
+  if(ui.section('rules.list','Reguły', UI_COLORS.gas)){
+    for(let i = 0; i < RULES_PER_GAS; i++){
+      const r   = g.rules[i];
+      const pre = `gaz${gi}.regula${i}`;
+      const act = RULE_ACTIONS[r.action];
+      const isOn  = r.on && r.action > 0;
+      const open  = (ui._rulesOpen ||= {});
+      const isExp = open[i] === true;
 
-  const ri = selectedRule;
-  const r = g.rules[ri];
-  const pre = `gaz${gi}.regula${ri}`;
+      // Nagłówek reguły = jeden wiersz: [R{i+1}] [●on/off] [podsumowanie] [chevron]
+      const summary = (isOn && act)
+        ? (()=>{ const lhs=RULE_PARAMS[r.param]?.label||'?'; const opS=RULE_OPS[r.op];
+                 const rhs=r.rhsMode===1?(RULE_PARAMS[r.rhsParam]?.label||'?'):(r.rhsVal).toFixed(2);
+                 let aS=act.label;
+                 if(act.id==='migruj')aS=`Migruj→${r.actTarget+1}`;
+                 else if(act.id==='teleport')aS=`Teleport→${RULE_TELEPORT_OPTS[r.actTarget]||'?'}`;
+                 else if(act.id==='glosuj')aS=RULE_VOTE_OPTS[r.actTarget]||'Głos';
+                 else if(act.needsParam)aS=`${act.label}:${RULE_PARAMS[r.actParam]?.label||'?'}`;
+                 return `${lhs} ${opS} ${rhs} → ${aS}`; })()
+        : (r.on ? 'pusta' : 'wył.');
 
-  ui.row(`${pre}.on`, REG.params[`${pre}.on`]);
-  const act = RULE_ACTIONS[r.action];
+      // Wiersz nagłówka reguły (klik = rozwiń/zwiń)
+      if(ui.ruleHeader(`R${i+1}`, summary, isOn, isExp, isOn ? UI_COLORS.gas : ui.T.dim)){
+        open[i] = !isExp;
+      }
 
-  // ── WARUNEK ──
-  if(ui.section('rule.cond','Jeżeli · warunek', ui.T.acc)){
-    ui.row(`${pre}.param`,   REG.params[`${pre}.param`]);
-    ui.row(`${pre}.op`,      REG.params[`${pre}.op`]);
-    ui.row(`${pre}.rhsMode`, REG.params[`${pre}.rhsMode`]);
-    if(r.rhsMode === 1) ui.row(`${pre}.rhsParam`, REG.params[`${pre}.rhsParam`]);
-    else                ui.row(`${pre}.rhsVal`,   REG.params[`${pre}.rhsVal`]);
-  }
+      if(!isExp) continue;
 
-  // ── AKCJA ──
-  if(ui.section('rule.act','To · akcja', UI_COLORS.gas)){
-    ui.row(`${pre}.action`, REG.params[`${pre}.action`]);
-    if(act){
-      if(act.needsParam) ui.row(`${pre}.actParam`, REG.params[`${pre}.actParam`]);
-      if(act.needsVal)   ui.row(`${pre}.actVal`,   REG.params[`${pre}.actVal`]);
-      if(act.needsTarget){
-        if(act.id === 'migruj')   ui.row(`${pre}.actTargetGas`,  REG.params[`${pre}.actTargetGas`]);
-        else if(act.id === 'teleport') ui.row(`${pre}.actTargetTele`, REG.params[`${pre}.actTargetTele`]);
-        else if(act.id === 'glosuj')   ui.row(`${pre}.actTargetVote`, REG.params[`${pre}.actTargetVote`]);
+      // Rozwinięte: pełna edycja przez rejestr (POPRAWNE polskie id)
+      ui.row(`${pre}.aktywna`,     REG.params[`${pre}.aktywna`]);
+      // JEŻELI
+      ui.row(`${pre}.parametr`,    REG.params[`${pre}.parametr`]);
+      ui.row(`${pre}.operator`,    REG.params[`${pre}.operator`]);
+      ui.row(`${pre}.progTryb`,    REG.params[`${pre}.progTryb`]);
+      if(r.rhsMode === 1) ui.row(`${pre}.progParam`,   REG.params[`${pre}.progParam`]);
+      else                ui.row(`${pre}.progWartosc`, REG.params[`${pre}.progWartosc`]);
+      // TO
+      ui.row(`${pre}.akcja`,       REG.params[`${pre}.akcja`]);
+      if(act){
+        if(act.needsParam) ui.row(`${pre}.akcjaParam`,   REG.params[`${pre}.akcjaParam`]);
+        if(act.needsVal)   ui.row(`${pre}.akcjaWartosc`, REG.params[`${pre}.akcjaWartosc`]);
+        if(act.needsTarget){
+          if(act.id === 'migruj')        ui.row(`${pre}.akcjaGaz`,      REG.params[`${pre}.akcjaGaz`]);
+          else if(act.id === 'teleport') ui.row(`${pre}.akcjaTeleport`, REG.params[`${pre}.akcjaTeleport`]);
+          else if(act.id === 'glosuj')   ui.row(`${pre}.akcjaGlos`,     REG.params[`${pre}.akcjaGlos`]);
+        }
       }
     }
   }
-
-  // Czytelne podsumowanie reguły jednym zdaniem
-  if(r.on && r.action > 0 && act){
-    const lhs = RULE_PARAMS[r.param]?.label || '?';
-    const opS = RULE_OPS[r.op];
-    const rhs = r.rhsMode===1 ? (RULE_PARAMS[r.rhsParam]?.label||'?') : (r.rhsVal).toFixed(2);
-    let actS = act.label;
-    if(act.id==='migruj') actS = `Migruj→gaz ${r.actTarget+1}`;
-    else if(act.id==='teleport') actS = `Teleport→${RULE_TELEPORT_OPTS[r.actTarget]||'?'}`;
-    else if(act.id==='glosuj') actS = RULE_VOTE_OPTS[r.actTarget]||'Głosuj';
-    else if(act.needsParam) actS = `${act.label}: ${RULE_PARAMS[r.actParam]?.label} ${r.actVal.toFixed(2)}`;
-    ui.display('Reguła', `${lhs} ${opS} ${rhs} → ${actS}`);
-  } else {
-    ui.display('Reguła', 'wyłączona / pusta');
-  }
 }
+
+
 
 // ── Panel ANALITYKA ───────────────────────────────────────────────────
 // Agregaty per gaz: liczność, głos, oraz min–średnia–max parametrów cząstek.
@@ -14213,6 +14251,12 @@ function drawCanvasUI(){
       if(document.activeElement && document.activeElement !== document.body){
         document.activeElement.blur();
       }
+      // WYJĄTEK: generic context menu działa nawet przy schowanym UI.
+      // To jedyna droga odsłonięcia interfejsu na mobile (long-press = PPM).
+      if(Input.rightClick && !Input._rightConsumed){
+        Input._rightConsumed = true;
+        _openSimContextMenu(Input.rightX, Input.rightY);
+      }
       return;
     }
     // Pre-pass: znajdź dowolny otwarty dropdown i zarejestruj jego rect globalnie
@@ -14239,25 +14283,10 @@ function drawCanvasUI(){
     if(sessionWin) sessionWin.title = `Sesja    ${sessionRec.states.length}`;
     winManager.render(uiCtx);
 
-    // PPM w pustym obszarze symulatora (żadne okno nie złapało kliku) → menu ogólne.
-    // Kluczowe dla mobile: long-press = PPM. Daje "pokaż/chowaj interfejs" pod palcem.
-    if(Input.rightClick && !Input._rightConsumed){
+    // PPM w pustym obszarze symulatora (poza wszystkimi oknami) → menu ogólne.
+    if(Input.rightClick && !Input._rightConsumed && !Input._rightOverWin){
       Input._rightConsumed = true;
-      _contextMenu.open([
-        { label: tx(simState.hideHud ? 'Pokaż interfejs' : 'Schowaj interfejs'),
-          action: ()=>{ simState.hideHud = !simState.hideHud; applyHudVisibility(); renderUI(); } },
-        { label: tx('Pauza / graj'),
-          action: ()=>{ simState.paused = !simState.paused; } },
-        '---',
-        { label: tx('Losuj'),
-          action: ()=>{ writeLayerData(true); randomizeEmitters();
-            _logBibliaEvent({ gasIdx:null, cardId:null, lineIdx:null, raw:`LOSUJ #${sessionSeedHex()}`, source:'INTERFACE' }); } },
-        { label: tx('Resetuj widok'),
-          action: ()=>{ if(typeof fitToView === 'function') fitToView(); } },
-        '---',
-        { label: 'tempolux.life', hint: '↗',
-          action: ()=>{ window.open('https://www.tempolux.life', '_blank'); } },
-      ], Input.rightX, Input.rightY);
+      _openSimContextMenu(Input.rightX, Input.rightY);
     }
 
     // Sync DOM overlays — zawsze, niezależnie od tego który panel jest aktywny
