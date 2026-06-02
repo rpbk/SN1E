@@ -1516,7 +1516,7 @@ let _simAccum = 0;        // akumulator dt dla simFps throttle
 let scale=1, panX=0, panY=0, rotation=0, dragMode='none', dragSX=0, dragSY=0, dragEmitGi=-1, dragGoalGi=-1;
 let cameraInited=false;
 let showBigSensor=false;
-const WINDOW_TOGGLE_ORDER = ['sim','gas','particles','amanda','session','camera','debug','controls'];
+const WINDOW_TOGGLE_ORDER = ['sim','gas','rules','goals','analytics','audio','terminal','controls','ui'];
 function toggleWindowBySlot(slot){
   const id = WINDOW_TOGGLE_ORDER[slot-1];
   if(!id) return;
@@ -7218,7 +7218,7 @@ window.addEventListener('keydown', e=>{
   if(k==='c' || k==='C'){ e.preventDefault(); clearTrailNow(); return; }
   if(k==='Backspace'){ e.preventDefault(); observed.clear(); return; }
   if(uiStack.length===1){
-    if(k>='1' && k<='8'){ e.preventDefault(); toggleWindowBySlot(Number(k)); return; }
+    if(k>='1' && k<='9'){ e.preventDefault(); toggleWindowBySlot(Number(k)); return; }
     if(k==='r'){ rebuild(); renderUI(); return; }
   }
 });
@@ -7352,6 +7352,7 @@ let _drawingUI = false;  // re-entrancy guard
 window.addEventListener('pointermove', e => { Input.x = e.clientX; Input.y = e.clientY; winManager.onPointerMove(e.clientX, e.clientY); });
 window.addEventListener('pointerdown', e => {
   Input.x = e.clientX; Input.y = e.clientY; Input.isDown = true;
+  Input._downButton = e.button; // 0=lewy, 2=prawy — by clicked ignorował PPM
   const consumedByWin = winManager.onPointerDown(e.clientX, e.clientY);
   // Jeśli klik trafił w title bar (zaczął drag), kasujemy też Input.click
   // żeby content okna nie zinterpretował tego jako swojego kliknięcia.
@@ -7393,7 +7394,7 @@ window.addEventListener('touchend',    () => { _touchScrollActive = false; }, {p
 window.addEventListener('touchcancel', () => { _touchScrollActive = false; }, {passive:true});
 // Called ONCE per RAF frame before drawCanvasUI — keeps click detection stable
 function inputTick(){
-  Input.clicked = Input.isDown && !Input.wasDown;
+  Input.clicked = Input.isDown && !Input.wasDown && Input._downButton !== 2;
   Input.wasDown = Input.isDown;
   Input._clickConsumed = false;
   // rightClick jest one-shot: ustawiany przez event handler, kasowany po klatce
@@ -10400,20 +10401,6 @@ function drawTransportBar(ctx, canvasW, canvasH){
 
 // ── SIM panel content ────────────────────────────────────────────────
 function drawSimPanel(ui){
-  // Nowe przyciski w stylu płaskim
-  const action = ui.buttonGroup([
-    {label: 'Przebuduj', icon: ICONS.odbuduj},
-    {label: 'Losuj',     icon: ICONS.losuj},
-    {label: 'Tasuj',     icon: ICONS.losuj},
-  ]);
-  
-  if(action === 0){ rebuildDebounced(0);
-    _logBibliaEvent({ gasIdx: null, cardId: null, lineIdx: null, raw: 'PRZEBUDUJ', source: 'INTERFACE' }); }
-  if(action === 1){ writeLayerData(true); randomizeEmitters();
-    _logBibliaEvent({ gasIdx: null, cardId: null, lineIdx: null, raw: `LOSUJ #${sessionSeedHex()}`, source: 'INTERFACE' }); }
-  if(action === 2){ resetParticles();
-    _logBibliaEvent({ gasIdx: null, cardId: null, lineIdx: null, raw: 'TASUJ', source: 'INTERFACE' }); }
-
   if(ui.section('sim','Symulacja',UI_COLORS.simulator)){
     ui.row('swiat.symulacja.substepy', REG.params['swiat.symulacja.substepy']);
     ui.row('swiat.symulacja.predkosc',   REG.params['swiat.symulacja.predkosc']);
@@ -11105,36 +11092,30 @@ function drawGasPanel(ui){
   if(ui.btn('', bRx, ui.y, btnW, btnH, ICONS.chRight)){ selectedLayer=(gi+1)%simState.layerCount; updateSensorViz(); }
   ui.y += btnH + 4;
 
-  // Gas tabs
-  const gasesForTab = Array.from({length: simState.layerCount}, (_,i) => ({color: simState.gases[i].color}));
-  const newSel = ui.gasTabs(gasesForTab, selectedLayer);
-  if(newSel !== selectedLayer){ selectedLayer = newSel; updateSensorViz(); }
-
-  // 1. Płaskie przyciski
-  const action = ui.buttonGroup([
-    {label: 'Dodaj gaz', icon: ICONS.dodaj,    color: UI_COLORS.text},
-    {label: 'Duplikuj',  icon: ICONS.duplikuj},
-    {label: 'Usuń',      icon: ICONS.x,        color: UI_COLORS.negative}
-  ]);
-
-  if (action === 0) {
-    addGasFromMenu();
-    _logBibliaEvent({ gasIdx: null, cardId: null, lineIdx: null,
-      raw: 'DODAJ', source: 'INTERFACE' });
-  } else if (action === 1) {
-    duplicateSelectedGas();
-    _logBibliaEvent({ gasIdx: null, cardId: null, lineIdx: null,
-      raw: `DUPLIKUJ GAZ ${selectedLayer + 1}`, source: 'INTERFACE' });
-  } else if (action === 2) {
-    const _gi = selectedLayer;
-    removeSelectedGas();
-    _logBibliaEvent({ gasIdx: null, cardId: null, lineIdx: null,
-      raw: `USUŃ GAZ ${_gi + 1}`, source: 'INTERFACE' });
-  }
-
-  // 3. Reszta panelu
+  // Lista gazów: [suwak ile] → [Dodaj/Duplikuj/Usuń] → [gazy buttonGroup]
   if(ui.section('g.manage','Lista gazów', gasColor)){
     ui.row('gaz.lista.ile', REG.params['gaz.lista.ile']);
+
+    const action = ui.buttonGroup([
+      {label: 'Dodaj gaz', icon: ICONS.dodaj,    color: UI_COLORS.text},
+      {label: 'Duplikuj',  icon: ICONS.duplikuj},
+      {label: 'Usuń',      icon: ICONS.x,        color: UI_COLORS.negative}
+    ]);
+    if (action === 0) {
+      addGasFromMenu();
+      _logBibliaEvent({ gasIdx: null, cardId: null, lineIdx: null, raw: 'DODAJ', source: 'INTERFACE' });
+    } else if (action === 1) {
+      duplicateSelectedGas();
+      _logBibliaEvent({ gasIdx: null, cardId: null, lineIdx: null, raw: `DUPLIKUJ GAZ ${selectedLayer + 1}`, source: 'INTERFACE' });
+    } else if (action === 2) {
+      const _gi = selectedLayer;
+      removeSelectedGas();
+      _logBibliaEvent({ gasIdx: null, cardId: null, lineIdx: null, raw: `USUŃ GAZ ${_gi + 1}`, source: 'INTERFACE' });
+    }
+
+    const gasesForTab = Array.from({length: simState.layerCount}, (_,i) => ({color: simState.gases[i].color}));
+    const newSel = ui.gasTabs(gasesForTab, selectedLayer);
+    if(newSel !== selectedLayer){ selectedLayer = newSel; updateSensorViz(); }
   }
 
   if(ui.section('g.id','Tożsamość', gasColor)){
@@ -11659,6 +11640,27 @@ function drawDebugPanel(ui){
 }
 
 function drawControlsPanel(ui){
+  // Losuj — przeniesione ze Środowiska. LPM: losuj. PPM: menu (Przebuduj/Losuj/Tasuj).
+  {
+    const bw = ui.W - ui.p*2, bh = 24, bx = ui.p, by = ui.y;
+    const hov = ui.isHov(bx, by, bw, bh);
+    if(ui.btn(tx('Losuj'), bx, by, bw, bh, ICONS.losuj)){
+      writeLayerData(true); randomizeEmitters();
+      _logBibliaEvent({ gasIdx:null, cardId:null, lineIdx:null, raw:`LOSUJ #${sessionSeedHex()}`, source:'INTERFACE' });
+    }
+    if(hov && Input.rightClick){
+      Input._rightConsumed = true;
+      _contextMenu.open([
+        { label: tx('Przebuduj'), action: ()=>{ rebuildDebounced(0);
+            _logBibliaEvent({ gasIdx:null, cardId:null, lineIdx:null, raw:'PRZEBUDUJ', source:'INTERFACE' }); } },
+        { label: tx('Losuj'), action: ()=>{ writeLayerData(true); randomizeEmitters();
+            _logBibliaEvent({ gasIdx:null, cardId:null, lineIdx:null, raw:`LOSUJ #${sessionSeedHex()}`, source:'INTERFACE' }); } },
+        { label: tx('Tasuj'), action: ()=>{ resetParticles();
+            _logBibliaEvent({ gasIdx:null, cardId:null, lineIdx:null, raw:'TASUJ', source:'INTERFACE' }); } },
+      ], Input.rightX, Input.rightY);
+    }
+    ui.y += bh + 6;
+  }
   if(ui.section('ctrl.keys', 'Skróty', UI_COLORS.controls)){
     ui.display('MMB drag',  tx('pan widoku'));
     ui.display('Scroll',    tx('zoom'));
@@ -11669,7 +11671,7 @@ function drawControlsPanel(ui){
     ui.display('C',         tx('wyczyść ślad'));
     ui.display('H',         tx('schowaj/pokaż'));
     ui.display('[ / ]',     tx('zmień gaz'));
-    ui.display('1 – 8',      tx('okna'));
+    ui.display('1 – 9',      tx('okna'));
     ui.display('Dwuklik',   tx('śledź cząstkę'));
     ui.display('Backspace', tx('wyczyść śledzenie'));
   }
@@ -12600,6 +12602,14 @@ const TERM_GLOBAL = {
   'AUDIO WYGLADZENIE':'audio.glowne.wygladzenie','AUDIO NUTA':'audio.glowne.onsetNuta',
   'POWIĄŻ':'audio.glowne.powiaz','POWIAZ':'audio.glowne.powiaz',
   'CZĄSTKI NA GAZ':'swiat.symulacja.czastkiNaGaz','CZASTKI NA GAZ':'swiat.symulacja.czastkiNaGaz',
+  // KAMERA / ŚLAD / CYMAGICS — zmigrowane z inline do regParam
+  'ZOOM':'kamera.zoom','PAN X':'kamera.panX','PAN Y':'kamera.panY','OBRÓT':'kamera.obrot','OBROT':'kamera.obrot',
+  'ŚLAD DŁUGOŚĆ':'slad.dlugosc','SLAD DLUGOSC':'slad.dlugosc','ŚLAD GRUBOŚĆ':'slad.grubosc','SLAD GRUBOSC':'slad.grubosc',
+  'ŚLAD KRYCIE':'slad.krycie','SLAD KRYCIE':'slad.krycie','ŚLAD POŚWIATA':'slad.poswiata','SLAD POSWIATA':'slad.poswiata',
+  'ŚLAD CZUBEK':'slad.czubek','SLAD CZUBEK':'slad.czubek',
+  'CYMA MAPPING':'cymagics.mapping','CYMA BITY':'cymagics.bity','CYMA DNA':'cymagics.dna','CYMA TEMPO':'cymagics.tempo',
+  'CYMA FALA':'cymagics.fala','CYMA BAZA':'cymagics.bazaHz','CYMA ZASIĘG':'cymagics.zasiegHz','CYMA ZASIEG':'cymagics.zasiegHz',
+  'CYMA GŁOŚNOŚĆ':'cymagics.glosnosc','CYMA GLOSNOSC':'cymagics.glosnosc','CYMA GAZ':'cymagics.gaz',
   // BITMAP/BITMAP DNA — aliasy USUNIĘTE
 };
 
