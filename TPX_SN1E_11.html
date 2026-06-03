@@ -8083,10 +8083,13 @@ class LabUI {
     const panelH = Math.min(this._panelH + paddingBottom, this.H);
     
     // Zabezpieczenie scrollowania - tylko gdy okno jest na wierzchu
-    if(this._isTopmost && lx >= 0 && lx < this.W && ly >= 0 && ly < panelH){
+    // _scrollLock: ustawiany przez codeView (z poprz. klatki) gdy kursor nad jego boxem —
+    // wtedy kółko scrolluje kod w boxie, nie cały panel.
+    if(this._isTopmost && lx >= 0 && lx < this.W && ly >= 0 && ly < panelH && !this._scrollLock){
       this.targetScrollY -= Input.wheelDelta * 0.75;
       this.targetScrollY = Math.min(0, Math.max(this.targetScrollY, -this.maxScroll));
     }
+    this._scrollLock = false;
     this.scrollY += (this.targetScrollY - this.scrollY) * 0.18;
     this.y = Math.round(this.scrollY) + 8;
     this.frameToken++;
@@ -8196,6 +8199,73 @@ class LabUI {
     drawIcon(ctx, isExpanded ? ICONS.chDown : ICONS.chRight, p + w - 22, y + (h-14)/2, 14, this.T.dim);
     this.y += h + 2;
     return hov && Input.click;
+  }
+
+  // ── codeView — samodzielny podgląd kodu: N linii, własny scroll, kolor składni ──
+  // lines: [{ frame, idx, segments:[{text,color,bold}] }]
+  // opts: { id, rows=16, empty }   Prefiks: [5 klatka][3 wpis]. Read-only.
+  codeView(lines, opts = {}){
+    const ctx = this.ctx, p = this.p;
+    const rows = opts.rows ?? 16, lineH = 15, id = opts.id || 'codeview';
+    const w = this.W - p*2, padV = 6, boxH = rows*lineH + padV*2;
+    const x = p, yTop = this.y;
+    const scroll = (this._codeScroll ||= {});
+    if(scroll[id] == null) scroll[id] = -1;            // -1 = auto-bottom
+    const total = lines.length, maxStart = Math.max(0, total - rows);
+
+    const hov = this.isHov(p, this.y, w, boxH);
+    if(hov){
+      this._scrollLock = true;                         // panel nie scrolluje gdy kursor tu
+      if(Input.wheelDelta !== 0){
+        const cur = scroll[id] < 0 ? maxStart : scroll[id];
+        let next = cur + (Input.wheelDelta > 0 ? 3 : -3);
+        next = Math.max(0, Math.min(next, maxStart));
+        scroll[id] = (next >= maxStart) ? -1 : next;
+        Input.wheelDelta = 0;
+      }
+    }
+    const start = scroll[id] < 0 ? maxStart : Math.min(scroll[id], maxStart);
+
+    ctx.fillStyle = this.T.codeBg || 'rgba(0,0,0,0.05)';
+    ctx.beginPath(); ctx.roundRect(x, yTop, w, boxH, this.T.btnR ?? 4); ctx.fill();
+
+    if(total === 0 && opts.empty){
+      ctx.fillStyle = this.T.dim; ctx.font = '11px "Inter",system-ui,sans-serif';
+      ctx.fillText(opts.empty, x + 6, yTop + 18);
+      this.y += boxH + 6; return;
+    }
+
+    ctx.save();
+    ctx.beginPath(); ctx.rect(x, yTop, w, boxH); ctx.clip();
+    const end = Math.min(total, start + rows);
+    let ly = yTop + padV;
+    for(let li = start; li < end; li++){
+      const ln = lines[li];
+      const fr = ln.frame != null ? String(ln.frame).slice(0,5).padStart(5,' ') : '     ';
+      const ix = ln.idx   != null ? String(ln.idx).slice(0,3).padStart(3,' ')   : '   ';
+      ctx.font = '10px "Courier New",monospace';
+      ctx.fillStyle = this.T.dim;            ctx.fillText(fr, x + 4, ly + lineH - 4);
+      ctx.fillStyle = SYNTAX_COLORS.param || this.T.dim; ctx.fillText(ix, x + 38, ly + lineH - 4);
+      let cx = x + 60;
+      for(const seg of (ln.segments || [])){
+        ctx.font = seg.bold ? 'bold 11px "Courier New",monospace' : '11px "Courier New",monospace';
+        ctx.fillStyle = seg.color || this.T.text;
+        const maxW = (x + w - 8) - cx; if(maxW <= 4) break;
+        const t = _codeClip(ctx, seg.text, maxW);
+        ctx.fillText(t, cx, ly + lineH - 4);
+        cx += ctx.measureText(t).width;
+      }
+      ly += lineH;
+    }
+    ctx.restore();
+
+    if(total > rows){
+      const thumbH = Math.max(16, boxH * rows / total);
+      const thumbY = yTop + (boxH - thumbH) * (maxStart ? start/maxStart : 0);
+      ctx.fillStyle = 'rgba(0,0,0,0.2)';
+      ctx.beginPath(); ctx.roundRect(x + w - 4, thumbY, 3, thumbH, 2); ctx.fill();
+    }
+    this.y += boxH + 6;
   }
 
   gasTabs(gases, selected){
@@ -8885,6 +8955,12 @@ function _labLogClip(ctx, text, maxW){
     text = text.slice(0, -1);
   return text + '…';
 }
+function _codeClip(ctx, text, maxW){
+  if(ctx.measureText(text).width <= maxW) return text;
+  while(text.length > 1 && ctx.measureText(text + '…').width > maxW)
+    text = text.slice(0, -1);
+  return text + '…';
+}
 
 // ══════════════════════════════════════════════════════════════════════
 // BIBLIA — log przyczynowy zdarzeń skryptowych
@@ -9419,9 +9495,33 @@ function drawChaosynPanel(ui){
 }
 
 function drawBibliaPanel(ui){
-  ui.display('Wpisów', bibliaLog._allEntries().length, UI_COLORS.dim);
-  bibliaLog.draw(ui, { empty: 'Brak wpisów — wczytaj .txt lub wykonaj komendy' });
-  _bibliaNoteLabTA.sync(false); // notatnik ukryty
+  if(!ui.section('biblia.sec', 'Biblia', UI_COLORS.acc)) { _bibliaNoteLabTA.sync(false); return; }
+
+  const act = ui.buttonGroup([
+    { label: 'Eksport', icon: ICONS.zapisz },
+    { label: 'Import',  icon: ICONS.wczytaj },
+  ]);
+  if(act === 0) bibliaExportTxt();
+  if(act === 1){
+    const inp = document.createElement('input');
+    inp.type='file'; inp.accept='.txt,.light,text/plain';
+    inp.onchange = e => { const f = e.target.files[0]; if(!f) return;
+      const r = new FileReader(); r.onload = ev => bibliaLoadForPlayback(ev.target.result);
+      r.readAsText(f, 'utf-8'); };
+    inp.click();
+  }
+
+  const all = bibliaLog._allEntries();
+  ui.display('Wpisów', all.length, UI_COLORS.dim);
+
+  // codeView 16 linii: addr "klatka.sub" → {frame, idx}
+  const lines = all.map(e => {
+    const a = String(e.addr ?? '').split('.');
+    return { frame: a[0] || '', idx: a[1] || '', segments: e.segments || [] };
+  });
+  ui.codeView(lines, { id: 'biblia', rows: 16, empty: 'Brak wpisów — wykonaj komendy lub zaimportuj .txt' });
+
+  _bibliaNoteLabTA.sync(false);
 }
 
 // ══════════════════════════════════════════════════════════════════════
@@ -10585,8 +10685,11 @@ function fiszkiGetCard(id){
 
 function fiszkiOpenEdit(id){
   fiszkiState._editId = id;
-  const win = winManager.get('fiszka-edit');
-  if(win){ win.visible = true; win.collapsed = false; winManager.bringToFront('fiszka-edit'); }
+  const win = winManager.get('terminal');
+  if(win){ win.visible = true; win.collapsed = false; winManager.bringToFront('terminal'); }
+  // rozwiń tę fiszkę w liście (akordeon — zamknij inne)
+  const code = winManager.get('terminal');
+  if(code && code._ui){ const o = (code._ui._fiszkiOpen ||= {}); for(const k in o) o[k]=false; o[id]=true; }
   const card = fiszkiGetCard(id);
   if(card) _fiszkEditLabTA.setValue(card.text);
 }
@@ -10729,7 +10832,7 @@ function fiszkiTickAll(){
 // LabTextArea dla warunku globalnego fiszki (1 linia)
 const _fiszkCondLabTA = createLabTextArea({
   id:          'fiszk-cond-ta',
-  winId:       'fiszka-edit',
+  winId:       'terminal',
   lines:       1,
   theme:       'auto',
   placeholder: FISZKA_DEFAULT_CONDITION,
@@ -10742,7 +10845,7 @@ const _fiszkCondLabTA = createLabTextArea({
 // ── LabTextArea — editor fiszki w oknie fiszka-edit ────────────────────
 const _fiszkEditLabTA = createLabTextArea({
   id:          'fiszk-edit-ta',
-  winId:       'fiszka-edit',
+  winId:       'terminal',
   lines:       16,
   noScroll:    true,
   theme:       'auto',
@@ -10756,16 +10859,17 @@ const _fiszkEditLabTA = createLabTextArea({
 
 
 function fiszkSyncTA() {
-  _fiszkEditLabTA.sync(fiszkiState._editId !== null);
-  // Sync fiszka condition TA — tylko gdy okno edytora jest otwarte
-  const editWin = winManager.get('fiszka-edit');
-  _fiszkCondLabTA.sync(!!(editWin?.visible && !editWin?.collapsed && fiszkiState._editId !== null));
-  // Sync gas condition TAs — ukryj wszystkie których okno 'gas' jest zamknięte
+  // _fiszkEditLabTA i _fiszkCondLabTA pozycjonuje drawFiszkiPanel przez syncInside (inline).
+  // Tu tylko bezpiecznik: gdy okno KOD zamknięte/zwinięte, schowaj je (panel się nie rysuje).
+  const codeWin = winManager.get('terminal');
+  if(!(codeWin?.visible && !codeWin?.collapsed)){
+    _fiszkEditLabTA.sync(false);
+    _fiszkCondLabTA.sync(false);
+  }
   const gasWin = winManager.get('gas');
   const gasVisible = !!(gasWin?.visible && !gasWin?.collapsed);
   for(const ta of Object.values(_fiszkGasCondTAs)){
     if(!gasVisible) ta.sync(false);
-    // Pozycjonowanie jest obsługiwane w drawFiszkaInGasPanel przez syncInside
   }
 }
 
@@ -10897,83 +11001,14 @@ function _drawGasAssignRow(ui, card){
 }
 
 // ── Wiersz fiszki w liście FISZKI ────────────────────────────────────
-function _drawFiszkiCardRow(ui, card){
-  const ctx = ui.ctx;
-  const { p, rowH, gap } = ui;
-  const h = rowH + 4;
-  const y = ui.y;
 
-  // Tło hover
-  const rowHov = ui.isHov(0, y, ui.W, h) && !ui.dropdown;
-  if(rowHov){ ctx.fillStyle = UI_COLORS.hover; ctx.beginPath(); ctx.roundRect(p, y, ui.W - p*2, h, LAYOUT.btnR); ctx.fill(); }
-
-  // Adres #HEX
-  ctx.fillStyle = UI_COLORS.dim;
-  ctx.font = '10px "Courier New", monospace';
-  const addrStr = '#' + card.id.toString(16).toUpperCase().padStart(2,'0');
-  ctx.fillText(addrStr, p + 4, y + 18);
-
-  // Nazwa
-  ctx.fillStyle = UI_COLORS.text;
-  ctx.font = '500 11px "Inter",system-ui,sans-serif';
-  const nameX = p + 34;
-  const nameMaxW = 108;
-  ctx.save(); ctx.beginPath(); ctx.rect(nameX, y, nameMaxW, h); ctx.clip();
-  ctx.fillText(card.name, nameX, y + 18);
-  ctx.restore();
-
-  // Kolorowe kółka gazów
-  let bdx = nameX + nameMaxW + 4;
-  if(card.gases.length === 0){
-    ctx.fillStyle = UI_COLORS.dimSoft; ctx.font = '10px "Inter",system-ui'; ctx.fillText('—', bdx, y + 18);
-  } else {
-    for(const gi of card.gases.slice(0, 4)){
-      const col = simState.gases[gi]?.color || UI_COLORS.gas;
-      ctx.fillStyle = col; ctx.beginPath(); ctx.arc(bdx + 5, y + h/2, 4, 0, Math.PI*2); ctx.fill();
-      bdx += 13;
-    }
-    if(card.gases.length > 4){ ctx.fillStyle = UI_COLORS.dim; ctx.font = '9px "Inter"'; ctx.fillText('+' + (card.gases.length-4), bdx, y + 18); }
-  }
-
-  // Prawa strona: dot aktywności | ▶ Odpal | ✎ Edytuj
-  const btnW = 26, btnH = h - 6;
-  const editX   = ui.W - p - btnW;
-  const runX    = editX - btnW - 2;
-  const dotX    = runX - 18;
-
-  // Dot aktywności (toggle kliknięciem)
-  const dotHov = ui.isHov(dotX, y + 2, 14, btnH);
-  if(dotHov && Input.click && !ui.dropdown){ card.enabled = !card.enabled; card._counter = 0; }
-  ctx.fillStyle = card.enabled ? '#22c55e' : UI_COLORS.dimSoft;
-  ctx.beginPath(); ctx.arc(dotX + 7, y + h/2, 5, 0, Math.PI*2); ctx.fill();
-
-  // ▶ Run
-  const runHov = ui.isHov(runX, y + 3, btnW, btnH);
-  ctx.fillStyle = runHov ? UI_COLORS.blockHover : 'transparent';
-  ctx.beginPath(); ctx.roundRect(runX, y + 3, btnW, btnH, LAYOUT.btnR); ctx.fill();
-  ctx.strokeStyle = runHov ? UI_COLORS.lineStrong : UI_COLORS.line; ctx.lineWidth = 1; ctx.stroke();
-  drawIcon(ctx, ICONS.play, runX + (btnW-14)/2, y + (h-14)/2, 14, UI_COLORS.text);
-  if(runHov && Input.click && !ui.dropdown) fiszkiRunCard(card.id);
-
-  // ✎ Edit (używamy duplikuj jako "otwórz")
-  const editHov = ui.isHov(editX, y + 3, btnW, btnH);
-  ctx.fillStyle = editHov ? UI_COLORS.blockHover : 'transparent';
-  ctx.beginPath(); ctx.roundRect(editX, y + 3, btnW, btnH, LAYOUT.btnR); ctx.fill();
-  ctx.strokeStyle = editHov ? UI_COLORS.lineStrong : UI_COLORS.line; ctx.stroke();
-  drawIcon(ctx, ICONS.wczytaj, editX + (btnW-14)/2, y + (h-14)/2, 14, UI_COLORS.text);
-  if(editHov && Input.click && !ui.dropdown) fiszkiOpenEdit(card.id);
-
-  ui.y += h + gap;
-}
-
-// ── FISZKI — lista wszystkich kart ──────────────────────────────────
 function drawFiszkiPanel(ui){
   const actNew = ui.buttonGroup([
     { label: 'Nowa fiszka', icon: ICONS.dodaj },
   ]);
   if(actNew === 0){
     const card = fiszkiNewCard();
-    if(card) fiszkiOpenEdit(card.id);
+    if(card){ (ui._fiszkiOpen ||= {})[card.id] = true; }
   }
 
   if(fiszkiState.cards.length === 0){
@@ -10981,84 +11016,79 @@ function drawFiszkiPanel(ui){
     ctx.fillStyle = UI_COLORS.dim; ctx.font = '11px "Inter",system-ui,sans-serif';
     ctx.fillText('Brak fiszek — dodaj pierwszą', ui.p + 4, ui.y + 16);
     ui.y += 24;
+    _fiszkEditLabTA.sync(false); _fiszkCondLabTA.sync(false);
     return;
   }
 
-  ui.header(`${fiszkiState.cards.length} fiszek`);
-  for(const card of fiszkiState.cards) _drawFiszkiCardRow(ui, card);
-}
+  const open = (ui._fiszkiOpen ||= {});
+  let anyEditCard = null;
 
-// ── FISZKA EDIT — edytor jednej karty ──────────────────────────────
-function drawFiszkaEditPanel(ui){
-  const card = fiszkiGetCard(fiszkiState._editId);
-  if(!card){
-    const ctx = ui.ctx;
-    ctx.fillStyle = UI_COLORS.dim; ctx.font = '11px "Inter",system-ui,sans-serif';
-    ctx.fillText('Otwórz fiszkę z listy FISZKI', ui.p + 4, ui.y + 16);
-    ui.y += 24;
-    _fiszkEditLabTA.sync(false);
-    return;
-  }
+  for(const card of fiszkiState.cards){
+    const tag  = '#' + card.id.toString(16).toUpperCase().padStart(2,'0');
+    const isExp = open[card.id] === true;
+    const gasStr = card.gases.length ? card.gases.map(g=>'G'+(g+1)).join(' ') : '—';
+    const summary = `${card.name}  ·  ${gasStr}`;
 
-  // Adres + Nazwa (klik → prompt)
-  const addr = '#' + card.id.toString(16).toUpperCase().padStart(2,'0');
-  ui.display('Adres', addr, UI_COLORS.dim);
-
-  const actName = ui.buttonGroup([
-    { label: card.name.length > 26 ? card.name.slice(0,24)+'…' : card.name, icon: ICONS.dodaj },
-  ]);
-  if(actName === 0){
-    const n = window.prompt('Nazwa fiszki:', card.name);
-    if(n !== null && n.trim()) card.name = n.trim();
-  }
-
-  // Przypisanie gazów
-  _drawGasAssignRow(ui, card);
-
-  // Warunek globalny JEŻELI — edytowalna linia (1-line textarea, inside window)
-  {
-    const ctx2 = ui.ctx;
-    ctx2.fillStyle = ui.T.dim;
-    ctx2.font = 'bold 10px "Inter",system-ui,sans-serif';
-    ctx2.fillText('JEŻELI', ui.p + 4, ui.y + 12);
-    ctx2.font = '9px "Inter",system-ui,sans-serif';
-    ctx2.fillText('(MANUAL = tylko ręcznie)', ui.p + 52, ui.y + 12);
-    ui.y += 14;
-    if(document.activeElement !== _fiszkCondLabTA.el){
-      _fiszkCondLabTA.setValue(card.condition ?? FISZKA_DEFAULT_CONDITION);
+    if(ui.ruleHeader(tag, summary, card.enabled, isExp, card.enabled ? '#22c55e' : ui.T.dim)){
+      // akordeon: otwarcie jednej zamyka pozostałe (jeden overlay textarea naraz)
+      for(const k in open) open[k] = false;
+      open[card.id] = !isExp;
     }
-    _fiszkCondLabTA.syncInside(true, ui.y);
-    ui.y += 28;
+    if(!isExp) continue;
+    anyEditCard = card;
+
+    // Nazwa (klik = prompt)
+    const actName = ui.buttonGroup([
+      { label: card.name.length > 26 ? card.name.slice(0,24)+'…' : card.name, icon: ICONS.wczytaj },
+    ]);
+    if(actName === 0){
+      const n = window.prompt('Nazwa fiszki:', card.name);
+      if(n !== null && n.trim()) card.name = n.trim();
+    }
+
+    // Gazy
+    _drawGasAssignRow(ui, card);
+
+    // Aktywna
+    ui.row(`fiszk.${card.id}.enabled`, {
+      label: 'Aktywna', type: 'list', opts: ['Nie','Tak'],
+      get: () => card.enabled ? 1 : 0,
+      set: v => { card.enabled = (v === 1); card._counter = 0; },
+    });
+
+    // Akcje
+    const actBtn = ui.buttonGroup([
+      { label: 'Odpal',    icon: ICONS.play },
+      { label: 'Duplikuj', icon: ICONS.duplikuj },
+      { label: 'Usuń',     icon: ICONS.usun, color: UI_COLORS.negative },
+    ]);
+    if(actBtn === 0) fiszkiRunCard(card.id);
+    if(actBtn === 1){ const c2 = fiszkiDuplicateCard(card.id); if(c2) open[c2.id] = true; }
+    if(actBtn === 2){ if(confirm(`Usunąć "${card.name}"?`)){ fiszkiDeleteCard(card.id); delete open[card.id]; _fiszkEditLabTA.sync(false); _fiszkCondLabTA.sync(false); return; } }
+
+    // Warunek JEŻELI (1-line textarea inside)
+    {
+      const ctx2 = ui.ctx;
+      ctx2.fillStyle = ui.T.dim; ctx2.font = 'bold 10px "Inter",system-ui,sans-serif';
+      ctx2.fillText('JEŻELI', ui.p + 4, ui.y + 12);
+      ctx2.font = '9px "Inter",system-ui,sans-serif';
+      ctx2.fillText('(MANUAL = tylko ręcznie)', ui.p + 52, ui.y + 12);
+      ui.y += 14;
+      if(document.activeElement !== _fiszkCondLabTA.el) _fiszkCondLabTA.setValue(card.condition ?? FISZKA_DEFAULT_CONDITION);
+      _fiszkCondLabTA.syncInside(true, ui.y);
+      ui.y += 28;
+    }
+
+    // Kod — info + textarea
+    const lf = card.text.split('\n').filter(l => l.trim() && !l.trim().startsWith('//')).length;
+    ui.display('Kod', `${lf} komend · edytuj poniżej`, UI_COLORS.dim);
+    _fiszkEditLabTA.setValue(card.text);
+    _fiszkEditLabTA.syncInside(true, ui.y); ui.y += 90;
+    ui.y += 4;
   }
 
-  // GAZ-JEŻELI — edytowane bezpośrednio w panelu gazu
-
-  // Aktywna
-  ui.row(`fiszk.${card.id}.enabled`, {
-    label: 'Aktywna', type: 'list', opts: ['Nie','Tak'],
-    get: () => card.enabled ? 1 : 0,
-    set: v => { card.enabled = (v === 1); },
-  });
-
-  // Akcje
-  const actBtn = ui.buttonGroup([
-    { label: 'Odpal',    icon: ICONS.play },
-    { label: 'Duplikuj', icon: ICONS.duplikuj },
-    { label: 'Usuń',     icon: ICONS.usun, danger: true },
-  ]);
-  if(actBtn === 0) fiszkiRunCard(card.id);
-  if(actBtn === 1){ const c2 = fiszkiDuplicateCard(card.id); if(c2) fiszkiOpenEdit(c2.id); }
-  if(actBtn === 2){
-    if(confirm(`Usunąć "${card.name}"?`)){ fiszkiDeleteCard(card.id); }
-  }
-
-  // Info o kodzie
-  const lf = card.text.split('\n').filter(l => l.trim() && !l.trim().startsWith('//')).length;
-  ui.display('Kod', `${lf} komend · edytuj poniżej`, UI_COLORS.dim);
-
-  // Sync kodu do textarea
-  _fiszkEditLabTA.setValue(card.text);
-  _fiszkEditLabTA.sync(true);
+  // Gdy żadna nie rozwinięta — schowaj edytory tekstu
+  if(!anyEditCard){ _fiszkEditLabTA.sync(false); _fiszkCondLabTA.sync(false); }
 }
 
 // ── Sekcja fiszki w panelu GAZU — uproszczona ───────────────────────
@@ -12031,7 +12061,7 @@ function ensureWins(){
     title:   'Fiszka',
     icon:    ICONS.zapisz,
     color:   '#a78bfa',
-    content: drawFiszkaEditPanel,
+    content: (ui)=>{ ui.display('Przeniesione', 'Kod › Fiszki'); },
     visible: false,
     collapsed: false,
   }));
