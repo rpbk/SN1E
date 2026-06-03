@@ -9000,6 +9000,7 @@ function _logSeedEvent(context){
 // Flagi stanu Biblii (były w bloku fiszek — przywrócone przy cięciu fiszek w 1.1)
 let _bibliaReplay  = false;
 let _bibliaGenesis = false;
+let _fromScript    = false;  // true podczas termExecute — odróżnia UI od skryptu
 
 function bibliaGenesis(){
   // Nie duplikuj — jeśli już mamy wpisy genesis, skip
@@ -13118,11 +13119,10 @@ termInput.addEventListener('blur',   () => {
 });
 
 function termSyncInput() {
-  const win = winManager.get('terminal');
-  const show = win && win.visible && !win.collapsed;
-  _termLabTA.sync(show);
-  if(!show) { termSuggestEl.style.display = 'none'; return; }
-  termSyncSuggest();
+  // DOM input terminala w oknie KOD wyłączony w 1.1 — komendy idą przez konsolę tyldową (~).
+  // Okno KOD pokazuje tylko Biblię. (drawTerminalPanel + eventy termInput = martwy kod do amputacji.)
+  _termLabTA.sync(false);
+  termSuggestEl.style.display = 'none';
 }
 
 // ── Panel ─────────────────────────────────────────────────────────────
