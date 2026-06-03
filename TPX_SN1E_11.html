@@ -8997,6 +8997,10 @@ function _logSeedEvent(context){
 }
 
 // ── @GENESIS — dump wszystkich parametrów jako USTAW ─────────────────
+// Flagi stanu Biblii (były w bloku fiszek — przywrócone przy cięciu fiszek w 1.1)
+let _bibliaReplay  = false;
+let _bibliaGenesis = false;
+
 function bibliaGenesis(){
   // Nie duplikuj — jeśli już mamy wpisy genesis, skip
   // Nie uruchamiaj ponownie jeśli już mamy genesis w tej sesji
@@ -9495,7 +9499,7 @@ function drawChaosynPanel(ui){
 }
 
 function drawBibliaPanel(ui){
-  if(!ui.section('biblia.sec', 'Biblia', UI_COLORS.acc)) { _bibliaNoteLabTA.sync(false); return; }
+  if(!ui.section('biblia.sec', 'Biblia', UI_COLORS.acc)) return;
 
   const act = ui.buttonGroup([
     { label: 'Eksport', icon: ICONS.zapisz },
@@ -9521,7 +9525,6 @@ function drawBibliaPanel(ui){
   });
   ui.codeView(lines, { id: 'biblia', rows: 16, empty: 'Brak wpisów — wykonaj komendy lub zaimportuj .txt' });
 
-  _bibliaNoteLabTA.sync(false);
 }
 
 // ══════════════════════════════════════════════════════════════════════
@@ -12579,17 +12582,7 @@ function termExecute(rawLine) {
 // ── Biblia — edytowalny input (Enter = wykonaj i loguj do biblii) ─────
 // Biblia — notatnik (swobodny tekst, persystuje w bibliaState.notes)
 // syncInside = renderuje wewnątrz okna, nie pod nim
-const _bibliaNoteLabTA = createLabTextArea({
-  id:          'biblia-note-ta',
-  winId:       'biblia',
-  lines:       22,
-  theme:       'auto',
-  placeholder: '// tu pojawiają się komendy, możesz pisać notatki',
-  onChange:    v => { bibliaState.notes = v; },
-});
-// Override border - ta textarea jest na górze okna, nie pod nim
-_bibliaNoteLabTA.el.style.borderTop = '1px solid transparent';
-_bibliaNoteLabTA.el.style.borderRadius = `0 0 ${LAYOUT.borderR}px ${LAYOUT.borderR}px`;
+// _bibliaNoteLabTA — usunięty w 1.1 (notatnik biblii, nigdy nie pokazywany; DOM textarea precz)
 
 const _termLabTA = createLabTextArea({
   id:          'term-input',
@@ -13641,7 +13634,6 @@ function drawBottomBarContent(ui){
 function _hideAllDomOverlays(){
   _termLabTA.sync(false);
   termSuggestEl.style.display = 'none';
-  _bibliaNoteLabTA?.sync(false);
 }
 
 function drawCanvasUI(){
