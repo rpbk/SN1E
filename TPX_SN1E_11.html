@@ -6016,18 +6016,56 @@ function _resolveLimits(limits){
 }
 
 // ── Drzewo parametrów z registry (dla master tree-dropdown) ──────────
-// Grupuje REG.params po strukturze id (grupa.podgrupa.param) w drzewo.
-// filter(id, reg) → bool: które parametry uwzględnić (audio poda swój, Obserwacja swój).
-// Zwraca: [{ key, label, type:'group', children:[...] } | { key, id, label, type:'leaf' }]
-function buildParamTree(filter){
-  const root = new Map();   // grupa → Map(podgrupa → [liście])
+// mode: 'active' (jak ?) — tylko aktywne gazy/cele/włączone reguły
+//       'all'    (jak ??) — wszystkie sloty
+// extraFilter(id,reg)→bool: dodatkowe wykluczanie (np. advanced params).
+// Liść: label = alias językowy (USTAW GAZ 0 ALIAS), id = pełny id.
+// Etykiety grup/podgrup dla drzewa — tylko te wymagające specjalnej pisowni
+// (akcenty, wielkie litery). Reszta przez auto-capitalize w _groupLabel.
+const GROUP_LABELS = {
+  dna:'DNA', glowne:'Główne', tozsamosc:'Tożsamość', swiat:'Świat',
+  cialo:'Ciało', czucie:'Czucie', ruch:'Ruch', decyzja:'Decyzja',
+  zycie:'Życie', cykl:'Cykl życia', projekcja:'Projekcja', paleta:'Paleta',
+  symulacja:'Symulacja', tryb:'Tryb', tryby:'Tryby', meta:'Meta', lista:'Lista',
+  amanda:'Amanda', obraz:'Obraz', pole:'Pole', pozycja:'Pozycja', wagi:'Wagi',
+  audio:'Audio', kamera:'Kamera', slad:'Ślad', gaz:'Gaz', cel:'Cel',
+};
+function _groupLabel(key){
+  // key może być 'gaz0' / 'cel3' / 'swiat' (root) lub 'ruch' / 'dna' (podgrupa po '.')
+  const seg = key.includes('.') ? key.split('.').pop() : key;
+  // gaz0 / cel3 → "Gaz 0" / "Cel 3"
+  const m = seg.match(/^(gaz|cel)(\d+)$/);
+  if(m) return (GROUP_LABELS[m[1]] || m[1]) + ' ' + m[2];
+  return GROUP_LABELS[seg] || (seg.charAt(0).toUpperCase() + seg.slice(1));
+}
+
+function buildParamTree(mode = 'all', extraFilter = null){
+  const activeN = simState.layerCount | 0;
+  const activeGoals = (simState.goals?.length) || 0;
+  const _activeOk = (id) => {
+    if(mode !== 'active') return true;
+    const mr = id.match(/^gaz(\d+)\.regula(\d+)\./);
+    if(mr){ const gi=+mr[1], ri=+mr[2]; return gi<activeN && !!simState.gases[gi]?.rules?.[ri]?.on; }
+    const mg = id.match(/^gaz(\d+)\./); if(mg) return +mg[1] < activeN;
+    const mc = id.match(/^cel(\d+)\./);  if(mc) return +mc[1] < activeGoals;
+    return true;
+  };
+  // alias językowy parametru (np. 'gaz0.tozsamosc.kolor' → 'KOLOR')
+  const _alias = (id) => {
+    const gm = id.match(/^gaz\d+\.(.+)$/);
+    if(gm){ const a = _reverseLookup(TERM_GAS, gm[1]); if(a) return a; }
+    const a2 = _reverseLookup(TERM_GLOBAL, id); if(a2) return a2;
+    return null;
+  };
+  const root = new Map();
   for(const [id, reg] of Object.entries(REG.params)){
     if(typeof reg.get !== 'function') continue;
-    if(filter && !filter(id, reg)) continue;
+    if(!_activeOk(id)) continue;
+    if(extraFilter && !extraFilter(id, reg)) continue;
     const parts = id.split('.');
-    const g  = parts[0];                          // np. 'gaz0', 'swiat', 'audio'
-    const sub = parts.length >= 3 ? parts[1] : '·'; // podgrupa lub '·' gdy płaskie
-    const leafLabel = reg.label || parts[parts.length - 1];
+    const g  = parts[0];
+    const sub = parts.length >= 3 ? parts[1] : '·';
+    const leafLabel = _alias(id) || reg.label || parts[parts.length - 1];
     if(!root.has(g)) root.set(g, new Map());
     const subMap = root.get(g);
     if(!subMap.has(sub)) subMap.set(sub, []);
@@ -6042,10 +6080,11 @@ function buildParamTree(filter){
         // płaskie params grupy idą wprost pod grupę (bez sztucznej podgrupy)
         children.push(...leaves);
       } else {
-        children.push({ key: g + '.' + sub, label: sub, type: 'group', children: leaves });
+        children.push({ key: g + '.' + sub, label: _groupLabel(sub), type: 'group', children: leaves });
       }
     }
-    tree.push({ key: g, label: g, type: 'group', children });
+    if(children.length === 0) continue;   // pomiń puste grupy (nieaktywne sloty)
+    tree.push({ key: g, label: _groupLabel(g), type: 'group', children });
   }
   return tree;
 }
@@ -6804,8 +6843,8 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
 // ── Audio params ──────────────────────────────────────────────────────
 regParam({id:'audio.glowne.gaz', label:'Gaz docelowy', type:'list',
   unit:'list',
-  limits:{ logical:{min:0,max:6}, technical:{min:0,max:6}, note:'na który gaz audio wpływa: G0-G5 lub Wszystkie (6)' },
-  opts:['G0','G1','G2','G3','G4','G5','Wszystkie'],
+  limits:{ logical:{min:0,max:6}, technical:{min:0,max:6}, note:'na który gaz audio wpływa: Gaz 0-5 lub Wszystkie (6)' },
+  opts:['Gaz 0','Gaz 1','Gaz 2','Gaz 3','Gaz 4','Gaz 5','Wszystkie'],
   get:()=>audioState.targetGas,
   set:v=>{ audioState.targetGas = v <= 5 ? clamp(v, 0, simState.layerCount - 1) : 6; }});
 regParam({id:'audio.glowne.powiaz', label:'Powiąż', type:'list',
@@ -8178,7 +8217,7 @@ class LabUI {
       ctx.fillStyle = active ? readableTextOn(col) : col;
       ctx.font = (active ? 'bold ' : '') + '11px "Inter",system-ui,sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('G' + (i + 1), tx + (tw - 2) / 2, this.y + 15);
+      ctx.fillText('G' + i, tx + (tw - 2) / 2, this.y + 15);
       ctx.textAlign = 'left';
     }
     this.y += th + 6;
@@ -8494,7 +8533,7 @@ class LabUI {
       else {
         this.dropdown = {
           _tree: tree, _owner: label, _onSelect: onSelect, _selectedId: selectedId,
-          _expanded: new Set(), x, y: y + h + 2, w,
+          _expanded: new Set(), x, y: y + h + 2, w, openedAt: this.frameToken,
         };
       }
     }
@@ -8580,9 +8619,10 @@ class LabUI {
     const ctx = this.ctx;
     const rows = this._treeVisibleRows(d._tree, d._expanded);
     const MAXV = 12;
-    d._scroll = d._scroll || 0;
     const total = rows.length;
     const visN = Math.min(MAXV, total);
+    // Re-clamp scroll: zwinięcie grupy zmniejsza total → _scroll mógł wyjść poza zakres.
+    d._scroll = Math.max(0, Math.min(d._scroll || 0, Math.max(0, total - visN)));
     const h = visN * this.rowH;
     const clX = Math.min(Math.max(4, d.x), this.W - d.w - 4);
     const clY = d.y;
@@ -8611,7 +8651,9 @@ class LabUI {
 
     for(let vi = 0; vi < visN; vi++){
       const idx = d._scroll + vi;
-      const { node, depth } = rows[idx];
+      const row = rows[idx];
+      if(!row) continue;
+      const { node, depth } = row;
       const iy = clY + vi * this.rowH;
       const hov = lx >= clX && lx <= clX + d.w && ly >= iy && ly <= iy + this.rowH;
       if(hov){
@@ -10916,7 +10958,7 @@ function drawGoalsPanel(ui){
     ctx.fillStyle = active ? '#000' : ui.T.text;
     ctx.font = (active?'bold ':'')+'10px "Inter",system-ui,sans-serif';
     ctx.textAlign='center';
-    ctx.fillText('G'+(i+1), tx+(tw-2)/2, ty+13);
+    ctx.fillText('G'+i, tx+(tw-2)/2, ty+13);
     ctx.textAlign='left';
   }
   ui.y += Math.ceil(n/perRow)*(th+2) + 6;
@@ -11428,16 +11470,6 @@ function ensureWins(){
 
 // AUDIO PANEL
 
-function _audioGasOpts(){
-  // Dynamiczna lista gazów z aktualnej symulacji + "Wszystkie" na szczycie
-  const opts = ['Wszystkie'];
-  for(let i = 0; i < simState.layerCount; i++){
-    const g = simState.gases[i];
-    opts.push(g && g.name ? g.name : 'G' + (i + 1));
-  }
-  return opts;
-}
-
 function drawAudioPanel(ui){
   const hasFile    = !!audioState.file;
   const isPlaying  = audioState.isPlaying;
@@ -11505,15 +11537,18 @@ function drawAudioPanel(ui){
   }
 
   // ── Parametry ────────────────────────────────────────────────────────
-  // Gaz docelowy — dynamiczna lista: Wszystkie (idx=0) + gazy symulatora
-  const gasOpts = _audioGasOpts();
+  // Gaz docelowy — 0-based: Gaz 0..N-1, potem "Wszystkie" na końcu.
+  // Wewnętrznie targetGas: 0..N-1 = konkretny gaz, 6 = Wszystkie (sentinel).
+  const gasOpts = [];
+  for(let i = 0; i < simState.layerCount; i++) gasOpts.push('Gaz ' + i);
+  const allIdx = gasOpts.length;
+  gasOpts.push('Wszystkie');
   ui.row('audio.glowne.gaz', {
     label: 'Gaz docelowy',
     type:  'list',
     opts:  gasOpts,
-    // wewnętrznie: 0=Wszystkie(6), 1..N = gaz 0..N-1
-    get:   () => audioState.targetGas === 6 ? 0 : audioState.targetGas + 1,
-    set:   v  => { audioState.targetGas = v === 0 ? 6 : clamp(v - 1, 0, simState.layerCount - 1); },
+    get:   () => audioState.targetGas === 6 ? allIdx : clamp(audioState.targetGas, 0, allIdx - 1),
+    set:   v  => { audioState.targetGas = (v >= allIdx) ? 6 : clamp(v, 0, simState.layerCount - 1); },
   });
   ui.row('audio.glowne.powiaz', REG.params['audio.glowne.powiaz']);
   ui.row('audio.glowne.sila',     REG.params['audio.glowne.sila']);
@@ -11536,8 +11571,8 @@ function drawAudioPanel(ui){
 
   // ── TEST: master tree-dropdown (wybór parametru z całego registry) ──
   ui.sectionHeader && ui.sectionHeader('Mapowanie (test)');
-  if(!audioState._treeCache) audioState._treeCache = buildParamTree(null);  // null = wszystkie 140
-  ui.treeDropdown('Cel', audioState._testParamPick || null, audioState._treeCache, (id)=>{
+  // Drzewo świeże co klatkę — odzwierciedla aktualną liczbę aktywnych gazów/celów.
+  ui.treeDropdown('Cel', audioState._testParamPick || null, buildParamTree('active'), (id)=>{
     audioState._testParamPick = id;
   });
 }
@@ -13472,6 +13507,8 @@ window.addEventListener('pointermove', e=>{
 cvWrap.addEventListener('auxclick', e=>{ if(e.button===1) e.preventDefault(); });
 cvWrap.addEventListener('wheel', e=>{
   if(winManager.hitAny(e.clientX, e.clientY, uiCanvas.height)) return;
+  // Otwarty dropdown (drzewo/flat) wychodzi poza okno — scroll listy, nie zoom.
+  if(typeof _cursorInDropdown === 'function' && _cursorInDropdown(e.clientX, e.clientY)) return;
   e.preventDefault(); zoomAtClient(e.clientX, e.clientY, e.deltaY<0?1.12:1/1.12);
 }, {passive:false});
 let _resizeRebuildTimer = null;
