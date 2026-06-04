@@ -6392,19 +6392,6 @@ regParam({id:'swiat.symulacja.seed',label:'Seed',type:'list',
   },
   _seedParam: true  // marker dla renderowania
 });
-regParam({id:'swiat.symulacja.klatka',label:'Klatka',type:'number',min:0,max:9999999,step:1,
-  unit:'integer',
-  limits:{ logical:{min:0,max:9999999}, technical:{min:0,max:9999999}, note:'aktualny numer klatki silnika; przesuwa scheduler Biblii do tego momentu' },
-  fmt: v => String(Math.round(v)),
-  get: () => _frameCount,
-  set: v => {
-    _frameCount = Math.max(0, Math.round(v));
-    bibliaState._schedIdx = bibliaLog._entries().findIndex(e => {
-      const f = parseFloat(e.addr); return !isNaN(f) && f >= _frameCount;
-    });
-    if(bibliaState._schedIdx < 0) bibliaState._schedIdx = bibliaLog._entries().length;
-  }
-});
 regParam({id:'swiat.symulacja.predkosc',label:'Prędkość',type:'number',min:1,max:60,step:1,
   unit:'integer',
   limits:{ logical:{min:1,max:60}, technical:{min:1,max:60}, note:'ile klatek fizyki na sekundę; 60=realtime, 1=krok/s do debugu' },
@@ -8904,10 +8891,6 @@ function bibliaGenesis(){
     const last = bibliaLog._entries()[bibliaLog._entries().length - 1];
     if(last) last._raw = cmd;
   }
-  // Sygnał GO: ostatni wpis genesis = skok do klatki 1. Stan ustawiony, lecimy.
-  sub++;
-  bibliaLog.push(_bibliaSyntaxSegments('USTAW KLATKA 1', true), `0.${sub}`);
-  { const _go = bibliaLog._entries()[bibliaLog._entries().length - 1]; if(_go) _go._raw = 'USTAW KLATKA 1'; }
   bibliaLog.pushNote('---', UI_COLORS.dim, null);
   _bibliaGenesis = false;
 }
@@ -11692,6 +11675,21 @@ regParam({ id:'cymagics.gaz', label: 'Gaz', type: 'number',
       min: 0, max: () => simState.layerCount - 1, step: 1,
       get: () => cymState.targetGas,
       set: v  => { cymState.targetGas = v | 0; }, });
+
+// swiat.symulacja.klatka — rejestrowana JAKO OSTATNIA, by w genesis wyszła na końcu (sygnał GO).
+regParam({id:'swiat.symulacja.klatka',label:'Klatka',type:'number',min:0,max:9999999,step:1,
+  unit:'integer',
+  limits:{ logical:{min:0,max:9999999}, technical:{min:0,max:9999999}, note:'aktualny numer klatki silnika; przesuwa scheduler Biblii do tego momentu' },
+  fmt: v => String(Math.round(v)),
+  get: () => _frameCount,
+  set: v => {
+    _frameCount = Math.max(0, Math.round(v));
+    bibliaState._schedIdx = bibliaLog._entries().findIndex(e => {
+      const f = parseFloat(e.addr); return !isNaN(f) && f >= _frameCount;
+    });
+    if(bibliaState._schedIdx < 0) bibliaState._schedIdx = bibliaLog._entries().length;
+  }
+});
 
 function cymSyncTA() {
   _cymLabTA.sync(cymState._taVisible);
