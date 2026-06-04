@@ -8904,6 +8904,10 @@ function bibliaGenesis(){
     const last = bibliaLog._entries()[bibliaLog._entries().length - 1];
     if(last) last._raw = cmd;
   }
+  // Sygnał GO: ostatni wpis genesis = skok do klatki 1. Stan ustawiony, lecimy.
+  sub++;
+  bibliaLog.push(_bibliaSyntaxSegments('USTAW KLATKA 1', true), `0.${sub}`);
+  { const _go = bibliaLog._entries()[bibliaLog._entries().length - 1]; if(_go) _go._raw = 'USTAW KLATKA 1'; }
   bibliaLog.pushNote('---', UI_COLORS.dim, null);
   _bibliaGenesis = false;
 }
@@ -14361,7 +14365,12 @@ function frame(t){
 
   if(_frameCount===1){
     // bibliaGenesis tylko gdy log pusty (wczytana biblia ma już wpisy 0.x)
-    if(!bibliaLog._entries().some(e => e.addr === '0.0')) bibliaGenesis();
+    if(!bibliaLog._entries().some(e => e.addr === '0.0')){
+      bibliaGenesis();
+      // Jawność w konsoli — tak jak przy imporcie biblii informujemy o starcie.
+      const _n = bibliaLog._entries().length;
+      termPush(`Biblia · start domyślny · ${_n} wpisów · SEED #${sessionSeedHex()}`, 'ok');
+    }
     _simReady = true;
     console.log('[frame 1] canvas=',canvas.width+'×'+canvas.height,
       'particles=',particleCount,
