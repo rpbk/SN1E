@@ -668,7 +668,7 @@ function logParamChange(id, v){
     if(key === _lastLogKey) return;
     _lastLogKey = key;
     const cmd = _bibliaParamToCmd ? _bibliaParamToCmd(id, v) : null;
-    if(cmd) _logBibliaEvent({ gasIdx: null, cardId: null, lineIdx: null, raw: cmd, source: 'SIM' });
+    if(cmd) _logBibliaEvent({ raw: cmd, source: 'SIM' });
   }
 }
 function exportSessionLog(){
@@ -7969,7 +7969,7 @@ function _openSimContextMenu(x, y){
     '---',
     { label: tx('Losuj'),
       action: ()=>{ writeLayerData(true); randomizeEmitters();
-        _logBibliaEvent({ gasIdx:null, cardId:null, lineIdx:null, raw:`LOSUJ #${sessionSeedHex()}`, source:'INTERFACE' }); } },
+        _logBibliaEvent({ raw:`LOSUJ #${sessionSeedHex()}`, source:'INTERFACE' }); } },
     { label: tx('Resetuj widok'),
       action: ()=>{ if(typeof fitToView === 'function') fitToView(); } },
     '---',
@@ -8972,11 +8972,9 @@ const bibliaLog = createLabLog({ maxLines: 8192, lineH: 15 });
 
 const bibliaState = {
   paused:     false,
-  verbose:    false,
   _lastFrame: -1,
   _subIdx:    0,
   _schedIdx:  0,
-  notes:      '',
 };
 
 function _bibliaGasColor(gi){
@@ -9068,69 +9066,36 @@ function _bibliaFmtVal(val){
 // ── _logBibliaEvent — adres N.M ──────────────────────────────────────
 // Metadane zapisywane na wpisie (_meta), segmenty generowane dynamicznie
 // w draw() na podstawie aktualnego bibliaState.verbose.
-function _logBibliaEvent({ gasIdx, cardId, lineIdx, cond = 'PRAWDA', raw, source } = {}){
-  if(bibliaState.paused) return;
-  if(!raw || !raw.trim() || raw.trim().startsWith('//')) return;
+// ── BRAMA WPISU BIBLII ──────────────────────────────────────────────
+// Czysty model wpisu: { addr:'frame.sub', raw, source, segments }.
+// source: 'KONSOLA' | 'BIBLIA' | 'INTERFACE' | 'SIM' | 'UI' | 'IMPORT' | 'GENESIS'
+// Biblia = liniowy ciąg zdarzeń. Bez wyników wykonania (te idą do logu symulacji).
+function _logBibliaEvent({ raw, source = 'SIM' } = {}){
+  if(bibliaState.paused) return null;
+  if(!raw || !raw.trim() || raw.trim().startsWith('//')) return null;
 
-  // Guard: jeśli ten sam wpis co ostatnia linia w Biblii — pomiń.
-  // Łapie u źródła każde wielokrotne logowanie tej samej komendy (mikroruch myszy,
-  // przepisanie tej samej wartości co klatkę itp.) niezależnie od ścieżki.
-  {
-    const _all = bibliaLog._allEntries();
-    const _last = _all[_all.length - 1];
-    if(_last && _last._raw === raw) return;
-  }
+  // Guard: ten sam raw co ostatni wpis → pomiń (mikroruch myszy, powtórka co klatkę).
+  const _all = bibliaLog._allEntries();
+  const _last = _all[_all.length - 1];
+  if(_last && _last._raw === raw) return _last;
 
   const frame = _frameCount;
   if(frame !== bibliaState._lastFrame){ bibliaState._lastFrame = frame; bibliaState._subIdx = 0; }
   bibliaState._subIdx++;
   const addr = `${frame}.${bibliaState._subIdx}`;
 
-  const gasCol   = _bibliaGasColor(gasIdx);
-  const hexId    = cardId !== null && cardId !== undefined
-    ? '#' + cardId.toString(16).toUpperCase().padStart(2,'00') : 'TERMINAL';
-  const lineRef  = lineIdx !== null && lineIdx !== undefined ? ` L${lineIdx + 1}` : '';
-  const gasLabel = source ?? (gasIdx !== null && gasIdx !== undefined ? `GAZ ${gasIdx + 1}` : 'GLOBAL');
-
-  const cmdSegs = _bibliaSyntaxSegments(raw, false);
-  const segs = bibliaState.verbose ? [
-    { text: gasLabel + ' ', color: gasCol, bold: true },
-    { text: `FISZKA ${hexId}${lineRef}  `, color: UI_COLORS.acc },
-    ...cmdSegs,
-  ] : cmdSegs;
-  bibliaLog.push(segs, addr);
+  bibliaLog.push(_bibliaSyntaxSegments(raw, false), addr);
   const last = bibliaLog._entries()[bibliaLog._entries().length - 1];
   if(last){
-    last._raw  = raw;
-    last._meta = { gasLabel, gasCol, source: `FISZKA ${hexId}${lineRef}`, cond };
-    // Live wpisy (nie z importu/genesis) oznaczamy jako wykonane — scheduler ich nie powtórzy.
-    // _bibliaReplay=true tylko podczas importu lub schedulera; tutaj jesteśmy poza tym kontekstem.
+    last._raw    = raw;
+    last._source = source;
     if(!_bibliaReplay) last._executed = true;
   }
+  return last;
 }
 
-// Generuje segmenty wpisu na podstawie aktualnego verbose mode
-function _bibliaRenderEntry(entry){
-  if(!entry._meta) return;  // genesis/notki — bez meta, segmenty statyczne
-  const m = entry._meta;
-  if(bibliaState.verbose){
-    entry.segments = [
-      { text: m.gasLabel,  color: m.gasCol,  bold: true },
-      { text: ' WOŁA ',    color: UI_COLORS.dim },
-      { text: m.source,    color: UI_COLORS.acc },
-      { text: ' JEŻELI ',  color: UI_COLORS.dim },
-      { text: m.cond, color: m.cond === 'PRAWDA' ? '#22c55e' : '#f87171' },
-      { text: '  ' },
-      { text: entry._raw,  color: UI_COLORS.text },
-    ];
-  } else {
-    entry.segments = [
-      { text: m.gasLabel, color: m.gasCol, bold: true },
-      { text: '  ', dim: true },
-      { text: entry._raw, color: UI_COLORS.text },
-    ];
-  }
-}
+// (Usunięto _bibliaRenderEntry + tryb verbose — relikt fiszek. Wpis renderuje
+//  segmenty z tokenizera _bibliaSyntaxSegments, bez etykiet WOŁA/JEŻELI/gazu.)
 
 // ── Kolory składni Biblii — theme-aware ──────────────────────────────
 // TODO: propagować do autocomplete terminala i edytora fiszek
@@ -9440,7 +9405,7 @@ function bibliaLoadForPlayback(text){
       { text: '  ' + _impBIT, color: UI_COLORS.dim, _verboseOnly: true },
     ],
     _raw: null,
-    _meta: null,
+    _source: 'GENESIS',
   });
   bibliaLog._entries().sort((a, b) => {
     const parseAddr = s => { const p = String(s ?? '').split('.'); return [parseInt(p[0])||0, parseInt(p[1])||0]; };
@@ -10595,14 +10560,14 @@ function drawGasPanel(ui){
     ]);
     if (action === 0) {
       addGasFromMenu();
-      _logBibliaEvent({ gasIdx: null, cardId: null, lineIdx: null, raw: 'DODAJ', source: 'INTERFACE' });
+      _logBibliaEvent({ raw: 'DODAJ', source: 'INTERFACE' });
     } else if (action === 1) {
       duplicateSelectedGas();
-      _logBibliaEvent({ gasIdx: null, cardId: null, lineIdx: null, raw: `DUPLIKUJ GAZ ${selectedLayer + 1}`, source: 'INTERFACE' });
+      _logBibliaEvent({ raw: `DUPLIKUJ GAZ ${selectedLayer + 1}`, source: 'INTERFACE' });
     } else if (action === 2) {
       const _gi = selectedLayer;
       removeSelectedGas();
-      _logBibliaEvent({ gasIdx: null, cardId: null, lineIdx: null, raw: `USUŃ GAZ ${_gi + 1}`, source: 'INTERFACE' });
+      _logBibliaEvent({ raw: `USUŃ GAZ ${_gi + 1}`, source: 'INTERFACE' });
     }
 
     const gasesForTab = Array.from({length: simState.layerCount}, (_,i) => ({color: simState.gases[i].color}));
@@ -12170,22 +12135,19 @@ function termExecute(rawLine) {
   // Cleanup _fromScript przy każdym wyjściu z funkcji
   const _termDone = () => { _fromScript = prevFromScript; };
 
-  // Loguj znormalizowaną komendę do Biblii (jedno źródło dla komend tekstowych).
-  // logParamChange pomija logowanie gdy _fromScript=true — żeby nie dublować.
+  // Komenda z konsoli → brama biblii (source KONSOLA). Brama zwraca wpis.
+  // logParamChange pomija logowanie gdy _fromScript=true (nie dubluje).
   if(!_bibliaReplay){
     const norm = line.toUpperCase();
+    // ? / ?? / ??? i komendy API ŚN1E — zapytania do systemu, NIE zdarzenia biblii.
     if(!/^(\?|EKSPORT|EXPORT|SAVE|DUMP|CZYŚĆ|CZYSC|CLEAR)/.test(norm)){
-      _logBibliaEvent({ gasIdx: null, cardId: null, lineIdx: null, raw: norm });
-      const _all = bibliaLog?._entries?.();
-      const _last = _all && _all[_all.length - 1];
-      if(_last){
-        _last._executed = true;
-        // Przekaż adres + segmenty biblii do wpisu konsoli (ostatni 'cmd' w history),
-        // żeby konsola renderowała komendę w formacie Biblii (adres + tokeny).
+      const entry = _logBibliaEvent({ raw: norm, source: 'KONSOLA' });
+      // Konsola pokazuje komendę w formacie biblii — przekaż adres+segmenty do wpisu cmd.
+      if(entry){
         for(let i = termState.history.length - 1; i >= 0; i--){
           if(termState.history[i].type === 'cmd'){
-            termState.history[i].addr     = _last.addr;
-            termState.history[i].segments = _last.segments;
+            termState.history[i].addr     = entry.addr;
+            termState.history[i].segments = entry.segments;
             break;
           }
         }
@@ -13410,14 +13372,14 @@ function drawSimBar(ui){
       act: () => { recState?.mode === 'recording' ? recStop() : recStart(); } },
     { icon: ICONS.losuj,
       act: () => { writeLayerData(true); randomizeEmitters();
-        _logBibliaEvent({ gasIdx:null, cardId:null, lineIdx:null, raw:`LOSUJ #${sessionSeedHex()}`, source:'INTERFACE' }); },
+        _logBibliaEvent({ raw:`LOSUJ #${sessionSeedHex()}`, source:'INTERFACE' }); },
       actR: () => _contextMenu.open([
         { label: tx('Przebuduj'), action: ()=>{ rebuildDebounced(0);
-            _logBibliaEvent({ gasIdx:null, cardId:null, lineIdx:null, raw:'PRZEBUDUJ', source:'INTERFACE' }); } },
+            _logBibliaEvent({ raw:'PRZEBUDUJ', source:'INTERFACE' }); } },
         { label: tx('Losuj'), action: ()=>{ writeLayerData(true); randomizeEmitters();
-            _logBibliaEvent({ gasIdx:null, cardId:null, lineIdx:null, raw:`LOSUJ #${sessionSeedHex()}`, source:'INTERFACE' }); } },
+            _logBibliaEvent({ raw:`LOSUJ #${sessionSeedHex()}`, source:'INTERFACE' }); } },
         { label: tx('Tasuj'), action: ()=>{ resetParticles();
-            _logBibliaEvent({ gasIdx:null, cardId:null, lineIdx:null, raw:'TASUJ', source:'INTERFACE' }); } },
+            _logBibliaEvent({ raw:'TASUJ', source:'INTERFACE' }); } },
       ], Input.rightX, Input.rightY) },
   ];
 
