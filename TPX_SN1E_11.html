@@ -9407,6 +9407,22 @@ function bibliaLoadForPlayback(text){
     _raw: null,
     _source: 'GENESIS',
   });
+
+  // WYKONAJ wpisy GENESIS (0.x) komendowo — żeby edycje w pliku (kolor, DNA itp.)
+  // faktycznie wpłynęły na stan. Wcześniej genesis był tylko ładowany do logu +
+  // rebuild(), więc edytowane wartości (np. KOLOR) nie wchodziły. Read/write spójne.
+  {
+    const prevReplay2 = _bibliaReplay;
+    _bibliaReplay = true;  // cicho — to odtwarzanie stanu, nie nowe zdarzenia
+    for(const e of bibliaLog._entries()){
+      if(!e._raw || !e.addr) continue;
+      const f = parseFloat(String(e.addr));
+      if(!isNaN(f) && f === 0){
+        try { termExecute(e._raw); } catch(err){ /* pojedynczy zły wpis nie psuje reszty */ }
+      }
+    }
+    _bibliaReplay = prevReplay2;
+  }
   bibliaLog._entries().sort((a, b) => {
     const parseAddr = s => { const p = String(s ?? '').split('.'); return [parseInt(p[0])||0, parseInt(p[1])||0]; };
     const [af, as_] = parseAddr(a.addr);
@@ -11962,7 +11978,7 @@ function drawCymagicsPanel(ui) {
 
 const termState = {
   history: [],   // [{text, type}]  type: 'cmd'|'ok'|'err'|'out'
-  maxHistory: 120,
+  maxHistory: 2000,
   inputFocused: false,
 };
 
