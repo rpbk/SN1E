@@ -2038,7 +2038,6 @@ function audioRuntimeTick(){
 
   audioSampleAtTime(t);
   audioApplyToSim();
-  cymTick();
 }
 
 function mixToMono(audioBuffer){
@@ -2517,16 +2516,6 @@ const ICONS = {
     'M11.2773 17.5035C11.2773 17.4092 11.466 17.4078 11.8225 17.4321C11.9916 17.4436 12.1319 17.3149 12.134 17.2192C12.1361 17.1234 11.9947 17.0291 11.8511 16.957C11.7075 16.8848 11.566 16.8376 11.4202 16.7891',
     'M6.13324 11.5035C6.08608 11.5035 6.03893 11.5035 6.01464 11.4092C5.99034 11.3148 5.99034 11.1262 6.06108 10.9347C6.13181 10.7433 6.27328 10.5546 6.46404 10.4339C6.85137 10.1887 7.82084 10.2881 8.34598 10.644C8.5589 10.8972 8.56247 11.4049 8.51531 11.9757C8.45026 12.7632 7.80226 13.3583 7.49146 13.9541C7.41329 14.104 7.51361 14.3099 7.63222 14.4543C7.93944 14.6929 8.51103 14.7901 8.96472 14.6958',
     'M15.9937 11.3611C15.9937 11.1725 16.2767 10.9339 16.7997 10.7195C17.0318 10.6244 17.2284 10.6466 17.3963 10.7645C18.1269 11.2775 18.1829 12.2614 18.2329 13.0494C18.2794 13.7818 16.8568 14.2162 15.9966 14.4805C15.6325 14.5924 15.2807 14.6463 15.0428 14.9314C14.8992 15.075 14.8977 15.3601 15.4222 15.7909'
-  ),
-  icoCymagics: _mkIcon24(
-    'M13.5878 18.3377C13.5878 17.26 13.505 14.9955 13.5244 14.2835C13.5451 13.5254 15.4245 14.1549 15.9903 14.3224C16.1371 14.3644 16.3027 14.4058 16.4709 14.4272C16.639 14.4485 16.8046 14.4485 16.8497 14.4485',
-    'M13.5878 7.97868C13.5878 9.05638 13.505 11.3209 13.5244 12.0329C13.5451 12.791 15.4245 12.1615 15.9903 11.994C16.1371 11.952 16.3027 11.9106 16.4709 11.8893C16.639 11.8679 16.8046 11.8679 16.8497 11.8679',
-    'M11.4278 7.97868C11.4278 9.05638 11.5106 11.3209 11.4912 12.0329C11.4705 12.791 9.5911 12.1615 9.02528 11.994C8.87849 11.952 8.71288 11.9106 8.54477 11.8893C8.37665 11.8679 8.21104 11.8679 8.16588 11.8679',
-    'M11.4278 18.3377C11.4278 17.26 11.5106 14.9955 11.4912 14.2835C11.4705 13.5254 9.5911 14.1549 9.02528 14.3224C8.87849 14.3644 8.71288 14.4058 8.54477 14.4272C8.37665 14.4485 8.21104 14.4485 8.16588 14.4485',
-    'M13.5879 16.0781C14.3381 16.2036 14.9447 16.3077 15.4685 16.3704C15.8449 16.4959 16.0952 16.5793 16.4735 16.7054',
-    'M13.5879 10.2383C14.3381 10.1128 14.9447 10.0087 15.4685 9.94596C15.8449 9.8205 16.0952 9.73707 16.4735 9.61098',
-    'M11.4277 16.0781C10.6775 16.2036 10.0709 16.3077 9.5471 16.3704C9.17072 16.4959 8.92043 16.5793 8.54216 16.7054',
-    'M12.4537 3C13.4553 3.06986 13.7387 3.12177 14.2437 3.24152C14.6035 3.30165 15.1514 3.39571 15.4261 3.46432C15.9053 3.58401 16.3509 3.75548 16.6169 3.86675C17.1219 3.9591 17.6421 4.29207 18.1501 4.58578C18.5729 4.88105 18.6812 5.15961 19.3925 6.16158C19.6752 6.70149 19.7613 6.95847 20.0268 7.96917C20.1364 8.35972 20.1812 8.85164 20.1987 11.25C20.0021 12.5431 19.7107 13.3655 19.2995 15.3008C19.077 15.9527 18.9909 16.1755 18.205 17.6717C17.8979 18.159 17.604 18.3858 17.4153 18.5827C17.141 18.869 16.3964 19.4646 16.1827 19.6553C15.9768 19.8249 15.6255 20.0559 15.3798 20.2175C14.974 20.4933 14.6901 20.6529 14.1689 21.0841C13.9188 21.2697 13.5951 21.3842 13.3808 21.4444C13.14 21.5119 12.7234 21.5045 11.7329 21.3111C10.9999 20.9569 10.3746 20.6483 9.22645 19.8606C8.69604 19.6679 8.41259 19.2523 7.46203 18.5416C7.07176 18.2533 6.69057 17.7449 6.17636 16.8974C5.85179 15.9404 5.67962 15.4583 5.18339 14.1069C5.01745 13.6097 4.7031 12.9057 4.18014 10.9779C4.10331 10.4729 4.00052 8.79433 4 8.32354C3.99938 7.75268 4.22255 7.49196 4.91639 6.97003C5.14767 5.7748 5.44654 5.13674 6.28558 4.30516C6.8941 4.01349 7.50057 3.81664 8.38251 3.53038C9.42895 3.44762 10.8232 3.30762 11.166 3.26471C11.7091 3.19672 11.7223 3.00202 12.4537 3.00309'
   ),
   icoProgramy: _mkIcon24(
     'M10.0902 5.49219C9.32887 5.49219 8.37026 5.57358 8.00081 5.60495C7.9 5.81775 7.81697 6.01013 7.30234 7.20244C6.94221 12.1498 7.15433 12.4795 8.50663 12.691C7.56786 16.0122 7.76024 16.8344 7.96117 17.6931C8.06114 18.5872 8.44343 19.2202 9.04113 19.3041C9.59525 19.2498 9.92328 19.1405 10.7479 18.9752',
@@ -5978,7 +5967,7 @@ function mountPreviewCanvases(){} // IMGUI handles previews directly
 //
 //  DUMP — `REG.dump()` zwraca array zrozumiały dla user-facing dokumentacji:
 //   [{id, label, unit, limits, currentValue}, ...]
-//   Otwarte w konsoli tyldowej komendą `?` (TODO).
+//   Otwarte w konsoli tyldowej komendami ? / ?? / ??? / ?param.
 //
 // ══════════════════════════════════════════════════════════════════════════
 
@@ -6011,7 +6000,7 @@ function _unitFmt(unit, v, p){
 }
 
 // Eksport — listuje wszystkie parametry, format user-facing.
-// Wywołać z konsoli tyldowej: `REG.dump()` lub komendą `?param` (TODO).
+// Wywoływane przez komendy konsoli ? / ?? / ??? / ?param (+ EKSPORT ?/??/???).
 // Pomocnik — limity mogą być statyczne lub funkcjami (dla dynamicznych jak getMaxParticlesByApi)
 function _resolveLimits(limits){
   if(!limits) return null;
@@ -8542,9 +8531,8 @@ class LabUI {
 // ══════════════════════════════════════════════════════════════════════
 // LabTextArea — parametryczny overlay tekstowy
 //
-// Jeden komponent dla wszystkich inputów: fiszka (16 linii, dark),
-// cymagics (5 linii, light), terminal (1 linia, dark).
-// N linii → N=1 zachowuje się jak single-line (Enter zablokowany).
+// Jeden komponent dla inputów tekstowych (np. terminal 1 linia).
+// terminal (1 linia, dark). N linii → N=1 zachowuje się jak single-line.
 //
 // API:
 //   ta.sync(visible)    — wywołuj każdą klatkę RAF, sync pozycja + widoczność
@@ -8920,13 +8908,10 @@ function _bibliaFmtVal(val){
   return String(val);
 }
 
-// ── _logBibliaEvent — adres N.M ──────────────────────────────────────
-// Metadane zapisywane na wpisie (_meta), segmenty generowane dynamicznie
-// w draw() na podstawie aktualnego bibliaState.verbose.
 // ── BRAMA WPISU BIBLII ──────────────────────────────────────────────
 // Czysty model wpisu: { addr:'frame.sub', raw, source, segments }.
-// source: 'KONSOLA' | 'BIBLIA' | 'INTERFACE' | 'SIM' | 'UI' | 'IMPORT' | 'GENESIS'
-// Biblia = liniowy ciąg zdarzeń. Bez wyników wykonania (te idą do logu symulacji).
+// source: 'SIM' | 'INTERFACE' | 'KONSOLA' | 'GENESIS' (live); 'IMPORT' przy wczytaniu pliku.
+// Biblia = liniowy ciąg zdarzeń. Bez wyników wykonania (te idą do konsoli/logu symulacji).
 function _logBibliaEvent({ raw, source = 'SIM' } = {}){
   if(bibliaState.paused) return null;
   if(!raw || !raw.trim() || raw.trim().startsWith('//')) return null;
@@ -8955,7 +8940,7 @@ function _logBibliaEvent({ raw, source = 'SIM' } = {}){
 //  segmenty z tokenizera _bibliaSyntaxSegments, bez etykiet WOŁA/JEŻELI/gazu.)
 
 // ── Kolory składni Biblii — theme-aware ──────────────────────────────
-// TODO: propagować do autocomplete terminala i edytora fiszek
+// Używane przez tokenizer Biblii, konsolę (?/??/???) i autocomplete terminala.
 const SYNTAX_THEMES = {
   dark: {
     verb:    '#7dd3fc',  // niebieski
@@ -11108,7 +11093,7 @@ function ensureWins(){
     title: 'Audio',
     icon: ICONS.sesja,
     color: UI_COLORS.camera,
-    content: drawAudioCymaPanel,
+    content: drawAudioPanel,
     visible: false,
     collapsed: false
   }));
@@ -11242,19 +11227,6 @@ function ensureWins(){
   }));
 
   winManager.add(new FloatWin({
-    id:      'cymagics',
-    x:       24,
-    y:       200,
-    title:   "CymaGICs (→ Audio)",
-    color:   '#FFD93D',
-    w:       LAYOUT.winW,
-    maxH:    540,
-    content: (ui)=>{ ui.display('Przeniesione', 'Audio › CymaGICs'); },
-    visible: false,
-    collapsed: false,
-  }));
-
-  winManager.add(new FloatWin({
     id:      'terminal',
     x:       24,
     y:       200,
@@ -11293,30 +11265,6 @@ function ensureWins(){
     collapsed: false,
   }));
 
-  winManager.add(new FloatWin({
-    id:      'fiszki',
-    x:       MID_X,
-    y:       WINDOW_Y,
-    title:   'Fiszki (→ Kod)',
-    icon:    ICONS.zapisz,
-    color:   '#a78bfa',
-    maxH:    480,
-    content: (ui)=>{ ui.display('Przeniesione', 'Kod › Fiszki'); },
-    visible: false,
-    collapsed: false,
-  }));
-
-  winManager.add(new FloatWin({
-    id:      'fiszka-edit',
-    x:       MID_X + LAYOUT.winW + 16,
-    y:       WINDOW_Y,
-    title:   'Fiszka',
-    icon:    ICONS.zapisz,
-    color:   '#a78bfa',
-    content: (ui)=>{ ui.display('Przeniesione', 'Kod › Fiszki'); },
-    visible: false,
-    collapsed: false,
-  }));
 }
 
 // AUDIO PANEL
@@ -11428,423 +11376,7 @@ function drawAudioPanel(ui){
   }
 }
 
-// ══════════════════════════════════════════════════════════════════════
-// CYMAGICS — Jeff's CymaGICs
-// tekst → trajektoria emitera + syntezator bitowy
-// ══════════════════════════════════════════════════════════════════════
 
-// ── Stan ──────────────────────────────────────────────────────────────
-const cymState = {
-  text:          '',
-  bytes:         [],        // [{bx, by, bits}]
-  pcFrame:       0,
-  playing:       false,
-  mapping:       0,         // 0 = Jeffrey (UTF-8 pary)
-  audioEnabled:  false,
-  waveType:      4,         // 4 = bits→wave (domyślny)
-  baseFreq:      220,
-  freqRange:     880,
-  vol:           0.35,
-  dna:           6,         // XOR — fraktal
-  bits:          8,
-  targetGas:     0,
-  pcSpeed:       7,         // klatek między krokami PC
-  _framesSince:  0,
-  _lastPcPlayed: -1,
-  _taVisible:    false,
-  _origGasModes: {},        // zapamiętane tryby gazów na czas playbacku
-};
-
-// ── Audio engine ──────────────────────────────────────────────────────
-// Kontekst tworzymy od razu — będzie suspended do pierwszego kliknięcia
-const _cymACtx   = new (window.AudioContext || window.webkitAudioContext)();
-const _cymMaster = _cymACtx.createGain();
-_cymMaster.gain.value = cymState.vol;
-_cymMaster.connect(_cymACtx.destination);
-document.addEventListener('pointerdown', () => {
-  if (_cymACtx.state !== 'running') _cymACtx.resume().catch(() => {});
-});
-
-let _cymOsc = null, _cymEnv = null;
-
-// Buduje PeriodicWave z bitów wyniku DNA — serce "bits→wave"
-function cymMakeBitWave(result, bits) {
-  const N       = Math.min(bits, 32);
-  const samples = Array.from({length: N}, (_, i) => ((result >> i) & 1) ? 1.0 : -1.0);
-  const mean    = samples.reduce((a, x) => a + x, 0) / N;
-  for (let i = 0; i < N; i++) samples[i] -= mean;
-  const real = new Float32Array(N + 1), imag = new Float32Array(N + 1);
-  for (let k = 1; k <= Math.floor(N / 2); k++) {
-    let re = 0, im = 0;
-    for (let n = 0; n < N; n++) {
-      const phi = (2 * Math.PI * k * n) / N;
-      re += samples[n] * Math.cos(phi);
-      im -= samples[n] * Math.sin(phi);
-    }
-    real[k] = re / N; imag[k] = im / N;
-  }
-  return _cymACtx.createPeriodicWave(real, imag, { disableNormalization: false });
-}
-
-const CYM_WAVE_LABELS = ['sine', 'triangle', 'square', 'sawtooth', 'bits→wave'];
-const CYM_WAVE_TYPES  = ['sine', 'triangle', 'square', 'sawtooth', null]; // null = bitowa
-
-function cymPlayTone(bx, by) {
-  if (!cymState.audioEnabled) return;
-  if (_cymACtx.state === 'suspended') _cymACtx.resume();
-
-  const result = fieldValueForMode(bx, by, cymState.dna, cymState.bits);
-  const spin   = spinFromValue(result, cymState.bits);
-  const norm   = (spin + cymState.bits) / (2 * cymState.bits);
-  const freq   = Math.max(20, cymState.baseFreq + norm * cymState.freqRange);
-  const wt     = CYM_WAVE_TYPES[cymState.waveType];
-  const ramp   = 0.04;
-
-  if (!_cymOsc) {
-    _cymOsc = _cymACtx.createOscillator();
-    _cymEnv = _cymACtx.createGain();
-    if (wt === null) _cymOsc.setPeriodicWave(cymMakeBitWave(result, cymState.bits));
-    else             _cymOsc.type = wt;
-    _cymOsc.frequency.setValueAtTime(freq, _cymACtx.currentTime);
-    _cymEnv.gain.setValueAtTime(0, _cymACtx.currentTime);
-    _cymEnv.gain.linearRampToValueAtTime(1.0, _cymACtx.currentTime + 0.01); // envelope → 1.0; głośność w _cymMaster
-    _cymOsc.connect(_cymEnv);
-    _cymEnv.connect(_cymMaster);
-    _cymOsc.start();
-  } else {
-    if (wt === null) _cymOsc.setPeriodicWave(cymMakeBitWave(result, cymState.bits));
-    else             _cymOsc.type = wt;
-    _cymOsc.frequency.cancelScheduledValues(_cymACtx.currentTime);
-    _cymOsc.frequency.linearRampToValueAtTime(freq, _cymACtx.currentTime + ramp);
-    if (_cymEnv) {
-      _cymEnv.gain.cancelScheduledValues(_cymACtx.currentTime);
-      _cymEnv.gain.linearRampToValueAtTime(1.0, _cymACtx.currentTime + ramp); // envelope → 1.0; głośność w _cymMaster
-    }
-  }
-}
-
-function cymStopAudio() {
-  if (_cymOsc) {
-    try {
-      if (_cymEnv) _cymEnv.gain.linearRampToValueAtTime(0, _cymACtx.currentTime + 0.1);
-      _cymOsc.stop(_cymACtx.currentTime + 0.12);
-    } catch(e) {}
-    _cymOsc = null; _cymEnv = null;
-  }
-  // Przywróć oryginalne tryby gazów
-  for (const [gi, mode] of Object.entries(cymState._origGasModes)) {
-    if (simState.gases[+gi]) {
-      simState.gases[+gi].lc.mode = mode;
-      layersDirty = true;
-    }
-  }
-  Object.keys(cymState._origGasModes).forEach(k => delete cymState._origGasModes[k]);
-  if (layersDirty) writeLayerData(false);
-}
-
-// ── Mappings ──────────────────────────────────────────────────────────
-const CYMAGICS_MAPPINGS = [
-  {
-    label: 'Jeffrey — UTF-8 pary',
-    encode(text, bits) {
-      const mask = (1 << bits) - 1;
-      const raw  = Array.from(new TextEncoder().encode(text));
-      if (!raw.length) return [];
-      return raw.map((b, i) => ({ bx: b & mask, by: raw[Math.max(0, i - 1)] & mask, bits }));
-    }
-  },
-  {
-    label: 'Piramida — drzewo binarne (WIP)',
-    encode(text, bits) { return CYMAGICS_MAPPINGS[0].encode(text, bits); }
-  },
-];
-
-function cymEncode() {
-  const m = CYMAGICS_MAPPINGS[cymState.mapping] ?? CYMAGICS_MAPPINGS[0];
-  cymState.bytes         = m.encode(cymState.text, cymState.bits);
-  cymState.pcFrame       = 0;
-  cymState._lastPcPlayed = -1;
-}
-
-// ── Tick — wywoływany co klatkę z audioRuntimeTick ────────────────────
-function cymTick() {
-  if (!cymState.playing || !cymState.bytes.length) return;
-
-  // Przy starcie / trwaniu odtwarzania — przełącz gaz na tryb 'point'
-  const gi = cymState.targetGas;
-  if (gi < simState.layerCount && simState.gases[gi].lc.mode !== 'point') {
-    if (cymState._origGasModes[gi] === undefined) {
-      cymState._origGasModes[gi] = simState.gases[gi].lc.mode;
-    }
-    simState.gases[gi].lc.mode = 'point';
-    layersDirty = true;
-    writeLayerData(false);
-  }
-
-  cymState._framesSince++;
-  if (cymState._framesSince < cymState.pcSpeed) return;
-  cymState._framesSince = 0;
-  cymState.pcFrame      = (cymState.pcFrame + 1) % cymState.bytes.length;
-
-  const { bx, by, bits } = cymState.bytes[cymState.pcFrame];
-
-  // Ruch emitera
-  if (gi < simState.layerCount) {
-    const maxCoord = (1 << bits) - 1;
-    simState.gases[gi].emitter.x = bx / maxCoord;
-    simState.gases[gi].emitter.y = by / maxCoord;
-    layersDirty = true;
-  }
-
-  // Audio
-  if (cymState.audioEnabled && cymState.pcFrame !== cymState._lastPcPlayed) {
-    cymState._lastPcPlayed = cymState.pcFrame;
-    cymPlayTone(bx, by);
-  }
-}
-
-// ── Textarea overlay ──────────────────────────────────────────────────
-// theme: 'light' — Jeff's Cymagics ma jasne tło celowo (tekst na jasnym tle = kontrast dla zapisu)
-const _cymLabTA = createLabTextArea({
-  id:          'cym-textarea',
-  winId:       'audio',
-  lines:       5,
-  theme:       'light',
-  placeholder: 'wpisz → emiter tańczy, DNA gra...',
-  onChange:    v => { cymState.text = v; cymEncode(); },
-});
-const cymTA = _cymLabTA.el;   // kompatybilność z kodem niżej
-
-
-// ── REJESTR: kamera + ślad + cymagics (zmigrowane z inline ui.row) ──
-regParam({ id:'kamera.zoom', label:'Zoom', type:'number', min:10, max:2000, step:5,
-    fmt: v => (v/100).toFixed(2)+'×',
-    get: () => Math.round(scale*100),
-    set: v  => { const s=Math.max(0.1,Math.min(20,v/100)); zoomAtClient(uiCanvas.width/2,uiCanvas.height/2,s/scale); }, });
-regParam({ id:'kamera.panX', label:'Pan X', type:'number', min:-4000, max:4000, step:10,
-    get: () => Math.round(panX), set: v=>{ panX=v; applyTransform(); }, });
-regParam({ id:'kamera.panY', label:'Pan Y', type:'number', min:-4000, max:4000, step:10,
-    get: () => Math.round(panY), set: v=>{ panY=v; applyTransform(); }, });
-regParam({ id:'kamera.obrot', label:'Obrót', type:'number', min:-180, max:180, step:1,
-    fmt: v => v+'°',
-    get: () => Math.round(rotation*180/Math.PI),
-    set: v  => { rotation=v*Math.PI/180; applyTransform(); }, });
-regParam({ id:'slad.dlugosc', label:'Długość', type:'number', min:2, max:MAX_TRAIL, step:50,
-      fmt: v=>Math.round(v)+' pkt',
-      get:()=>trailStyle.length, set:v=>{trailStyle.length=Math.round(v);} });
-regParam({ id:'slad.grubosc', label:'Grubość', type:'number', min:5, max:100, step:5,
-      fmt: v=>(v/10).toFixed(1)+'px',
-      get:()=>Math.round(trailStyle.width*10), set:v=>{trailStyle.width=v/10;} });
-regParam({ id:'slad.krycie', label:'Krycie', type:'number', min:0, max:100, step:5,
-      fmt: v=>v+'%',
-      get:()=>Math.round(trailStyle.opacity*100), set:v=>{trailStyle.opacity=v/100;} });
-regParam({ id:'slad.poswiata', label:'Poświata', type:'number', min:0, max:30, step:1,
-      fmt: v=>v===0?'wył':v+'px',
-      get:()=>Math.round(trailStyle.glow), set:v=>{trailStyle.glow=v;} });
-regParam({ id:'slad.czubek', label:'Czubek', type:'number', min:1, max:20, step:1,
-      fmt: v=>v+'px',
-      get:()=>Math.round(trailStyle.dotR), set:v=>{trailStyle.dotR=v;} });
-regParam({ id:'cymagics.mapping', label: 'Mapping', type: 'list',
-      opts: CYMAGICS_MAPPINGS.map(m => m.label),
-      get: () => cymState.mapping,
-      set: v  => { cymState.mapping = v; cymEncode(); }, });
-regParam({ id:'cymagics.bity', label: 'Bity', type: 'number', min: 3, max: 12, step: 1,
-      get: () => cymState.bits,
-      set: v  => { cymState.bits = v | 0; cymEncode(); }, });
-regParam({ id:'cymagics.dna', label: 'DNA', type: 'list',
-      opts: DNA_OPTIONS.map(o => o.lbl),
-      get: () => cymState.dna,
-      set: v  => { cymState.dna = v; cymState._lastPcPlayed = -1; }, });
-regParam({ id:'cymagics.tempo', label: 'Tempo', type: 'number', min: 1, max: 120, step: 1,
-      get: () => cymState.pcSpeed,
-      set: v  => { cymState.pcSpeed = v | 0; }, });
-regParam({ id:'cymagics.fala', label: 'Fala', type: 'list',
-      opts: CYM_WAVE_LABELS,
-      get: () => cymState.waveType,
-      set: v  => { cymState.waveType = v; cymState._lastPcPlayed = -1; }, });
-regParam({ id:'cymagics.bazaHz', label: 'Baza', type: 'number', min: 40, max: 1200, step: 10,
-      get: () => cymState.baseFreq,
-      set: v  => { cymState.baseFreq = v; }, });
-regParam({ id:'cymagics.zasiegHz', label: 'Zasięg', type: 'number', min: 50, max: 4000, step: 50,
-      get: () => cymState.freqRange,
-      set: v  => { cymState.freqRange = v; }, });
-regParam({ id:'cymagics.glosnosc', label: 'Głośność', type: 'number', min: 0, max: 1, step: 0.01,
-      get: () => cymState.vol,
-      set: v  => { cymState.vol = v; if (_cymMaster) _cymMaster.gain.value = v; }, });
-regParam({ id:'cymagics.gaz', label: 'Gaz', type: 'number',
-      min: 0, max: () => simState.layerCount - 1, step: 1,
-      get: () => cymState.targetGas,
-      set: v  => { cymState.targetGas = v | 0; }, });
-
-// swiat.symulacja.klatka — rejestrowana JAKO OSTATNIA, by w genesis wyszła na końcu (sygnał GO).
-regParam({id:'swiat.symulacja.klatka',label:'Klatka',type:'number',min:0,max:9999999,step:1,
-  unit:'integer',
-  limits:{ logical:{min:0,max:9999999}, technical:{min:0,max:9999999}, note:'aktualny numer klatki silnika; przesuwa scheduler Biblii do tego momentu' },
-  fmt: v => String(Math.round(v)),
-  get: () => _frameCount,
-  set: v => {
-    _frameCount = Math.max(0, Math.round(v));
-    bibliaState._schedIdx = bibliaLog._entries().findIndex(e => {
-      const f = parseFloat(e.addr); return !isNaN(f) && f >= _frameCount;
-    });
-    if(bibliaState._schedIdx < 0) bibliaState._schedIdx = bibliaLog._entries().length;
-  }
-});
-
-function cymSyncTA() {
-  _cymLabTA.sync(cymState._taVisible);
-}
-
-
-// ── Overlay — ścieżka znaków na overlayCanvas ─────────────────────────
-function cymDrawOverlay() {
-  if (!cymState.bytes.length || !cymState.playing) return;
-
-  const ctx   = overlayCtx;
-  const bytes = cymState.bytes;
-  const pc    = cymState.pcFrame % bytes.length;
-  const maxC  = (1 << cymState.bits) - 1;
-  const dpr   = Math.min(devicePixelRatio || 1, 2);
-
-  const pts = bytes.map(b => worldToScreen(b.bx / maxC, b.by / maxC));
-
-  const freq = {};
-  bytes.forEach(b => { const k = `${b.bx},${b.by}`; freq[k] = (freq[k] || 0) + 1; });
-  const maxFreq = Math.max(...Object.values(freq));
-
-  ctx.save();
-  ctx.strokeStyle = 'rgba(34,197,94,0.18)';
-  ctx.lineWidth   = Math.max(0.5, 1.5 * dpr);
-  ctx.beginPath();
-  const pathLen = Math.min(bytes.length, 200);
-  for (let i = 0; i < pathLen; i++) {
-    const p = pts[i];
-    i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y);
-  }
-  ctx.stroke();
-
-  for (let i = 0; i < bytes.length; i++) {
-    if (i === pc) continue;
-    const p       = pts[i];
-    const key     = `${bytes[i].bx},${bytes[i].by}`;
-    const density = (freq[key] || 0) / maxFreq;
-    const r       = Math.max(2, 3 * density) * dpr;
-    ctx.globalAlpha = 0.08 + density * 0.45;
-    ctx.fillStyle   = '#22c55e';
-    ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fill();
-  }
-  ctx.globalAlpha = 1;
-
-  const cp    = pts[pc];
-  const bx    = bytes[pc].bx;
-  const glyph = (bx >= 32 && bx < 127) ? String.fromCharCode(bx) : '·';
-  const glowR = Math.max(12, 18 * dpr);
-  const dotR  = Math.max(7,  11 * dpr);
-  const fontSize = Math.max(8, 11 * dpr);
-
-  ctx.globalAlpha = 0.2;
-  ctx.fillStyle   = '#FFD93D';
-  ctx.beginPath(); ctx.arc(cp.x, cp.y, glowR, 0, Math.PI * 2); ctx.fill();
-  ctx.globalAlpha = 1;
-  ctx.fillStyle   = '#FFD93D';
-  ctx.beginPath(); ctx.arc(cp.x, cp.y, dotR, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle    = '#111';
-  ctx.font         = `bold ${fontSize}px "Courier New",monospace`;
-  ctx.textAlign    = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(glyph, cp.x, cp.y);
-  ctx.textAlign    = 'left';
-  ctx.textBaseline = 'alphabetic';
-  ctx.restore();
-}
-
-// ── Panel ─────────────────────────────────────────────────────────────
-function drawCymagicsPanel(ui) {
-  cymSyncTA();
-
-  const bytes = cymState.bytes;
-  const pc    = bytes.length ? (cymState.pcFrame % bytes.length) : 0;
-  const cur   = bytes[pc];
-
-  // ── PC STATUS ─────────────────────────────────────────────────────
-  if(ui.section('cym.pc', tx('Stan PC · live'), UI_COLORS.camera)){
-    if (cur) {
-      ui.display('PC',    `${pc} / ${bytes.length}`, UI_COLORS.text);
-      ui.display('bx/by', `${cur.bx}, ${cur.by}`,    UI_COLORS.dim);
-      const result = fieldValueForMode(cur.bx, cur.by, cymState.dna, cymState.bits);
-      const spin   = spinFromValue(result, cymState.bits);
-      const norm   = (spin + cymState.bits) / (2 * cymState.bits);
-      const freq   = (cymState.baseFreq + norm * cymState.freqRange).toFixed(1);
-      ui.display('freq',  `${freq} Hz`,              '#FFD93D');
-    } else {
-      ui.display('PC', '— brak tekstu —', UI_COLORS.dim);
-    }
-  }
-
-  // ── Transport ─────────────────────────────────────────────────────
-  if(ui.section('cym.transport', tx('Transport'), UI_COLORS.camera)){
-    const act0 = ui.buttonGroup([
-      { label: cymState.playing ? '⏸ Pauza' : '▶ Graj' },
-      { label: '↺ Reset' },
-      { label: cymState.audioEnabled ? '♪ ON' : '♪ OFF',
-        color: cymState.audioEnabled ? '#22c55e' : UI_COLORS.dim },
-    ]);
-    if (act0 === 0) {
-      cymState.playing = !cymState.playing;
-      if (!cymState.playing) cymStopAudio();
-    }
-    if (act0 === 1) {
-      cymState.pcFrame = 0; cymState._lastPcPlayed = -1; cymState._framesSince = 0;
-    }
-    if (act0 === 2) {
-      cymState.audioEnabled = !cymState.audioEnabled;
-      if (!cymState.audioEnabled) cymStopAudio();
-      else if (_cymACtx.state !== 'running') _cymACtx.resume().catch(() => {});
-    }
-  }
-
-  // ── Tekst + Mapping ───────────────────────────────────────────────
-  if (ui.section('cym.text', tx('Tekst & mapping'), UI_COLORS.camera)) {
-    const actTA = ui.buttonGroup([{
-      label: cymState._taVisible ? '▲ Ukryj pole tekstowe' : '▼ Otwórz pole tekstowe',
-    }]);
-    if (actTA === 0) {
-      cymState._taVisible = !cymState._taVisible;
-      if (cymState._taVisible) setTimeout(() => cymTA.focus(), 50);
-    }
-    if (cymState.text.length)
-      ui.display('tekst', cymState.text.length <= 20 ? `"${cymState.text}"` : `"${cymState.text.slice(0,18)}…"`, UI_COLORS.dim);
-    ui.display('znaków', cymState.text.length, UI_COLORS.text);
-    ui.row('cymagics.mapping', REG.params['cymagics.mapping']);
-    ui.row('cymagics.bity', REG.params['cymagics.bity']);
-    ui.row('cymagics.dna', REG.params['cymagics.dna']);
-    ui.row('cymagics.tempo', REG.params['cymagics.tempo']);
-  }
-
-  // ── Audio ─────────────────────────────────────────────────────────
-  if (ui.section('cym.audio', tx('Audio'), UI_COLORS.camera)) {
-    ui.row('cymagics.fala', REG.params['cymagics.fala']);
-    ui.row('cymagics.bazaHz', REG.params['cymagics.bazaHz']);
-    ui.row('cymagics.zasiegHz', REG.params['cymagics.zasiegHz']);
-    ui.row('cymagics.glosnosc', REG.params['cymagics.glosnosc']);
-  }
-
-  // ── Routing ───────────────────────────────────────────────────────
-  if (ui.section('cym.routing', tx('Routing emitera'), UI_COLORS.simulator)) {
-    ui.row('cymagics.gaz', REG.params['cymagics.gaz']);
-    const gi = cymState.targetGas;
-    if (gi < simState.layerCount && cymState.bytes.length) {
-      ui.display('emiter X', simState.gases[gi].emitter.x.toFixed(4), '#22c55e');
-      ui.display('emiter Y', simState.gases[gi].emitter.y.toFixed(4), '#22c55e');
-    }
-  }
-
-  // ── Help ──────────────────────────────────────────────────────────
-  // Sekcja "Jak to działa" wycięta — wyjaśnienia będą pochodzić z notek REG.params
-  // (sprawdź ?cymagics w konsoli tyldowej żeby zobaczyć notatki parametrów)
-}
-
-// ══════════════════════════════════════════════════════════════════════
 // TERMINAL ŚN1E — skryptowanie przez komendy
 // ══════════════════════════════════════════════════════════════════════
 
@@ -11914,14 +11446,11 @@ const TERM_GLOBAL = {
   'AUDIO WYGLADZENIE':'audio.glowne.wygladzenie','AUDIO NUTA':'audio.glowne.onsetNuta',
   'POWIĄŻ':'audio.glowne.powiaz','POWIAZ':'audio.glowne.powiaz',
   'CZĄSTKI NA GAZ':'swiat.symulacja.czastkiNaGaz','CZASTKI NA GAZ':'swiat.symulacja.czastkiNaGaz',
-  // KAMERA / ŚLAD / CYMAGICS — zmigrowane z inline do regParam
+  // KAMERA / ŚLAD — zmigrowane z inline do regParam
   'ZOOM':'kamera.zoom','PAN X':'kamera.panX','PAN Y':'kamera.panY','OBRÓT':'kamera.obrot','OBROT':'kamera.obrot',
   'ŚLAD DŁUGOŚĆ':'slad.dlugosc','SLAD DLUGOSC':'slad.dlugosc','ŚLAD GRUBOŚĆ':'slad.grubosc','SLAD GRUBOSC':'slad.grubosc',
   'ŚLAD KRYCIE':'slad.krycie','SLAD KRYCIE':'slad.krycie','ŚLAD POŚWIATA':'slad.poswiata','SLAD POSWIATA':'slad.poswiata',
   'ŚLAD CZUBEK':'slad.czubek','SLAD CZUBEK':'slad.czubek',
-  'CYMA MAPPING':'cymagics.mapping','CYMA BITY':'cymagics.bity','CYMA DNA':'cymagics.dna','CYMA TEMPO':'cymagics.tempo',
-  'CYMA FALA':'cymagics.fala','CYMA BAZA':'cymagics.bazaHz','CYMA ZASIĘG':'cymagics.zasiegHz','CYMA ZASIEG':'cymagics.zasiegHz',
-  'CYMA GŁOŚNOŚĆ':'cymagics.glosnosc','CYMA GLOSNOSC':'cymagics.glosnosc','CYMA GAZ':'cymagics.gaz',
   // BITMAP/BITMAP DNA — aliasy USUNIĘTE
 };
 
@@ -12445,14 +11974,7 @@ function termExecute(rawLine) {
 // syncInside = renderuje wewnątrz okna, nie pod nim
 // _bibliaNoteLabTA — usunięty w 1.1 (notatnik biblii, nigdy nie pokazywany; DOM textarea precz)
 
-const _termLabTA = createLabTextArea({
-  id:          'term-input',
-  winId:       'terminal',
-  lines:       1,
-  theme:       'auto',
-  placeholder: '> USTAW GAZ 0 DNA XOR',
-});
-const termInput = _termLabTA.el;   // kompatybilność z eventami niżej
+// (DOM terminal input usunięty w 1.1 — komendy idą przez konsolę tyldową qcInput.)
 
 // ── KONSOLA TYLDOWA (Quake-style) ─────────────────────────────────────
 // Overlay full-width na dole ekranu, otwierana tyldą (~ / `). Reużywa termState
@@ -12485,14 +12007,10 @@ let _qcExecuting = false;   // true gdy konsola właśnie wykonuje komendę — 
 const _qcPalettes = {
   dark: {
     cmd: BRAND.textDark, ok: BRAND.ok, out: BRAND.info, err: BRAND.err,
-    user: BRAND.accent, scheduler: BRAND.replay, fiszka: BRAND.self,
-    rule: BRAND.self, import: BRAND.info, genesis: BRAND.ghost,
     dim: BRAND.ghost, accent: BRAND.accent, body: BRAND.textDark,
   },
   light: {
     cmd: BRAND.textLight, ok: BRAND.ok, out: BRAND.info, err: BRAND.err,
-    user: BRAND.accent, scheduler: BRAND.replay, fiszka: BRAND.self,
-    rule: BRAND.self, import: BRAND.info, genesis: BRAND.ghost,
     dim: BRAND.ghost, accent: BRAND.accent, body: BRAND.textLight,
   }
 };
@@ -12558,7 +12076,6 @@ function qcUpdateSuggest(){
 }
 
 function qcOpen(){
-  if(termInput && document.activeElement === termInput) termInput.blur();
   if(termState) termState.inputFocused = false;
   // Theme sync — read current app theme and adjust console colors
   qcApplyTheme();
@@ -12635,7 +12152,7 @@ qcInput.addEventListener('keydown', (e)=>{
   if(e.key === 'Escape'){ e.preventDefault(); e.stopPropagation(); qcClose(); return; }
   if(e.key === 'Enter'){
     e.preventDefault();
-    e.stopPropagation();   // zablokuj bubbling do innych listenerów (termInput, LabTextArea)
+    e.stopPropagation();   // zablokuj bubbling do innych listenerów (LabTextArea)
     const cmd = qcInput.value.trim();
     if(cmd){
       const cmdU = cmd.toUpperCase();
@@ -12667,11 +12184,12 @@ qcInput.addEventListener('keydown', (e)=>{
           } else {
             const seen = new Map();
             for(const p of dump){
-              const canon = p.id.replace(/^gaz\d+\./,'gaz*.').replace(/^cel\d+\./,'cel*.').replace(/\.regula\d+\./,'.regula*.');
+              const canon = p.id.replace(/^gaz\d+\./,'gaz*.').replace(/^cel\d+\./,'cel*.').replace(/\.regula\d+\./,'.regula*.').replace(/\.gazN\d+$/,'.gazN*');
               if(!seen.has(canon)) seen.set(canon, {...p, id:canon});
             }
             rows = Array.from(seen.values());
-            out.push(`# ŚN1E TPX — eksport ??? (manual, unikalne) · ${rows.length} params · seed #${sessionSeedHex()}`);
+            out.push(`# ŚN1E TPX — MANUAL PARAMETRÓW (???) · ${rows.length} unikalnych params · seed #${sessionSeedHex()}`);
+            out.push(`# Pełny spis parametrów silnika: nazwa kanoniczna · jednostka · zakres · nota.`);
           }
           out.push(`# data: ${new Date().toISOString()}`);
           out.push('');
@@ -12822,7 +12340,7 @@ qcInput.addEventListener('keydown', (e)=>{
             .replace(/^gaz\d+\./, 'gaz*.')
             .replace(/^cel\d+\./, 'cel*.')
             .replace(/\.regula\d+\./, '.regula*.')
-            .replace(/\.gazN$/, '.gazN');
+            .replace(/\.gazN\d+$/, '.gazN*');
           if(!seen.has(canon)) seen.set(canon, { ...p, id: canon });
         }
         const manual = Array.from(seen.values());
@@ -12951,9 +12469,6 @@ function _qcWrappedPush(text, type){
 if(typeof window !== 'undefined') window.termPush = _qcWrappedPush;
 
 // ── Autocomplete ──────────────────────────────────────────────────────
-// Sugestie terminala — canvas, nie DOM
-// Stan rysowany w drawTerminalPanel gdy inputFocused
-const termSuggestEl = { style: { display: 'none' } };  // shim dla kompatybilności
 
 // Zbuduj płaską listę wszystkich możliwych tokenów w kontekście
 function termGetSuggestions(input) {
@@ -12998,200 +12513,7 @@ function termCanonical(dict) {
   });
 }
 
-// Indeks aktualnie podświetlonej pozycji (strzałki)
-let termSugIdx = 0;
-
-function termSyncSuggest() {
-  // Synchronizuje tylko termSugIdx — rysowanie w drawTerminalPanel (canvas)
-  const sugs = termGetSuggestions(termInput.value);
-  if(sugs.length) termSugIdx = Math.max(0, Math.min(termSugIdx, sugs.length - 1));
-  renderUI();
-}
-
-// Rysuje sugestie terminala na canvas — wywołane z drawTerminalPanel
-function termDrawSuggestions(ui, sugs) {
-  if(!sugs.length) return;
-  const ctx  = ui.ctx;
-  const p    = ui.p;
-  const rowH = 18;
-  const sugH = sugs.length * rowH + 6;
-
-  // Pozycja: nad inputem (nad dołem okna)
-  // ui.y wskazuje koniec zawartości panelu — rysujemy od tam w górę
-  const sy = ui.y - sugH - 2;
-
-  // Tło
-  ctx.fillStyle = UI_COLORS.paperSolid || '#0a0a10';
-  ctx.beginPath();
-  ctx.roundRect(p - 1, sy, ui.W - p * 2 + 2, sugH, [LAYOUT.btnR, LAYOUT.btnR, 0, 0]);
-  ctx.fill();
-  ctx.strokeStyle = UI_COLORS.lineStrong;
-  ctx.lineWidth = 1;
-  ctx.stroke();
-
-  for(let i = 0; i < sugs.length; i++){
-    const iy     = sy + 3 + i * rowH;
-    const active = i === termSugIdx;
-
-    if(active){
-      ctx.fillStyle = 'rgba(34,197,94,0.15)';
-      ctx.fillRect(p, iy, ui.W - p * 2, rowH);
-    }
-
-    const segs = _bibliaSyntaxSegments(sugs[i], false);
-    let sx = p + 8;
-    for(const seg of segs){
-      ctx.fillStyle = active ? (seg.color || SYNTAX_COLORS.value) : UI_COLORS.dim;
-      ctx.font = seg.bold ? 'bold 11px "Courier New",monospace' : '11px "Courier New",monospace';
-      ctx.fillText(seg.text, sx, iy + rowH - 4);
-      sx += ctx.measureText(seg.text).width;
-    }
-  }
-}
-
-termInput.addEventListener('keydown', e => {
-  const sugs = termGetSuggestions(termInput.value);
-
-  if (e.key === 'ArrowUp') {
-    termSugIdx = Math.max(0, termSugIdx - 1);
-    termSyncSuggest();
-    e.preventDefault(); return;
-  }
-  if (e.key === 'ArrowDown') {
-    termSugIdx = Math.min(sugs.length - 1, termSugIdx + 1);
-    termSyncSuggest();
-    e.preventDefault(); return;
-  }
-  if (e.key === 'Tab') {
-    if (sugs.length) {
-      const tokens = termInput.value.split(/\s+/);
-      tokens[tokens.length - 1] = sugs[termSugIdx];
-      termInput.value = tokens.join(' ') + ' ';
-      termSugIdx = 0;
-      termSyncSuggest();
-    }
-    e.preventDefault(); return;
-  }
-  if (e.key === 'Enter') {
-    termSuggestEl.style.display = 'none';
-    termExecute(termInput.value);
-    termInput.value = '';
-    termSugIdx = 0;
-    termSyncSuggest();
-    renderUI();
-    e.preventDefault();
-  }
-  if (e.key === 'Escape') {
-    termSuggestEl.style.display = 'none';
-    termInput.blur();
-    termState.inputFocused = false;
-    renderUI();
-  }
-});
-termInput.addEventListener('input',  () => { termSugIdx = 0; termSyncSuggest(); });
-termInput.addEventListener('focus',  () => { termState.inputFocused = true;  termSyncSuggest(); renderUI(); });
-termInput.addEventListener('blur',   () => {
-  // małe opóźnienie żeby klik w suggest zdążył zanim input traci focus
-  setTimeout(() => { termState.inputFocused = false; termSyncSuggest(); renderUI(); }, 120);
-});
-
-function termSyncInput() {
-  // DOM input terminala w oknie KOD wyłączony w 1.1 — komendy idą przez konsolę tyldową (~).
-  // Okno KOD pokazuje tylko Biblię. (drawTerminalPanel + eventy termInput = martwy kod do amputacji.)
-  _termLabTA.sync(false);
-  termSuggestEl.style.display = 'none';
-}
-
 // ── Panel ─────────────────────────────────────────────────────────────
-function drawTerminalPanel(ui) {
-  // termSyncInput() wywoływane przez drawCanvasUI co klatkę
-
-  const ctx = ui.ctx;
-  const p   = ui.p;
-  const W   = ui.totalW - p * 2;
-  const lh  = 14;
-  const maxLines = 16;
-
-  // Przycisk focusu na input
-  const actFocus = ui.buttonGroup([{
-    label: termState.inputFocused ? '▌ kursor aktywny' : '> aktywuj input',
-    color: termState.inputFocused ? '#22c55e' : UI_COLORS.dim,
-  }]);
-  if (actFocus === 0) {
-    setTimeout(() => termInput.focus(), 20);
-  }
-
-  // Separator
-  ctx.save();
-  ctx.strokeStyle = UI_COLORS.line;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(p, ui.y); ctx.lineTo(p + W, ui.y);
-  ctx.stroke();
-  ctx.restore();
-  ui.y += 4;
-
-  // Historia
-  const lines = termState.history.slice(-maxLines);
-  ctx.save();
-  ctx.font = `12px "Courier New", monospace`;
-
-  for (const entry of lines) {
-    if(entry.type === 'cmd'){
-      // Syntax coloring dla komend
-      const segs = entry._segs || (entry._segs = _bibliaSyntaxSegments(entry.text, false));
-      let sx = p + 4;
-      ctx.font = `12px "Courier New", monospace`;
-      for(const seg of segs){
-        ctx.fillStyle = seg.color || UI_COLORS.text;
-        ctx.font = seg.bold ? `bold 12px "Courier New", monospace` : `12px "Courier New", monospace`;
-        ctx.fillText(seg.text, sx, ui.y + 11);
-        sx += ctx.measureText(seg.text).width + (seg.text === ' ' ? 0 : 0);
-      }
-    } else {
-      const color = entry.type === 'ok'  ? '#22c55e'
-                  : entry.type === 'out' ? '#9bd1ff'
-                  : '#f87171';
-      ctx.fillStyle = color;
-      ctx.font = `12px "Courier New", monospace`;
-      ctx.fillText(entry.text, p + 4, ui.y + 11);
-      if (entry.type === 'err') {
-        const tw = ctx.measureText(entry.text).width;
-        ctx.strokeStyle = '#f87171'; ctx.lineWidth = 1;
-        ctx.beginPath(); ctx.moveTo(p+4, ui.y+6); ctx.lineTo(p+4+tw, ui.y+6); ctx.stroke();
-      }
-    }
-    ui.y += lh;
-  }
-
-  ctx.restore();
-  ui.y += 4;
-
-  // Sugestie — canvas, nad inputem
-  if (termState.inputFocused) {
-    const _sugs = termGetSuggestions(termInput.value);
-    if(_sugs.length) termDrawSuggestions(ui, _sugs);
-  }
-
-  // Podpowiedź składni
-  if (termState.history.length === 0) {
-    ctx.save();
-    ctx.fillStyle = UI_COLORS.dim;
-    ctx.font = '10px "Inter", system-ui, sans-serif';
-    ctx.fillText('USTAW GAZ 0 DNA XOR', p + 4, ui.y + 10);
-    ui.y += lh;
-    ctx.fillText('DODAJ GAZ 0 CZĄSTKI 50000', p + 4, ui.y + 10);
-    ui.y += lh;
-    ctx.fillText('CZYTAJ ZANIK', p + 4, ui.y + 10);
-    ui.y += lh;
-    ctx.restore();
-  }
-}
-
-// ══════════════════════════════════════════════════════════════════════
-// AMANDA TURING panel content
-// Wydzielone z Symulator → Tryby. Włącznik + parametry auto-tuningu.
-// ══════════════════════════════════════════════════════════════════════
 function drawAmandaPanel(ui){
   ui.row('swiat.amanda.tryb', REG.params['swiat.amanda.tryb']);
   if(simState.amandaMode){
@@ -13436,12 +12758,7 @@ function drawToolsPanel(ui){
   drawSessionPanel(ui);
 }
 
-// Audio scalony — Audio + CymaGICs jako jeden panel
-function drawAudioCymaPanel(ui){
-  drawAudioPanel(ui);
-  drawCymagicsPanel(ui);
-}
-
+// Panel Audio (reaktywność: wczytanie pliku, FFT, BPM, onset)
 // Sim scalony — Symulator + Amanda Turing jako jeden panel
 function drawEnvironmentPanel(ui){
   drawSimPanel(ui);
@@ -13609,8 +12926,6 @@ function drawBottomBarContent(ui){
 }
 
 function _hideAllDomOverlays(){
-  _termLabTA.sync(false);
-  termSuggestEl.style.display = 'none';
 }
 
 function drawCanvasUI(){
@@ -13662,8 +12977,6 @@ function drawCanvasUI(){
       _openSimContextMenu(Input.rightX, Input.rightY);
     }
 
-    // Sync DOM overlays — zawsze, niezależnie od tego który panel jest aktywny
-    termSyncInput();
   } finally { 
     _drawingUI = false; 
     Input.wheelDelta = 0;
@@ -13854,7 +13167,6 @@ function renderOverlay(){
   }
 
   drawCanvasUI();
-  cymDrawOverlay();
 }
 const activeCvPointers = new Map();
 let pinchState = null;
