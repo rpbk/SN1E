@@ -6015,6 +6015,41 @@ function _resolveLimits(limits){
   return out;
 }
 
+// ── Drzewo parametrów z registry (dla master tree-dropdown) ──────────
+// Grupuje REG.params po strukturze id (grupa.podgrupa.param) w drzewo.
+// filter(id, reg) → bool: które parametry uwzględnić (audio poda swój, Obserwacja swój).
+// Zwraca: [{ key, label, type:'group', children:[...] } | { key, id, label, type:'leaf' }]
+function buildParamTree(filter){
+  const root = new Map();   // grupa → Map(podgrupa → [liście])
+  for(const [id, reg] of Object.entries(REG.params)){
+    if(typeof reg.get !== 'function') continue;
+    if(filter && !filter(id, reg)) continue;
+    const parts = id.split('.');
+    const g  = parts[0];                          // np. 'gaz0', 'swiat', 'audio'
+    const sub = parts.length >= 3 ? parts[1] : '·'; // podgrupa lub '·' gdy płaskie
+    const leafLabel = reg.label || parts[parts.length - 1];
+    if(!root.has(g)) root.set(g, new Map());
+    const subMap = root.get(g);
+    if(!subMap.has(sub)) subMap.set(sub, []);
+    subMap.get(sub).push({ key: id, id, label: leafLabel, type: 'leaf' });
+  }
+  // Map → tablica drzewa
+  const tree = [];
+  for(const [g, subMap] of root){
+    const children = [];
+    for(const [sub, leaves] of subMap){
+      if(sub === '·'){
+        // płaskie params grupy idą wprost pod grupę (bez sztucznej podgrupy)
+        children.push(...leaves);
+      } else {
+        children.push({ key: g + '.' + sub, label: sub, type: 'group', children: leaves });
+      }
+    }
+    tree.push({ key: g, label: g, type: 'group', children });
+  }
+  return tree;
+}
+
 function _regDump(){
   return Object.entries(REG.params).map(([id, p]) => ({
     id,
@@ -8434,8 +8469,50 @@ class LabUI {
     }
   }
 
+  // ── MASTER TREE-DROPDOWN ────────────────────────────────────────────
+  // Drzewiasty wybór parametru z registry. Spec:
+  //   { label, selectedId, tree, onSelect(id) }
+  // tree = buildParamTree(filter). Rysuje przycisk; klik otwiera tree-overlay.
+  treeDropdown(label, selectedId, tree, onSelect){
+    const { p, rowH, gap, W } = this;
+    const ctx = this.ctx;
+    const x = p, y = this.y, w = W - p*2, h = rowH;
+    const isOpen = !!(this.dropdown && this.dropdown._tree && this.dropdown._owner === label);
+
+    const res = Components.dropdownButton(ctx, {
+      x, y, w, h,
+      cursorX: Input.x - this._winX, cursorY: Input.y - (this._winY + this._titleH),
+      globalX: Input.x, globalY: Input.y,
+      label: label + ': ' + (selectedId || '—'),
+      palette: { text:this.T.text, bg:this.T.noBg, hoverBg:this.T.blockHover, border:this.T.border, radius:LAYOUT.btnR },
+      isOpen,
+    });
+    if(res.click){
+      if(isOpen){ this.dropdown = null; }
+      else {
+        this.dropdown = {
+          _tree: tree, _owner: label, _onSelect: onSelect, _selectedId: selectedId,
+          _expanded: new Set(), x, y: y + h + 2, w,
+        };
+      }
+    }
+    this.y += rowH + gap;
+  }
+
+  // Spłaszcza drzewo do widocznych wierszy wg rozwiniętych gałęzi.
+  _treeVisibleRows(nodes, expanded, depth = 0, out = []){
+    for(const n of nodes){
+      out.push({ node: n, depth });
+      if(n.type === 'group' && expanded.has(n.key)){
+        this._treeVisibleRows(n.children, expanded, depth + 1, out);
+      }
+    }
+    return out;
+  }
+
   _drawDD(){
     if(!this.dropdown) return;
+    if(this.dropdown._tree){ this._drawTreeDD(); return; }
     const d = this.dropdown;
     const h = d.opts.length * this.rowH;
     
@@ -8491,6 +8568,86 @@ class LabUI {
       ctx.fillStyle = d.param.get()===i ? this.T.acc : this.T.text;
       ctx.font = '11px "Inter",system-ui,sans-serif';
       ctx.fillText(tx(d.opts[i]).substring(0,26), clX + 8, iy + 16);
+    }
+    ctx.restore();
+  }
+
+  // Render tree-overlay: rozwijalne grupy, wybór liścia. Maks 12 wierszy + scroll.
+  _drawTreeDD(){
+    const d = this.dropdown;
+    const ctx = this.ctx;
+    const rows = this._treeVisibleRows(d._tree, d._expanded);
+    const MAXV = 12;
+    d._scroll = d._scroll || 0;
+    const total = rows.length;
+    const visN = Math.min(MAXV, total);
+    const h = visN * this.rowH;
+    const clX = Math.min(Math.max(4, d.x), this.W - d.w - 4);
+    const clY = d.y;
+    d.clampedX = clX; d.clampedY = clY;
+
+    ctx.save();
+    ctx.translate(this._winX, this._winY + this._titleH);
+    const lx = Input.x - this._winX;
+    const ly = Input.y - (this._winY + this._titleH);
+    const inDD = lx >= clX && lx <= clX + d.w && ly >= clY && ly <= clY + h;
+    if(inDD){
+      _dropdownNextRect = { x: clX + this._winX, y: clY + this._winY + this._titleH, w: d.w, h };
+      if(Input.wheelDelta){
+        d._scroll = Math.max(0, Math.min(Math.max(0, total - visN), d._scroll + (Input.wheelDelta > 0 ? 1 : -1)));
+      }
+    }
+
+    ctx.shadowColor = 'rgba(0,0,0,0.12)'; ctx.shadowBlur = 16; ctx.shadowOffsetY = 4;
+    ctx.fillStyle = UI_COLORS.paperSolid;
+    ctx.beginPath(); ctx.roundRect(clX, clY, d.w, h, LAYOUT.btnR); ctx.fill();
+    ctx.shadowColor = 'transparent';
+    ctx.strokeStyle = UI_COLORS.lineStrong; ctx.stroke();
+
+    ctx.save();
+    ctx.beginPath(); ctx.roundRect(clX, clY, d.w, h, LAYOUT.btnR); ctx.clip();
+
+    for(let vi = 0; vi < visN; vi++){
+      const idx = d._scroll + vi;
+      const { node, depth } = rows[idx];
+      const iy = clY + vi * this.rowH;
+      const hov = lx >= clX && lx <= clX + d.w && ly >= iy && ly <= iy + this.rowH;
+      if(hov){
+        ctx.fillStyle = UI_COLORS.blockHover;
+        ctx.beginPath(); ctx.rect(clX, iy, d.w, this.rowH); ctx.fill();
+        if(Input.clicked){
+          if(node.type === 'group'){
+            if(d._expanded.has(node.key)) d._expanded.delete(node.key);
+            else d._expanded.add(node.key);
+          } else {
+            d._onSelect && d._onSelect(node.id);
+            this.dropdown = null;
+          }
+          Input._clickConsumed = true;
+          ctx.restore(); ctx.restore();
+          return;
+        }
+      }
+      const indent = 8 + depth * 12;
+      ctx.font = '11px "Inter",system-ui,sans-serif';
+      if(node.type === 'group'){
+        ctx.fillStyle = this.T.dim;
+        ctx.fillText(d._expanded.has(node.key) ? '▾' : '▸', clX + indent - 2, iy + 16);
+        ctx.fillStyle = this.T.text;
+        ctx.fillText(String(node.label).substring(0, 24), clX + indent + 12, iy + 16);
+      } else {
+        const sel = node.id === d._selectedId;
+        ctx.fillStyle = sel ? this.T.acc : this.T.text;
+        ctx.fillText(String(node.label).substring(0, 26), clX + indent + 4, iy + 16);
+      }
+    }
+    ctx.restore();
+
+    if(total > visN){
+      const sbH = h * (visN / total);
+      const sbY = clY + (h - sbH) * (d._scroll / (total - visN));
+      ctx.fillStyle = this.T.border;
+      ctx.beginPath(); ctx.roundRect(clX + d.w - 4, sbY, 3, sbH, 2); ctx.fill();
     }
     ctx.restore();
   }
@@ -11374,6 +11531,13 @@ function drawAudioPanel(ui){
     else
       ui.display('Onset', audioState.sample.onset > 0.35 ? '▮ HIT' : '—');
   }
+
+  // ── TEST: master tree-dropdown (wybór parametru z całego registry) ──
+  ui.sectionHeader && ui.sectionHeader('Mapowanie (test)');
+  if(!audioState._treeCache) audioState._treeCache = buildParamTree(null);  // null = wszystkie 140
+  ui.treeDropdown('Cel', audioState._testParamPick || null, audioState._treeCache, (id)=>{
+    audioState._testParamPick = id;
+  });
 }
 
 
@@ -12954,7 +13118,9 @@ function drawCanvasUI(){
     for(const win of winManager._wins){
       if(!win || !win.visible || !win._ui || !win._ui.dropdown) continue;
       const d = win._ui.dropdown;
-      const ddH = d.opts.length * win._ui.rowH;
+      const ddH = d._tree
+        ? Math.min(12, win._ui._treeVisibleRows(d._tree, d._expanded).length) * win._ui.rowH
+        : d.opts.length * win._ui.rowH;
       // Używamy ostatnio policzonych clampedX/Y (z poprzedniej klatki) jeśli są;
       // pierwsza klatka po otwarciu używa d.x/d.y wprost
       const dX = (d.clampedX ?? d.x) + win._ui._winX;
