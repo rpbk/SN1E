@@ -311,152 +311,22 @@ function makeGasPatch(index, patch = {}){
   return Object.assign(createDefaultGas(index), patch);
 }
 
-function applyStartupPreset(presetIndex = 0){
+// ── PUSTA SCENA STARTOWA ────────────────────────────────────────────
+// Struktura bazowa: bufory gazów + domyślne gazy z registry + wymiary.
+// NIE ustawia treści (to robi domyślna biblia przez bibliaGenesis na starcie).
+// Zastąpiło 3 hardcoded presety — start sima zawsze idzie przez Biblię.
+function initDefaultScene(){
   ensureGasStorage();
-
-  // wspólne dla wszystkich presetów
   simState.projW = 1024;
   simState.projH = 1024;
   simState.simRes = '2K';
   simState.worldW = null;
   simState.worldH = null;
-
-  // wyczyść bazę
   for(let i=0;i<MAX_LAYERS;i++) simState.gases[i] = createDefaultGas(i);
-
-  if(presetIndex === 0){
-    // PRESET 1 — 1 gaz
-    simState.layerCount = 1;
-    simState.gases[0] = makeGasPatch(0, {
-      particleCount: 220000,
-      field: { dna: 6, bits: 8 }, // XOR
-      sampler: {
-        preset: 'mandala',
-        wDna: 250,           // UI: +0.50 — pozytywnie reaguje na DNA, ale nie maxowane
-        wTrail: 200,
-        sensorScale: 1,
-        zeroSense: 'raw',
-        trailMode: 'raw',
-        selfBias: 0.5,      // UI: +0.50
-        otherBias: -0.2,
-        emptyBias: 0.0,
-        normalizeDna: false,
-      },
-      dec: { behavior: 0 },
-      motion: { speed: 100, lifespan: 0 },
-      body: { bodyRange: 0, threshold: 0, stepFraction: 1.0, ageFade: 0, opacity: 1.0 },
-      lc: { mode: 'chaos' },
-      emitter: { x: 0.5, y: 0.5, vx: 0.001, vy: 0.0003 },
-      life: { preset: 'immortal', mode:'eternal', onDeath:'vanish', birth:'emitter', spawnRate: 0.0 },
-    });
-  } else if(presetIndex === 1){
-    // PRESET 2 — 2 gazy
-    simState.layerCount = 2;
-
-    simState.gases[0] = makeGasPatch(0, {
-      particleCount: 180000,
-      field: { dna: 6, bits: 8 }, // XOR
-      sampler: {
-        preset: 'radar',
-        wDna: 250,           // UI: +0.50 — pozytywnie reaguje na DNA, ale nie maxowane
-        wTrail: 200,
-        sensorScale: 1,
-        zeroSense: 'raw',
-        trailMode: 'raw',
-        selfBias: 0.5,      // UI: +0.50
-        otherBias: -0.2,
-        emptyBias: 0.0,
-        normalizeDna: false,
-      },
-      dec: { behavior: 0 },
-      emitter: { x: 0.34, y: 0.50, vx: 0.0012, vy: 0.0 },
-    });
-
-    simState.gases[1] = makeGasPatch(1, {
-      particleCount: 180000,
-      field: { dna: 14, bits: 8 }, // OR
-      sampler: {
-        preset: 'v_wide',
-        wDna: 250,           // UI: +0.50 — pozytywnie reaguje na DNA, ale nie maxowane
-        wTrail: 55,
-        sensorScale: 1,
-        zeroSense: 'raw',
-        trailMode: 'raw',
-        selfBias: 0.5,      // UI: +0.50
-        otherBias: -0.2,
-        emptyBias: 0.0,
-        normalizeDna: false,
-      },
-      dec: { behavior: 4 },
-      emitter: { x: 0.66, y: 0.50, vx: -0.0012, vy: 0.0 },
-    });
-  } else {
-    // PRESET 3 — 3 gazy
-    simState.layerCount = 3;
-
-    simState.gases[0] = makeGasPatch(0, {
-      particleCount: 140000,
-      field: { dna: 6, bits: 8 },
-      sampler: {
-        preset: 'radar',
-        wDna: 250,           // UI: +0.50 — pozytywnie reaguje na DNA, ale nie maxowane
-        wTrail: 200,
-        sensorScale: 1,
-        zeroSense: 'raw',
-        trailMode: 'raw',
-        selfBias: 0.5,      // UI: +0.50
-        otherBias: -0.30,
-        emptyBias: 0.0,
-        normalizeDna: false,
-      },
-      dec: { behavior: 0 },
-      emitter: { x: 0.50, y: 0.28, vx: 0.0, vy: 0.0012 },
-    });
-
-    simState.gases[1] = makeGasPatch(1, {
-      particleCount: 140000,
-      field: { dna: 8, bits: 8 },
-      sampler: {
-        preset: 'blob8',
-        wDna: 250,           // UI: +0.50 — pozytywnie reaguje na DNA, ale nie maxowane
-        wTrail: 50,
-        sensorScale: 1,
-        zeroSense: 'raw',
-        trailMode: 'raw',
-        selfBias: 0.5,      // UI: +0.50
-        otherBias: -0.30,
-        emptyBias: 0.0,
-        normalizeDna: false,
-      },
-      dec: { behavior: 1 },
-      emitter: { x: 0.30, y: 0.72, vx: 0.0010, vy: -0.0005 },
-    });
-
-    simState.gases[2] = makeGasPatch(2, {
-      particleCount: 140000,
-      field: { dna: 14, bits: 8 },
-      sampler: {
-        preset: 'fwd_wide',
-        wDna: 250,           // UI: +0.50 — pozytywnie reaguje na DNA, ale nie maxowane
-        wTrail: 60,
-        sensorScale: 1,
-        zeroSense: 'raw',
-        trailMode: 'raw',
-        selfBias: 0.5,      // UI: +0.50
-        otherBias: -0.30,
-        emptyBias: 0.0,
-        normalizeDna: false,
-      },
-      dec: { behavior: 4 },
-      emitter: { x: 0.70, y: 0.72, vx: -0.0010, vy: -0.0005 },
-    });
-  }
-
+  simState.layerCount = 1;          // minimalna sensowna scena: 1 gaz
   selectedLayer = 0;
   sanitizeGasParticleCounts();
-  simState.startupPreset = presetIndex;
 }
-
 function cloneGas(gas){
   return JSON.parse(JSON.stringify(gas));
 }
@@ -14193,8 +14063,8 @@ function rebuildTrailBindGroups(){
 }
 
 function pickRandomStartupPreset(){
-  const presetIndex = Math.floor(Math.random() * 3); // 0,1,2
-  applyStartupPreset(presetIndex);
+  // Wyjebane 3 losowane presety — start zawsze przez Biblię.
+  initDefaultScene();
 }
 
 async function init(){
