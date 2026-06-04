@@ -8000,7 +8000,9 @@ class LabUI {
   _inDD(){
     if(!this.dropdown) return false;
     const d = this.dropdown;
-    const hDD = d.opts.length * this.rowH;
+    const hDD = d._tree
+      ? Math.min(12, this._treeVisibleRows(d._tree, d._expanded).length) * this.rowH
+      : d.opts.length * this.rowH;
     const x0 = d.clampedX ?? d.x;
     const y0 = d.clampedY ?? d.y;
     const lx = Input.x - this._winX;
