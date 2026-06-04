@@ -661,7 +661,9 @@ const sessionLog = {
 let _lastLogKey = null;
 function logParamChange(id, v){
   sessionLog.events.push({step: _simStep, t: Date.now() - sessionLog.startedAt, id, v});
-  if(!_bibliaGenesis && !_bibliaReplay && _simReady && typeof _logBibliaEvent === 'function'){
+  // _fromScript=true → zmiana pochodzi z komendy terminala, którą termExecute już
+  // zalogował (znormalizowaną). Logujemy tu TYLKO zmiany z UI (suwaki/przyciski).
+  if(!_fromScript && !_bibliaGenesis && !_bibliaReplay && _simReady && typeof _logBibliaEvent === 'function'){
     const key = id + '=' + String(v);
     if(key === _lastLogKey) return;
     _lastLogKey = key;
@@ -12168,16 +12170,26 @@ function termExecute(rawLine) {
   // Cleanup _fromScript przy każdym wyjściu z funkcji
   const _termDone = () => { _fromScript = prevFromScript; };
 
-  // Loguj do Biblii komendy live (nie podczas replay schedulera)
+  // Loguj znormalizowaną komendę do Biblii (jedno źródło dla komend tekstowych).
+  // logParamChange pomija logowanie gdy _fromScript=true — żeby nie dublować.
   if(!_bibliaReplay){
-    _logBibliaEvent({ gasIdx: null, cardId: null, lineIdx: null, raw: line });
-    // FIX read/write phase: live wpis dostaje flag _executed=true. Scheduler
-    // (bibliaSchedulerTick) pomija takie wpisy bo już się wykonały na żywo.
-    // Import .biblia i Genesis tworzą wpisy bez tego flag → scheduler je wykona.
-    if(typeof bibliaState !== 'undefined' && bibliaState && bibliaLog){
-      const _all = bibliaLog._entries();
-      const _last = _all[_all.length - 1];
-      if(_last) _last._executed = true;
+    const norm = line.toUpperCase();
+    if(!/^(\?|EKSPORT|EXPORT|SAVE|DUMP|CZYŚĆ|CZYSC|CLEAR)/.test(norm)){
+      _logBibliaEvent({ gasIdx: null, cardId: null, lineIdx: null, raw: norm });
+      const _all = bibliaLog?._entries?.();
+      const _last = _all && _all[_all.length - 1];
+      if(_last){
+        _last._executed = true;
+        // Przekaż adres + segmenty biblii do wpisu konsoli (ostatni 'cmd' w history),
+        // żeby konsola renderowała komendę w formacie Biblii (adres + tokeny).
+        for(let i = termState.history.length - 1; i >= 0; i--){
+          if(termState.history[i].type === 'cmd'){
+            termState.history[i].addr     = _last.addr;
+            termState.history[i].segments = _last.segments;
+            break;
+          }
+        }
+      }
     }
   }
 
@@ -12641,17 +12653,23 @@ function qcRenderLog(){
   if(!qcLog) return;
   const pal = _qcPalettes[qcConsoleTheme] || _qcPalettes.dark;
   const colors = { cmd:pal.cmd, ok:pal.ok, out:pal.out, err:pal.err };
-  const srcColors = {
-    user:pal.user, scheduler:pal.scheduler, fiszka:pal.fiszka,
-    rule:pal.rule, import:pal.import, genesis:pal.genesis,
-  };
+
+  const esc = s => String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  // segmenty biblii → kolorowy HTML (ten sam tokenizer co Biblia w oknie KOD)
+  const segsToHtml = segs => (segs||[]).map(sg =>
+    `<span style="color:${sg.color||pal.body};${sg.bold?'font-weight:600;':''}${sg.dim?'opacity:0.6;':''}">${esc(sg.text)}</span>`
+  ).join('');
+
   const html = termState.history.slice(-200).map(e => {
+    if(e.type === 'cmd'){
+      // Komenda w formacie BIBLII: [klatka·wpis] + tokenizowane segmenty
+      const addr = e.addr ? `<span style="color:${pal.dim};font-size:10px;">${esc(e.addr)}</span> ` : '';
+      const segs = e.segments || _bibliaSyntaxSegments(e.text, false);
+      return `<div>${addr}<span style="color:${pal.ok}">&gt;</span> ${segsToHtml(segs)}</div>`;
+    }
+    // Wynik komendy (✓/✗/info) — kontekst zwrotny, bez adresu
     const c = colors[e.type] || pal.body;
-    const prefix = e.type === 'cmd' ? `<span style="color:${pal.ok}">&gt; </span>` : '';
-    const srcCol = srcColors[e.source] || pal.dim;
-    const srcTag = e.source ? `<span style="color:${srcCol}; font-size:10px; opacity:0.75;">[${e.source}${e.frame!=null?' f'+e.frame:''}]</span> ` : '';
-    const txt = String(e.text || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-    return `<div style="color:${c}">${srcTag}${prefix}${txt}</div>`;
+    return `<div style="color:${c};opacity:0.92;">${esc(e.text)}</div>`;
   }).join('');
   qcLog.innerHTML = html;
   qcLog.scrollTop = qcLog.scrollHeight;
