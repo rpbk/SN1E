@@ -11981,20 +11981,18 @@ const TERM_VALUES = {
 };
 
 // ── Helpers ───────────────────────────────────────────────────────────
-function termPush(text, type, source, apiColor) {
+function termPush(text, type, source, apiColor, segments) {
   // Hook konsoli tyldowej — żeby live update gdy otwarta. try/catch ratuje od TDZ przed init.
   try {
     if(quakeConsole && quakeConsole.style.display === 'flex'){
       setTimeout(qcRenderLog, 0);
     }
   } catch(_) {}
-  // source: 'user' | 'scheduler' | 'rule' | 'import' | 'genesis' | undefined
-  // frame: bieżąca klatka silnika, opcjonalna
   const _src = source || _termCurrentSource || (
     _bibliaReplay ? 'scheduler' : 'user'
   );
   const _frame = (typeof _frameCount !== 'undefined') ? _frameCount : null;
-  termState.history.push({ text, type, source: _src, frame: _frame, apiColor });
+  termState.history.push({ text, type, source: _src, frame: _frame, apiColor, segments });
   if (termState.history.length > termState.maxHistory)
     termState.history.shift();
 }
@@ -12519,11 +12517,19 @@ function qcRenderLog(){
     }
     if(e.type === 'api'){
       // Odpowiedź API ŚN1E (?/??/???) — monospace, zachowane kolumny.
+      const monoStyle = "white-space:pre;font-family:'JetBrains Mono','Courier New',ui-monospace,monospace;";
+      // Segmenty per kolumna (kolory wg palety biblii) — jeśli wpis je niesie.
+      if(Array.isArray(e.segments)){
+        const inner = e.segments.map(sg =>
+          `<span style="color:${sg.color||pal.body};${sg.bold?'font-weight:600;':''}">${esc(sg.text)}</span>`
+        ).join('');
+        return `<div style="${monoStyle}">${inner}</div>`;
+      }
       const c = e.apiColor === 'header' ? pal.accent
               : e.apiColor === 'dim'    ? pal.dim
               : e.apiColor === 'err'    ? pal.err
               : pal.body;
-      return `<div style="color:${c};white-space:pre;font-family:'JetBrains Mono','Courier New',ui-monospace,monospace;">${esc(e.text)}</div>`;
+      return `<div style="color:${c};${monoStyle}">${esc(e.text)}</div>`;
     }
     // Wynik komendy (✓/✗/info) — kontekst zwrotny, bez adresu
     const c = colors[e.type] || pal.body;
@@ -12632,8 +12638,72 @@ qcInput.addEventListener('keydown', (e)=>{
     e.stopPropagation();   // zablokuj bubbling do innych listenerów (termInput, LabTextArea)
     const cmd = qcInput.value.trim();
     if(cmd){
-      // ── EKSPORT / SAVE LOG — pobierz log konsoli jako .txt ───────────
       const cmdU = cmd.toUpperCase();
+      // ── EKSPORT ? / ?? / ??? — zrzut inwentaryzacji parametrów do .txt ──
+      // (goły EKSPORT poniżej dalej zrzuca całą konsolę)
+      {
+        const mExp = cmdU.match(/^(EKSPORT|EXPORT)\s+(\?{1,3})$/);
+        if(mExp){
+          _qcCmdHistory.push(cmd);
+          const scope = mExp[2];               // '?' | '??' | '???'
+          const dump = REG.dump();
+          const out = [];
+          const fmtLim = p => p.limits?.logical ? `[${p.limits.logical.min}..${p.limits.logical.max}]` : '';
+          let rows = [];
+          if(scope === '?'){
+            const activeN = simState.layerCount|0;
+            const activeGoals = (simState.goals?.length)||0;
+            rows = dump.filter(p=>{
+              const mr = p.id.match(/^gaz(\d+)\.regula(\d+)\./);
+              if(mr){ const gi=+mr[1],ri=+mr[2]; return gi<activeN && !!simState.gases[gi]?.rules?.[ri]?.on; }
+              const mg = p.id.match(/^gaz(\d+)\./); if(mg) return +mg[1]<activeN;
+              const mc = p.id.match(/^cel(\d+)\./); if(mc) return +mc[1]<activeGoals;
+              return true;
+            });
+            out.push(`# ŚN1E TPX — eksport ? (aktywne) · ${rows.length} params · ${activeN} gazów · seed #${sessionSeedHex()}`);
+          } else if(scope === '??'){
+            rows = dump;
+            out.push(`# ŚN1E TPX — eksport ?? (wszystkie sloty) · ${rows.length} params · seed #${sessionSeedHex()}`);
+          } else {
+            const seen = new Map();
+            for(const p of dump){
+              const canon = p.id.replace(/^gaz\d+\./,'gaz*.').replace(/^cel\d+\./,'cel*.').replace(/\.regula\d+\./,'.regula*.');
+              if(!seen.has(canon)) seen.set(canon, {...p, id:canon});
+            }
+            rows = Array.from(seen.values());
+            out.push(`# ŚN1E TPX — eksport ??? (manual, unikalne) · ${rows.length} params · seed #${sessionSeedHex()}`);
+          }
+          out.push(`# data: ${new Date().toISOString()}`);
+          out.push('');
+          for(const p of rows){
+            if(scope === '???'){
+              out.push(`${p.id.padEnd(38)} ${(p.unit||'?').padEnd(11)} ${fmtLim(p)}`);
+              if(p.limits?.note) out.push(`    # ${p.limits.note}`);
+            } else {
+              out.push(`${p.id.padEnd(34)} ${(p.unit||'?').padEnd(11)} ${String(p.formatted ?? '—').padEnd(14)} ${fmtLim(p)}`);
+            }
+          }
+          try {
+            const blob = new Blob([out.join('\n')], {type:'text/plain;charset=utf-8'});
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            const seedFrag = sessionSeedHex().slice(0,8);
+            const stamp = new Date().toISOString().replace(/[:T.]/g,'-').slice(0,19);
+            const tag = scope.replace(/\?/g,'q');   // ? → q, ?? → qq...
+            a.href = url;
+            a.download = `snie-params-${tag}-${seedFrag}-${stamp}.txt`;
+            document.body.appendChild(a); a.click(); document.body.removeChild(a);
+            setTimeout(()=>URL.revokeObjectURL(url), 1000);
+            _qcPushDirect(`✓ Wyeksportowano ${scope}: ${a.download} (${rows.length} params)`, 'header');
+          } catch(err){
+            _qcPushDirect(`Błąd eksportu ${scope}: ${err.message||err}`, 'err');
+          }
+          qcInput.value = ''; _qcHistoryIdx = -1;
+          return;
+        }
+      }
+
+      // ── EKSPORT / SAVE LOG — pobierz log konsoli jako .txt ───────────
       if(cmdU === 'EKSPORT' || cmdU === 'SAVE LOG' || cmdU === 'EXPORT' || cmdU === 'DUMP'){
         _qcCmdHistory.push(cmd);
         try {
@@ -12686,6 +12756,22 @@ qcInput.addEventListener('keydown', (e)=>{
       const _qcPushDirect = (text, semantic)=>{
         termPush(String(text||''), 'api', null, semantic);
       };
+      // Wiersz parametru jako segmenty per kolumna — kolory wg palety składni Biblii.
+      // nazwa=param(żółty) · jednostka=dim · wartość=value/hexcol · zakres=dim
+      const _qcParamRow = (p, showVal=true)=>{
+        const SC  = SYNTAX_COLORS;
+        const pal = _qcPalettes[qcConsoleTheme] || _qcPalettes.dark;
+        const val = p.formatted ?? '—';
+        const isHex = typeof val === 'string' && /^#?[0-9a-fA-F]{3,8}$/.test(val.trim());
+        const lim = p.limits?.logical ? `[${p.limits.logical.min}..${p.limits.logical.max}]` : '';
+        const segs = [
+          { text: '  ' + String(p.id).padEnd(34) + ' ', color: SC.param },
+          { text: String(p.unit||'?').padEnd(11) + ' ', color: pal.dim },
+        ];
+        if(showVal) segs.push({ text: String(val).padEnd(14) + ' ', color: isHex ? SC.hexcol : SC.value, bold: true });
+        if(lim) segs.push({ text: lim, color: pal.dim });
+        termPush('', 'api', null, null, segs);
+      };
       if(cmd === '?' || cmd.toUpperCase() === 'POMOC' || cmd.toUpperCase() === 'HELP'){
         _qcCmdHistory.push(cmd);
         const dump = REG.dump();
@@ -12693,7 +12779,15 @@ qcInput.addEventListener('keydown', (e)=>{
         const activeGoals = (simState.goals?.length) || 0;
         const gasRe2 = /^gaz(\d+)\./;
         const celRe  = /^cel(\d+)\./;
+        const ruleRe = /^gaz(\d+)\.regula(\d+)\./;
         const filtered = dump.filter(p => {
+          // Reguła: pokaż tylko jeśli gaz aktywny ORAZ ta reguła jest włączona (on).
+          const mr = p.id.match(ruleRe);
+          if(mr){
+            const gi = parseInt(mr[1]), ri = parseInt(mr[2]);
+            if(gi >= activeN) return false;
+            return !!(simState.gases[gi]?.rules?.[ri]?.on);
+          }
           const mg = p.id.match(gasRe2);
           if(mg) return parseInt(mg[1]) < activeN;
           const mc = p.id.match(celRe);
@@ -12702,8 +12796,7 @@ qcInput.addEventListener('keydown', (e)=>{
         });
         _qcPushDirect(`── ? · ${filtered.length} params (${activeN} gazów, ${activeGoals} celów aktywnych) · '??' = wszystkie sloty · '???' = manual ──`, 'header');
         for(const p of filtered){
-          const lim = p.limits?.logical ? `[${p.limits.logical.min}..${p.limits.logical.max}]` : '';
-          _qcPushDirect(`  ${p.id.padEnd(34)} ${(p.unit||'?').padEnd(11)} ${(p.formatted ?? '—').padEnd(14)} ${lim}`, 'body');
+          _qcParamRow(p, true);
         }
         qcInput.value = ''; _qcHistoryIdx = -1;
         return;
@@ -12713,8 +12806,7 @@ qcInput.addEventListener('keydown', (e)=>{
         const dump = REG.dump();
         _qcPushDirect(`── ?? · ${dump.length} params (wszystkie ${MAX_LAYERS} slotów gazów) ──`, 'header');
         for(const p of dump){
-          const lim = p.limits?.logical ? `[${p.limits.logical.min}..${p.limits.logical.max}]` : '';
-          _qcPushDirect(`  ${p.id.padEnd(34)} ${(p.unit||'?').padEnd(11)} ${(p.formatted ?? '—').padEnd(14)} ${lim}`, 'body');
+          _qcParamRow(p, true);
         }
         qcInput.value = ''; _qcHistoryIdx = -1;
         return;
@@ -12736,8 +12828,7 @@ qcInput.addEventListener('keydown', (e)=>{
         const manual = Array.from(seen.values());
         _qcPushDirect(`── ??? · MANUAL · ${manual.length} unikalnych parametrów ──`, 'header');
         for(const p of manual){
-          const lim = p.limits?.logical ? `[${p.limits.logical.min}..${p.limits.logical.max}]` : '';
-          _qcPushDirect(`  ${p.id.padEnd(36)} ${(p.unit||'?').padEnd(11)} ${lim}`, 'body');
+          _qcParamRow(p, false);
           if(p.limits?.note) _qcPushDirect(`      ${p.limits.note}`, 'dim');
         }
         qcInput.value = ''; _qcHistoryIdx = -1;
@@ -12752,15 +12843,31 @@ qcInput.addEventListener('keydown', (e)=>{
           .replace(/\.regula\*\./, '.regula0.');
         const p = REG.params[id];
         if(p){
+          const SC  = SYNTAX_COLORS;
+          const pal = _qcPalettes[qcConsoleTheme] || _qcPalettes.dark;
           const lim = _resolveLimits(p.limits);
-          _qcPushDirect(`── ${p.id} ──`, 'header');
-          _qcPushDirect(`  label:   ${p.label}`, 'body');
-          _qcPushDirect(`  unit:    ${p.unit || '?'}`, 'body');
-          _qcPushDirect(`  current: ${p.fmt ? p.fmt(p.get()) : _unitFmt(p.unit, p.get(), p)}`, 'body');
+          // wiersz klucz:wartość jako segmenty — klucz dim, wartość wg typu (hex→hexcol)
+          const _kv = (key, val, opts={})=>{
+            const s = String(val);
+            const isHex = opts.hex ?? (/^#?[0-9a-fA-F]{3,8}$/.test(s.trim()));
+            termPush('', 'api', null, null, [
+              { text: '  ' + key.padEnd(9), color: pal.dim },
+              { text: s, color: opts.dim ? pal.dim : (isHex ? SC.hexcol : SC.value), bold: !opts.dim },
+            ]);
+          };
+          // nagłówek: nazwa parametru (param) + surowe id (dim) do kopiowania
+          termPush('', 'api', null, null, [
+            { text: '── ', color: pal.dim },
+            { text: p.id, color: SC.param, bold: true },
+            { text: ' ──', color: pal.dim },
+          ]);
+          _kv('label:',   p.label);
+          _kv('unit:',    p.unit || '?', { dim: true });
+          _kv('current:', p.fmt ? p.fmt(p.get()) : _unitFmt(p.unit, p.get(), p));
           if(lim){
-            if(lim.logical)   _qcPushDirect(`  logical: [${lim.logical.min}..${lim.logical.max}]`, 'body');
-            if(lim.technical) _qcPushDirect(`  tech:    [${lim.technical.min}..${lim.technical.max}]`, 'body');
-            if(lim.note)      _qcPushDirect(`  note:    ${lim.note}`, 'dim');
+            if(lim.logical)   _kv('logical:', `[${lim.logical.min}..${lim.logical.max}]`);
+            if(lim.technical) _kv('tech:',    `[${lim.technical.min}..${lim.technical.max}]`, { dim: true });
+            if(lim.note)      _kv('note:',     lim.note, { dim: true });
           }
         } else {
           _qcPushDirect(`Nieznany parametr: ${id}`, 'err');
