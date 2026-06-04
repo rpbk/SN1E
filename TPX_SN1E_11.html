@@ -247,7 +247,7 @@ function hslToHex(h,s,l){
   return '#'+[f(0),f(8),f(4)].map(x=>Math.round(x*255).toString(16).padStart(2,'0')).join('');
 }
 const palette = genPalette(MAX_LAYERS);
-const GAS_NAMES = Array.from({length:MAX_LAYERS},(_,i)=>String(i+1));
+const GAS_NAMES = Array.from({length:MAX_LAYERS},(_,i)=>String(i));
 
 const DEFAULT_GAS_DNA = [6,8,14,9,7,11,1,4,3,10,15,2,5,12,13,0];
 const DEFAULT_GAS_PRESET = ['ortho','v_nrw','blob8','radar','diag','pelne','fwd1','v_wide','wasy','loong','fwd_sides','fwd_wide','blob8','ortho','diag','v_nrw'];
@@ -8901,7 +8901,7 @@ function _bibliaParamToCmd(id, val){
     const gi    = parseInt(gasMatch[1]);
     const alias = _reverseLookup(TERM_GAS, gasMatch[2]);
     if(!alias) return null;
-    return `USTAW GAZ ${gi + 1} ${alias} ${_bibliaFmtVal(val)}`;
+    return `USTAW GAZ ${gi} ${alias} ${_bibliaFmtVal(val)}`;
   }
   const alias = _reverseLookup(TERM_GLOBAL, id);
   if(alias) return `USTAW ${alias} ${_bibliaFmtVal(val)}`;
@@ -9314,7 +9314,7 @@ function drawChaosynPanel(ui){
     ctx.save();
     ctx.fillStyle = col;
     ctx.font = 'bold 11px "Inter",system-ui,sans-serif';
-    ctx.fillText(`GAZ ${gi+1}`, p + 4, ui.y + 14);
+    ctx.fillText(`GAZ ${gi}`, p + 4, ui.y + 14);
     ctx.restore();
     ui.y += 18;
     ui.display('Zachowanie', BEH_OPTIONS[2].lbl, UI_COLORS.negative);
@@ -10420,7 +10420,7 @@ function drawGasPanel(ui){
 
   // Update window title to reflect current gas
   const gasWin = winManager.get('gas');
-  if(gasWin) gasWin.title = `${tx('Gazy')} ${GAS_NAMES[gi]}  (${gi+1}/${simState.layerCount})`;
+  if(gasWin) gasWin.title = `${tx('Gazy')} ${GAS_NAMES[gi]}  (${gi}/${simState.layerCount})`;
 
   // Lista gazów: [suwak ile] → [Dodaj/Duplikuj/Usuń] → [gazy buttonGroup]
   if(ui.section('g.manage','Lista gazów', gasColor)){
@@ -10440,7 +10440,7 @@ function drawGasPanel(ui){
     } else if (action === 2) {
       const _gi = selectedLayer;
       removeSelectedGas();
-      _logBibliaEvent({ raw: `USUŃ GAZ ${_gi + 1}`, source: 'INTERFACE' });
+      _logBibliaEvent({ raw: `USUŃ GAZ ${_gi}`, source: 'INTERFACE' });
     }
 
     const gasesForTab = Array.from({length: simState.layerCount}, (_,i) => ({color: simState.gases[i].color}));
@@ -10793,7 +10793,7 @@ function drawGoalsPanel(ui){
       const gp = REG.params[`cel${gi}.wagi.gazN${l}`];
       if(!gp) continue;
       const col = simState.gases[l]?.color || '#888';
-      ui.row(`cel${gi}.wagi.gazN${l}`, {...gp, label:`Gaz ${l+1}`, _accent: col});
+      ui.row(`cel${gi}.wagi.gazN${l}`, {...gp, label:`Gaz ${l}`, _accent: col});
     }
   }
 }
@@ -10881,7 +10881,7 @@ function drawAnalyticsPanel(ui){
   const a = _gasAnalytics[gi];
   const ctx = ui.ctx, p = ui.p;
 
-  ui.display('Wybrany gaz', `Gaz ${gi+1}`, simState.gases[gi]?.color);
+  ui.display('Wybrany gaz', `Gaz ${gi}`, simState.gases[gi]?.color);
 
   if(!a || a.count === 0){
     ui.display('Status', winManager.get('analytics')?.visible ? 'próbkuję…' : '—');
@@ -11981,7 +11981,7 @@ const TERM_VALUES = {
 };
 
 // ── Helpers ───────────────────────────────────────────────────────────
-function termPush(text, type, source) {
+function termPush(text, type, source, apiColor) {
   // Hook konsoli tyldowej — żeby live update gdy otwarta. try/catch ratuje od TDZ przed init.
   try {
     if(quakeConsole && quakeConsole.style.display === 'flex'){
@@ -11994,7 +11994,7 @@ function termPush(text, type, source) {
     _bibliaReplay ? 'scheduler' : 'user'
   );
   const _frame = (typeof _frameCount !== 'undefined') ? _frameCount : null;
-  termState.history.push({ text, type, source: _src, frame: _frame });
+  termState.history.push({ text, type, source: _src, frame: _frame, apiColor });
   if (termState.history.length > termState.maxHistory)
     termState.history.shift();
 }
@@ -12057,7 +12057,7 @@ function termExecute(rawLine) {
     let gi = -1;
     let rr = rest;
     if (rr[0] === 'GAZ') {
-      gi = parseInt(rr[1]) - 1;
+      gi = parseInt(rr[1]);  // 0-based
       rr = rr.slice(2);
     }
 
@@ -12113,14 +12113,14 @@ function termExecute(rawLine) {
     let raw = rawLine.trim().replace(/^\s*(FUNKCJA|FUNCTION|FN)\s+/i, '');
     let gi = selectedLayer;
     const mGas = raw.match(/^\s*(GAZ|GAS)\s+(\d+)\s+/i);
-    if(mGas){ gi = clamp((parseInt(mGas[2],10)||1)-1, 0, simState.layerCount-1); raw = raw.slice(mGas[0].length); }
+    if(mGas){ gi = clamp((parseInt(mGas[2],10)||0), 0, simState.layerCount-1); raw = raw.slice(mGas[0].length); }
     const expr = raw.trim();
     if (!expr) {
       termPush('✗ FUNKCJA [GAZ n] <wzór> — np. FUNKCJA sin(x*pi*6)*cos(y*pi*6)', 'err');
       _termDone(); return;
     }
     const ok = applyFunctionDNA(expr, gi);
-    if (ok) termPush(`✓ FUNKCJA gaz ${gi+1} → ${expr.slice(0,32)}`, 'ok');
+    if (ok) termPush(`✓ FUNKCJA gaz ${gi} → ${expr.slice(0,32)}`, 'ok');
     else    termPush(`✗ FUNKCJA — błąd składni we wzorze`, 'err');
     _termDone(); return;
   }
@@ -12137,16 +12137,16 @@ function termExecute(rawLine) {
     const AMAP = {'ZABIJ':1,'MIGRUJ':2,'RESPAWN':3,'TELEPORT':4,'USTAW':5,'DODAJ':6,'MNÓŻ':7,'MNOZ':7,'GŁOSUJ':8,'GLOSUJ':8};
     const VMAP = {'NIE':0,'TAK':1,'ZMIEŃ':2,'ZMIEN':2,'LOSUJ':3};
     if(t[1] !== 'GAZ' && t[1] !== 'GAS'){ termPush('✗ REGUŁA GAZ <g> <r> ...', 'err'); _termDone(); return; }
-    const gi = parseInt(t[2]) - 1;
-    const ri = parseInt(t[3]) - 1;
+    const gi = parseInt(t[2]);  // 0-based
+    const ri = parseInt(t[3]);  // 0-based
     const g = simState.gases[gi];
     if(!g || gi<0 || gi>=MAX_LAYERS){ termPush(`✗ REGUŁA — brak gazu ${t[2]}`, 'err'); _termDone(); return; }
-    if(ri<0 || ri>=RULES_PER_GAS){ termPush(`✗ REGUŁA — reguła 1..${RULES_PER_GAS}`, 'err'); _termDone(); return; }
+    if(ri<0 || ri>=RULES_PER_GAS){ termPush(`✗ REGUŁA — reguła 0..${RULES_PER_GAS - 1}`, 'err'); _termDone(); return; }
     ensureGasRules(g);
     const r = g.rules[ri];
     let i = 4;
-    if(t[i] === 'ON'){ r.on = true; writeRuleData(); termPush(`✓ REGUŁA G${gi+1} R${ri+1} ON`, 'ok'); _termDone(); return; }
-    if(t[i] === 'OFF'){ r.on = false; writeRuleData(); termPush(`✓ REGUŁA G${gi+1} R${ri+1} OFF`, 'ok'); _termDone(); return; }
+    if(t[i] === 'ON'){ r.on = true; writeRuleData(); termPush(`✓ REGUŁA G${gi} R${ri} ON`, 'ok'); _termDone(); return; }
+    if(t[i] === 'OFF'){ r.on = false; writeRuleData(); termPush(`✓ REGUŁA G${gi} R${ri} OFF`, 'ok'); _termDone(); return; }
     if(t[i] === 'JEŻELI' || t[i] === 'JEZELI' || t[i] === 'IF'){
       i++;
       const param = PMAP[t[i]]; if(param===undefined){ termPush('✗ nieznany parametr: '+t[i], 'err'); _termDone(); return; } i++;
@@ -12157,7 +12157,7 @@ function termExecute(rawLine) {
       if(t[i] !== 'TO' && t[i] !== 'THEN'){ termPush('✗ brakuje TO przed akcją', 'err'); _termDone(); return; } i++;
       const action = AMAP[t[i]]; if(action===undefined){ termPush('✗ nieznana akcja: '+t[i], 'err'); _termDone(); return; } i++;
       let actParam=0, actVal=0, actTarget=0;
-      if(action===2){ actTarget=(parseInt(t[i])||1)-1; i++; }           // MIGRUJ gaz
+      if(action===2){ actTarget=(parseInt(t[i])||0); i++; }           // MIGRUJ gaz
       else if(action===4){ actTarget = (t[i]==='CEL'||t[i]==='GOAL')?1:0; i++; } // TELEPORT
       else if(action===8){ actTarget = VMAP[t[i]]??1; i++; }            // GŁOSUJ tryb
       else if(action===5||action===6||action===7){                     // USTAW/DODAJ/MNÓŻ
@@ -12166,7 +12166,7 @@ function termExecute(rawLine) {
       }
       Object.assign(r, {on:true, param, op, rhsMode, rhsVal, rhsParam, action, actParam, actVal, actTarget});
       writeRuleData();
-      termPush(`✓ REGUŁA G${gi+1} R${ri+1} ustawiona`, 'ok');
+      termPush(`✓ REGUŁA G${gi} R${ri} ustawiona`, 'ok');
       _termDone(); return;
     }
     termPush('✗ REGUŁA GAZ g r [ON|OFF|JEŻELI ...]', 'err');
@@ -12198,41 +12198,41 @@ function termExecute(rawLine) {
       _termDone(); return;
     }
     // CEL N ...
-    const gi = parseInt(t[1]) - 1;
+    const gi = parseInt(t[1]);  // 0-based
     const goal = simState.goals[gi];
     if (!goal) { termPush(`✗ CEL — brak celu ${t[1]}`, 'err'); _termDone(); return; }
     if (t[2] === 'USUŃ' || t[2] === 'USUN' || t[2] === 'REMOVE') {
       simState.goals.splice(gi, 1);
       selectedGoal = Math.max(0, Math.min(selectedGoal, simState.goals.length-1));
       writeGoalData(); renderOverlay();
-      termPush(`✓ CEL ${gi+1} usunięty`, 'ok');
+      termPush(`✓ CEL ${gi} usunięty`, 'ok');
     } else if (t[2] === 'XY') {
       const x = parseFloat(t[3]), y = parseFloat(t[4]);
       if (Number.isFinite(x) && Number.isFinite(y)) {
         goal.x = clamp(x,0,1); goal.y = clamp(y,0,1);
         writeGoalData(); renderOverlay();
-        termPush(`✓ CEL ${gi+1} XY ${goal.x.toFixed(3)} ${goal.y.toFixed(3)}`, 'ok');
+        termPush(`✓ CEL ${gi} XY ${goal.x.toFixed(3)} ${goal.y.toFixed(3)}`, 'ok');
       } else termPush('✗ CEL N XY <x> <y>', 'err');
     } else if (t[2] === 'PROMIEŃ' || t[2] === 'PROMIEN' || t[2] === 'RADIUS') {
       const r = parseFloat(t[3]);
-      if (Number.isFinite(r)) { goal.radius = Math.max(0.01, r); writeGoalData(); renderOverlay(); termPush(`✓ CEL ${gi+1} promień ${goal.radius.toFixed(2)}`, 'ok'); }
+      if (Number.isFinite(r)) { goal.radius = Math.max(0.01, r); writeGoalData(); renderOverlay(); termPush(`✓ CEL ${gi} promień ${goal.radius.toFixed(2)}`, 'ok'); }
       else termPush('✗ CEL N PROMIEŃ <r>', 'err');
     } else if (t[2] === 'TŁUMIENIE' || t[2] === 'TLUMIENIE' || t[2] === 'FALLOFF') {
       // wartości: 0/BRAK 1/LINIOWY 2/KWADRAT 3/GAUSS 4 5  — lub liczba
       const map = {'BRAK':0,'GLOBAL':0,'LINIOWY':1,'LINIA':1,'KWADRAT':2,'KWADRATOWY':2,'GAUSS':3};
       let f = map[t[3]];
       if (f === undefined) f = parseInt(t[3]);
-      if (Number.isInteger(f) && f>=0 && f<=5) { goal.falloff = f; writeGoalData(); renderOverlay(); termPush(`✓ CEL ${gi+1} tłumienie ${GOAL_FALLOFF_OPTS[f]}`, 'ok'); }
+      if (Number.isInteger(f) && f>=0 && f<=5) { goal.falloff = f; writeGoalData(); renderOverlay(); termPush(`✓ CEL ${gi} tłumienie ${GOAL_FALLOFF_OPTS[f]}`, 'ok'); }
       else termPush('✗ CEL N TŁUMIENIE <BRAK|LINIOWY|KWADRAT|GAUSS|4|5>', 'err');
     } else if (t[2] === 'WAGA' || t[2] === 'WEIGHT') {
       // CEL N WAGA GAZ <g> <w>
       if (t[3] === 'GAZ' || t[3] === 'GAS') {
-        const l = parseInt(t[4]) - 1;
+        const l = parseInt(t[4]);  // 0-based
         const w = parseFloat(t[5]);
         if (l >= 0 && l < MAX_LAYERS && Number.isFinite(w)) {
           goal.w[l] = clamp(w, -1, 1);
           writeGoalData();
-          termPush(`✓ CEL ${gi+1} waga gaz ${l+1} = ${goal.w[l].toFixed(2)}`, 'ok');
+          termPush(`✓ CEL ${gi} waga gaz ${l} = ${goal.w[l].toFixed(2)}`, 'ok');
         } else termPush('✗ CEL N WAGA GAZ <g> <w>', 'err');
       } else termPush('✗ CEL N WAGA GAZ <g> <w>', 'err');
     } else {
@@ -12272,12 +12272,12 @@ function termExecute(rawLine) {
       rebuildDebounced(0);
       termPush(`✓ Dodaj gaz → G${simState.layerCount}`, 'ok');
     } else if(t === 'DUPLIKUJ' || t === 'DUPLICATE'){
-      const _srcGi = tokens[2] ? parseInt(tokens[2]) - 1 : selectedLayer;
+      const _srcGi = tokens[2] ? parseInt(tokens[2]) : selectedLayer;
       addGasFromMenu(_srcGi);
       rebuildDebounced(0);
       termPush(`✓ Duplikuj G${_srcGi+1} → G${simState.layerCount}`, 'ok');
     } else if(t === 'USUŃ' || t === 'USUN'){
-      const _tgtGi = tokens[2] ? parseInt(tokens[2]) - 1 : selectedLayer;
+      const _tgtGi = tokens[2] ? parseInt(tokens[2]) : selectedLayer;
       if(simState.layerCount <= 1){ termPush('✗ Nie można usunąć ostatniego gazu', 'err'); }
       else { selectedLayer = _tgtGi; removeSelectedGas(); rebuildDebounced(0); termPush(`✓ Usuń G${_tgtGi+1}`, 'ok'); }
     } else if(t === 'OKNO'){
@@ -12328,10 +12328,10 @@ function termExecute(rawLine) {
   let rest = tokens.slice(1);
 
   if (rest[0] === 'GAZ') {
-    const uiIndex = parseInt(rest[1]);  // UI 1-indexed
-    gasIndex = uiIndex - 1;             // silnik 0-indexed
+    const uiIndex = parseInt(rest[1]);  // 0-indexed (jak param gaz0.* w silniku)
+    gasIndex = uiIndex;
     if (isNaN(gasIndex) || gasIndex < 0 || gasIndex >= simState.layerCount) {
-      termPush(`✗ GAZ ${rest[1]} nie istnieje (aktywne: 1–${simState.layerCount})`, 'err');
+      termPush(`✗ GAZ ${rest[1]} nie istnieje (aktywne: 0–${simState.layerCount - 1})`, 'err');
       return;
     }
     rest = rest.slice(2);
@@ -12343,7 +12343,7 @@ function termExecute(rawLine) {
   if(rest[0] === 'GAZY' && rest[1] && isNaN(parseFloat(rest[1]))){
     const gazCmd = [tokens[0], 'GAZ', '?', ...rest.slice(1)];
     for(let _gi = 0; _gi < simState.layerCount; _gi++){
-      gazCmd[2] = String(_gi + 1);
+      gazCmd[2] = String(_gi);
       termExecute(gazCmd.join(' '));
     }
     _termDone(); return;
@@ -12510,12 +12510,20 @@ function qcRenderLog(){
     `<span style="color:${sg.color||pal.body};${sg.bold?'font-weight:600;':''}${sg.dim?'opacity:0.6;':''}">${esc(sg.text)}</span>`
   ).join('');
 
-  const html = termState.history.slice(-200).map(e => {
+  const html = termState.history.slice(-400).map(e => {
     if(e.type === 'cmd'){
       // Komenda w formacie BIBLII: [klatka·wpis] + tokenizowane segmenty
       const addr = e.addr ? `<span style="color:${pal.dim};font-size:10px;">${esc(e.addr)}</span> ` : '';
       const segs = e.segments || _bibliaSyntaxSegments(e.text, false);
       return `<div>${addr}<span style="color:${pal.ok}">&gt;</span> ${segsToHtml(segs)}</div>`;
+    }
+    if(e.type === 'api'){
+      // Odpowiedź API ŚN1E (?/??/???) — monospace, zachowane kolumny.
+      const c = e.apiColor === 'header' ? pal.accent
+              : e.apiColor === 'dim'    ? pal.dim
+              : e.apiColor === 'err'    ? pal.err
+              : pal.body;
+      return `<div style="color:${c};white-space:pre;font-family:'JetBrains Mono','Courier New',ui-monospace,monospace;">${esc(e.text)}</div>`;
     }
     // Wynik komendy (✓/✗/info) — kontekst zwrotny, bez adresu
     const c = colors[e.type] || pal.body;
@@ -12670,38 +12678,29 @@ qcInput.addEventListener('keydown', (e)=>{
         qcInput.value = ''; _qcHistoryIdx = -1;
         return;
       }
-      // ── Komendy ? — hierarchia pomocy (renderują się BEZPOŚREDNIO do qcLog,
-      //   omijając termState.history żeby nie cięło na 120 wpisach) ────────
+      // ── Komendy ? — hierarchia pomocy / zapytania do registry (zaczątek API ŚN1E).
+      //   Idą przez termState.history jako typ 'api' (jeden kanał z resztą konsoli). ──
+      // _qcPushDirect → jeden kanał konsoli (termState.history jako typ 'api').
+      // Wcześniej pisał wprost do qcLog.appendChild — osobny kanał, który qcRenderLog
+      // wymazywał przy przerysowaniu. Teraz spójne z komendami/wynikami.
       const _qcPushDirect = (text, semantic)=>{
-        if(!qcLog) return;
-        const pal = _qcPalettes[qcConsoleTheme] || _qcPalettes.dark;
-        // semantic: 'header' (accent), 'body' (main), 'dim' (note) — falls back to hex if exact color
-        const color = (typeof semantic === 'string' && semantic.startsWith('#')) ? semantic
-                    : semantic === 'header' ? pal.accent
-                    : semantic === 'body'   ? pal.body
-                    : semantic === 'dim'    ? pal.dim
-                    : semantic === 'err'    ? pal.err
-                    : pal.body;
-        const txt = String(text||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-        const div = document.createElement('div');
-        div.style.color = color;
-        div.style.whiteSpace = 'pre';
-        div.style.fontFamily = '"JetBrains Mono","Courier New",ui-monospace,monospace';
-        div.textContent = txt;
-        qcLog.appendChild(div);
-        qcLog.scrollTop = qcLog.scrollHeight;
+        termPush(String(text||''), 'api', null, semantic);
       };
       if(cmd === '?' || cmd.toUpperCase() === 'POMOC' || cmd.toUpperCase() === 'HELP'){
         _qcCmdHistory.push(cmd);
         const dump = REG.dump();
         const activeN = simState.layerCount|0;
-        const gasRe = /^gaz(\d+)\./;
+        const activeGoals = (simState.goals?.length) || 0;
+        const gasRe2 = /^gaz(\d+)\./;
+        const celRe  = /^cel(\d+)\./;
         const filtered = dump.filter(p => {
-          const m = p.id.match(gasRe);
-          if(!m) return true;
-          return parseInt(m[1]) < activeN;
+          const mg = p.id.match(gasRe2);
+          if(mg) return parseInt(mg[1]) < activeN;
+          const mc = p.id.match(celRe);
+          if(mc) return parseInt(mc[1]) < activeGoals;
+          return true;
         });
-        _qcPushDirect(`── ? · ${filtered.length} params (${activeN} aktywnych gazów) · '??' = wszystkie sloty · '???' = manual ──`, 'header');
+        _qcPushDirect(`── ? · ${filtered.length} params (${activeN} gazów, ${activeGoals} celów aktywnych) · '??' = wszystkie sloty · '???' = manual ──`, 'header');
         for(const p of filtered){
           const lim = p.limits?.logical ? `[${p.limits.logical.min}..${p.limits.logical.max}]` : '';
           _qcPushDirect(`  ${p.id.padEnd(34)} ${(p.unit||'?').padEnd(11)} ${(p.formatted ?? '—').padEnd(14)} ${lim}`, 'body');
@@ -12725,13 +12724,13 @@ qcInput.addEventListener('keydown', (e)=>{
         const dump = REG.dump();
         const seen = new Map();
         for(const p of dump){
-          // Canonicalize: g\d+ → g*, goal\d+ → goal*, rule\d+ → rule*
-          // (per-gas / per-goal / per-rule sloty pokazujemy jako jeden wpis)
+          // Canonicalize: gaz\d+ → gaz*, cel\d+ → cel*, regula\d+ → regula*
+          // (per-gaz / per-cel / per-regula sloty pokazujemy jako jeden wpis)
           const canon = p.id
-            .replace(/^g\d+\./, 'g*.')
-            .replace(/^goal\d+\./, 'goal*.')
-            .replace(/\.rule\d+\./, '.rule*.')
-            .replace(/\.w\d+$/, '.w*');   // goal*.w<N> → goal*.w*
+            .replace(/^gaz\d+\./, 'gaz*.')
+            .replace(/^cel\d+\./, 'cel*.')
+            .replace(/\.regula\d+\./, '.regula*.')
+            .replace(/\.gazN$/, '.gazN');
           if(!seen.has(canon)) seen.set(canon, { ...p, id: canon });
         }
         const manual = Array.from(seen.values());
@@ -12747,7 +12746,10 @@ qcInput.addEventListener('keydown', (e)=>{
       if(cmd.startsWith('?')){
         _qcCmdHistory.push(cmd);
         const rawId = cmd.slice(1).trim();
-        const id = rawId.replace(/^g\*\./, 'g0.');
+        const id = rawId
+          .replace(/^gaz\*\./, 'gaz0.')
+          .replace(/^cel\*\./, 'cel0.')
+          .replace(/\.regula\*\./, '.regula0.');
         const p = REG.params[id];
         if(p){
           const lim = _resolveLimits(p.limits);
