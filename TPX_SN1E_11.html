@@ -8963,6 +8963,57 @@ class LabUI {
     this.y += rowH + gap;
   }
 
+  // ── SPARKLINE — toczący się mini-wykres wartości w czasie ────────────
+  // Bufor kołowy ostatnich N próbek + adaptacyjna skala (auto min/max z okna).
+  // Uniwersalny: audio features, FPS, liczba cząstek, dowolny param.
+  // opts: { samples=120, color, fixed:{min,max} (gdy chcesz stałą skalę) }
+  sparkline(label, value, opts = {}){
+    const { p, wLabel, gap, rowH } = this;
+    const ctx = this.ctx;
+    const samples = opts.samples || 120;
+    const h = rowH;
+    const y = this.y;
+    // bufor per-label (przeżywa klatki)
+    this._sparkBuf = this._sparkBuf || {};
+    let buf = this._sparkBuf[label];
+    if(!buf){ buf = this._sparkBuf[label] = []; }
+    if(typeof value === 'number' && isFinite(value)){
+      buf.push(value);
+      if(buf.length > samples) buf.shift();
+    }
+    // etykieta + bieżąca wartość
+    ctx.fillStyle = this.T.dim;
+    ctx.font = '11px "Inter",system-ui,sans-serif';
+    ctx.fillText(tx(String(label)).substring(0,14), p + 4, y + 17);
+    ctx.fillStyle = this.T.text;
+    const cur = buf.length ? buf[buf.length-1] : 0;
+    ctx.fillText(typeof cur === 'number' ? cur.toFixed(2) : '—', p + wLabel - 18, y + 17);
+    // obszar wykresu
+    const gx = p + wLabel + gap;
+    const gw = this.W - p - gx;
+    const gy = y + 2, gh = h - 4;
+    ctx.fillStyle = this.T.barBg || UI_COLORS.barBg;
+    ctx.beginPath(); ctx.roundRect(gx, gy, gw, gh, LAYOUT.btnR); ctx.fill();
+    if(buf.length >= 2){
+      // skala: stała (fixed) lub adaptacyjna z okna
+      let mn, mx;
+      if(opts.fixed){ mn = opts.fixed.min; mx = opts.fixed.max; }
+      else { mn = Math.min(...buf); mx = Math.max(...buf); }
+      const span = Math.max(1e-6, mx - mn);
+      ctx.strokeStyle = opts.color || this.T.acc;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      for(let i = 0; i < buf.length; i++){
+        const px = gx + (i / (samples - 1)) * gw;
+        const t = clamp((buf[i] - mn) / span, 0, 1);
+        const py = gy + gh - t * gh;
+        if(i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    }
+    this.y += h + gap;
+  }
+
   bar(label, value, min=0, max=1, color){
     const { p, wLabel, wVal, wCtrl, rowH, gap } = this;
     const x2 = p + wLabel + gap;
@@ -11820,6 +11871,8 @@ function drawAudioPanel(ui){
     ui.bar('Mid',      sm.mid,      0, 1);
     ui.bar('Treble',   sm.treble,   0, 1);
     ui.bar('Centroid', sm.centroid, 0, 8000, UI_COLORS.acc);
+    // sparkline RMS — toczący się wykres głośności w czasie (test komponentu)
+    ui.sparkline('RMS ~10s', sm.rms, { samples: 120, fixed:{min:0,max:1}, color: UI_COLORS.positive });
     if(audioState._onsetCooldown > 0)
       ui.display('Onset', '▮ ' + audioState._onsetCooldown, UI_COLORS.yesText);
     else
