@@ -946,7 +946,18 @@ const audioState = {
   currentTime: 0,
   currentFrame: 0,
 
-  targetGas: 0,
+  targetGas: 6,        // 0..N-1 = konkretny gaz, 6 = Wszystkie (default)
+  // Więzi audio: źródło (feature) → cel (param). Domyślne = dawne mapowania jako dane.
+  wiezi: [
+    { src:'audio.feature.mid',      dst:'gaz*.decyzja.chceSwoich', gain:1, on:true, mode:'value' },
+    { src:'audio.feature.treble',   dst:'gaz*.decyzja.chceObcych', gain:1, on:true, mode:'value' },
+    { src:'audio.feature.bass',     dst:'gaz*.decyzja.chcePustki', gain:1, on:true, mode:'value' },
+    { src:'audio.feature.rms',      dst:'gaz*.ruch.predkosc',      gain:1, on:true, mode:'value' },
+    { src:'audio.feature.treble',   dst:'gaz*.ruch.krok',          gain:1, on:true, mode:'value' },
+    { src:'audio.feature.centroid', dst:'gaz*.pole.bity',          gain:1, on:true, mode:'value' },
+    { src:'audio.feature.bass',     dst:'swiat.swiat.napiecie',    gain:1, on:true, mode:'value' },
+    { src:'audio.feature.onset',    dst:'gaz*.decyzja.zachowanie', gain:1, on:true, mode:'cycle', prog:0.35 },
+  ],
   strength: 100,       // 0–200 %, mnożnik siły efektów
   smoothing: 60,       // 0–100 %, exponential smooth per feature
 
@@ -1949,22 +1960,19 @@ function audioSampleAtTime(t){
   audioState.sample.onset    = f.onset[i]    || 0;
 }
 
-function audioApplyToSim(){
-  if(!audioState.driveEnabled) return;
-
-  const s   = audioState.sample;
-  const sm  = audioState.smooth;
-  const str = clamp(audioState.strength / 100, 0, 2);
+// Liczy znormalizowane (0-1) wartości features → audioState.norm.{rms,bass,mid,treble,centroid}.
+// Wyciągnięte z audioApplyToSim żeby źródła routingu (audio.feature.*) mogły je czytać.
+// Smoothing + running min/max per pasmo (adaptacyjna skala). Wołane z audioRuntimeTick.
+function audioComputeNorm(){
+  const s  = audioState.sample;
+  const sm = audioState.smooth;
   const alpha = 1 - clamp(audioState.smoothing / 100, 0, 0.99);
-
   sm.rms      += alpha * (s.rms      - sm.rms);
   sm.bass     += alpha * (s.bass     - sm.bass);
   sm.mid      += alpha * (s.mid      - sm.mid);
   sm.treble   += alpha * (s.treble   - sm.treble);
   sm.centroid += alpha * (s.centroid - sm.centroid);
 
-  // Running min/max per kanał — normalizuje do pełnego zakresu 0-1
-  // Powolny leak w kierunku centrum żeby reagować na zmiany dynamiki
   const leak = 0.0002;
   const norm = audioState._norm ?? (audioState._norm = {
     rmsMin:0, rmsMax:0.01, bassMin:0, bassMax:0.01,
@@ -1980,52 +1988,103 @@ function audioApplyToSim(){
   norm.trebleMax = Math.max(norm.trebleMax, sm.treble) - leak * 0.1;
 
   const nrm = (v, mn, mx) => clamp((v - mn) / Math.max(0.001, mx - mn), 0, 1);
-  const rmsN    = nrm(sm.rms,    norm.rmsMin,    norm.rmsMax);
-  const bassN   = nrm(sm.bass,   norm.bassMin,   norm.bassMax);
-  const midN    = nrm(sm.mid,    norm.midMin,    norm.midMax);
-  const trebleN = nrm(sm.treble, norm.trebleMin, norm.trebleMax);
-  const centroidNorm = clamp((sm.centroid - 200) / (6000 - 200), 0, 1);
+  const N = audioState.norm ?? (audioState.norm = { rms:0, bass:0, mid:0, treble:0, centroid:0 });
+  N.rms      = nrm(sm.rms,    norm.rmsMin,    norm.rmsMax);
+  N.bass     = nrm(sm.bass,   norm.bassMin,   norm.bassMax);
+  N.mid      = nrm(sm.mid,    norm.midMin,    norm.midMax);
+  N.treble   = nrm(sm.treble, norm.trebleMin, norm.trebleMax);
+  N.centroid = clamp((sm.centroid - 200) / (6000 - 200), 0, 1);
+  return N;
+}
 
-  const all = audioState.targetGas === 6;
-  const indices = all
-    ? Array.from({length: simState.layerCount}, (_, i) => i)
-    : [clamp(audioState.targetGas, 0, simState.layerCount - 1)];
+// ══════════════════════════════════════════════════════════════════════
+// WIĘŹ — uniwersalny backend param→param (źródło steruje celem)
+// Fundament: audio (teraz), node'y i reguły (1.2). Źródło daje znormalizowaną
+// wartość 0-1, cel jest sterowany w swoich limitach z registry.
+// Model:  { src, dst, gain, on, mode }
+//   src  = id param źródłowego (np. 'audio.feature.bass') — get() ∈ 0-1
+//   dst  = id param docelowego ('gaz*.ruch.predkosc' | 'swiat.swiat.napiecie')
+//          'gaz*' = rozwijane do gazu docelowego (audioState.targetGas) lub wszystkich
+//   gain = 0-1 tłumik (ile źródła przepuścić)
+//   mode = 'value' (ciągły lerp) | 'cycle' (trigger: src>próg → następna opcja listy)
+// sila   = globalny mnożnik/przester (0-10), wspólny dla wszystkich więzi audio.
+// ══════════════════════════════════════════════════════════════════════
 
-  const rp = id => REG.params[id];
+// Rozwija dst z 'gaz*' na konkretne id wg gazu docelowego (lub wszystkich).
+function _wiezExpandDst(dst, targetGas, layerCount){
+  if(!dst.includes('gaz*')) return [dst];
+  const all = targetGas === 6;
+  const idx = all ? Array.from({length: layerCount}, (_,i)=>i)
+                  : [clamp(targetGas, 0, layerCount - 1)];
+  return idx.map(gi => dst.replace('gaz*', 'gaz' + gi));
+}
 
-  for(const gi of indices){
-    const gas = simState.gases[gi];
-    if(!gas) continue;
+// Aplikuje jedną więź. srcNorm ∈ 0-1, sila globalna. Czyta limity celu z registry.
+function applyWiez(wiez, sila, targetGas, layerCount){
+  if(!wiez.on) return;
+  const srcP = REG.params[wiez.src];
+  if(!srcP || typeof srcP.get !== 'function') return;
+  const srcNorm = clamp(srcP.get(), 0, 1);          // źródło zawsze 0-1
+  const gain = clamp(wiez.gain ?? 1, 0, 1);
+  const drive = srcNorm * gain * sila;              // 0..(gain*sila)
 
-    if(!simState.amandaMode){
-      // Biasy: znormalizowane → pełny zakres -1..1
-      rp(`gaz${gi}.decyzja.chceSwoich`)?.set(clamp((midN    * 2 - 1) * str, -1, 1));
-      rp(`gaz${gi}.decyzja.chceObcych`)?.set(clamp((trebleN * 2 - 1) * str, -1, 1));
-      rp(`gaz${gi}.decyzja.chcePustki`)?.set(clamp((bassN   * 2 - 1) * str, -1, 1));
-    }
-    // Prędkość: RMS znormalizowany → pełny zakres 1-2000
-    rp(`gaz${gi}.ruch.predkosc`)?.set(clamp(Math.round(1 + rmsN * 1999 * str), 1, 2000));
-    // Krok: treble znormalizowany → 0.01-5.0
-    rp(`gaz${gi}.ruch.krok`)?.set(clamp(trebleN * 5.0 * str, 0.01, 5.0));
-    // Bity: centroid → 1-16
-    rp(`gaz${gi}.pole.bity`)?.set(clamp(1 + Math.floor(centroidNorm * 15), 1, 16));
+  for(const dstId of _wiezExpandDst(wiez.dst, targetGas, layerCount)){
+    const dstP = REG.params[dstId];
+    if(!dstP || typeof dstP.set !== 'function') continue;
+    const lim = _resolveLimits(dstP.limits);
+    const mn = lim?.logical?.min ?? 0;
+    const mx = lim?.logical?.max ?? 1;
 
-    if(!simState.amandaMode){
-      const noteKeys = ['whole','half','quarter','eighth','sixteenth'];
-      const noteKey = noteKeys[audioState.onsetNote ?? 2];
-      const cooldownFrames = audioState.noteFrames
-        ? (audioState.noteFrames[noteKey] || 18) : 18;
-      if(audioState._onsetCooldown > 0){
-        audioState._onsetCooldown--;
-      } else if(s.onset > 0.35){
-        rp(`gaz${gi}.decyzja.zachowanie`)?.set((gas.dec.behavior + 1) % BEH_OPTIONS.length);
-        audioState._onsetCooldown = cooldownFrames;
+    if(wiez.mode === 'cycle'){
+      // Trigger: przekroczenie progu → następna opcja listy (z cooldownem zewnętrznym)
+      if(srcNorm > (wiez.prog ?? 0.35) && Array.isArray(dstP.opts)){
+        const cur = dstP.get() | 0;
+        dstP.set((cur + 1) % dstP.opts.length);
       }
+      continue;
     }
+    // value: bias (centrowane wokół 0, zakres zwykle -1..1) vs wartość (od min)
+    let val;
+    if(dstP.unit === 'bias'){
+      val = clamp(drive * 2 - 1, mn, mx);           // 0-1 → -1..1 (środek=0)
+    } else {
+      val = clamp(mn + drive * (mx - mn), mn, mx);  // 0-1 → [min..max]
+    }
+    if(dstP.step && dstP.step >= 1) val = Math.round(val);
+    dstP.set(val);
   }
+}
 
-  // Napięcie: bass znormalizowany → 0-4× (bez zanikania śladu)
-  rp('swiat.swiat.napiecie')?.set(clamp(bassN * 4 * str, 0, 4));
+function audioApplyToSim(){
+  if(!audioState.driveEnabled) return;
+
+  const sila = clamp(audioState.strength / 100, 0, 10);   // 0-1000% przester
+  audioState.norm || audioComputeNorm();
+  const tg = audioState.targetGas, lc = simState.layerCount;
+
+  // Onset cooldown (trigger eventowy) — gateowany niezależnie od ciągłych więzi.
+  const onsetReady = (() => {
+    if(audioState._onsetCooldown > 0){ audioState._onsetCooldown--; return false; }
+    if((audioState.sample?.onset || 0) > 0.35){
+      const noteKeys = ['whole','half','quarter','eighth','sixteenth'];
+      const nk = noteKeys[audioState.onsetNote ?? 2];
+      audioState._onsetCooldown = audioState.noteFrames ? (audioState.noteFrames[nk] || 18) : 18;
+      return true;
+    }
+    return false;
+  })();
+
+  for(const w of audioState.wiezi){
+    if(!w.on) continue;
+    // W trybie Amandy: biasy i onset-cykl są wyłączone (Amanda przejmuje decyzje).
+    if(simState.amandaMode){
+      const dp = REG.params[w.dst.replace('gaz*','gaz0')];
+      if(dp?.unit === 'bias' || w.mode === 'cycle') continue;
+    }
+    // Onset-cykl odpala tylko gdy cooldown gotowy (inaczej skip ten frame).
+    if(w.mode === 'cycle' && !onsetReady) continue;
+    applyWiez(w, sila, tg, lc);
+  }
 
   layersDirty = true;
 }
@@ -2037,6 +2096,7 @@ function audioRuntimeTick(){
   audioState.currentTime = t;
 
   audioSampleAtTime(t);
+  audioComputeNorm();   // źródła audio.feature.* świeże niezależnie od driveEnabled
   audioApplyToSim();
 }
 
@@ -6841,6 +6901,45 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
 }
 
 // ── Audio params ──────────────────────────────────────────────────────
+// ── KAMERA — widok (scale/pan/rotation to zmienne globalne) ──────────
+// Te params miały aliasy w TERM_GLOBAL ale nie były zarejestrowane → biblia
+// gubiła wpisy USTAW ZOOM/PAN/OBRÓT/ŚLAD. Teraz pełnoprawne w registry.
+regParam({id:'kamera.zoom', label:'Zoom', type:'number', min:10, max:2000, step:5, unit:'multiplier',
+  limits:{ logical:{min:10,max:2000}, note:'powiększenie widoku w % (100=1:1)' },
+  fmt: v => (v/100).toFixed(2)+'×',
+  get: () => Math.round(scale*100),
+  set: v => { scale = clamp(v/100, 0.1, 20); }});
+regParam({id:'kamera.panX', label:'Pan X', type:'number', min:-4000, max:4000, step:10, unit:'integer',
+  limits:{ logical:{min:-4000,max:4000}, note:'przesunięcie widoku w poziomie (px)' },
+  get: () => Math.round(panX), set: v => { panX = v; }});
+regParam({id:'kamera.panY', label:'Pan Y', type:'number', min:-4000, max:4000, step:10, unit:'integer',
+  limits:{ logical:{min:-4000,max:4000}, note:'przesunięcie widoku w pionie (px)' },
+  get: () => Math.round(panY), set: v => { panY = v; }});
+regParam({id:'kamera.obrot', label:'Obrót', type:'number', min:-180, max:180, step:1, unit:'angle',
+  limits:{ logical:{min:-180,max:180}, note:'obrót widoku w stopniach' },
+  fmt: v => v+'°',
+  get: () => Math.round(rotation*180/Math.PI),
+  set: v => { rotation = v*Math.PI/180; }});
+
+// ── ŚLAD — trail rysowany za cząstkami (trailStyle) ──────────────────
+regParam({id:'slad.dlugosc', label:'Długość', type:'number', min:2, max:MAX_TRAIL, step:50, unit:'count',
+  limits:{ logical:{min:2,max:MAX_TRAIL}, note:'ile ostatnich punktów rysować' },
+  fmt: v=>Math.round(v)+' pkt',
+  get:()=>trailStyle.length, set:v=>{trailStyle.length=Math.round(v);} });
+regParam({id:'slad.grubosc', label:'Grubość', type:'number', min:5, max:100, step:5, unit:'integer',
+  limits:{ logical:{min:5,max:100}, note:'grubość kreski (×0.1 px)' },
+  get:()=>Math.round(trailStyle.width*10), set:v=>{trailStyle.width=v/10;} });
+regParam({id:'slad.krycie', label:'Krycie', type:'number', min:0, max:100, step:5, unit:'integer',
+  limits:{ logical:{min:0,max:100}, note:'przezroczystość kreski (%)' },
+  fmt: v=>v+'%',
+  get:()=>Math.round(trailStyle.opacity*100), set:v=>{trailStyle.opacity=v/100;} });
+regParam({id:'slad.poswiata', label:'Poświata', type:'number', min:0, max:30, step:1, unit:'integer',
+  limits:{ logical:{min:0,max:30}, note:'rozmycie glow (0=wyłączone)' },
+  get:()=>Math.round(trailStyle.glow), set:v=>{trailStyle.glow=v;} });
+regParam({id:'slad.czubek', label:'Czubek', type:'number', min:1, max:20, step:1, unit:'integer',
+  limits:{ logical:{min:1,max:20}, note:'promień kółka na czubku śladu' },
+  get:()=>Math.round(trailStyle.dotR), set:v=>{trailStyle.dotR=v;} });
+
 regParam({id:'audio.glowne.gaz', label:'Gaz docelowy', type:'list',
   unit:'list',
   limits:{ logical:{min:0,max:6}, technical:{min:0,max:6}, note:'na który gaz audio wpływa: Gaz 0-5 lub Wszystkie (6)' },
@@ -6855,8 +6954,8 @@ regParam({id:'audio.glowne.powiaz', label:'Powiąż', type:'list',
   set:v=>{ audioState.driveEnabled = (v === 1); }});
 regParam({id:'audio.glowne.sila', label:'Siła efektów', type:'number',
   unit:'multiplier',
-  limits:{ logical:{min:0,max:2.0}, technical:{min:0,max:2.0}, note:'mnożnik wpływu audio na fizykę; 0=off, 1=naturalny, 2=ekstremalny' },
-  min:0, max:200, step:5,
+  limits:{ logical:{min:0,max:10.0}, technical:{min:0,max:10.0}, note:'mnożnik wpływu audio na fizykę (przester); 0=off, 1=naturalny, >1=przester do 10×' },
+  min:0, max:1000, step:10,
   fmt:v=>v+'%',
   get:()=>audioState.strength,
   set:v=>{ audioState.strength=v; }});
@@ -6873,6 +6972,30 @@ regParam({id:'audio.glowne.onsetNuta', label:'Onset', type:'list',
   opts:['1 (całość)','1/2','1/4','1/8','1/16'],
   get:()=>audioState.onsetNote??2,
   set:v=>{ audioState.onsetNote=v; }});
+
+// ── Źródła routingu: audio features (znormalizowane 0-1) ─────────────
+// Pełnoprawne params: widoczne w ?, w drzewie, routowalne jako ŹRÓDŁO.
+// get() czyta audioState.norm.* (liczone co klatkę w audioComputeNorm).
+// Read-only z perspektywy UI (set no-op) — to wyjście analizy, nie kontrolka.
+const _audN = () => audioState.norm || {};
+regParam({id:'audio.feature.rms', label:'RMS (głośność)', type:'number', unit:'multiplier',
+  limits:{ logical:{min:0,max:1}, note:'znormalizowana głośność (adaptacyjny min/max)' },
+  get:()=>_audN().rms||0, set:()=>{} });
+regParam({id:'audio.feature.bass', label:'Bass', type:'number', unit:'multiplier',
+  limits:{ logical:{min:0,max:1}, note:'znormalizowane pasmo niskie' },
+  get:()=>_audN().bass||0, set:()=>{} });
+regParam({id:'audio.feature.mid', label:'Mid', type:'number', unit:'multiplier',
+  limits:{ logical:{min:0,max:1}, note:'znormalizowane pasmo średnie' },
+  get:()=>_audN().mid||0, set:()=>{} });
+regParam({id:'audio.feature.treble', label:'Treble', type:'number', unit:'multiplier',
+  limits:{ logical:{min:0,max:1}, note:'znormalizowane pasmo wysokie' },
+  get:()=>_audN().treble||0, set:()=>{} });
+regParam({id:'audio.feature.centroid', label:'Centroid (barwa)', type:'number', unit:'multiplier',
+  limits:{ logical:{min:0,max:1}, note:'znormalizowana jasność barwy (200-6000 Hz)' },
+  get:()=>_audN().centroid||0, set:()=>{} });
+regParam({id:'audio.feature.onset', label:'Onset (atak)', type:'number', unit:'multiplier',
+  limits:{ logical:{min:0,max:1}, note:'siła ataku/uderzenia (trigger przy >0.35)' },
+  get:()=>audioState.sample?.onset||0, set:()=>{} });
 
 // ── UI · paleta + tryb + język ────────────────────────────────────────────
 regParam({id:'ui.tryb.motyw', label:'Tryb', type:'list', opts:['Jasny','Ciemny'],
@@ -6916,6 +7039,16 @@ regParam({id:'ui.meta.demo', label:'Demo', type:'list', opts:['Wył','Wł'],
   limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'gdy wł: ustawienia UI są wzmocnione do "prezentacyjnych" (większy kontrast, czytelniejsze)' },
   get:()=>PALETTE_STATE.demoMode?1:0,
   set:v=>{ PALETTE_STATE.demoMode=!!v; renderUI(); }});
+
+// ── KLATKA — numer klatki silnika. CELOWO OSTATNI param w registry. ──
+// Genesis iteruje registry w kolejności wstawienia → KLATKA wychodzi ostatnia,
+// więc genesis kończy się "USTAW KLATKA 1" = sygnał GO ("stan ustawiony, leć od 1").
+// Scriptowalna: ustawienie wartości = skok klatki (frame-skip jako feature).
+// Zniknęła przy wycięciu Cymagics — przywrócona. Alias 'KLATKA' jest w TERM_GLOBAL.
+regParam({id:'swiat.symulacja.klatka', label:'Klatka', type:'number', min:0, max:9999999, step:1, unit:'integer',
+  limits:{ logical:{min:0,max:9999999}, note:'aktualny numer klatki silnika; przesuwa scheduler Biblii do tego momentu' },
+  get:()=>(typeof _frameCount !== 'undefined' ? Math.max(0, _frameCount) : 0),
+  set:v=>{ if(typeof _frameCount !== 'undefined') _frameCount = Math.max(0, Math.round(v)); }});
 
 const uiStack=[{type:'root'}];
 let uiCursor=0;
