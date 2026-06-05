@@ -2032,40 +2032,52 @@ function _wiezTargetableValue(p){
   return true;
 }
 
+// Zakres param (raw set/get scale). min/max param; fallback logical; ostatecznie 0-1.
+function _paramRange(p){
+  const lim = _resolveLimits(p.limits);
+  const mn = (typeof p.min === 'number') ? p.min : (lim?.logical?.min ?? 0);
+  const mx = (typeof p.max === 'number') ? p.max : (lim?.logical?.max ?? 1);
+  return { mn, mx };
+}
+// Parametr → abstrakcyjna przestrzeń więzi [0..1] (po swoim zakresie).
+function _paramNorm(p){
+  const { mn, mx } = _paramRange(p);
+  return clamp((p.get() - mn) / Math.max(1e-9, mx - mn), 0, 1);
+}
+// [0..1] → wartość w skali parametru (set-scale), z krokiem.
+function _paramDenorm(p, norm){
+  const { mn, mx } = _paramRange(p);
+  let v = mn + clamp(norm, 0, 1) * (mx - mn);
+  if(p.step && p.step >= 1) v = Math.round(v);
+  return v;
+}
+
+// WIĘŹ: interfejs param→param przez wspólne [0..1].
+// src normalizuje swój zakres → [0..1] → ×gain×sila → dst denormalizuje na swój zakres.
+// Więź nie zna semantyki params — tylko ich rozpiętości. Uniwersalne (audio, 1.2 node'y).
 function applyWiez(wiez, sila, targetGas, layerCount){
   if(!wiez.on) return;
   const srcP = REG.params[wiez.src];
   if(!srcP || typeof srcP.get !== 'function') return;
-  const srcNorm = clamp(srcP.get(), 0, 1);          // źródło zawsze 0-1
+  const srcN = _paramNorm(srcP);                    // źródło → [0..1] po swoim zakresie
   const gain = clamp(wiez.gain ?? 1, 0, 1);
-  const drive = srcNorm * gain * sila;              // 0..(gain*sila)
+  const dstN = clamp(srcN * gain * sila, 0, 1);     // wspólna wartość więzi [0..1]
 
   for(const dstId of _wiezExpandDst(wiez.dst, targetGas, layerCount)){
     const dstP = REG.params[dstId];
     if(!dstP || typeof dstP.set !== 'function') continue;
-    const lim = _resolveLimits(dstP.limits);
-    const mn = lim?.logical?.min ?? 0;
-    const mx = lim?.logical?.max ?? 1;
 
     if(wiez.mode === 'cycle'){
-      // Trigger: przekroczenie progu → następna opcja listy (z cooldownem zewnętrznym)
-      if(srcNorm > (wiez.prog ?? 0.35) && Array.isArray(dstP.opts)){
+      // Trigger: przekroczenie progu → następna opcja listy (cooldown zewnętrzny)
+      if(srcN > (wiez.prog ?? 0.35) && Array.isArray(dstP.opts)){
         const cur = dstP.get() | 0;
         dstP.set((cur + 1) % dstP.opts.length);
       }
       continue;
     }
-    // value: pomiń cele nienumeryczne (kolor/string) — chroni przed crashem set()
+    // value: tylko cele numeryczne (filtr typów chroni przed crashem na kolorach/stringach)
     if(!_wiezTargetableValue(dstP)) continue;
-    // bias (centrowane wokół 0, zakres zwykle -1..1) vs wartość (od min)
-    let val;
-    if(dstP.unit === 'bias'){
-      val = clamp(drive * 2 - 1, mn, mx);           // 0-1 → -1..1 (środek=0)
-    } else {
-      val = clamp(mn + drive * (mx - mn), mn, mx);  // 0-1 → [min..max]
-    }
-    if(dstP.step && dstP.step >= 1) val = Math.round(val);
-    dstP.set(val);
+    dstP.set(_paramDenorm(dstP, dstN));             // [0..1] → zakres celu
   }
 }
 
@@ -11784,13 +11796,26 @@ function drawAudioPanel(ui){
   // IN zablokowane do audio.feature.* (źródła audio). OUT = dowolny param.
   ui.sectionHeader && ui.sectionHeader('Więzi (audio → parametry)');
   const _onlyAudioFeat = (id) => id.startsWith('audio.feature.');
-  const _notSelf       = (id) => !id.startsWith('audio.feature.');  // cel nie może być źródłem
+  // Audio mądrze specyfikuje OUT: tylko numeryczne cele (bez kolorów/list/stringów/źródeł).
+  // Więź zostaje generyczna — to instancja audio zawęża, nie komponent.
+  const _audioOut = (id, reg) => {
+    if(id.startsWith('audio.feature.')) return false;   // cel ≠ źródło
+    if(reg.type === 'list' || reg.type === 'string') return false;
+    if(reg.unit === 'tozsamosc.kolor' || /\.kolor$/.test(id)) return false;
+    return true;
+  };
+  // OUT filtr zależny od trybu: cycle (onset) celuje w listy, value w numeryczne.
+  const _audioOutList = (id, reg) => {
+    if(id.startsWith('audio.feature.')) return false;
+    return reg.type === 'list';
+  };
   for(let wi = 0; wi < audioState.wiezi.length; wi++){
-    ui.wiezRow(audioState.wiezi[wi], {
+    const w = audioState.wiezi[wi];
+    ui.wiezRow(w, {
       key: wi,
       mode: 'active',
       filterIn:  _onlyAudioFeat,
-      filterOut: _notSelf,
+      filterOut: w.mode === 'cycle' ? _audioOutList : _audioOut,
       onChange: () => {},
     });
   }
