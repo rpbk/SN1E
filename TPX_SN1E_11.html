@@ -2020,6 +2020,18 @@ function _wiezExpandDst(dst, targetGas, layerCount){
 }
 
 // Aplikuje jedną więź. srcNorm ∈ 0-1, sila globalna. Czyta limity celu z registry.
+// Czy param jest sensownym CELEM więzi w trybie value? Tylko numeryczne/bias.
+// Kolory (hex string), czyste stringi → odrzucone (psują set oczekujący stringa).
+// Listy są OK tylko dla trybu 'cycle'. Tu sprawdzamy cel ciągły (value).
+function _wiezTargetableValue(p){
+  if(!p || typeof p.set !== 'function') return false;
+  if(p.type === 'string' || p.unit === 'string' || p.unit === 'tozsamosc.kolor') return false;
+  if(p.id && /\.kolor$/.test(p.id)) return false;            // gaz*.tozsamosc.kolor
+  // próbny odczyt: jeśli wartość to string (np. hex), to nie cel ciągły
+  try { if(typeof p.get === 'function' && typeof p.get() === 'string') return false; } catch(_){}
+  return true;
+}
+
 function applyWiez(wiez, sila, targetGas, layerCount){
   if(!wiez.on) return;
   const srcP = REG.params[wiez.src];
@@ -2043,7 +2055,9 @@ function applyWiez(wiez, sila, targetGas, layerCount){
       }
       continue;
     }
-    // value: bias (centrowane wokół 0, zakres zwykle -1..1) vs wartość (od min)
+    // value: pomiń cele nienumeryczne (kolor/string) — chroni przed crashem set()
+    if(!_wiezTargetableValue(dstP)) continue;
+    // bias (centrowane wokół 0, zakres zwykle -1..1) vs wartość (od min)
     let val;
     if(dstP.unit === 'bias'){
       val = clamp(drive * 2 - 1, mn, mx);           // 0-1 → -1..1 (środek=0)
@@ -8649,10 +8663,16 @@ class LabUI {
   // tree = buildParamTree(filter). Rysuje przycisk; klik otwiera tree-overlay.
   treeDropdown(label, selectedId, tree, onSelect){
     const { p, rowH, gap, W } = this;
-    const ctx = this.ctx;
-    const x = p, y = this.y, w = W - p*2, h = rowH;
-    const isOpen = !!(this.dropdown && this.dropdown._tree && this.dropdown._owner === label);
+    this._treeDropdownAt(label, selectedId, tree, onSelect, p, W - p*2, this.y);
+    this.y += rowH + gap;
+  }
 
+  // Pozycjonowany rdzeń tree-dropdownu (x, w, y jawne) — do składania w wierszach (wiezRow).
+  // Nie przesuwa this.y. Zwraca wysokość przycisku (rowH).
+  _treeDropdownAt(label, selectedId, tree, onSelect, x, w, y){
+    const ctx = this.ctx;
+    const h = this.rowH;
+    const isOpen = !!(this.dropdown && this.dropdown._tree && this.dropdown._owner === label);
     const res = Components.dropdownButton(ctx, {
       x, y, w, h,
       cursorX: Input.x - this._winX, cursorY: Input.y - (this._winY + this._titleH),
@@ -8669,6 +8689,64 @@ class LabUI {
           _expanded: new Set(), x, y: y + h + 2, w, openedAt: this.frameToken,
         };
       }
+    }
+    return h;
+  }
+
+  // ── WIĘŹ — generyczny wiersz: [✓/✗] [IN dropdown] [OUT dropdown] [gain] ──
+  // wiez = { src, dst, gain, on, mode }. filterIn/filterOut = extraFilter dla buildParamTree
+  // (np. audio blokuje IN do audio.feature.*). onChange wołane po każdej zmianie.
+  // Reużywalne: 1.2 node'y/reguły dostaną ten sam komponent.
+  wiezRow(wiez, opts = {}){
+    const { p, rowH, gap, W } = this;
+    const ctx = this.ctx;
+    const y = this.y;
+    const fullW = W - p*2;
+    const tbW = 22;                          // toggle box (kwadrat)
+    const gW  = opts.showGain === false ? 0 : 46;  // mini gain slider
+    const ddGap = 4;
+    const ddTotal = fullW - tbW - gW - ddGap*(gW?3:2);
+    const ddW = Math.floor(ddTotal / 2);
+    let cx = p;
+
+    // 1) Toggle ✓/✗ (kwadrat)
+    const tHov = this.isHov(cx, y, tbW, rowH);
+    ctx.fillStyle = wiez.on ? this.T.acc : this.T.noBg;
+    ctx.beginPath(); ctx.roundRect(cx, y, tbW, rowH, LAYOUT.btnR); ctx.fill();
+    ctx.strokeStyle = wiez.on ? this.T.acc : this.T.border; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.roundRect(cx, y, tbW, rowH, LAYOUT.btnR); ctx.stroke();
+    ctx.fillStyle = wiez.on ? this.T.btnText : this.T.dim;
+    ctx.font = 'bold 12px "Inter",system-ui,sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(wiez.on ? '✓' : '✗', cx + tbW/2, y + rowH/2 + 4);
+    ctx.textAlign = 'left';
+    if(tHov && Input.click){ wiez.on = !wiez.on; opts.onChange && opts.onChange(); }
+    cx += tbW + ddGap;
+
+    // 2) IN dropdown (źródło) — filtr opts.filterIn
+    const inTree = buildParamTree(opts.mode || 'active', opts.filterIn);
+    this._treeDropdownAt('in#'+(opts.key||''), wiez.src, inTree, (id)=>{ wiez.src = id; opts.onChange && opts.onChange(); }, cx, ddW, y);
+    cx += ddW + ddGap;
+
+    // 3) OUT dropdown (cel) — filtr opts.filterOut
+    const outTree = buildParamTree(opts.mode || 'active', opts.filterOut);
+    this._treeDropdownAt('out#'+(opts.key||''), wiez.dst, outTree, (id)=>{ wiez.dst = id; opts.onChange && opts.onChange(); }, cx, ddW, y);
+    cx += ddW + ddGap;
+
+    // 4) Mini gain slider (0-1)
+    if(gW){
+      const sHov = this.isHov(cx, y, gW, rowH);
+      ctx.fillStyle = this.T.barBg || UI_COLORS.barBg;
+      ctx.beginPath(); ctx.roundRect(cx, y+rowH/2-3, gW, 6, 3); ctx.fill();
+      const gv = clamp(wiez.gain ?? 1, 0, 1);
+      ctx.fillStyle = this.T.acc;
+      ctx.beginPath(); ctx.roundRect(cx, y+rowH/2-3, gW*gv, 6, 3); ctx.fill();
+      if(sHov && Input.isDown){
+        const t = clamp((Input.x - this._winX - cx) / gW, 0, 1);
+        wiez.gain = Math.round(t*100)/100; opts.onChange && opts.onChange();
+      }
+      ctx.fillStyle = this.T.dim; ctx.font = '9px "Inter",system-ui,sans-serif';
+      ctx.fillText((wiez.gain ?? 1).toFixed(2), cx, y - 1);
     }
     this.y += rowH + gap;
   }
@@ -11702,26 +11780,19 @@ function drawAudioPanel(ui){
       ui.display('Onset', audioState.sample.onset > 0.35 ? '▮ HIT' : '—');
   }
 
-  // ── WIĘZI — mapowanie audio (źródło → cel param) ────────────────────
+  // ── WIĘZI — generyczny komponent [✓][IN][OUT][gain] ─────────────────
+  // IN zablokowane do audio.feature.* (źródła audio). OUT = dowolny param.
   ui.sectionHeader && ui.sectionHeader('Więzi (audio → parametry)');
-  const _featLabel = { rms:'RMS', bass:'Bass', mid:'Mid', treble:'Treble', centroid:'Centroid', onset:'Onset' };
-  const _activeTree = buildParamTree('active');
+  const _onlyAudioFeat = (id) => id.startsWith('audio.feature.');
+  const _notSelf       = (id) => !id.startsWith('audio.feature.');  // cel nie może być źródłem
   for(let wi = 0; wi < audioState.wiezi.length; wi++){
-    const w = audioState.wiezi[wi];
-    const feat = String(w.src).replace('audio.feature.','');
-    const srcP = REG.params[w.src];
-    const srcVal = srcP ? (srcP.get()||0) : 0;
-    // wiersz 1: [feature + żywa wartość] [on/off]
-    const tog = ui.buttonGroup([
-      { label: `${_featLabel[feat]||feat}  ${srcVal.toFixed(2)}`, active: w.on },
-      { label: w.on ? '✓ wł' : '· wył', active: w.on, activeColor: UI_COLORS.acc },
-    ]);
-    if(tog === 0 || tog === 1){ w.on = !w.on; }
-    // wiersz 2: tree-dropdown celu (pełna szerokość), tylko gdy więź aktywna
-    if(w.on){
-      const lbl = w.mode === 'cycle' ? '↻ cel' : '→ cel';
-      ui.treeDropdown(lbl + ' #' + wi, w.dst, _activeTree, (id)=>{ w.dst = id; });
-    }
+    ui.wiezRow(audioState.wiezi[wi], {
+      key: wi,
+      mode: 'active',
+      filterIn:  _onlyAudioFeat,
+      filterOut: _notSelf,
+      onChange: () => {},
+    });
   }
 }
 
