@@ -11702,12 +11702,27 @@ function drawAudioPanel(ui){
       ui.display('Onset', audioState.sample.onset > 0.35 ? '▮ HIT' : '—');
   }
 
-  // ── TEST: master tree-dropdown (wybór parametru z całego registry) ──
-  ui.sectionHeader && ui.sectionHeader('Mapowanie (test)');
-  // Drzewo świeże co klatkę — odzwierciedla aktualną liczbę aktywnych gazów/celów.
-  ui.treeDropdown('Cel', audioState._testParamPick || null, buildParamTree('active'), (id)=>{
-    audioState._testParamPick = id;
-  });
+  // ── WIĘZI — mapowanie audio (źródło → cel param) ────────────────────
+  ui.sectionHeader && ui.sectionHeader('Więzi (audio → parametry)');
+  const _featLabel = { rms:'RMS', bass:'Bass', mid:'Mid', treble:'Treble', centroid:'Centroid', onset:'Onset' };
+  const _activeTree = buildParamTree('active');
+  for(let wi = 0; wi < audioState.wiezi.length; wi++){
+    const w = audioState.wiezi[wi];
+    const feat = String(w.src).replace('audio.feature.','');
+    const srcP = REG.params[w.src];
+    const srcVal = srcP ? (srcP.get()||0) : 0;
+    // wiersz 1: [feature + żywa wartość] [on/off]
+    const tog = ui.buttonGroup([
+      { label: `${_featLabel[feat]||feat}  ${srcVal.toFixed(2)}`, active: w.on },
+      { label: w.on ? '✓ wł' : '· wył', active: w.on, activeColor: UI_COLORS.acc },
+    ]);
+    if(tog === 0 || tog === 1){ w.on = !w.on; }
+    // wiersz 2: tree-dropdown celu (pełna szerokość), tylko gdy więź aktywna
+    if(w.on){
+      const lbl = w.mode === 'cycle' ? '↻ cel' : '→ cel';
+      ui.treeDropdown(lbl + ' #' + wi, w.dst, _activeTree, (id)=>{ w.dst = id; });
+    }
+  }
 }
 
 
@@ -12624,6 +12639,32 @@ qcInput.addEventListener('keydown', (e)=>{
         if(lim) segs.push({ text: lim, color: pal.dim });
         termPush('', 'api', null, null, segs);
       };
+      // ── WIĘZI — wypisz wszystkie więzi audio (źródło → cel, gain, tryb, stan) ──
+      if(cmdU === 'WIĘZI' || cmdU === 'WIEZI' || cmdU === 'BINDS'){
+        _qcCmdHistory.push(cmd);
+        const SC  = SYNTAX_COLORS;
+        const pal = _qcPalettes[qcConsoleTheme] || _qcPalettes.dark;
+        const ws  = audioState.wiezi || [];
+        const tgLbl = audioState.targetGas === 6 ? 'Wszystkie' : ('Gaz ' + audioState.targetGas);
+        const sila = (audioState.strength/100).toFixed(2);
+        _qcPushDirect(`── WIĘZI audio · ${ws.length} · cel: ${tgLbl} · siła ×${sila} ── (✓=on)`, 'header');
+        for(const w of ws){
+          const srcP = REG.params[w.src];
+          const srcVal = srcP ? (srcP.get()||0).toFixed(3) : '—';
+          const onMark = w.on ? '✓' : '·';
+          const modeTag = w.mode === 'cycle' ? '↻' : '→';
+          termPush('', 'api', null, null, [
+            { text: '  ' + onMark + ' ', color: w.on ? SC.value : pal.dim },
+            { text: String(w.src).replace('audio.feature.','').padEnd(9), color: SC.param },
+            { text: `${srcVal} `.padEnd(7), color: pal.dim },
+            { text: ` ${modeTag} `, color: pal.dim },
+            { text: String(w.dst).padEnd(22), color: SC.value, bold: w.on },
+            { text: ` g${(w.gain ?? 1).toFixed(2)}`, color: pal.dim },
+          ]);
+        }
+        _qcPushDirect(`(źródła: ?audio.feature.* · cele sterowane w limitach z registry)`, 'dim');
+        qcInput.value=''; _qcHistoryIdx=-1; return;
+      }
       if(cmd === '?' || cmd.toUpperCase() === 'POMOC' || cmd.toUpperCase() === 'HELP'){
         _qcCmdHistory.push(cmd);
         const dump = REG.dump();
