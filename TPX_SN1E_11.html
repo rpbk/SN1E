@@ -6125,6 +6125,27 @@ function _groupLabel(key){
   return GROUP_LABELS[seg] || (seg.charAt(0).toUpperCase() + seg.slice(1));
 }
 
+// Ładna nazwa parametru dla UI (np. wiezRow): "Gaz 0 · Skala" zamiast 'gaz0.forma.skala'.
+// Grupa przez _groupLabel, liść przez alias językowy (TERM_GAS/TERM_GLOBAL) lub label.
+function _prettyParamName(id){
+  if(!id || !id.includes('.')) return id || '—';
+  // wildcard gaz* (więzi do wszystkich gazów) → "Gazy"
+  if(id.startsWith('gaz*.')){
+    const rest = id.slice(5);
+    const a = (typeof _reverseLookup === 'function') ? _reverseLookup(TERM_GAS, rest) : null;
+    return 'Gazy · ' + (a || rest.split('.').pop());
+  }
+  const parts = id.split('.');
+  const grp = _groupLabel(parts[0]);
+  const reg = REG.params[id];
+  let leaf = null;
+  const gm = id.match(/^gaz\d+\.(.+)$/);
+  if(gm && typeof _reverseLookup === 'function') leaf = _reverseLookup(TERM_GAS, gm[1]);
+  if(!leaf && typeof _reverseLookup === 'function') leaf = _reverseLookup(TERM_GLOBAL, id);
+  if(!leaf) leaf = reg?.label || parts[parts.length - 1];
+  return grp + ' · ' + leaf;
+}
+
 function buildParamTree(mode = 'all', extraFilter = null){
   const activeN = simState.layerCount | 0;
   const activeGoals = (simState.goals?.length) || 0;
@@ -6173,6 +6194,19 @@ function buildParamTree(mode = 'all', extraFilter = null){
     tree.push({ key: g, label: _groupLabel(g), type: 'group', children });
   }
   return tree;
+}
+
+// Cache drzew param dla wiezRow — buildParamTree jest kosztowne (iteruje całe registry),
+// a wiezRow woła je 2× per więź co klatkę. Cache invalidowany gdy zmienia się liczba
+// aktywnych gazów/celów (jedyne co wpływa na strukturę drzewa w trybie 'active').
+const _wiezTreeCache = { ver:-1, trees:new Map() };
+function _cachedTree(mode, cacheKey, filterFn){
+  const ver = (simState.layerCount|0) * 1000 + ((simState.goals?.length)||0);
+  if(_wiezTreeCache.ver !== ver){ _wiezTreeCache.ver = ver; _wiezTreeCache.trees.clear(); }
+  const key = mode + '|' + cacheKey;
+  let t = _wiezTreeCache.trees.get(key);
+  if(!t){ t = buildParamTree(mode, filterFn); _wiezTreeCache.trees.set(key, t); }
+  return t;
 }
 
 function _regDump(){
@@ -8689,7 +8723,7 @@ class LabUI {
       x, y, w, h,
       cursorX: Input.x - this._winX, cursorY: Input.y - (this._winY + this._titleH),
       globalX: Input.x, globalY: Input.y,
-      label: label + ': ' + (selectedId || '—'),
+      label: label + ': ' + (selectedId ? _prettyParamName(selectedId) : '—'),
       palette: { text:this.T.text, bg:this.T.noBg, hoverBg:this.T.blockHover, border:this.T.border, radius:LAYOUT.btnR },
       isOpen,
     });
@@ -8736,12 +8770,12 @@ class LabUI {
     cx += tbW + ddGap;
 
     // 2) IN dropdown (źródło) — filtr opts.filterIn
-    const inTree = buildParamTree(opts.mode || 'active', opts.filterIn);
+    const inTree = _cachedTree(opts.mode || 'active', 'in:'+(opts.filterInKey||opts.key||''), opts.filterIn);
     this._treeDropdownAt('in#'+(opts.key||''), wiez.src, inTree, (id)=>{ wiez.src = id; opts.onChange && opts.onChange(); }, cx, ddW, y);
     cx += ddW + ddGap;
 
     // 3) OUT dropdown (cel) — filtr opts.filterOut
-    const outTree = buildParamTree(opts.mode || 'active', opts.filterOut);
+    const outTree = _cachedTree(opts.mode || 'active', 'out:'+(opts.filterOutKey||opts.key||''), opts.filterOut);
     this._treeDropdownAt('out#'+(opts.key||''), wiez.dst, outTree, (id)=>{ wiez.dst = id; opts.onChange && opts.onChange(); }, cx, ddW, y);
     cx += ddW + ddGap;
 
@@ -11811,11 +11845,13 @@ function drawAudioPanel(ui){
   };
   for(let wi = 0; wi < audioState.wiezi.length; wi++){
     const w = audioState.wiezi[wi];
+    const isCycle = w.mode === 'cycle';
     ui.wiezRow(w, {
       key: wi,
       mode: 'active',
-      filterIn:  _onlyAudioFeat,
-      filterOut: w.mode === 'cycle' ? _audioOutList : _audioOut,
+      filterIn:  _onlyAudioFeat,   filterInKey: 'audiofeat',
+      filterOut: isCycle ? _audioOutList : _audioOut,
+      filterOutKey: isCycle ? 'audiolist' : 'audioval',
       onChange: () => {},
     });
   }
