@@ -2128,6 +2128,19 @@ function micRuntimeTick(){
   micComputeNorm();
 }
 
+// Mic steruje symulacją przez własne więzi (ten sam silnik applyWiez co audio).
+function micApplyToSim(){
+  if(!micState.active || !micState.driveEnabled) return;
+  const sila = clamp(micState.strength / 100, 0, 10);
+  const tg = micState.targetGas, lc = simState.layerCount;
+  for(const w of micState.wiezi){
+    if(!w.on) continue;
+    if(w.mode === 'cycle') continue;   // mic bez triggerów (na razie)
+    applyWiez(w, sila, tg, lc);
+  }
+  layersDirty = true;
+}
+
 // ══════════════════════════════════════════════════════════════════════
 // WIĘŹ — uniwersalny backend param→param (źródło steruje celem)
 // Fundament: audio (teraz), node'y i reguły (1.2). Źródło daje znormalizowaną
