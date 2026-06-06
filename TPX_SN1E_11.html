@@ -12143,8 +12143,15 @@ function drawAudioPanel(ui){
       { label: tx('Powiąż'), active: micState.driveEnabled, disabled: !micState.active },
     ]);
     if(micAct === 0){
+      console.log('[mic] przycisk kliknięty, active=', micState.active);
       if(micState.active) micStop();
-      else micStart().then(ok => { if(ok) setStatus('Mikrofon · aktywny'); });
+      else {
+        console.log('[mic] wołam micStart, mediaDevices=', !!navigator.mediaDevices);
+        micStart().then(ok => {
+          console.log('[mic] micStart wynik:', ok);
+          if(ok) setStatus('Mikrofon · aktywny');
+        }).catch(e => console.error('[mic] micStart rzucił:', e));
+      }
     }
     if(micAct === 1 && micState.active) micState.driveEnabled = !micState.driveEnabled;
 
