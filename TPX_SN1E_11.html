@@ -9829,13 +9829,7 @@ function bibliaExportTxt(){
   }).filter(Boolean);
 
   const txt  = lines.join('\n');
-  const blob = new Blob([txt], { type: 'text/plain' });
-  const url  = URL.createObjectURL(blob);
-  const a    = document.createElement('a');
-  a.href     = url;
-  a.download = `snie_biblia_${_frameCount}.txt`;
-  a.click();
-  URL.revokeObjectURL(url);
+  exportFile(txt, `snie_biblia_${_frameCount}.txt`, 'text/plain;charset=utf-8');
   setStatus(`Biblia · zapisano ${lines.length} wpisów`);
 }
 
@@ -10708,46 +10702,52 @@ function recStart(){
   recState._nextFrameAt = 0;
   recState._lastFrameTs = 0;
 
-  // ── Audio capture — wpinamy muzę do streama jeśli jest wczytana ────
+  // ── Audio capture — miks PLIK + MIKROFON do streama (master-gainy per kanał) ──
   recState._hasAudio = false;
-  if(audioState.audioEl && audioState.isAnalyzed){
+  const wantFile = audioState.audioEl && audioState.isAnalyzed;
+  const wantMic  = micState.active && micState.source;
+  if(wantFile || wantMic){
     try {
-      if(!audioState._audioCtx){
-        audioState._audioCtx = new AudioContext();
-      }
-      // Chrome zawiesza AudioContext bez user gesture — wznawiamy
-      if(audioState._audioCtx.state === 'suspended'){
-        audioState._audioCtx.resume();
-      }
-      if(!audioState._audioDest){
-        const dest = audioState._audioCtx.createMediaStreamDestination();
+      if(!audioState._audioCtx){ audioState._audioCtx = new AudioContext(); }
+      if(audioState._audioCtx.state === 'suspended'){ audioState._audioCtx.resume(); }
+      const ctx = audioState._audioCtx;
+      if(!audioState._audioDest){ audioState._audioDest = ctx.createMediaStreamDestination(); }
+      const dest = audioState._audioDest;
+
+      // PLIK → fileGain(master pliku) → dest + głośniki
+      if(wantFile){
         if(!audioState._audioSrc){
-          const src = audioState._audioCtx.createMediaElementSource(audioState.audioEl);
-          src.connect(dest);
-          src.connect(audioState._audioCtx.destination);
-          audioState._audioSrc = src;
-        } else {
-          audioState._audioSrc.connect(dest);
+          audioState._audioSrc = ctx.createMediaElementSource(audioState.audioEl);
         }
-        audioState._audioDest = dest;
+        if(!audioState._fileGain){
+          audioState._fileGain = ctx.createGain();
+          audioState._audioSrc.connect(audioState._fileGain);
+          audioState._fileGain.connect(dest);
+          audioState._fileGain.connect(ctx.destination);
+        }
+        audioState._fileGain.gain.value = clamp((audioState.master ?? 100)/100, 0, 1);
       }
-      // Upewnij się że dest jest połączony
-      if(audioState._audioSrc && audioState._audioDest){
-        try { audioState._audioSrc.connect(audioState._audioDest); } catch(_){}
+
+      // MIKROFON → recGain(master mica) → dest (głośniki tylko gdy monitorOut — sprzężenie)
+      if(wantMic){
+        if(!micState._recGain){
+          micState._recGain = ctx.createGain();
+          micState.source.connect(micState._recGain);
+          micState._recGain.connect(dest);
+          if(micState.monitorOut) micState._recGain.connect(ctx.destination);
+        }
+        micState._recGain.gain.value = clamp((micState.master ?? 100)/100, 0, 1);
       }
-      const audioTrack = audioState._audioDest.stream.getAudioTracks()[0];
+
+      const audioTrack = dest.stream.getAudioTracks()[0];
       if(audioTrack){
         recState._stream.addTrack(audioTrack);
         recState._hasAudio = true;
-        console.log('[rec] Audio track added:', audioTrack.label);
-      } else {
-        console.warn('[rec] No audio tracks in dest stream');
+        console.log('[rec] Audio track (plik:'+wantFile+' mic:'+wantMic+')');
       }
     } catch(e){
       console.warn('[rec] Audio capture setup failed:', e);
     }
-  } else {
-    console.log('[rec] No audio — audioEl:', !!audioState.audioEl, 'isAnalyzed:', audioState.isAnalyzed);
   }
 
   // MIME — z opus gdy jest audio
@@ -10776,9 +10776,7 @@ function recStart(){
     const ext        = isMP4 ? 'mp4' : 'webm';
     const rawBlob = new Blob(recState.chunks, {type:mime});
     const blob    = isMP4 ? rawBlob : await fixWebmDuration(rawBlob, durationMs);
-    const url     = URL.createObjectURL(blob);
-    Object.assign(document.createElement('a'), {href:url, download:`${name}.${ext}`}).click();
-    setTimeout(()=>URL.revokeObjectURL(url), 60_000);
+    exportFile(blob, `${name}.${ext}`, mime);
     if(simState.recSaveMeta){
       const meta = {
         name, seed, codec: mime,
@@ -10794,10 +10792,8 @@ function recStart(){
         simState:    JSON.parse(JSON.stringify(simState)),
         sessionLog:  JSON.parse(JSON.stringify(sessionLog)),
       };
-      const mjson = new Blob([JSON.stringify(meta, null, 2)], {type:'application/json'});
-      const murl  = URL.createObjectURL(mjson);
-      Object.assign(document.createElement('a'), {href:murl, download:`${name}.json`}).click();
-      setTimeout(()=>URL.revokeObjectURL(murl), 60_000);
+      const mjson = JSON.stringify(meta, null, 2);
+      exportFile(mjson, `${name}.json`, 'application/json');
     }
     recState._stream.getTracks().forEach(t => t.stop());
     recState.mode='idle'; recState.recorder=null; recState.chunks=[];
@@ -11040,14 +11036,97 @@ function sessionImportDark(){
   inp.click();
 }
 
+// ══════════════════════════════════════════════════════════════════════
+// EKSPORT — jedna brama do zapisu plików. Wszystkie kanały (wideo/png/txt/json)
+// przechodzą tędy. Zwraca {ok, filename}. Logowanie + cleanup w jednym miejscu.
+// Pod API/skrypty: snie.export.file(...) deleguje tutaj.
+// ══════════════════════════════════════════════════════════════════════
+function exportFile(data, filename, mimeType){
+  try {
+    let blob;
+    if(data instanceof Blob){
+      blob = data;
+    } else if(typeof data === 'string'){
+      blob = new Blob([data], { type: mimeType || 'text/plain;charset=utf-8' });
+    } else {
+      blob = new Blob([JSON.stringify(data, null, 2)], { type: mimeType || 'application/json' });
+    }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    if(typeof setStatus === 'function') setStatus('Zapisano: ' + filename);
+    return { ok: true, filename };
+  } catch(err){
+    console.warn('[export] błąd:', err);
+    if(typeof setStatus === 'function') setStatus('Błąd eksportu: ' + (err && err.message || err));
+    return { ok: false, filename, error: err };
+  }
+}
+
+// Znaczniki nazw plików — wspólne dla wszystkich eksportów.
+function exportStamp(){ return new Date().toISOString().replace(/[:T.]/g,'-').slice(0,19); }
+function exportSeedFrag(){ return (typeof sessionSeedHex === 'function') ? sessionSeedHex().slice(0,8) : 'session'; }
+
+// ── Panel EKSPORTY — wszystkie kanały zapisu dostępne z techstacku ───
+function drawExportPanel(ui){
+  const recReady = (typeof recState !== 'undefined');
+  const recing = recReady && recState.mode === 'recording';
+
+  // ── GRUPA: Obraz ──
+  if(ui.section('exp.grp.obraz', 'Obraz', UI_COLORS.acc)){
+    if(ui.buttonGroup([{ label: tx('Zdjęcie PNG'), icon: ICONS.camera }]) === 0) exportPng();
+    ui.label && ui.label('Klatka jako PNG (kompozyt z tłem)');
+  }
+
+  // ── GRUPA: Wideo ──
+  if(ui.section('exp.grp.wideo', 'Wideo', UI_COLORS.acc)){
+    const vAct = ui.buttonGroup([
+      { label: recing ? tx('Stop') : tx('Nagrywaj'), icon: recing ? ICONS.stopRec : ICONS.rec,
+        active: recing, danger: recing },
+      { label: tx('Pauza'), icon: ICONS.pause, disabled: !recing },
+    ]);
+    if(vAct === 0){ recing ? recStop() : recStart(); }
+    if(vAct === 1 && recing) recPause();
+    // metaopcja: zapis JSON z metadanymi
+    ui.row('exp.meta', {
+      type:'list', label:'Metadane JSON', opts:['Nie','Tak'],
+      get:()=>simState.recSaveMeta?1:0, set:v=>{ simState.recSaveMeta=!!v; } });
+    if(recing) ui.label && ui.label('● Nagrywa · ' + (typeof recElapsedStr==='function'?recElapsedStr():''));
+    else ui.label && ui.label('WebM/MP4 + audio (plik+mic) + opcjonalne meta');
+  }
+
+  // ── GRUPA: Dane (tekst) ──
+  if(ui.section('exp.grp.dane', 'Dane', UI_COLORS.acc)){
+    const dAct = ui.buttonGroup([
+      { label: tx('Biblia'),   icon: ICONS.biblia || ICONS.zapisz },
+      { label: tx('Parametry'),icon: ICONS.zapisz },
+    ]);
+    if(dAct === 0 && typeof bibliaExportTxt === 'function') bibliaExportTxt();
+    if(dAct === 1){
+      // pełny zrzut parametrów przez bramę
+      try {
+        const rows = REG.dump ? REG.dump() : [];
+        const out = rows.map(r => `${r.id}\t${r.formatted ?? r.current}`);
+        exportFile(out.join('\n'), `snie-params-all-${exportSeedFrag()}-${exportStamp()}.txt`, 'text/plain;charset=utf-8');
+      } catch(e){ setStatus('Błąd eksportu params: '+(e.message||e)); }
+    }
+    ui.label && ui.label('Biblia (log zdarzeń) · pełny rejestr parametrów');
+  }
+
+  // ── GRUPA: Stan (POLSKIHEX) — placeholder pod finał ──
+  if(ui.section('exp.grp.stan', 'Stan', UI_COLORS.dim)){
+    ui.label && ui.label('Kopiowanie pełnego stanu ŚN1E — wkrótce (POLSKIHEX)');
+  }
+}
+
 function exportPng(){
   const tmp = Object.assign(document.createElement('canvas'), {width:canvas.width, height:canvas.height});
   const ctx = tmp.getContext('2d', {alpha:true});
   exportDrawComposite(ctx, tmp.width, tmp.height);
   tmp.toBlob(blob => {
-    const url = URL.createObjectURL(blob);
-    const a   = Object.assign(document.createElement('a'), {href:url, download:`latentspace_${Date.now()}.png`});
-    a.click(); URL.revokeObjectURL(url);
+    exportFile(blob, `latentspace_${Date.now()}.png`, 'image/png');
   }, 'image/png');
 }
 
@@ -11925,6 +12004,19 @@ function ensureWins(){
   }));
 
   winManager.add(new FloatWin({
+    id: 'export',
+    x: 390,
+    y: 380,
+    title: tx('Eksporty'),
+    icon: ICONS.zapisz,
+    color: UI_COLORS.acc,
+    w: LAYOUT.winW,
+    content: drawExportPanel,
+    visible: false,
+    collapsed: false
+  }));
+
+  winManager.add(new FloatWin({
     id: 'controls',
     x: 390,
     y: 345,
@@ -12108,6 +12200,12 @@ function drawAudioPanel(ui){
   });
   ui.row('audio.glowne.powiaz', REG.params['audio.glowne.powiaz']);
   ui.row('audio.glowne.sila',     REG.params['audio.glowne.sila']);
+  ui.row('audio.master', {
+    type:'number', label:'Master plik', min:0, max:100, step:1, unit:'integer',
+    fmt:v=>v+'%', get:()=>audioState.master, set:v=>{
+      audioState.master = v;
+      if(audioState._fileGain) audioState._fileGain.gain.value = clamp(v/100,0,1);
+    } });
   ui.row('audio.glowne.wygladzenie',    REG.params['audio.glowne.wygladzenie']);
   ui.row('audio.glowne.onsetNuta',    REG.params['audio.glowne.onsetNuta']);
 
@@ -13037,17 +13135,10 @@ qcInput.addEventListener('keydown', (e)=>{
             }
           }
           try {
-            const blob = new Blob([out.join('\n')], {type:'text/plain;charset=utf-8'});
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            const seedFrag = sessionSeedHex().slice(0,8);
-            const stamp = new Date().toISOString().replace(/[:T.]/g,'-').slice(0,19);
             const tag = scope.replace(/\?/g,'q');   // ? → q, ?? → qq...
-            a.href = url;
-            a.download = `snie-params-${tag}-${seedFrag}-${stamp}.txt`;
-            document.body.appendChild(a); a.click(); document.body.removeChild(a);
-            setTimeout(()=>URL.revokeObjectURL(url), 1000);
-            _qcPushDirect(`✓ Wyeksportowano ${scope}: ${a.download} (${rows.length} params)`, 'header');
+            const fname = `snie-params-${tag}-${exportSeedFrag()}-${exportStamp()}.txt`;
+            exportFile(out.join('\n'), fname, 'text/plain;charset=utf-8');
+            _qcPushDirect(`✓ Wyeksportowano ${scope}: ${fname} (${rows.length} params)`, 'header');
           } catch(err){
             _qcPushDirect(`Błąd eksportu ${scope}: ${err.message||err}`, 'err');
           }
@@ -13075,18 +13166,9 @@ qcInput.addEventListener('keydown', (e)=>{
             const txt = child.textContent || '';
             lines.push(txt);
           }
-          const blob = new Blob([lines.join('\n')], {type:'text/plain;charset=utf-8'});
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          const seedFrag = (typeof sessionSeedHex === 'function') ? sessionSeedHex().slice(0,8) : 'session';
-          const stamp = new Date().toISOString().replace(/[:T.]/g,'-').slice(0,19);
-          a.href = url;
-          a.download = `snie-konsola-${seedFrag}-${stamp}.txt`;
-          document.body.appendChild(a);
-          a.click();
-          document.body.removeChild(a);
-          setTimeout(()=>URL.revokeObjectURL(url), 1000);
-          _qcPushDirect(`✓ Wyeksportowano log: ${a.download} (${lines.length} linii)`, 'header');
+          const fname = `snie-konsola-${exportSeedFrag()}-${exportStamp()}.txt`;
+          exportFile(lines.join('\n'), fname, 'text/plain;charset=utf-8');
+          _qcPushDirect(`✓ Wyeksportowano log: ${fname} (${lines.length} linii)`, 'header');
         } catch(err){
           _qcPushDirect(`Błąd eksportu: ${err.message || err}`, 'err');
         }
@@ -13686,6 +13768,7 @@ function drawSidebarContent(ui){
     {id:'audio',     icon: ICONS.icoAudio},       // Audio
     {id:'terminal',  icon: ICONS.icoTerminal},    // Kod
     {id:'controls',  icon: ICONS.sterowanie},     // Narzędzia
+    {id:'export',    icon: ICONS.zapisz},          // Eksporty
     {id:'ui',        icon: ICONS.light},          // UI (meta-interfejs)
   ];
 
