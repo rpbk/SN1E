@@ -10680,38 +10680,49 @@ function recStart(){
   recState._nextFrameAt = 0;
   recState._lastFrameTs = 0;
 
-  // ── Audio capture — wpinamy muzę do streama jeśli jest wczytana ────
+  // ── Audio capture — miks PLIK + MIKROFON do streama (master-gainy per kanał) ──
   recState._hasAudio = false;
-  if(audioState.audioEl && audioState.isAnalyzed){
+  const wantFile = audioState.audioEl && audioState.isAnalyzed;
+  const wantMic  = micState.active && micState.source;
+  console.log('[rec] audio mix — plik:', wantFile, 'mic:', wantMic);
+  if(wantFile || wantMic){
     try {
-      if(!audioState._audioCtx){
-        audioState._audioCtx = new AudioContext();
-      }
-      // Chrome zawiesza AudioContext bez user gesture — wznawiamy
-      if(audioState._audioCtx.state === 'suspended'){
-        audioState._audioCtx.resume();
-      }
-      if(!audioState._audioDest){
-        const dest = audioState._audioCtx.createMediaStreamDestination();
+      if(!audioState._audioCtx){ audioState._audioCtx = new AudioContext(); }
+      if(audioState._audioCtx.state === 'suspended'){ audioState._audioCtx.resume(); }
+      const ctx = audioState._audioCtx;
+      // Zawsze świeży dest na każde nagranie (stary mógł mieć odłączone węzły)
+      audioState._audioDest = ctx.createMediaStreamDestination();
+      const dest = audioState._audioDest;
+
+      // PLIK → fileGain(master pliku) → dest + głośniki
+      if(wantFile){
         if(!audioState._audioSrc){
-          const src = audioState._audioCtx.createMediaElementSource(audioState.audioEl);
-          src.connect(dest);
-          src.connect(audioState._audioCtx.destination);
-          audioState._audioSrc = src;
-        } else {
-          audioState._audioSrc.connect(dest);
+          audioState._audioSrc = ctx.createMediaElementSource(audioState.audioEl);
         }
-        audioState._audioDest = dest;
+        if(!audioState._fileGain){ audioState._fileGain = ctx.createGain(); }
+        try { audioState._audioSrc.disconnect(); } catch(_){}
+        try { audioState._fileGain.disconnect(); } catch(_){}
+        audioState._audioSrc.connect(audioState._fileGain);
+        audioState._fileGain.connect(dest);
+        audioState._fileGain.connect(ctx.destination);
+        audioState._fileGain.gain.value = clamp((audioState.master ?? 100)/100, 0, 1);
       }
-      // Upewnij się że dest jest połączony
-      if(audioState._audioSrc && audioState._audioDest){
-        try { audioState._audioSrc.connect(audioState._audioDest); } catch(_){}
+
+      // MIKROFON → recGain(master mica) → dest (głośniki tylko gdy monitorOut — sprzężenie)
+      if(wantMic){
+        if(!micState._recGain){ micState._recGain = ctx.createGain(); }
+        try { micState._recGain.disconnect(); } catch(_){}
+        micState.source.connect(micState._recGain);
+        micState._recGain.connect(dest);
+        if(micState.monitorOut) micState._recGain.connect(ctx.destination);
+        micState._recGain.gain.value = clamp((micState.master ?? 100)/100, 0, 1);
       }
-      const audioTrack = audioState._audioDest.stream.getAudioTracks()[0];
+
+      const audioTrack = dest.stream.getAudioTracks()[0];
       if(audioTrack){
         recState._stream.addTrack(audioTrack);
         recState._hasAudio = true;
-        console.log('[rec] Audio track added:', audioTrack.label);
+        console.log('[rec] Audio track added (plik:'+wantFile+' mic:'+wantMic+')');
       } else {
         console.warn('[rec] No audio tracks in dest stream');
       }
@@ -10719,7 +10730,7 @@ function recStart(){
       console.warn('[rec] Audio capture setup failed:', e);
     }
   } else {
-    console.log('[rec] No audio — audioEl:', !!audioState.audioEl, 'isAnalyzed:', audioState.isAnalyzed);
+    console.log('[rec] No audio — plik:', wantFile, 'mic:', wantMic);
   }
 
   // MIME — z opus gdy jest audio
@@ -11969,6 +11980,12 @@ function drawAudioPanel(ui){
   });
   ui.row('audio.glowne.powiaz', REG.params['audio.glowne.powiaz']);
   ui.row('audio.glowne.sila',     REG.params['audio.glowne.sila']);
+  ui.row('audio.master', {
+    type:'number', label:'Master plik', min:0, max:100, step:1, unit:'integer',
+    fmt:v=>v+'%', get:()=>audioState.master, set:v=>{
+      audioState.master = v;
+      if(audioState._fileGain) audioState._fileGain.gain.value = clamp(v/100,0,1);
+    } });
   ui.row('audio.glowne.wygladzenie',    REG.params['audio.glowne.wygladzenie']);
   ui.row('audio.glowne.onsetNuta',    REG.params['audio.glowne.onsetNuta']);
 
@@ -12036,7 +12053,10 @@ function drawAudioPanel(ui){
 
     ui.row('audio.mic.master', {
       type:'number', label:'Master mic', min:0, max:100, step:1, unit:'integer',
-      fmt:v=>v+'%', get:()=>micState.master, set:v=>{ micState.master = v; } });
+      fmt:v=>v+'%', get:()=>micState.master, set:v=>{
+        micState.master = v;
+        if(micState._recGain) micState._recGain.gain.value = clamp(v/100,0,1);
+      } });
     ui.row('audio.mic.sila', {
       type:'number', label:'Siła efektów', min:0, max:1000, step:10, unit:'multiplier',
       fmt:v=>v+'%', get:()=>micState.strength, set:v=>{ micState.strength = v; } });
