@@ -1894,12 +1894,16 @@ async function audioLoadFile(file){
     audioState.audioEl.pause();
   }
 
-  // Nowy element audio — stary AudioContext staje się nieaktualny
-  if(audioState._audioCtx){
-    audioState._audioCtx.close().catch(()=>{});
-    audioState._audioCtx  = null;
-    audioState._audioDest = null;
-    audioState._audioSrc  = null;
+  // Nowy element audio = nowy MediaElementSource (stary był związany ze starym audioEl).
+  // NIE zamykamy _audioCtx — mic może go używać (wspólny graf). Resetujemy tylko
+  // węzły pliku; mixer i mic zostają żywe. Source pliku odbuduje ensureFileGraph.
+  if(audioState._audioSrc){
+    try { audioState._audioSrc.disconnect(); } catch(_){}
+    audioState._audioSrc = null;
+  }
+  if(audioState._fileGain){
+    try { audioState._fileGain.disconnect(); } catch(_){}
+    audioState._fileGain = null;
   }
 
   const url = URL.createObjectURL(file);
@@ -1943,11 +1947,15 @@ function audioUnloadFile(){
     audioState.audioEl.src = '';
     audioState.audioEl = null;
   }
-  if(audioState._audioCtx){
+  // Odłącz węzły pliku z grafu
+  if(audioState._audioSrc){ try { audioState._audioSrc.disconnect(); } catch(_){} audioState._audioSrc = null; }
+  if(audioState._fileGain){ try { audioState._fileGain.disconnect(); } catch(_){} audioState._fileGain = null; }
+  // Zamknij ctx TYLKO gdy mic go nie używa (inaczej zabilibyśmy graf mica)
+  if(audioState._audioCtx && !micState.active){
     audioState._audioCtx.close().catch(()=>{});
     audioState._audioCtx  = null;
     audioState._audioDest = null;
-    audioState._audioSrc  = null;
+    audioState._mixer     = null;
   }
   audioState.buffer      = null;
   audioState.features    = null;
