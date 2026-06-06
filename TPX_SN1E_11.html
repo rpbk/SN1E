@@ -2128,19 +2128,6 @@ function micRuntimeTick(){
   micComputeNorm();
 }
 
-// Mic steruje symulacją przez własne więzi (ten sam silnik applyWiez co audio).
-function micApplyToSim(){
-  if(!micState.active || !micState.driveEnabled) return;
-  const sila = clamp(micState.strength / 100, 0, 10);
-  const tg = micState.targetGas, lc = simState.layerCount;
-  for(const w of micState.wiezi){
-    if(!w.on) continue;
-    if(w.mode === 'cycle') continue;   // mic bez triggerów (na razie)
-    applyWiez(w, sila, tg, lc);
-  }
-  layersDirty = true;
-}
-
 // ══════════════════════════════════════════════════════════════════════
 // WIĘŹ — uniwersalny backend param→param (źródło steruje celem)
 // Fundament: audio (teraz), node'y i reguły (1.2). Źródło daje znormalizowaną
@@ -10669,55 +10656,38 @@ function recStart(){
   recState._nextFrameAt = 0;
   recState._lastFrameTs = 0;
 
-  // ── Audio capture — miks PLIK + MIKROFON do streama (master-gainy per kanał) ──
+  // ── Audio capture — wpinamy muzę do streama jeśli jest wczytana ────
   recState._hasAudio = false;
-  const wantFile = audioState.audioEl && audioState.isAnalyzed;
-  const wantMic  = micState.active && micState.source;
-  if(wantFile || wantMic){
+  if(audioState.audioEl && audioState.isAnalyzed){
     try {
       if(!audioState._audioCtx){
         audioState._audioCtx = new AudioContext();
       }
+      // Chrome zawiesza AudioContext bez user gesture — wznawiamy
       if(audioState._audioCtx.state === 'suspended'){
         audioState._audioCtx.resume();
       }
-      const ctx = audioState._audioCtx;
       if(!audioState._audioDest){
-        audioState._audioDest = ctx.createMediaStreamDestination();
-      }
-      const dest = audioState._audioDest;
-
-      // PLIK → gain(master pliku) → dest + głośniki
-      if(wantFile){
+        const dest = audioState._audioCtx.createMediaStreamDestination();
         if(!audioState._audioSrc){
-          audioState._audioSrc = ctx.createMediaElementSource(audioState.audioEl);
+          const src = audioState._audioCtx.createMediaElementSource(audioState.audioEl);
+          src.connect(dest);
+          src.connect(audioState._audioCtx.destination);
+          audioState._audioSrc = src;
+        } else {
+          audioState._audioSrc.connect(dest);
         }
-        if(!audioState._fileGain){
-          audioState._fileGain = ctx.createGain();
-          audioState._audioSrc.connect(audioState._fileGain);
-          audioState._fileGain.connect(dest);
-          audioState._fileGain.connect(ctx.destination);
-        }
-        audioState._fileGain.gain.value = clamp((audioState.master ?? 100)/100, 0, 1);
+        audioState._audioDest = dest;
       }
-
-      // MIKROFON → gain(master mica) → dest (i opcjonalnie głośniki gdy monitorOut)
-      if(wantMic){
-        if(!micState._recGain){
-          micState._recGain = ctx.createGain();
-          micState.source.connect(micState._recGain);
-          micState._recGain.connect(dest);
-          // do głośników TYLKO gdy monitorOut (inaczej sprzężenie)
-          if(micState.monitorOut) micState._recGain.connect(ctx.destination);
-        }
-        micState._recGain.gain.value = clamp((micState.master ?? 100)/100, 0, 1);
+      // Upewnij się że dest jest połączony
+      if(audioState._audioSrc && audioState._audioDest){
+        try { audioState._audioSrc.connect(audioState._audioDest); } catch(_){}
       }
-
-      const audioTrack = dest.stream.getAudioTracks()[0];
+      const audioTrack = audioState._audioDest.stream.getAudioTracks()[0];
       if(audioTrack){
         recState._stream.addTrack(audioTrack);
         recState._hasAudio = true;
-        console.log('[rec] Audio track added (plik:'+wantFile+' mic:'+wantMic+')');
+        console.log('[rec] Audio track added:', audioTrack.label);
       } else {
         console.warn('[rec] No audio tracks in dest stream');
       }
@@ -12108,7 +12078,7 @@ function drawAudioPanel(ui){
 
   // ══ GRUPA: AUDIOWIĘZI ══
   const wieziOpen = ui.section('audio.grp.wiezi', 'Audiowięzi', UI_COLORS.acc);
-  if(!wieziOpen) return;
+  if(wieziOpen){
   const _onlyAudioFeat = (id) => id.startsWith('audio.feature.');
   // Audio mądrze specyfikuje OUT: tylko numeryczne cele (bez kolorów/list/stringów/źródeł).
   // Więź zostaje generyczna — to instancja audio zawęża, nie komponent.
@@ -12134,6 +12104,55 @@ function drawAudioPanel(ui){
       filterOutKey: isCycle ? 'audiolist' : 'audioval',
       onChange: () => {},
     });
+  }
+  } // koniec sekcji Audiowięzi
+
+  // ══ GRUPA: MIKROFON (osobny kanał) ══
+  const micOpen = ui.section('audio.grp.mic', 'Mikrofon', UI_COLORS.acc);
+  if(micOpen){
+    const micAct = ui.buttonGroup([
+      { label: micState.active ? tx('Stop mic') : tx('Włącz mic'),
+        icon: micState.active ? ICONS.stop : ICONS.sterowanie, active: micState.active },
+      { label: tx('Powiąż'), active: micState.driveEnabled, disabled: !micState.active },
+    ]);
+    if(micAct === 0){
+      if(micState.active) micStop();
+      else micStart().then(ok => { if(ok) setStatus('Mikrofon · aktywny'); });
+    }
+    if(micAct === 1 && micState.active) micState.driveEnabled = !micState.driveEnabled;
+
+    ui.row('audio.mic.master', {
+      type:'number', label:'Master mic', min:0, max:100, step:1, unit:'integer',
+      fmt:v=>v+'%', get:()=>micState.master, set:v=>{ micState.master = v; } });
+    ui.row('audio.mic.sila', {
+      type:'number', label:'Siła efektów', min:0, max:1000, step:10, unit:'multiplier',
+      fmt:v=>v+'%', get:()=>micState.strength, set:v=>{ micState.strength = v; } });
+
+    if(micState.active){
+      const m = micState.norm;
+      ui.bar('RMS',    m.rms,    0, 1);
+      ui.bar('Bass',   m.bass,   0, 1);
+      ui.bar('Mid',    m.mid,    0, 1);
+      ui.bar('Treble', m.treble, 0, 1);
+      ui.sparkline('Mic ~10s', m.rms, { samples:120, fixed:{min:0,max:1}, color: UI_COLORS.positive });
+    }
+
+    const _onlyMic = (id) => id.startsWith('audio.mic.');
+    const _micOut  = (id, reg) => {
+      if(id.startsWith('audio.mic.') || id.startsWith('audio.feature.')) return false;
+      if(reg.type === 'list' || reg.type === 'string') return false;
+      if(reg.unit === 'tozsamosc.kolor' || /\.kolor$/.test(id)) return false;
+      return true;
+    };
+    for(let wi = 0; wi < micState.wiezi.length; wi++){
+      ui.wiezRow(micState.wiezi[wi], {
+        key: 'mic'+wi,
+        mode: 'active',
+        filterIn:  _onlyMic,  filterInKey: 'micfeat',
+        filterOut: _micOut,   filterOutKey: 'micval',
+        onChange: () => {},
+      });
+    }
   }
 }
 
@@ -14554,6 +14573,7 @@ function randomizeEmitters(){
 }
 
 function frame(t){
+ try {
   // ── GPU frame counter — zawsze rośnie, nie zależy od pauzy ───────────
   _gpuFrameCount++;
   const dt = Math.min(0.05, lastTime ? (t-lastTime)/1000 : 1/60); lastTime = t;
@@ -14711,7 +14731,17 @@ function frame(t){
   // flush deferred UI actions (called outside drawCanvasUI to avoid re-entrancy)
   if(_uiPending.rebuild){ _uiPending.rebuild=false; rebuild(); }
   if(_uiPending.randomize){ _uiPending.randomize=false; randomizeEmitters(); }
+ } catch(err){
+  // Wyjątek w klatce NIE może zabić pętli rAF (inaczej apka zamarza, częste na mobile
+  // gdzie nie widać konsoli). Logujemy raz do statusu i lecimy dalej.
+  if(!frame._errShown){
+    frame._errShown = true;
+    try { setStatus('Błąd klatki: ' + (err && err.message || err)); } catch(_){}
+    console.error('[frame] uncaught:', err);
+  }
+ } finally {
   requestAnimationFrame(frame);
+ }
 }
 
 function updateDnaDots(){
