@@ -2064,7 +2064,20 @@ async function micStart(){
     micState.active   = true;
     return true;
   } catch(err){
-    setStatus('Mikrofon · błąd: ' + (err && err.message || err));
+    const name = err && err.name || '';
+    let msg;
+    if(name === 'NotAllowedError' || name === 'SecurityError'){
+      // file:// = unique origin, getUserMedia blokowany. Trzeba http(s)/localhost.
+      msg = (location.protocol === 'file:')
+        ? 'Mikrofon zablokowany: otwórz przez serwer (localhost/https), nie plik file://'
+        : 'Mikrofon: brak zgody lub blokada przeglądarki';
+    } else if(name === 'NotFoundError' || name === 'DevicesNotFoundError'){
+      msg = 'Mikrofon: nie znaleziono urządzenia';
+    } else {
+      msg = 'Mikrofon · błąd: ' + (err && err.message || err);
+    }
+    setStatus(msg);
+    console.warn('[mic] getUserMedia error:', name, err);
     return false;
   }
 }
@@ -12143,15 +12156,8 @@ function drawAudioPanel(ui){
       { label: tx('Powiąż'), active: micState.driveEnabled, disabled: !micState.active },
     ]);
     if(micAct === 0){
-      console.log('[mic] przycisk kliknięty, active=', micState.active);
       if(micState.active) micStop();
-      else {
-        console.log('[mic] wołam micStart, mediaDevices=', !!navigator.mediaDevices);
-        micStart().then(ok => {
-          console.log('[mic] micStart wynik:', ok);
-          if(ok) setStatus('Mikrofon · aktywny');
-        }).catch(e => console.error('[mic] micStart rzucił:', e));
-      }
+      else micStart().then(ok => { if(ok) setStatus('Mikrofon · aktywny'); });
     }
     if(micAct === 1 && micState.active) micState.driveEnabled = !micState.driveEnabled;
 
