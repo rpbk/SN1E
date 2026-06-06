@@ -415,6 +415,80 @@ function removeSelectedGas(){
 // portions of any past state; stochastic steps diverge naturally (intended).
 let SESSION_SEED = Math.floor(Math.random() * 0xFFFFFFFF);
 
+const BW_OP_NAMES = ['FALSE','NOR','¬A∧B','¬A','A∧¬B','¬B','XOR','NAND','AND','XNOR','B','A→B','A','B→A','OR','TRUE'];
+
+class BWMachine {
+  constructor(opts = {}){
+    this.localLen = opts.localLen ?? 8;       // długość taśmy lokalnej (bity)
+    this.bufLen   = opts.bufLen ?? 16;        // limit długości bufora → zniszcz (licz od zera)
+    this.globalLen= opts.globalLen ?? 24;     // okno taśmy globalnej (rozdzielczość wyniku)
+    this.rule = opts.rule ?? 6;               // 4-bit operacja: fala bazowa (seed) + ewolucja CA; 6=XOR
+    this.op   = opts.op   ?? 6;               // 4-bit operacja: 4. fala (operacja), sterowana ręcznie/skryptem
+    this.seed = (opts.seed ?? 1) >>> 0;
+    this.reset();
+  }
+  // 16 fal bazowych: bit_i = op(i&1, (i>>1)&1). FALSE→0…, TRUE→1…, XOR→0110…, itd.
+  static baseWave(opcode, len){
+    const a = [];
+    for(let i=0;i<len;i++) a.push(BWMachine.op2(opcode, i&1, (i>>1)&1));
+    return a;
+  }
+  reset(){
+    this.local = BWMachine.baseWave(this.rule, this.localLen);  // seed = fala bazowa operacji
+    this.carriage = 0;          // karetka na taśmie lokalnej
+    this.buffer = [];           // taśma buforowa (zmienna długość)
+    this.global = [];           // taśma globalna — konkatenacja neutralnych buforów (zawsze neutralna)
+    this.globalBits = 0;        // liczba neutralnych zdarzeń
+    this.tick_n = 0;
+  }
+  // Operacja 4-bit: tablica prawdy na (a,b). Indeks wejścia = (a<<1)|b.
+  static op2(code, a, b){ return (code >> ((a<<1)|b)) & 1; }
+  // Napięcie ciągu: bit 1 = +1, bit 0 = −1. Suma. Neutralność ⇔ napięcie 0.
+  static voltage(arr){ let v=0; for(const b of arr) v += b?1:-1; return v; }
+
+  tick(){
+    this.tick_n++;
+    // 1. LOKALNA — ewolucja CA: bit pod karetką = rule(sąsiad lewy, sąsiad prawy)
+    const L = this.localLen, c = this.carriage;
+    const left = this.local[(c-1+L)%L], right = this.local[(c+1)%L];
+    this.local[c] = BWMachine.op2(this.rule, left, right);
+    this.carriage = (c+1) % L;
+    // 2. BUFOROWA — dopisz nowy bit; neutralność (napięcie 0) → karmi globalną
+    this.buffer.push(this.local[c]);
+    const volt = BWMachine.voltage(this.buffer);
+    const neutral = (this.buffer.length > 0 && volt === 0);   // 1-bit nigdy (±1)
+    if(neutral){
+      // 3. GLOBALNA — dopisz neutralny bufor (cała taśma pozostaje neutralna), okno globalLen
+      for(const b of this.buffer) this.global.push(b);
+      while(this.global.length > this.globalLen) this.global.shift();
+      this.globalBits++;
+      this.buffer = [];
+    } else if(this.buffer.length >= this.bufLen){
+      this.buffer = [];   // limit: zniszcz bufor, licz od zera (nie karmi globalnej)
+    }
+    return this;
+  }
+  _asNum(arr){ let v=0; for(let i=0;i<arr.length;i++) v=(v<<1)|arr[i]; return v; }
+  readLocal(){ return this._asNum(this.local) / Math.max(1, Math.pow(2,this.local.length)-1); }
+  readBuffer(){ if(!this.buffer.length) return 0.5; return this._asNum(this.buffer) / Math.max(1, Math.pow(2,this.buffer.length)-1); }
+  readGlobal(){ if(!this.global.length) return 0.5; return this._asNum(this.global) / Math.max(1, Math.pow(2,this.global.length)-1); }
+  readOp(){ return this.op / 15; }            // fala operacji (sterowana ręcznie/skryptem)
+  // Stan do konsoli/API.
+  dump(){
+    return {
+      local: this.local.join(''),
+      buffer: this.buffer.join('') || '∅',
+      voltage: BWMachine.voltage(this.buffer),
+      global: this.global.join('') || '∅',
+      globalVolt: BWMachine.voltage(this.global),
+      rule: this.rule + ' (' + BW_OP_NAMES[this.rule] + ')',
+      op:   this.op   + ' (' + BW_OP_NAMES[this.op]   + ')',
+      ticks: this.tick_n, flushes: this.globalBits,
+      out: { lokalna: this.readLocal(), bufor: this.readBuffer(), globalna: this.readGlobal(), operacja: this.readOp() },
+    };
+  }
+}
+
 // ══════════════════════════════════════════════════════════════════════
 // POLSKIHEX — 32-znakowy alfabet, 5 bitów na literę, 8 liter = 40 bitów
 // = 32 bity seeda + 8 bitów checksum (XOR 4 bajtów)
@@ -1018,6 +1092,71 @@ const micState = {
   ],
 };
 
+// ── Oscylator RAC (Rafał-Amanda-Claude) — Amanda jako generator sygnału ───
+// Maszyna B-W bije w tempie; jej trzy taśmy = trzy fale do WIĘŹ.
+const racState = {
+  active: false,        // czy oscylator pracuje (zastępuje stary amandaMode)
+  tempo: 4,             // kroków maszyny na sekundę (tętno)
+  depth: 100,           // 0-100% głębia (amplituda fal w mapowaniu)
+  localLen: 8,          // długość taśmy lokalnej
+  bufLen: 16,           // limit bufora (zniszcz, licz od zera)
+  globalLen: 24,        // okno taśmy globalnej (rozdzielczość)
+  rule: 6,              // 4-bit operacja: fala bazowa (seed) + ewolucja CA; 6=XOR
+  op: 6,                // 4-bit operacja: 4. fala (operacja), ręcznie/skryptem
+  machine: null,        // instancja BWMachine
+  _acc: 0,              // akumulator czasu (do tempa)
+  // wyjścia znormalizowane [0..1] — czytane przez źródła WIĘŹ
+  out: { lokalna: 0, bufor: 0, globalna: 0, operacja: 0 },
+  driveEnabled: false,  // czy RAC steruje symulacją przez więzi
+  targetGas: 6,
+  strength: 100,
+  wiezi: null,          // bindingi (ustawiane w turze 2)
+};
+
+function racEnsureMachine(){
+  if(!racState.machine || racState.machine.localLen !== racState.localLen){
+    racState.machine = new BWMachine({ localLen: racState.localLen, bufLen: racState.bufLen, globalLen: racState.globalLen, rule: racState.rule, op: racState.op, seed: SESSION_SEED });
+  } else {
+    racState.machine.rule = racState.rule;
+    racState.machine.op   = racState.op;
+    racState.machine.bufLen = racState.bufLen;
+    racState.machine.globalLen = racState.globalLen;
+  }
+  return racState.machine;
+}
+
+// Tick oscylatora — woła maszynę wg tempa, aktualizuje trzy fale.
+function racTick(dtMs){
+  if(!racState.active) return;
+  const m = racEnsureMachine();
+  racState._acc += (dtMs || 16.67) / 1000;
+  const period = 1 / Math.max(0.1, racState.tempo);
+  let steps = 0;
+  while(racState._acc >= period && steps < 64){
+    m.tick(); racState._acc -= period; steps++;
+  }
+  // odczyt trzech fal, głębia skaluje wokół środka 0.5
+  const d = clamp(racState.depth / 100, 0, 1);
+  const shape = (v) => 0.5 + (v - 0.5) * d;
+  racState.out.lokalna  = shape(m.readLocal());
+  racState.out.bufor    = shape(m.readBuffer());
+  racState.out.globalna = shape(m.readGlobal());
+  racState.out.operacja = m.readOp();
+}
+
+// Konsola/API: krok ręczny + dump.
+function racStep(n = 1){
+  const m = racEnsureMachine();
+  for(let i = 0; i < n; i++) m.tick();
+  const d = clamp(racState.depth / 100, 0, 1);
+  const shape = (v) => 0.5 + (v - 0.5) * d;
+  racState.out.lokalna  = shape(m.readLocal());
+  racState.out.bufor    = shape(m.readBuffer());
+  racState.out.globalna = shape(m.readGlobal());
+  racState.out.operacja = m.readOp();
+  return m.dump();
+}
+
 let device, context, format;
 let simBuffer, layerBuffer, particleBuffer, sensorBuffer, presetBuffer, brownSensorBuffer;
 let goalPosBuffer, goalWeightBuffer;
@@ -1436,7 +1575,7 @@ let _simAccum = 0;        // akumulator dt dla simFps throttle
 let scale=1, panX=0, panY=0, rotation=0, dragMode='none', dragSX=0, dragSY=0, dragEmitGi=-1, dragGoalGi=-1;
 let cameraInited=false;
 let showBigSensor=false;
-const WINDOW_TOGGLE_ORDER = ['sim','gas','rules','goals','analytics','audio','terminal','controls','ui'];
+const WINDOW_TOGGLE_ORDER = ['sim','gas','rules','goals','analytics','audio','terminal','controls','export','ui'];
 function toggleWindowBySlot(slot){
   const id = WINDOW_TOGGLE_ORDER[slot-1];
   if(!id) return;
@@ -6848,6 +6987,9 @@ regParam({id:'swiat.symulacja.predkosc',label:'Prędkość',type:'number',min:1,
   fmt: v => v >= 60 ? '60 fps · max' : v === 1 ? '1 fps · krok/s' : v + ' fps',
   get: () => simState.simFps ?? 60,
   set: v => { simState.simFps = Math.max(1, Math.min(60, Math.round(v))); }});
+regParam({id:'swiat.symulacja.dziala',label:'Działa',type:'list',opts:['PAUZA','GRA'],unit:'list',
+  limits:{ note:'stan symulacji: GRA=fizyka biegnie, PAUZA=zatrzymana. Wejście do API/sterowania.' },
+  fmt:v=>v?'GRA':'PAUZA', get:()=>simState.paused?0:1, set:v=>{ simState.paused=!v; }});
 regParam({id:'swiat.symulacja.hud',label:'HUD',type:'list',opts:['POKAŻ','SCHOWAJ'],
   unit:'list',
   limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'0=widoczny HUD (panele i wskaźniki), 1=tryb kinowy (sam canvas)' },
@@ -7342,6 +7484,20 @@ regParam({id:'audio.mic.centroid', label:'Mic · Centroid', type:'number', unit:
   limits:{ logical:{min:0,max:1}, note:'barwa z mikrofonu (live)' },
   get:()=>_micN().centroid||0, set:()=>{} });
 
+// ── Źródła routingu: oscylator RAC (4 fale z maszyny B-W, znormalizowane 0-1) ──
+regParam({id:'amanda.lokalna', label:'RAC · Lokalna', type:'number', unit:'multiplier',
+  limits:{ logical:{min:0,max:1}, note:'fala taśmy lokalnej (stała długość, regularne tętno)' },
+  get:()=>racState.out.lokalna||0, set:()=>{} });
+regParam({id:'amanda.bufor', label:'RAC · Bufor', type:'number', unit:'multiplier',
+  limits:{ logical:{min:0,max:1}, note:'fala taśmy buforowej (zmienna długość, rytm jazzowy)' },
+  get:()=>racState.out.bufor||0, set:()=>{} });
+regParam({id:'amanda.globalna', label:'RAC · Globalna', type:'number', unit:'multiplier',
+  limits:{ logical:{min:0,max:1}, note:'fala taśmy globalnej (neutralna, rośnie skokami)' },
+  get:()=>racState.out.globalna||0, set:()=>{} });
+regParam({id:'amanda.operacja', label:'RAC · Operacja', type:'number', unit:'multiplier',
+  limits:{ logical:{min:0,max:1}, note:'fala operacji (0-15 / 15, sterowana ręcznie/skryptem)' },
+  get:()=>racState.out.operacja||0, set:()=>{} });
+
 // ── UI · paleta + tryb + język ────────────────────────────────────────────
 regParam({id:'ui.tryb.motyw', label:'Tryb', type:'list', opts:['Jasny','Ciemny'],
   unit:'list',
@@ -7622,6 +7778,7 @@ window.addEventListener('keydown', e=>{
   if(k==='Backspace'){ e.preventDefault(); observed.clear(); return; }
   if(uiStack.length===1){
     if(k>='1' && k<='9'){ e.preventDefault(); toggleWindowBySlot(Number(k)); return; }
+    if(k==='0'){ e.preventDefault(); toggleWindowBySlot(10); return; }
     if(k==='r'){ rebuild(); renderUI(); return; }
   }
 });
@@ -11352,7 +11509,7 @@ function drawGasPanel(ui){
 
 // ── Camera panel content ──────────────────────────────────────────────
 function drawCameraPanel(ui){
-  // Nowy stylowy przycisk na dole
+  if(!ui.section('cam.grupa', 'Kamera', UI_COLORS.camera)) return;
   const action = ui.buttonGroup([
     {label: 'Resetuj widok', icon: ICONS.resetwidok}
   ]);
@@ -11360,9 +11517,6 @@ function drawCameraPanel(ui){
   ui.row('kamera.panX', REG.params['kamera.panX']);
   ui.row('kamera.panY', REG.params['kamera.panY']);
   ui.row('kamera.obrot', REG.params['kamera.obrot']);
-  
-  
-  
   if(action === 0) fitToView();
 }
 
@@ -11678,19 +11832,31 @@ function drawDebugPanel(ui){
 }
 
 function drawControlsPanel(ui){
-  if(ui.section('ctrl.keys', 'Skróty', UI_COLORS.controls)){
+  if(ui.section('ctrl.widok', 'Widok', UI_COLORS.controls)){
     ui.display('MMB drag',  tx('pan widoku'));
     ui.display('Scroll',    tx('zoom'));
     ui.display('Q / E',     tx('obróć'));
     ui.display('F',         tx('fit do ekranu'));
-    ui.display('Spacja',    tx('pauza'));
-    ui.display('. (kropka)',tx('krok x1'));
+    ui.display('H',         tx('schowaj/pokaż HUD'));
+    ui.display('V',         tx('podgląd sensora'));
+  }
+  if(ui.section('ctrl.sym', 'Symulacja', UI_COLORS.controls)){
+    ui.display('Spacja',    tx('pauza / gra'));
+    ui.display('. (kropka)',tx('krok x1 (gdy pauza)'));
     ui.display('C',         tx('wyczyść ślad'));
-    ui.display('H',         tx('schowaj/pokaż'));
+    ui.display('R',         tx('przebuduj'));
     ui.display('[ / ]',     tx('zmień gaz'));
-    ui.display('1 – 9',      tx('okna'));
+  }
+  if(ui.section('ctrl.czastki', 'Cząstki', UI_COLORS.controls)){
     ui.display('Dwuklik',   tx('śledź cząstkę'));
     ui.display('Backspace', tx('wyczyść śledzenie'));
+  }
+  if(ui.section('ctrl.okna', 'Okna (1–0)', UI_COLORS.controls)){
+    const NAMES = ['Środowisko','Gazy','Reguły','Cele','Obserwacja','Audio','Kod','Narzędzia','Eksporty','UI'];
+    for(let i = 0; i < WINDOW_TOGGLE_ORDER.length; i++){
+      const key = i === 9 ? '0' : String(i+1);
+      ui.display(key, tx(NAMES[i] || WINDOW_TOGGLE_ORDER[i]));
+    }
   }
 }
 
@@ -13566,13 +13732,13 @@ function drawCodePanel(ui){
 
 function drawToolsPanel(ui){
   drawControlsPanel(ui);
-  drawCameraPanel(ui);
 }
 
 // Panel Audio (reaktywność: wczytanie pliku, FFT, BPM, onset)
 // Sim scalony — Symulator + Amanda Turing jako jeden panel
 function drawEnvironmentPanel(ui){
   drawSimPanel(ui);
+  drawCameraPanel(ui);
   drawAmandaPanel(ui);
 }
 
@@ -13590,32 +13756,6 @@ function drawUiPanel(ui){
     ui.row('ui.paleta.saturacja', REG.params['ui.paleta.saturacja']);
     ui.row('ui.paleta.jasnosc',  REG.params['ui.paleta.jasnosc']);
     ui.display(tx('Tryb edytowany'), themeState.dark ? tx('Ciemny') : tx('Jasny'));
-  }
-  if(ui.section('presets', tx('Presety · szybki start'), UI_COLORS.controls)){
-    const ap = (cfg)=>{
-      const p = _curPalette();
-      p.hue = cfg.hue; p.contrast = cfg.contrast; p.saturation = cfg.saturation;
-      if(cfg.lightness !== undefined) p.lightness = cfg.lightness;
-      rebuildPalette(); renderUI();
-    };
-    const PRESETS_A = [
-      {label:'Bauhaus',   hue:45,  contrast:90, saturation:0,  lightness:50},
-      {label:'Klasyk',    hue:45,  contrast:88, saturation:55, lightness:50},
-      {label:'Wysoki K.', hue:45,  contrast:98, saturation:30, lightness:50},
-    ];
-    const a1 = ui.buttonGroup(PRESETS_A.map(p=>({label:p.label})));
-    if(a1 >= 0) ap(PRESETS_A[a1]);
-    const PRESETS_B = [
-      {label:'Granat', hue:220, contrast:80, saturation:60, lightness:50},
-      {label:'Rdzawy', hue:20,  contrast:82, saturation:65, lightness:55},
-      {label:'Mięta',  hue:160, contrast:78, saturation:55, lightness:55},
-    ];
-    const a2 = ui.buttonGroup(PRESETS_B.map(p=>({label:p.label})));
-    if(a2 >= 0) ap(PRESETS_B[a2]);
-  }
-  if(ui.section('meta', tx('Meta'), UI_COLORS.controls)){
-    ui.row('ui.meta.demo', REG.params['ui.meta.demo']);
-    ui.display(tx('Status'), PALETTE_STATE.demoMode ? '🎬 Demo aktywny' : tx('Normalny'));
   }
 }
 
@@ -14715,6 +14855,7 @@ function frame(t){
   audioRuntimeTick();
   micRuntimeTick();
   micApplyToSim();
+  racTick(dt * 1000);
   // Uruchom playback po jednej klatce od rebuild (GPU ready)
   if(shouldSimStep && (!simState.paused || simState._stepOnce)){
     bibliaSchedulerTick();
