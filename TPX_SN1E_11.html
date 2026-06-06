@@ -1000,6 +1000,7 @@ const micState = {
   targetGas: 6,         // 0..N-1 = gaz, 6 = Wszystkie
   strength: 100,        // 0-1000% mnożnik (jak audio)
   smoothing: 60,
+  gate: 5,              // noise gate: próg RMS ‰ (0=off, ~5 tnie szum tła)
   master: 100,          // 0-100% master głośności mica (do miksu w eksporcie)
   monitorOut: false,    // czy mic słychać w głośnikach (zwykle nie — sprzężenie)
   sample: { rms:0, bass:0, mid:0, treble:0, centroid:0, onset:0 },
@@ -2035,8 +2036,13 @@ function audioComputeNorm(){
 async function micStart(){
   if(micState.active) return true;
   if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
-    setStatus('Mikrofon niedostępny — wymagany HTTPS lub localhost (secure context)');
-    console.warn('[mic] navigator.mediaDevices unavailable — insecure context?');
+    const m = (location.protocol === 'file:')
+      ? 'Mikrofon wymaga serwera (http/https), nie pliku file://'
+      : (location.protocol !== 'https:' && location.hostname !== 'localhost')
+        ? 'Mikrofon na telefonie wymaga HTTPS'
+        : 'Mikrofon niedostępny w tej przeglądarce';
+    setStatus(m);
+    if(_isMobile && _isMobile()) alert(m);
     return false;
   }
   try {
@@ -2078,6 +2084,7 @@ async function micStart(){
     }
     setStatus(msg);
     console.warn('[mic] getUserMedia error:', name, err);
+    if(_isMobile && _isMobile()) alert(msg);
     return false;
   }
 }
@@ -2118,6 +2125,11 @@ function micSampleLive(){
 // Normalizacja mica (own running min/max) → micState.norm. Analogicznie do audioComputeNorm.
 function micComputeNorm(){
   const s = micState.sample, sm = micState.smooth;
+  // Noise gate — poniżej progu RMS traktuj jako ciszę (zeruj features), tnie szum tła.
+  const gate = (micState.gate ?? 5) / 1000;   // próg 0-50 (‰ surowego RMS)
+  if(s.rms < gate){
+    s.rms = s.bass = s.mid = s.treble = 0;
+  }
   const alpha = 1 - clamp(micState.smoothing / 100, 0, 0.99);
   sm.rms      += alpha * (s.rms      - sm.rms);
   sm.bass     += alpha * (s.bass     - sm.bass);
@@ -12167,6 +12179,9 @@ function drawAudioPanel(ui){
     ui.row('audio.mic.sila', {
       type:'number', label:'Siła efektów', min:0, max:1000, step:10, unit:'multiplier',
       fmt:v=>v+'%', get:()=>micState.strength, set:v=>{ micState.strength = v; } });
+    ui.row('audio.mic.gate', {
+      type:'number', label:'Próg (gate)', min:0, max:50, step:1, unit:'integer',
+      fmt:v=>v===0?'off':v+'‰', get:()=>micState.gate, set:v=>{ micState.gate = v; } });
 
     if(micState.active){
       const m = micState.norm;
