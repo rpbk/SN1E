@@ -1110,7 +1110,13 @@ const racState = {
   driveEnabled: false,  // czy RAC steruje symulacją przez więzi
   targetGas: 6,
   strength: 100,
-  wiezi: null,          // bindingi (ustawiane w turze 2)
+  // domyślne więzi: 4 fale → parametry sima (jak audio.feature). Edytowalne w panelu.
+  wiezi: [
+    { src:'amanda.lokalna',  dst:'gaz*.forma.kat',               gain:1, on:true, mode:'value' },
+    { src:'amanda.bufor',    dst:'gaz*.forma.skala',             gain:1, on:true, mode:'value' },
+    { src:'amanda.globalna', dst:'swiat.swiat.wysokoscSkala',    gain:1, on:true, mode:'value' },
+    { src:'amanda.operacja', dst:'gaz*.ksztalt.przezroczystosc', gain:1, on:false, mode:'value' },
+  ],
 };
 
 function racEnsureMachine(){
@@ -1155,6 +1161,19 @@ function racStep(n = 1){
   racState.out.globalna = shape(m.readGlobal());
   racState.out.operacja = m.readOp();
   return m.dump();
+}
+
+// RAC steruje symulacją przez własne więzi (ten sam silnik applyWiez co audio/mic).
+function racApplyToSim(){
+  if(!racState.active || !racState.driveEnabled) return;
+  if(!Array.isArray(racState.wiezi)) return;
+  const sila = clamp(racState.strength / 100, 0, 10);
+  const tg = racState.targetGas, lc = simState.layerCount;
+  for(const w of racState.wiezi){
+    if(!w.on || w.mode === 'cycle') continue;
+    applyWiez(w, sila, tg, lc);
+  }
+  layersDirty = true;
 }
 
 let device, context, format;
@@ -6693,32 +6712,6 @@ regParam({id:'swiat.dna.wzor',label:'Wzór',type:'list',
   opts:FN_DNA_PRESETS.map(p=>p.label),
   get:()=>simState.fnDnaPresetIdx ?? 0,
   set:v=>{ simState.fnDnaPresetIdx = v|0; }});
-regParam({id:'swiat.amanda.tryb',label:'Tryb Amandy',type:'list',opts:['Nie','Tak'],
-  unit:'list',
-  limits:{ logical:{min:0,max:1}, technical:{min:0,max:1},
-           note:'auto-mutator: losowo modyfikuje wybrane parametry co N klatek (generative chaos)' },
-  get:()=>simState.amandaMode?1:0,set:v=>{simState.amandaMode=!!v; renderUI();}});
-regParam({id:'swiat.amanda.interwal',label:'Interwał',type:'number',min:0,max:600,step:1,
-  unit:'integer',
-  limits:{ logical:{min:30,max:300}, technical:{min:0,max:600},
-           note:'interwał mutacji Amanda; 0=∞ (off); 60=co sekundę przy 60fps' },
-  fmt:v=>v===0?'∞ (brak)':String(v|0),get:()=>simState.amandaIntervalFrames||0,set:v=>{simState.amandaIntervalFrames=Math.round(v);}});
-regParam({id:'swiat.amanda.bity',   label:'Głębia bitowa',  type:'list',opts:['Nie','Tak'],
-  unit:'list',
-  limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'czy Amanda mutuje głębię bitową DNA' },
-  get:()=>simState.amandaBits?1:0,  set:v=>{simState.amandaBits=!!v;}});
-regParam({id:'swiat.amanda.dna',    label:'Reguła DNA',     type:'list',opts:['Nie','Tak'],
-  unit:'list',
-  limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'czy Amanda mutuje preset reguły DNA gazu' },
-  get:()=>simState.amandaDna?1:0,   set:v=>{simState.amandaDna=!!v;}});
-regParam({id:'swiat.amanda.sensor', label:'Preset sensora', type:'list',opts:['Nie','Tak'],
-  unit:'list',
-  limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'czy Amanda mutuje parametry drzewa sensora' },
-  get:()=>simState.amandaSensor?1:0,set:v=>{simState.amandaSensor=!!v;}});
-regParam({id:'swiat.amanda.zycie',   label:'Preset życia',   type:'list',opts:['Nie','Tak'],
-  unit:'list',
-  limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'czy Amanda mutuje cykl życia (lifespan/rebirth)' },
-  get:()=>simState.amandaLife?1:0,  set:v=>{simState.amandaLife=!!v;}});
 regParam({id:'swiat.tryby.render',label:'Render',type:'switch',
   unit:'switch',
   limits:{ logical:{min:0,max:1}, technical:{min:0,max:1},
@@ -7498,6 +7491,38 @@ regParam({id:'amanda.operacja', label:'RAC · Operacja', type:'number', unit:'mu
   limits:{ logical:{min:0,max:1}, note:'fala operacji (0-15 / 15, sterowana ręcznie/skryptem)' },
   get:()=>racState.out.operacja||0, set:()=>{} });
 
+// ── Parametry sterujące oscylatorem RAC (Amanda) — API/skrypt/UI ───────────
+regParam({id:'rac.tryb', label:'Oscylator', type:'list', opts:['Nie','Tak'], unit:'list',
+  limits:{ note:'czy oscylator RAC pracuje (maszyna bije, fale aktualizują się)' },
+  get:()=>racState.active?1:0, set:v=>{ racState.active=!!v; }});
+regParam({id:'rac.napod', label:'Napęd symulacji', type:'list', opts:['Nie','Tak'], unit:'list',
+  limits:{ note:'czy fale RAC sterują parametrami sima przez więzi' },
+  get:()=>racState.driveEnabled?1:0, set:v=>{ racState.driveEnabled=!!v; }});
+regParam({id:'rac.tempo', label:'Tempo', type:'number', min:0.25, max:30, step:0.25, unit:'multiplier',
+  limits:{ logical:{min:0.25,max:30}, note:'kroków maszyny na sekundę (tętno)' },
+  fmt:v=>v+' /s', get:()=>racState.tempo, set:v=>{ racState.tempo=clamp(v,0.25,30); }});
+regParam({id:'rac.glebia', label:'Głębia', type:'number', min:0, max:100, step:1, unit:'integer',
+  limits:{ logical:{min:0,max:100}, note:'amplituda fal wokół środka (0=płasko, 100=pełna)' },
+  fmt:v=>v+'%', get:()=>racState.depth, set:v=>{ racState.depth=clamp(v,0,100); }});
+regParam({id:'rac.sila', label:'Siła', type:'number', min:0, max:1000, step:10, unit:'multiplier',
+  limits:{ logical:{min:0,max:1000}, note:'mnożnik siły więzi RAC (jak audio)' },
+  fmt:v=>v+'%', get:()=>racState.strength, set:v=>{ racState.strength=clamp(v,0,1000); }});
+regParam({id:'rac.localLen', label:'Długość lokalnej', type:'number', min:2, max:24, step:1, unit:'integer',
+  limits:{ logical:{min:2,max:24}, note:'długość taśmy lokalnej (tętno + max rozdzielczość)' },
+  get:()=>racState.localLen, set:v=>{ racState.localLen=clamp(Math.round(v),2,24); racState.machine=null; }});
+regParam({id:'rac.bufLen', label:'Długość bufora', type:'number', min:2, max:32, step:1, unit:'integer',
+  limits:{ logical:{min:2,max:32}, note:'limit bufora (zniszcz, licz od zera) — cykliczność' },
+  get:()=>racState.bufLen, set:v=>{ racState.bufLen=clamp(Math.round(v),2,32); }});
+regParam({id:'rac.globalLen', label:'Długość globalnej', type:'number', min:4, max:28, step:1, unit:'integer',
+  limits:{ logical:{min:4,max:28}, note:'okno taśmy globalnej (rozdzielczość)' },
+  get:()=>racState.globalLen, set:v=>{ racState.globalLen=clamp(Math.round(v),4,28); }});
+regParam({id:'rac.rule', label:'Reguła (fala)', type:'number', min:0, max:15, step:1, unit:'integer',
+  limits:{ logical:{min:0,max:15}, note:'operacja 0-15: fala bazowa (seed) + ewolucja CA lokalnej' },
+  fmt:v=>v+' · '+(typeof BW_OP_NAMES!=='undefined'?BW_OP_NAMES[v]:v), get:()=>racState.rule, set:v=>{ racState.rule=clamp(Math.round(v),0,15); }});
+regParam({id:'rac.op', label:'Operacja (4. fala)', type:'number', min:0, max:15, step:1, unit:'integer',
+  limits:{ logical:{min:0,max:15}, note:'operacja 0-15 jako 4. fala — ręcznie/skryptem' },
+  fmt:v=>v+' · '+(typeof BW_OP_NAMES!=='undefined'?BW_OP_NAMES[v]:v), get:()=>racState.op, set:v=>{ racState.op=clamp(Math.round(v),0,15); }});
+
 // ── UI · paleta + tryb + język ────────────────────────────────────────────
 regParam({id:'ui.tryb.motyw', label:'Tryb', type:'list', opts:['Jasny','Ciemny'],
   unit:'list',
@@ -7597,7 +7622,7 @@ function buildList(){
     pushSection('root','global','global',[
       pRow('gaz.lista.ile'), pRow('swiat.symulacja.czastkiNaGaz'), pRow('swiat.obraz.zanikSladu'), pRow('swiat.obraz.kolorTla'), pRow('swiat.obraz.przezroczystoscTla'), pRow('swiat.symulacja.hud'), pRow('swiat.tryby.kierunekCzasu'),
       pRow('swiat.swiat.ksztalt'), pRow('swiat.swiat.granicaZewn'), pRow('swiat.swiat.granicaWewn'), pRow('swiat.swiat.promien'), pRow('swiat.swiat.promienWewn'),
-      pRow('swiat.amanda.tryb'), pRow('swiat.tryby.brown'), pRow('swiat.tryby.brownNoga'), pRow('swiat.tryby.powiazZoom'), pRow('sim.worldScale'), pRow('swiat.swiat.rozdzielczoscSym'), pRow('swiat.symulacja.substepy')
+      pRow('swiat.tryby.brown'), pRow('swiat.tryby.brownNoga'), pRow('swiat.tryby.powiazZoom'), pRow('sim.worldScale'), pRow('swiat.swiat.rozdzielczoscSym'), pRow('swiat.symulacja.substepy')
     ]);
     pushSection('root','common','commonmind · wspólny pałac',[
       {type:'preview',kind:'common'},
@@ -11974,6 +11999,18 @@ function ensureWins(){
   }));
 
   winManager.add(new FloatWin({
+    id: 'rac',
+    x: LEFT_X,
+    y: WINDOW_Y + 140,
+    title: 'Amanda RAC',
+    icon: ICONS.amanda,
+    color: UI_COLORS.amanda,
+    content: drawRacPanel,
+    visible: false,
+    collapsed: false
+  }));
+
+  winManager.add(new FloatWin({
     id: 'goals',
     x: RIGHT_X,
     y: H - 260,
@@ -12155,6 +12192,62 @@ function ensureWins(){
 }
 
 // AUDIO PANEL
+
+// ── Panel RAC (Oscylator Amanda na maszynie Borkowski-Wójcik) ──────────────
+function drawRacPanel(ui){
+  // GRUPA: Oscylator — włącznik, napęd, tempo, głębia, siła
+  if(ui.section('rac.grp.osc', 'Oscylator', UI_COLORS.amanda)){
+    ui.row('rac.tryb',   REG.params['rac.tryb']);
+    ui.row('rac.napod',  REG.params['rac.napod']);
+    ui.row('rac.tempo',  REG.params['rac.tempo']);
+    ui.row('rac.glebia', REG.params['rac.glebia']);
+    ui.row('rac.sila',   REG.params['rac.sila']);
+  }
+
+  // GRUPA: Maszyna B-W — reguła (fala bazowa), operacja, trzy długości
+  if(ui.section('rac.grp.masz', 'Maszyna bitowa', UI_COLORS.amanda)){
+    ui.row('rac.rule',      REG.params['rac.rule']);
+    ui.row('rac.op',        REG.params['rac.op']);
+    ui.row('rac.localLen',  REG.params['rac.localLen']);
+    ui.row('rac.bufLen',    REG.params['rac.bufLen']);
+    ui.row('rac.globalLen', REG.params['rac.globalLen']);
+    // podgląd taśm (stan maszyny)
+    const m = racState.machine;
+    if(m){
+      ui.label('lok: ' + m.local.join('') );
+      ui.label('buf: ' + (m.buffer.join('')||'∅') + '  (napięcie ' + BWMachine.voltage(m.buffer) + ')');
+      ui.display('Neutralne flushy', m.globalBits);
+    }
+  }
+
+  // GRUPA: Fale — cztery wyjścia maszyny jako sparkline
+  if(ui.section('rac.grp.fale', 'Fale Amandy', UI_COLORS.amanda)){
+    ui.sparkline('Lokalna',  racState.out.lokalna,  { color: UI_COLORS.positive, display: racState.out.lokalna.toFixed(2) });
+    ui.sparkline('Bufor',    racState.out.bufor,    { color: UI_COLORS.camera,   display: racState.out.bufor.toFixed(2) });
+    ui.sparkline('Globalna', racState.out.globalna, { color: UI_COLORS.session,  display: racState.out.globalna.toFixed(2) });
+    ui.sparkline('Operacja', racState.out.operacja, { color: UI_COLORS.amanda,   display: (racState.op + ' ' + (typeof BW_OP_NAMES!=='undefined'?BW_OP_NAMES[racState.op]:'')) });
+  }
+
+  // GRUPA: Więzi — 4 fale → parametry sima (jak audiowięzi)
+  if(ui.section('rac.grp.wiezi', 'Więzi fal', UI_COLORS.amanda)){
+    const _onlyRac = (id) => id.startsWith('amanda.');
+    const _racOut = (id, reg) => {
+      if(id.startsWith('amanda.')) return false;
+      if(reg.type === 'list' || reg.type === 'string') return false;
+      if(reg.unit === 'tozsamosc.kolor' || /\.kolor$/.test(id)) return false;
+      return true;
+    };
+    for(let wi = 0; wi < racState.wiezi.length; wi++){
+      ui.wiezRow(racState.wiezi[wi], {
+        key: 'rac'+wi,
+        mode: 'active',
+        filterIn:  _onlyRac,  filterInKey: 'racsrc',
+        filterOut: _racOut,   filterOutKey: 'racval',
+        onChange: () => {},
+      });
+    }
+  }
+}
 
 function drawAudioPanel(ui){
   const hasFile    = !!audioState.file;
@@ -12406,11 +12499,6 @@ const TERM_GLOBAL = {
   'WORMHOLE':'swiat.swiat.promienWewn',
   'BROWN':'swiat.tryby.brown','BROWN NOGA':'swiat.tryby.brownNoga',
   'OBSERWATOR':'swiat.tryby.powiazZoom',
-  'AMANDA':'swiat.amanda.tryb','AMANDA INTERWAŁ':'swiat.amanda.interwal',
-  'AMANDA INTERWAL':'swiat.amanda.interwal',
-  'AMANDA BITY':'swiat.amanda.bity','AMANDA DNA':'swiat.amanda.dna',
-  'AMANDA SENSOR':'swiat.amanda.sensor','AMANDA ŻYCIE':'swiat.amanda.zycie',
-  'AMANDA ZYCIE':'swiat.amanda.zycie',
   'AUDIO GAZ':'audio.glowne.gaz','AUDIO SIŁA':'audio.glowne.sila',
   'AUDIO SILA':'audio.glowne.sila','AUDIO WYGŁADZENIE':'audio.glowne.wygladzenie',
   'AUDIO WYGLADZENIE':'audio.glowne.wygladzenie','AUDIO NUTA':'audio.glowne.onsetNuta',
@@ -13494,18 +13582,6 @@ function termCanonical(dict) {
 }
 
 // ── Panel ─────────────────────────────────────────────────────────────
-function drawAmandaPanel(ui){
-  ui.row('swiat.amanda.tryb', REG.params['swiat.amanda.tryb']);
-  if(simState.amandaMode){
-    if(ui.section('amanda.cycle','Cykle automatyczne',UI_COLORS.amanda)){
-      ui.row('swiat.amanda.interwal', REG.params['swiat.amanda.interwal']);
-      ui.row('swiat.amanda.bity',     REG.params['swiat.amanda.bity']);
-      ui.row('swiat.amanda.dna',      REG.params['swiat.amanda.dna']);
-      ui.row('swiat.amanda.sensor',   REG.params['swiat.amanda.sensor']);
-      ui.row('swiat.amanda.zycie',     REG.params['swiat.amanda.zycie']);
-    }
-  }
-}
 
 // ══════════════════════════════════════════════════════════════════════
 // BARY — Top (okna) i Bottom (akcje) jako content-funkcje FloatWinów
@@ -13739,7 +13815,6 @@ function drawToolsPanel(ui){
 function drawEnvironmentPanel(ui){
   drawSimPanel(ui);
   drawCameraPanel(ui);
-  drawAmandaPanel(ui);
 }
 
 // ── Okno UI · meta-interfejs ───────────────────────────────────────────────
@@ -13774,6 +13849,7 @@ function drawSidebarContent(ui){
     null, // separator
     {id:'analytics', icon: ICONS.debog},          // Obserwacja
     {id:'audio',     icon: ICONS.icoAudio},       // Audio
+    {id:'rac',       icon: ICONS.amanda},          // Amanda RAC (oscylator)
     {id:'terminal',  icon: ICONS.icoTerminal},    // Kod
     {id:'controls',  icon: ICONS.sterowanie},     // Narzędzia
     {id:'export',    icon: ICONS.zapisz},          // Eksporty
@@ -14856,6 +14932,7 @@ function frame(t){
   micRuntimeTick();
   micApplyToSim();
   racTick(dt * 1000);
+  racApplyToSim();
   // Uruchom playback po jednej klatce od rebuild (GPU ready)
   if(shouldSimStep && (!simState.paused || simState._stepOnce)){
     bibliaSchedulerTick();
