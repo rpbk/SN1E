@@ -1006,13 +1006,6 @@ const micState = {
   smooth: { rms:0, bass:0, mid:0, treble:0, centroid:0 },
   norm:   { rms:0, bass:0, mid:0, treble:0, centroid:0 },
   _norm:  null,
-  wiezi: [
-    { src:'audio.mic.rms',      dst:'gaz*.ksztalt.przezroczystosc', gain:1, on:true, mode:'value' },
-    { src:'audio.mic.bass',     dst:'swiat.obraz.zanikSladu',       gain:1, on:true, mode:'value' },
-    { src:'audio.mic.mid',      dst:'gaz*.forma.kat',               gain:1, on:true, mode:'value' },
-    { src:'audio.mic.treble',   dst:'gaz*.forma.skala',             gain:1, on:true, mode:'value' },
-    { src:'audio.mic.centroid', dst:'swiat.swiat.wysokoscSkala',    gain:1, on:true, mode:'value' },
-  ],
 };
 
 let device, context, format;
@@ -2034,7 +2027,13 @@ function audioComputeNorm(){
 // ── MIKROFON: start/stop + live sampling ─────────────────────────────
 async function micStart(){
   if(micState.active) return true;
+  if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+    setStatus('Mikrofon niedostępny — wymagany HTTPS lub localhost (secure context)');
+    console.warn('[mic] navigator.mediaDevices unavailable — insecure context?');
+    return false;
+  }
   try {
+    setStatus('Mikrofon · proszę o dostęp…');
     const stream = await navigator.mediaDevices.getUserMedia({ audio: {
       echoCancellation: false, noiseSuppression: false, autoGainControl: false
     }});
@@ -2133,19 +2132,6 @@ function micRuntimeTick(){
   if(!micState.active || !micState.analyser) return;
   micSampleLive();
   micComputeNorm();
-}
-
-// Mic steruje symulacją przez własne więzi (ten sam silnik applyWiez co audio).
-function micApplyToSim(){
-  if(!micState.active || !micState.driveEnabled) return;
-  const sila = clamp(micState.strength / 100, 0, 10);
-  const tg = micState.targetGas, lc = simState.layerCount;
-  for(const w of micState.wiezi){
-    if(!w.on) continue;
-    if(w.mode === 'cycle') continue;
-    applyWiez(w, sila, tg, lc);
-  }
-  layersDirty = true;
 }
 
 // ══════════════════════════════════════════════════════════════════════
