@@ -8561,6 +8561,31 @@ class LabUI {
     this.y += 28;
   }
 
+  // Semantyczny nagłówek nadgrupy: tło 5% koloru menu, font normalny w kolorze menu.
+  // Reużywalny do grupowania w dowolnym panelu (nie tylko Obserwacja).
+  subHeader(title, color){
+    const ctx = this.ctx;
+    const col = color || this.T.acc;
+    const h = 24;
+    ctx.fillStyle = withAlpha(col, 0.05);
+    ctx.fillRect(0, this.y, this.W, h);
+    ctx.fillStyle = col;
+    ctx.font = '11px "Inter",system-ui,sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(tx(String(title)), this.p, this.y + 16);
+    this.y += h + 2;
+  }
+
+  // Opisowy wiersz tekstu (dim, mały) — wskazówki, statusy, puste stany.
+  label(text, color){
+    const ctx = this.ctx;
+    ctx.fillStyle = color || this.T.dim;
+    ctx.font = '11px "Inter",system-ui,sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(tx(String(text)), this.p + 4, this.y + 15);
+    this.y += this.rowH * 0.8 + this.gap;
+  }
+
   section(id, label, color){
     const col = color || this.T.acc;
     const isOpen = this.sectionOpen[id] !== false;
@@ -9105,21 +9130,31 @@ class LabUI {
     let buf = this._sparkBuf[bufKey] || (this._sparkBuf[bufKey] = []);
     const samples = 120;
     if(typeof value === 'number' && isFinite(value)){ buf.push(value); if(buf.length > samples) buf.shift(); }
+    // tor (cienki, wyśrodkowany w wierszu)
+    const trackH = Math.max(4, h - 8);
+    const trackY = y + (h - trackH) / 2;
     ctx.fillStyle = this.T.barBg || UI_COLORS.barBg;
-    ctx.beginPath(); ctx.roundRect(x, y+2, w, h-4, LAYOUT.btnR); ctx.fill();
+    ctx.beginPath(); ctx.roundRect(x, trackY, w, trackH, LAYOUT.btnR); ctx.fill();
     if(buf.length >= 2){
-      // adaptacyjna skala z okna (źródła audio są już 0-1, ale to działa uniwersalnie)
       let mn = Math.min(...buf), mx = Math.max(...buf);
       const span = Math.max(1e-6, mx - mn);
-      ctx.strokeStyle = color || this.T.acc; ctx.lineWidth = 1.5;
+      // wewnętrzny padding: linia nie dotyka krawędzi (lineWidth nie wycieka poza tor)
+      const padY = 2;
+      const innerY = trackY + padY;
+      const innerH = trackH - padY*2;
+      ctx.save();
+      ctx.beginPath(); ctx.roundRect(x, trackY, w, trackH, LAYOUT.btnR); ctx.clip();
+      ctx.strokeStyle = color || this.T.acc; ctx.lineWidth = 1.25;
+      ctx.lineJoin = 'round'; ctx.lineCap = 'round';
       ctx.beginPath();
       for(let i = 0; i < buf.length; i++){
         const px = x + (i / (samples - 1)) * w;
         const t = clamp((buf[i] - mn) / span, 0, 1);
-        const py = (y+2) + (h-4) - t * (h-4);
+        const py = innerY + innerH - t * innerH;
         if(i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
       }
       ctx.stroke();
+      ctx.restore();
     }
   }
 
@@ -9294,19 +9329,22 @@ class LabUI {
   // Uniwersalny: audio features, FPS, liczba cząstek, dowolny param.
   // opts: { samples=120, color, fixed:{min,max} (gdy chcesz stałą skalę) }
   sparkline(label, value, opts = {}){
-    const { p, wLabel, gap, rowH } = this;
+    const { p, wLabel, wVal, wCtrl, gap, rowH } = this;
     const ctx = this.ctx;
     const y = this.y;
-    // etykieta + bieżąca wartość
+    const x2 = p + wLabel + gap;          // kolumna wartości
+    const x3 = x2 + wVal + gap;           // kolumna kontrolki (== slider)
+    // label
     ctx.fillStyle = this.T.dim;
     ctx.font = '11px "Inter",system-ui,sans-serif';
-    ctx.fillText(tx(String(label)).substring(0,14), p + 4, y + 17);
+    ctx.textAlign = 'left';
+    ctx.fillText(tx(String(label)).substring(0,16), p + 4, y + 17);
+    // wartość bieżąca — mała, szara (kontekst; trend czytasz z wykresu)
     ctx.fillStyle = this.T.text;
-    ctx.fillText(typeof value === 'number' ? value.toFixed(2) : '—', p + wLabel - 18, y + 17);
-    // wykres (rdzeń _sparkAt, bufor per-label)
-    const gx = p + wLabel + gap;
-    const gw = this.W - p - gx;
-    this._sparkAt('lbl:'+label, value, gx, gw, y, rowH, opts.color);
+    ctx.font = '11px "Inter",system-ui,sans-serif';
+    ctx.fillText(typeof value === 'number' ? value.toFixed(2) : '—', x2, y + 17);
+    // sparkline DOKŁADNIE w kolumnie i szerokości slidera
+    this._sparkAt('lbl:'+label, value, x3, wCtrl, y, rowH, opts.color);
     this.y += rowH + gap;
   }
 
@@ -9333,13 +9371,14 @@ class LabUI {
 
   // Pasek rozpiętości: min──[średnia]──max na torze dziedziny [dmin,dmax].
   rangeBar(label, stat, dmin=0, dmax=1, color){
-    const { p, rowH, gap, W } = this;
+    const { p, wLabel, wVal, wCtrl, rowH, gap, W } = this;
     const ctx = this.ctx;
     const y = this.y;
     if(!stat){ this.y += rowH + gap; return; }
     const span = Math.max(0.0001, dmax - dmin);
-    const barX = p + Math.floor((W - p*2) * 0.30);
-    const barW = W - barX - p - 4;
+    // siatka jak slider/bar/sparkline: kontrolka w kolumnie x3 o szerokości wCtrl
+    const barX = p + wLabel + gap + wVal + gap;
+    const barW = wCtrl;
     ctx.fillStyle = this.T.dim;
     ctx.font = '11px "Inter",system-ui,sans-serif';
     ctx.textAlign = 'left';
@@ -9357,8 +9396,8 @@ class LabUI {
     ctx.fillRect(barX + barW*tMean - 1, y+3, 2, rowH-6);
     ctx.fillStyle = this.T.dim;
     ctx.font = '9px "JetBrains Mono",monospace';
-    ctx.textAlign = 'right';
-    ctx.fillText(`${stat.min.toFixed(2)}–${stat.max.toFixed(2)}`, W - p - 2, y+15);
+    ctx.textAlign = 'left';
+    ctx.fillText(`${stat.min.toFixed(2)}–${stat.max.toFixed(2)}`, p + wLabel + gap, y+15);
     ctx.textAlign = 'left';
     this.y += rowH + gap;
   }
@@ -10112,46 +10151,34 @@ function bibliaLoadForPlayback(text){
 }
 
 function drawChaosynPanel(ui){
-  const ctx = ui.ctx;
-  const p = ui.p;
+  if(!ui.section('sim.chaos', 'Chaos', UI_COLORS.negative)) return;
 
-  ctx.save();
-  ctx.fillStyle = UI_COLORS.dim;
-  ctx.font = '10px "Inter",system-ui,sans-serif';
-  ctx.fillText('Symulacja jest deterministyczna · niedeterminizm = inicjalizacja (LOSUJ)', p + 4, ui.y + 12);
-  ctx.restore();
-  ui.y += 18;
+  ui.label('Symulacja deterministyczna · niedeterminizm = inicjalizacja (LOSUJ)');
 
-  // Zachowania kwantowe
+  // Zachowania kwantowe (per gaz)
+  let anyQuantum = false;
   for(let gi = 0; gi < simState.layerCount; gi++){
     const g = simState.gases[gi];
     if((g?.dec?.behavior ?? 0) !== 2) continue;
+    anyQuantum = true;
     const col = g.color || UI_COLORS.gas;
-    ctx.save();
-    ctx.fillStyle = col;
-    ctx.font = 'bold 11px "Inter",system-ui,sans-serif';
-    ctx.fillText(`GAZ ${gi}`, p + 4, ui.y + 14);
-    ctx.restore();
-    ui.y += 18;
+    ui.subHeader(`Gaz ${gi}`, col);
     ui.display('Zachowanie', BEH_OPTIONS[2].lbl, UI_COLORS.negative);
-    ui.display('Uwaga', 'hash(seed+time) · deterministyczny', UI_COLORS.dim);
+    ui.display('Źródło', 'hash(seed+time) · deterministyczny', UI_COLORS.dim);
   }
 
   // Globalne chaotic:true
   const hard = Object.entries(REG.params).filter(([,r]) => r.chaotic === true);
   if(hard.length){
-    ui.header('Zawsze chaotyczne');
+    ui.subHeader('Zawsze chaotyczne', UI_COLORS.negative);
     for(const [id, reg] of hard){
       const val = reg.get ? reg.get() : '?';
       ui.display(reg.label, reg.fmt ? reg.fmt(val) : String(val), UI_COLORS.negative);
     }
   }
 
-  if(!hard.length && !Array.from({length:simState.layerCount},(_,i)=>simState.gases[i]?.dec?.behavior).includes(2)){
-    ctx.fillStyle = UI_COLORS.dim;
-    ctx.font = '11px "Inter",system-ui,sans-serif';
-    ctx.fillText('Brak aktywnych chaotycznych elementów', p + 4, ui.y + 14);
-    ui.y += 20;
+  if(!hard.length && !anyQuantum){
+    ui.label('Brak aktywnych chaotycznych elementów');
   }
 }
 
@@ -11415,11 +11442,13 @@ function drawParticlesPanel(ui){
   if(ui.section('cp.vitals','Życie cząstki', UI_COLORS.particle)){
     if(L){
       ui.bar('Energia',   L.energy,    0, 1, UI_COLORS.positive);
-      ui.sparkline('Energia ~10s', L.energy, { samples:120, fixed:{min:0,max:1}, color: UI_COLORS.positive });
+      ui.sparkline('Energia ~10s', L.energy, { color: UI_COLORS.positive });
       ui.bar('Wiek',      L.age,       0, 6000, UI_COLORS.camera);
+      ui.sparkline('Wiek ~10s', L.age/6000, { color: UI_COLORS.camera });
       ui.bar('Charakter', L.character, -1, 1, semanticValueColor(L.character));
-      ui.sparkline('Charakter ~10s', (L.character+1)/2, { samples:120, fixed:{min:0,max:1}, color: semanticValueColor(L.character) });
+      ui.sparkline('Charakter ~10s', (L.character+1)/2, { color: semanticValueColor(L.character) });
       ui.bar('Pamięć',    L.memory,    0, 1, UI_COLORS.session);
+      ui.sparkline('Pamięć ~10s', L.memory, { color: UI_COLORS.session });
     } else {
       ui.label && ui.label('Oczekiwanie na dane z GPU…');
     }
@@ -13513,8 +13542,15 @@ function drawSimBar(ui){
 // sekcje. Infrastruktura WinManager/UI niezmieniona — tylko mniej okien.
 
 function drawObservationPanel(ui){
+  const gasColor = simState.gases[selectedLayer]?.color || ui.T.acc;
+
+  ui.subHeader('Obserwacja gazu', gasColor);
   drawAnalyticsPanel(ui);
+
+  ui.subHeader('Obserwacja cząstki', UI_COLORS.particle);
   drawParticlesPanel(ui);
+
+  ui.subHeader('Obserwacja symulacji', ui.T.acc);
   drawChaosynPanel(ui);
   drawSensorBigPanel(ui);
   drawDebugPanel(ui);
