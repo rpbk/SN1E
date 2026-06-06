@@ -10694,7 +10694,16 @@ function recStart(){
       audioState._audioDest = ctx.createMediaStreamDestination();
       const dest = audioState._audioDest;
 
-      // PLIK → fileGain(master pliku) → dest + głośniki
+      // MIKSER — wymusza stereo (speakers upmix), oba kanały sumują się poprawnie.
+      // Bez tego: mono mic ląduje tylko w L, a dwa źródła do dest mogą się gryźć.
+      const mixer = ctx.createGain();
+      mixer.channelCount = 2;
+      mixer.channelCountMode = 'explicit';
+      mixer.channelInterpretation = 'speakers';
+      mixer.connect(dest);
+      audioState._mixer = mixer;
+
+      // PLIK → fileGain(master pliku) → mixer + głośniki
       if(wantFile){
         if(!audioState._audioSrc){
           audioState._audioSrc = ctx.createMediaElementSource(audioState.audioEl);
@@ -10703,17 +10712,22 @@ function recStart(){
         try { audioState._audioSrc.disconnect(); } catch(_){}
         try { audioState._fileGain.disconnect(); } catch(_){}
         audioState._audioSrc.connect(audioState._fileGain);
-        audioState._fileGain.connect(dest);
+        audioState._fileGain.connect(mixer);
         audioState._fileGain.connect(ctx.destination);
         audioState._fileGain.gain.value = clamp((audioState.master ?? 100)/100, 0, 1);
       }
 
-      // MIKROFON → recGain(master mica) → dest (głośniki tylko gdy monitorOut — sprzężenie)
+      // MIKROFON → recGain → upmix stereo → mixer (głośniki tylko gdy monitorOut)
       if(wantMic){
         if(!micState._recGain){ micState._recGain = ctx.createGain(); }
         try { micState._recGain.disconnect(); } catch(_){}
+        try { micState.source.disconnect(micState._recGain); } catch(_){}
+        // upmix mono→stereo: recGain z interpretacją speakers wrzuca mono do obu kanałów
+        micState._recGain.channelCount = 2;
+        micState._recGain.channelCountMode = 'explicit';
+        micState._recGain.channelInterpretation = 'speakers';
         micState.source.connect(micState._recGain);
-        micState._recGain.connect(dest);
+        micState._recGain.connect(mixer);
         if(micState.monitorOut) micState._recGain.connect(ctx.destination);
         micState._recGain.gain.value = clamp((micState.master ?? 100)/100, 0, 1);
       }
