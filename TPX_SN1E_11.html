@@ -1006,6 +1006,13 @@ const micState = {
   smooth: { rms:0, bass:0, mid:0, treble:0, centroid:0 },
   norm:   { rms:0, bass:0, mid:0, treble:0, centroid:0 },
   _norm:  null,
+  wiezi: [
+    { src:'audio.mic.rms',      dst:'gaz*.ksztalt.przezroczystosc', gain:1, on:true, mode:'value' },
+    { src:'audio.mic.bass',     dst:'swiat.obraz.zanikSladu',       gain:1, on:true, mode:'value' },
+    { src:'audio.mic.mid',      dst:'gaz*.forma.kat',               gain:1, on:true, mode:'value' },
+    { src:'audio.mic.treble',   dst:'gaz*.forma.skala',             gain:1, on:true, mode:'value' },
+    { src:'audio.mic.centroid', dst:'swiat.swiat.wysokoscSkala',    gain:1, on:true, mode:'value' },
+  ],
 };
 
 let device, context, format;
@@ -2249,6 +2256,20 @@ function audioApplyToSim(){
     applyWiez(w, sila, tg, lc);
   }
 
+  layersDirty = true;
+}
+
+// Mikrofon steruje symulacją przez własne więzi (ten sam silnik applyWiez co audio).
+// Osobny kanał — micState.wiezi, micState.strength/targetGas.
+function micApplyToSim(){
+  if(!micState.active || !micState.driveEnabled) return;
+  if(!Array.isArray(micState.wiezi)) return;
+  const sila = clamp(micState.strength / 100, 0, 10);
+  const tg = micState.targetGas, lc = simState.layerCount;
+  for(const w of micState.wiezi){
+    if(!w.on || w.mode === 'cycle') continue;
+    applyWiez(w, sila, tg, lc);
+  }
   layersDirty = true;
 }
 
