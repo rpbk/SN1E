@@ -924,6 +924,8 @@ const simState = {
   layerCount: 1,
   perLayer: 200000,
   recSaveMeta: false,   // czy zapisywać plik .json z metadanymi obok eksportu wideo
+  videoFps:    30,      // fps eksportu wideo (niezależne od fps sima)
+  videoMbps:   24,      // bitrate wideo w Mbps (przy 1080p; skaluje z rozdzielczością)
   bitmapMidpoint: 0.5,  // punkt neutralny bitmapy (0-1); 0.5 = mid-grey = 0 pola
   startupPreset: 0,
   goalStrength: 1.0,     // globalny mnożnik wpływu celów na decyzję sensora
@@ -1000,12 +1002,20 @@ const micState = {
   targetGas: 6,         // 0..N-1 = gaz, 6 = Wszystkie
   strength: 100,        // 0-1000% mnożnik (jak audio)
   smoothing: 60,
+  gate: 5,              // noise gate: próg RMS ‰ (0=off, ~5-10 tnie szum)
   master: 100,          // 0-100% master głośności mica (do miksu w eksporcie)
   monitorOut: false,    // czy mic słychać w głośnikach (zwykle nie — sprzężenie)
   sample: { rms:0, bass:0, mid:0, treble:0, centroid:0, onset:0 },
   smooth: { rms:0, bass:0, mid:0, treble:0, centroid:0 },
   norm:   { rms:0, bass:0, mid:0, treble:0, centroid:0 },
   _norm:  null,
+  wiezi: [
+    { src:'audio.mic.rms',      dst:'gaz*.ksztalt.przezroczystosc', gain:1, on:true, mode:'value' },
+    { src:'audio.mic.bass',     dst:'swiat.obraz.zanikSladu',       gain:1, on:true, mode:'value' },
+    { src:'audio.mic.mid',      dst:'gaz*.forma.kat',               gain:1, on:true, mode:'value' },
+    { src:'audio.mic.treble',   dst:'gaz*.forma.skala',             gain:1, on:true, mode:'value' },
+    { src:'audio.mic.centroid', dst:'swiat.swiat.wysokoscSkala',    gain:1, on:true, mode:'value' },
+  ],
 };
 
 let device, context, format;
@@ -1884,12 +1894,16 @@ async function audioLoadFile(file){
     audioState.audioEl.pause();
   }
 
-  // Nowy element audio — stary AudioContext staje się nieaktualny
-  if(audioState._audioCtx){
-    audioState._audioCtx.close().catch(()=>{});
-    audioState._audioCtx  = null;
-    audioState._audioDest = null;
-    audioState._audioSrc  = null;
+  // Nowy element audio = nowy MediaElementSource (stary był związany ze starym audioEl).
+  // NIE zamykamy _audioCtx — mic może go używać (wspólny graf). Resetujemy tylko
+  // węzły pliku; mixer i mic zostają żywe. Source pliku odbuduje ensureFileGraph.
+  if(audioState._audioSrc){
+    try { audioState._audioSrc.disconnect(); } catch(_){}
+    audioState._audioSrc = null;
+  }
+  if(audioState._fileGain){
+    try { audioState._fileGain.disconnect(); } catch(_){}
+    audioState._fileGain = null;
   }
 
   const url = URL.createObjectURL(file);
@@ -1933,11 +1947,15 @@ function audioUnloadFile(){
     audioState.audioEl.src = '';
     audioState.audioEl = null;
   }
-  if(audioState._audioCtx){
+  // Odłącz węzły pliku z grafu
+  if(audioState._audioSrc){ try { audioState._audioSrc.disconnect(); } catch(_){} audioState._audioSrc = null; }
+  if(audioState._fileGain){ try { audioState._fileGain.disconnect(); } catch(_){} audioState._fileGain = null; }
+  // Zamknij ctx TYLKO gdy mic go nie używa (inaczej zabilibyśmy graf mica)
+  if(audioState._audioCtx && !micState.active){
     audioState._audioCtx.close().catch(()=>{});
     audioState._audioCtx  = null;
     audioState._audioDest = null;
-    audioState._audioSrc  = null;
+    audioState._mixer     = null;
   }
   audioState.buffer      = null;
   audioState.features    = null;
@@ -1950,8 +1968,69 @@ function audioUnloadFile(){
   setStatus('Audio · plik usunięty');
 }
 
+// ══════════════════════════════════════════════════════════════════════
+// AUDIO GRAPH — stały graf WebAudio budowany raz. Źródła (plik, mic) →
+// własne gainy → masterMixer → głośniki (zawsze) + recDest (przy nagrywaniu).
+// createMediaElementSource jest jednorazowy, więc graf żyje od pierwszego play.
+// Fundament pod 1.2: dodanie źródła = jedna linia .connect(masterMixer).
+// ══════════════════════════════════════════════════════════════════════
+function ensureAudioCtx(){
+  if(!audioState._audioCtx){
+    audioState._audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  }
+  if(audioState._audioCtx.state === 'suspended') audioState._audioCtx.resume();
+  return audioState._audioCtx;
+}
+
+function ensureAudioGraph(){
+  const ctx = ensureAudioCtx();
+  // masterMixer — wspólny węzeł zbiorczy (stereo), zawsze → głośniki
+  if(!audioState._mixer){
+    const mixer = ctx.createGain();
+    mixer.channelCount = 2;
+    mixer.channelCountMode = 'explicit';
+    mixer.channelInterpretation = 'speakers';
+    mixer.connect(ctx.destination);
+    audioState._mixer = mixer;
+  }
+  return audioState._mixer;
+}
+
+// Podłącz plik do grafu (raz — createMediaElementSource jednorazowy).
+function ensureFileGraph(){
+  if(!audioState.audioEl) return;
+  const ctx = ensureAudioCtx();
+  const mixer = ensureAudioGraph();
+  if(!audioState._audioSrc){
+    audioState._audioSrc = ctx.createMediaElementSource(audioState.audioEl);
+    audioState._fileGain = ctx.createGain();
+    audioState._audioSrc.connect(audioState._fileGain);
+    audioState._fileGain.connect(mixer);
+  }
+  audioState._fileGain.gain.value = clamp((audioState.master ?? 100)/100, 0, 1);
+}
+
+// Podłącz mic do grafu — mono→stereo przez ChannelMerger (jawny upmix do L+R).
+function ensureMicGraph(){
+  if(!micState.source) return;
+  const ctx = ensureAudioCtx();
+  const mixer = ensureAudioGraph();
+  if(!micState._recGain){
+    micState._recGain = ctx.createGain();
+    // ChannelMerger: jeden mono kanał → oba wyjścia (L, R) = środek, nie tylko lewy
+    const merger = ctx.createChannelMerger(2);
+    micState.source.connect(merger, 0, 0);   // mono → L
+    micState.source.connect(merger, 0, 1);   // mono → R
+    merger.connect(micState._recGain);
+    micState._recGain.connect(mixer);
+    micState._merger = merger;
+  }
+  micState._recGain.gain.value = clamp((micState.master ?? 100)/100, 0, 1);
+}
+
 function audioPlay(){
   if(!audioState.audioEl) return;
+  ensureFileGraph();
   audioState.audioEl.play();
   audioState.isPlaying = true;
 }
@@ -2049,6 +2128,7 @@ async function micStart(){
     micState._re      = new Float32Array(analyser.fftSize);
     micState._im      = new Float32Array(analyser.fftSize);
     micState.active   = true;
+    ensureMicGraph();   // podłącz mic do stałego grafu (stereo merger → recGain → mixer)
     return true;
   } catch(err){
     setStatus('Mikrofon · błąd: ' + (err && err.message || err));
@@ -2092,6 +2172,9 @@ function micSampleLive(){
 // Normalizacja mica (own running min/max) → micState.norm. Analogicznie do audioComputeNorm.
 function micComputeNorm(){
   const s = micState.sample, sm = micState.smooth;
+  // Noise gate — poniżej progu RMS = cisza (zeruj features), tnie szum tła.
+  const gate = (micState.gate ?? 5) / 1000;
+  if(s.rms < gate){ s.rms = s.bass = s.mid = s.treble = 0; }
   const alpha = 1 - clamp(micState.smoothing / 100, 0, 0.99);
   sm.rms      += alpha * (s.rms      - sm.rms);
   sm.bass     += alpha * (s.bass     - sm.bass);
@@ -2243,6 +2326,19 @@ function audioApplyToSim(){
     applyWiez(w, sila, tg, lc);
   }
 
+  layersDirty = true;
+}
+
+// Mikrofon steruje symulacją przez własne więzi (ten sam silnik applyWiez co audio).
+function micApplyToSim(){
+  if(!micState.active || !micState.driveEnabled) return;
+  if(!Array.isArray(micState.wiezi)) return;
+  const sila = clamp(micState.strength / 100, 0, 10);
+  const tg = micState.targetGas, lc = simState.layerCount;
+  for(const w of micState.wiezi){
+    if(!w.on || w.mode === 'cycle') continue;
+    applyWiez(w, sila, tg, lc);
+  }
   layersDirty = true;
 }
 
@@ -9236,7 +9332,6 @@ class LabUI {
   }
 
   // Pasek rozpiętości: min──[średnia]──max na torze dziedziny [dmin,dmax].
-  // stat = {min, mean, max}. Pokazuje gdzie leży rozkład wartości + znacznik średniej.
   rangeBar(label, stat, dmin=0, dmax=1, color){
     const { p, rowH, gap, W } = this;
     const ctx = this.ctx;
@@ -9245,15 +9340,12 @@ class LabUI {
     const span = Math.max(0.0001, dmax - dmin);
     const barX = p + Math.floor((W - p*2) * 0.30);
     const barW = W - barX - p - 4;
-    // label
     ctx.fillStyle = this.T.dim;
     ctx.font = '11px "Inter",system-ui,sans-serif';
     ctx.textAlign = 'left';
     ctx.fillText(tx(String(label)).substring(0,18), p+4, y+15);
-    // tor
     ctx.fillStyle = UI_COLORS.barBg;
     ctx.beginPath(); ctx.roundRect(barX, y+5, barW, rowH-10, 3); ctx.fill();
-    // rozpiętość min→max
     const tMin  = Math.max(0,Math.min(1,(stat.min  - dmin)/span));
     const tMax  = Math.max(0,Math.min(1,(stat.max  - dmin)/span));
     const tMean = Math.max(0,Math.min(1,(stat.mean - dmin)/span));
@@ -9261,10 +9353,8 @@ class LabUI {
     ctx.globalAlpha = 0.35;
     ctx.beginPath(); ctx.roundRect(barX + barW*tMin, y+5, Math.max(2, barW*(tMax-tMin)), rowH-10, 3); ctx.fill();
     ctx.globalAlpha = 1;
-    // znacznik średniej
     ctx.fillStyle = this.T.text;
     ctx.fillRect(barX + barW*tMean - 1, y+3, 2, rowH-6);
-    // wartości min–max po prawej
     ctx.fillStyle = this.T.dim;
     ctx.font = '9px "JetBrains Mono",monospace';
     ctx.textAlign = 'right';
@@ -9815,13 +9905,7 @@ function bibliaExportTxt(){
   }).filter(Boolean);
 
   const txt  = lines.join('\n');
-  const blob = new Blob([txt], { type: 'text/plain' });
-  const url  = URL.createObjectURL(blob);
-  const a    = document.createElement('a');
-  a.href     = url;
-  a.download = `snie_biblia_${_frameCount}.txt`;
-  a.click();
-  URL.revokeObjectURL(url);
+  exportFile(txt, `snie_biblia_${_frameCount}.txt`, 'text/plain;charset=utf-8');
   setStatus(`Biblia · zapisano ${lines.length} wpisów`);
 }
 
@@ -10620,6 +10704,7 @@ async function fixWebmDuration(blob, durationMs){
 //    żeby zachować stały timeline filmu zamiast psuć metadata/scrubbing.
 const EXPORT_VIDEO_FPS = 30;
 const EXPORT_DUPLICATE_CAP = 3;
+const REC_AUTOSAVE_BYTES = 1_500_000_000;   // ~1.5GB — auto-stop+zapis przed limitem RAM przeglądarki
 const recState = {
   mode:      'idle',   // 'idle' | 'recording' | 'paused'
   recorder:  null,
@@ -10645,8 +10730,8 @@ function recElapsedMs(){
 }
 function recWallClockMs(){
   if(recState.mode === 'idle') return 0;
-  const total = Date.now() - recState._startMs;
-  const paused = recState._pausedMs + (recState.mode==='paused' ? Date.now()-recState._pausedAt : 0);
+  const total = performance.now() - recState._startMs;
+  const paused = recState._pausedMs + (recState.mode==='paused' ? performance.now()-recState._pausedAt : 0);
   return Math.max(0, total - paused);
 }
 function recElapsedStr(){
@@ -10680,60 +10765,46 @@ function recStart(){
   if(!('MediaRecorder' in window)){ alert('Brak MediaRecorder — użyj Chrome/Edge.'); return; }
 
   const W = canvas.width, H = canvas.height;
-  const bitrate = Math.round((W * H) / (1920 * 1080) * 160_000_000);
+  // bitrate: videoMbps przy 1080p, skalowany proporcjonalnie do liczby pikseli
+  const mbps = clamp(simState.videoMbps ?? 24, 1, 200);
+  const bitrate = Math.round((W * H) / (1920 * 1080) * mbps * 1_000_000);
 
   recState._canvas = Object.assign(document.createElement('canvas'), {width:W, height:H});
   recState._ctx    = recState._canvas.getContext('2d', {alpha:false, desynchronized:false});
   recState._stream = recState._canvas.captureStream(0);
   recState._track  = recState._stream.getVideoTracks()[0];
   recState.chunks  = [];
-  recState._fps = EXPORT_VIDEO_FPS;
+  recState._bytes  = 0;
+  recState._fps = clamp(simState.videoFps ?? EXPORT_VIDEO_FPS, 1, 120);
   recState._frameMs = 1000 / recState._fps;
   recState._frameCount = 0;
   recState._dupFrames = 0;
   recState._nextFrameAt = 0;
   recState._lastFrameTs = 0;
 
-  // ── Audio capture — wpinamy muzę do streama jeśli jest wczytana ────
+  // ── Audio capture — graf już zbudowany (ensureFileGraph/ensureMicGraph).
+  //    Rec tylko podłącza recDest do masterMixera. ──
   recState._hasAudio = false;
-  if(audioState.audioEl && audioState.isAnalyzed){
+  const wantFile = audioState.audioEl && audioState.isAnalyzed;
+  const wantMic  = micState.active && micState.source;
+  if(wantFile || wantMic){
     try {
-      if(!audioState._audioCtx){
-        audioState._audioCtx = new AudioContext();
-      }
-      // Chrome zawiesza AudioContext bez user gesture — wznawiamy
-      if(audioState._audioCtx.state === 'suspended'){
-        audioState._audioCtx.resume();
-      }
-      if(!audioState._audioDest){
-        const dest = audioState._audioCtx.createMediaStreamDestination();
-        if(!audioState._audioSrc){
-          const src = audioState._audioCtx.createMediaElementSource(audioState.audioEl);
-          src.connect(dest);
-          src.connect(audioState._audioCtx.destination);
-          audioState._audioSrc = src;
-        } else {
-          audioState._audioSrc.connect(dest);
-        }
-        audioState._audioDest = dest;
-      }
-      // Upewnij się że dest jest połączony
-      if(audioState._audioSrc && audioState._audioDest){
-        try { audioState._audioSrc.connect(audioState._audioDest); } catch(_){}
-      }
+      const ctx = ensureAudioCtx();
+      if(wantFile) ensureFileGraph();
+      if(wantMic)  ensureMicGraph();
+      const mixer = ensureAudioGraph();
+      // świeży recDest na każde nagranie; mixer pozostaje stały
+      audioState._audioDest = ctx.createMediaStreamDestination();
+      mixer.connect(audioState._audioDest);
       const audioTrack = audioState._audioDest.stream.getAudioTracks()[0];
       if(audioTrack){
         recState._stream.addTrack(audioTrack);
         recState._hasAudio = true;
-        console.log('[rec] Audio track added:', audioTrack.label);
-      } else {
-        console.warn('[rec] No audio tracks in dest stream');
+        console.log('[rec] Audio track added (plik:'+wantFile+' mic:'+wantMic+')');
       }
     } catch(e){
       console.warn('[rec] Audio capture setup failed:', e);
     }
-  } else {
-    console.log('[rec] No audio — audioEl:', !!audioState.audioEl, 'isAnalyzed:', audioState.isAnalyzed);
   }
 
   // MIME — z opus gdy jest audio
@@ -10751,20 +10822,33 @@ function recStart(){
   }
 
   recState.recorder = new MediaRecorder(recState._stream, {mimeType:mime, videoBitsPerSecond:bitrate});
-  recState.recorder.ondataavailable = e => { if(e.data?.size > 0) recState.chunks.push(e.data); };
+  recState.recorder.ondataavailable = e => {
+    if(e.data?.size > 0){
+      recState.chunks.push(e.data);
+      recState._bytes = (recState._bytes || 0) + e.data.size;
+      // Auto-save przed przebiciem limitu pamięci przeglądarki (~1.5GB bezpiecznie)
+      if(recState._bytes >= REC_AUTOSAVE_BYTES && recState.mode === 'recording'){
+        setStatus('Auto-zapis: limit pamięci — zatrzymuję i zapisuję nagranie');
+        recStop();
+      }
+    }
+  };
   recState.recorder.onstop = async () => {
+    // odłącz recDest od mixera — mixer zostaje (głośniki grają), dest świeży na kolejne nagranie
+    if(audioState._mixer && audioState._audioDest){
+      try { audioState._mixer.disconnect(audioState._audioDest); } catch(_){}
+    }
+    if(recState._cancelled){ recState._cancelled = false; return; }   // anulowane — nie zapisuj
     const ts         = Date.now();
-    const durationMs = recElapsedMs();
     const wallMs     = recWallClockMs();
+    const durationMs = wallMs > 0 ? wallMs : recElapsedMs();
     const seed       = SESSION_SEED.toString(16).toUpperCase();
     const name       = `latentspace_${seed}_${ts}`;
     const isMP4      = mime.startsWith('video/mp4');
     const ext        = isMP4 ? 'mp4' : 'webm';
     const rawBlob = new Blob(recState.chunks, {type:mime});
     const blob    = isMP4 ? rawBlob : await fixWebmDuration(rawBlob, durationMs);
-    const url     = URL.createObjectURL(blob);
-    Object.assign(document.createElement('a'), {href:url, download:`${name}.${ext}`}).click();
-    setTimeout(()=>URL.revokeObjectURL(url), 60_000);
+    exportFile(blob, `${name}.${ext}`, mime);
     if(simState.recSaveMeta){
       const meta = {
         name, seed, codec: mime,
@@ -10780,16 +10864,13 @@ function recStart(){
         simState:    JSON.parse(JSON.stringify(simState)),
         sessionLog:  JSON.parse(JSON.stringify(sessionLog)),
       };
-      const mjson = new Blob([JSON.stringify(meta, null, 2)], {type:'application/json'});
-      const murl  = URL.createObjectURL(mjson);
-      Object.assign(document.createElement('a'), {href:murl, download:`${name}.json`}).click();
-      setTimeout(()=>URL.revokeObjectURL(murl), 60_000);
+      exportFile(JSON.stringify(meta, null, 2), `${name}.json`, 'application/json');
     }
     recState._stream.getTracks().forEach(t => t.stop());
     recState.mode='idle'; recState.recorder=null; recState.chunks=[];
     recState._canvas=null; recState._ctx=null; recState._stream=null; recState._track=null;
   };
-  recState._startMs = Date.now();
+  recState._startMs = performance.now();
   recState._pausedMs = 0;
   recState._pausedAt = 0;
   recState.recorder.start(1000);
@@ -10815,215 +10896,114 @@ function recCopyFrame(now = performance.now()){
     recState._nextFrameAt = now + recState._frameMs;
   }
 }
-function recPause(){
-  if(recState.mode === 'recording'){
-    recState.recorder.pause(); recState._pausedAt = Date.now(); recState.mode = 'paused';
-  } else if(recState.mode === 'paused'){
-    const delta = Date.now() - recState._pausedAt;
-    recState._pausedMs += delta;
-    recState._nextFrameAt += delta;
-    recState.recorder.resume(); recState.mode = 'recording';
-  }
-}
 function recStop(){
   if(recState.mode === 'idle') return;
   recState.recorder.stop();
 }
+
+// Anuluj nagrywanie — zatrzymaj BEZ zapisu (porzuć chunki).
+function recCancel(){
+  if(recState.mode === 'idle') return;
+  recState._cancelled = true;
+  try { recState.recorder.stop(); } catch(_){}
+  recState.chunks = [];
+  recState._bytes = 0;
+  recState.mode = 'idle';
+  setStatus('Nagrywanie anulowane');
+}
+
+// Rozmiar dotychczas nagranego materiału (MB) i % limitu.
+function recSizeMB(){ return ((recState._bytes || 0) / 1048576).toFixed(1); }
+function recSizePct(){ return Math.min(100, Math.round((recState._bytes || 0) / REC_AUTOSAVE_BYTES * 100)); }
 
 // ══════════════════════════════════════════════════════════════════════
 // SESSION RECORDER — snapshoty simState + viewportu klatka po klatce
 // REC/STOP (bez pauzy). Pełny stan symulacji = wszystko co wpływa z
 // interfejsu. Eksport jako dyskietka .light (JSON), import wczytuje
 // pierwszą klatkę jako aktualny stan żywej symulacji.
+
 // ══════════════════════════════════════════════════════════════════════
-const sessionRec = {
-  mode:     'idle',    // 'idle' | 'recording'
-  states:   [],        // [{step, t, sim, view}, ...]
-  startMs:  0,
-  bytes:    0,         // szacunkowy rozmiar JSON w bajtach (UTF-8)
-  every:    1,         // snapshot co N klatek (na razie 1 = każda)
-  _counter: 0,
-};
-function sessionRecStart(){
-  if(sessionRec.mode !== 'idle') return;
-  // NIE KASUJEMY states — dokładamy. Timeline kontynuujemy od ostatniego zapisanego t,
-  // żeby wykres czasowy był monotoniczny między sesjami nagrywania.
-  const lastT = sessionRec.states.length > 0
-    ? sessionRec.states[sessionRec.states.length - 1].t
-    : 0;
-  sessionRec.startMs  = Date.now() - lastT;
-  sessionRec._counter = 0;
-  sessionRec.mode     = 'recording';
-  if(sessionRec.states.length > 0){
-    setStatus(`SESSION · dokładam do ${sessionRec.states.length} stanów`);
-  } else {
-    setStatus('SESSION · REC start');
+// EKSPORT — jedna brama do zapisu plików (wideo/png/txt/json). Zwraca {ok,filename}.
+// Pod API/skrypty: jeden punkt wejścia do "zapisz X".
+// ══════════════════════════════════════════════════════════════════════
+function exportFile(data, filename, mimeType){
+  try {
+    let blob;
+    if(data instanceof Blob) blob = data;
+    else if(typeof data === 'string') blob = new Blob([data], { type: mimeType || 'text/plain;charset=utf-8' });
+    else blob = new Blob([JSON.stringify(data, null, 2)], { type: mimeType || 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    if(typeof setStatus === 'function') setStatus('Zapisano: ' + filename);
+    return { ok: true, filename };
+  } catch(err){
+    console.warn('[export] błąd:', err);
+    if(typeof setStatus === 'function') setStatus('Błąd eksportu: ' + (err && err.message || err));
+    return { ok: false, filename, error: err };
   }
 }
-function sessionRecStop(){
-  if(sessionRec.mode !== 'recording') return;
-  sessionRec.mode = 'idle';
-  setStatus(`SESSION · stop · ${sessionRec.states.length} stanów · ${sessionRecMB()} MB`);
-}
-function sessionRecTick(){
-  // Wywoływane w głównej pętli PO submit GPU (razem z recCopyFrame).
-  if(sessionRec.mode !== 'recording') return;
-  sessionRec._counter++;
-  if(sessionRec._counter % sessionRec.every !== 0) return;
-  const snap = {
-    step: _simStep,
-    t:    Date.now() - sessionRec.startMs,
-    sim:  JSON.parse(JSON.stringify(simState)),
-    view: { scale, panX, panY, rotation, selectedLayer, selectedObserved },
-  };
-  // Szybki licznik rozmiaru — stringify snap'a (ASCII/UTF-8 ≈ bajty)
-  sessionRec.bytes += JSON.stringify(snap).length;
-  sessionRec.states.push(snap);
-}
-function sessionRecMB(){
-  return (sessionRec.bytes / 1048576).toFixed(2);
-}
-function sessionRecClear(){
-  sessionRec.states   = [];
-  sessionRec.bytes    = 0;
-  sessionRec._counter = 0;
-  setStatus('SESSION · wyczyszczono');
-}
+function exportStamp(){ return new Date().toISOString().replace(/[:T.]/g,'-').slice(0,19); }
+function exportSeedFrag(){ return (typeof sessionSeedHex === 'function') ? sessionSeedHex().slice(0,8) : 'session'; }
 
-// ── Dyskietka .light — eksport ────────────────────────────────────────
-// ── .light format helpers ────────────────────────────────────────────
+// ── Panel EKSPORTY — wszystkie kanały zapisu dostępne z techstacku ───
+function drawExportPanel(ui){
+  const recing = (typeof recState !== 'undefined') && recState.mode === 'recording';
 
-function sessionExportDark(){
-  if(sessionRec.states.length === 0){
-    setStatus('.light · brak stanów — zacznij od ⏺ REC w sekcji SESJA');
-    return;
+  if(ui.section('exp.grp.obraz', 'Obraz', UI_COLORS.acc)){
+    if(ui.buttonGroup([{ label: tx('Zdjęcie PNG'), icon: ICONS.camera }]) === 0) exportPng();
   }
 
-  const first = sessionRec.states[0];
-  const last  = sessionRec.states[sessionRec.states.length - 1];
-
-  const cassette = {
-    magic:      'tempolux.dark/1',
-    version:    2,
-    appVersion: '1.0',
-    seed:       SESSION_SEED,
-    createdAt:  new Date().toISOString(),
-    every:      sessionRec.every,
-    frames:     sessionRec.states.length,
-    durationMs: Math.max(0, (last?.t ?? 0) - (first?.t ?? 0)),
-    sessionLog: JSON.parse(JSON.stringify(sessionLog)),
-    states:     JSON.parse(JSON.stringify(sessionRec.states)),
-  };
-
-  const json = JSON.stringify(cassette);
-  const blob = new Blob([json], { type: 'application/json' });
-  const url  = URL.createObjectURL(blob);
-  const seed = SESSION_SEED.toString(16).toUpperCase();
-
-  Object.assign(document.createElement('a'), {
-    href: url,
-    download: `latentspace_1p0_session_${seed}_${Date.now()}.light`
-  }).click();
-
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
-  setStatus(`.dark 1.0 · zapisano ${cassette.frames} klatek · ${(json.length/1048576).toFixed(2)} MB`);
-}
-
-// ── Dyskietka .light — import ─────────────────────────────────────────
-function sessionImportDark(){
-  const inp = document.createElement('input');
-  inp.type = 'file';
-  inp.accept = '.light,application/json';
-
-  inp.onchange = async (e) => {
-    const file = e.target.files[0];
-    if(!file) return;
-
-    try {
-      const text = await file.text();
-      const cassette = JSON.parse(text);
-
-      if(!cassette || (cassette.magic !== 'tempolux.dark/1' && cassette.magic !== 'tempolux.light/2')){
-        alert('.light · obsługiwany jest wyłącznie format tempolux.dark/1');
-        return;
-      }
-      if(cassette.version !== 2){
-        alert('.light · niezgodna wersja formatu');
-        return;
-      }
-      if(!Array.isArray(cassette.states) || cassette.states.length < 1){
-        alert('.light · plik nie zawiera stanów');
-        return;
-      }
-
-      const first = cassette.states[0];
-      if(!first || !first.sim || !first.view){
-        alert('.light · pierwszy stan jest niekompletny');
-        return;
-      }
-
-      // twarde podstawienie sesji
-      sessionRec.states   = cassette.states;
-      sessionRec.every    = Number.isFinite(cassette.every) ? cassette.every : 1;
-      sessionRec.bytes    = text.length;
-      sessionRec._counter = 0;
-
-      // twarde podstawienie pełnego stanu 1.0
-      Object.assign(simState, JSON.parse(JSON.stringify(first.sim)));
-
-      // ── migracja: stare .light miały outerParticles + outerSensors osobno ──
-      // Jeśli plik nie ma `outer`, użyj outerParticles (fizyka cząstek była nadrzędna).
-      if (typeof simState.outer !== 'number' || !Number.isFinite(simState.outer)) {
-        simState.outer = (simState.outerParticles ?? simState.outerSensors ?? 0)|0;
-      }
-      // I tak ustaw oba aliasy do tej samej wartości — żeby cokolwiek pisze do nich nie psuło niczego
-      simState.outerParticles = simState.outer;
-      simState.outerSensors   = simState.outer;
-
-      // sanity dla bieżącej appki 1.0
-      if(!Array.isArray(simState.gases)) throw new Error('sim.gases must be an array');
-      if(simState.gases.length !== MAX_LAYERS){
-        throw new Error(`sim.gases must have exactly ${MAX_LAYERS} entries`);
-      }
-
-      scale            = Number.isFinite(first.view.scale) ? first.view.scale : scale;
-      panX             = Number.isFinite(first.view.panX) ? first.view.panX : panX;
-      panY             = Number.isFinite(first.view.panY) ? first.view.panY : panY;
-      rotation         = Number.isFinite(first.view.rotation) ? first.view.rotation : rotation;
-      selectedLayer    = Number.isInteger(first.view.selectedLayer) ? first.view.selectedLayer : selectedLayer;
-      selectedObserved = Number.isInteger(first.view.selectedObserved) ? first.view.selectedObserved : selectedObserved;
-
-      selectedLayer = clamp(selectedLayer, 0, Math.max(0, simState.layerCount - 1));
-      selectedObserved = clamp(selectedObserved, 0, Math.max(0, observed.particles.length - 1));
-
-      ensureGasStorage();
-      sanitizeGasParticleCounts();
-      sanitizeGoals();
-      simState.gases.forEach(g => ensureGasRules(g));
-      selectedGoal = Math.max(0, Math.min(selectedGoal, (simState.goals.length||1)-1));
-      if(device && goalPosBuffer && goalWeightBuffer) writeGoalData();
-      if(device && ruleBuffer) writeRuleData();
-      // Funkcja DNA per-gaz — odtwórz sloty z zapamiętanych wzorów
-      for(let _gi=0; _gi<simState.layerCount; _gi++){
-        const _g = simState.gases[_gi];
-        if(_g && _g.field && _g.field.source===1 && _g.field.fnExpr){
-          try { applyFunctionDNA(_g.field.fnExpr, _gi); } catch(_){}
-        }
-      }
-
-      _uiPending.rebuild = true;
-      // Po imporcie odśwież sloty drzew w sensorBuffer — gases mogą mieć tree.enabled
-      if(device && presetBuffer && sensorBuffer) writePresetBuffers();
-
-      const seedHex = (cassette.seed ?? 0).toString(16).toUpperCase();
-      setStatus(`.dark 1.0 · wczytano ${cassette.frames ?? cassette.states.length} klatek · seed ${seedHex}`);
-    } catch(err) {
-      console.error('[.light import]', err);
-      alert('.light · błąd parsowania: ' + err.message);
+  if(ui.section('exp.grp.wideo', 'Wideo', UI_COLORS.acc)){
+    const vAct = ui.buttonGroup(recing ? [
+      { label: tx('Stop'),   icon: ICONS.stopRec, danger: true },
+      { label: tx('Anuluj'), icon: ICONS.usun },
+    ] : [
+      { label: tx('Nagrywaj'), icon: ICONS.rec, active: false },
+    ]);
+    if(recing){
+      if(vAct === 0) recStop();
+      if(vAct === 1) recCancel();
+    } else {
+      if(vAct === 0) recStart();
     }
-  };
+    // live info podczas nagrywania
+    if(recing){
+      ui.display('Czas',   recElapsedStr());
+      ui.display('Rozmiar', recSizeMB() + ' MB');
+      ui.display('Limit',  recSizePct() + '% z ~1.5 GB');
+    }
+    ui.row('exp.fps', {
+      type:'number', label:'Klatki/s', min:12, max:60, step:1, unit:'integer',
+      fmt:v=>v+' fps', get:()=>simState.videoFps, set:v=>{ if(!recing) simState.videoFps = v; } });
+    ui.row('exp.mbps', {
+      type:'number', label:'Bitrate', min:1, max:120, step:1, unit:'integer',
+      fmt:v=>v+' Mbps', get:()=>simState.videoMbps, set:v=>{ if(!recing) simState.videoMbps = v; } });
+    ui.row('exp.meta', {
+      type:'list', label:'Metadane JSON', opts:['Nie','Tak'],
+      get:()=>simState.recSaveMeta?1:0, set:v=>{ simState.recSaveMeta=!!v; } });
+  }
 
-  inp.click();
+  if(ui.section('exp.grp.dane', 'Dane', UI_COLORS.acc)){
+    const dAct = ui.buttonGroup([
+      { label: tx('Biblia'),    icon: ICONS.zapisz },
+      { label: tx('Parametry'), icon: ICONS.zapisz },
+    ]);
+    if(dAct === 0 && typeof bibliaExportTxt === 'function') bibliaExportTxt();
+    if(dAct === 1){
+      try {
+        const rows = REG.dump ? REG.dump() : [];
+        const out = rows.map(r => `${r.id}\t${r.formatted ?? r.current}`);
+        exportFile(out.join('\n'), `snie-params-all-${exportSeedFrag()}-${exportStamp()}.txt`, 'text/plain;charset=utf-8');
+      } catch(e){ setStatus('Błąd eksportu params: '+(e.message||e)); }
+    }
+  }
+
+  if(ui.section('exp.grp.stan', 'Snapshot (POLSKIHEX)', UI_COLORS.dim)){
+    ui.label && ui.label('Zapis pełnego stanu ŚN1E jako POLSKIHEX — wkrótce');
+  }
 }
 
 function exportPng(){
@@ -11031,9 +11011,7 @@ function exportPng(){
   const ctx = tmp.getContext('2d', {alpha:true});
   exportDrawComposite(ctx, tmp.width, tmp.height);
   tmp.toBlob(blob => {
-    const url = URL.createObjectURL(blob);
-    const a   = Object.assign(document.createElement('a'), {href:url, download:`latentspace_${Date.now()}.png`});
-    a.click(); URL.revokeObjectURL(url);
+    exportFile(blob, `latentspace_${Date.now()}.png`, 'image/png');
   }, 'image/png');
 }
 
@@ -11363,9 +11341,11 @@ function drawParticlesPanel(ui){
   const obs = observed.particles;
 
   if(obs.length === 0){
-    ui.display('Brak obserwowanych', '');
-    ui.display('Dwuklik na cząstkę', '→ śledź');
-    ui.display('Backspace', '→ wyczyść');
+    if(ui.section('cp.empty', 'Obserwacja cząstki', ui.T.acc)){
+      ui.label && ui.label('Dwuklik na cząstkę → zacznij śledzić');
+      ui.label && ui.label('Backspace → wyczyść obserwowane');
+      ui.display('Śledzone', '0');
+    }
     return;
   }
 
@@ -11424,7 +11404,7 @@ function drawParticlesPanel(ui){
   const gasName = 'Gaz '+(op.gasLayer+1);
 
   // 3. Reszta paneli i statystyk
-  if(ui.section('cp.info','Tożsamość', opColor)){
+  if(ui.section('cp.info','Tożsamość cząstki', opColor)){
     ui.display('Indeks',   '#'+op.idx);
     ui.display('Warstwa',  gasName);
     ui.display('Pozycja',  L ? `${L.x.toFixed(3)}, ${L.y.toFixed(3)}` : '—');
@@ -11432,18 +11412,20 @@ function drawParticlesPanel(ui){
     ui.display('Prędkość', L ? speed.toFixed(5) : '—');
   }
 
-  if(ui.section('cp.vitals','Parametry', UI_COLORS.particle)){
+  if(ui.section('cp.vitals','Życie cząstki', UI_COLORS.particle)){
     if(L){
       ui.bar('Energia',   L.energy,    0, 1, UI_COLORS.positive);
+      ui.sparkline('Energia ~10s', L.energy, { samples:120, fixed:{min:0,max:1}, color: UI_COLORS.positive });
       ui.bar('Wiek',      L.age,       0, 6000, UI_COLORS.camera);
       ui.bar('Charakter', L.character, -1, 1, semanticValueColor(L.character));
+      ui.sparkline('Charakter ~10s', (L.character+1)/2, { samples:120, fixed:{min:0,max:1}, color: semanticValueColor(L.character) });
       ui.bar('Pamięć',    L.memory,    0, 1, UI_COLORS.session);
     } else {
-      ui.display('(oczekiwanie na GPU)', '');
+      ui.label && ui.label('Oczekiwanie na dane z GPU…');
     }
   }
 
-  if(ui.section('cp.trail','Kreska', UI_COLORS.particle)){
+  if(ui.section('cp.trail','Ślad cząstki', UI_COLORS.particle)){
     ui.row('slad.dlugosc', REG.params['slad.dlugosc']);
     ui.row('slad.grubosc', REG.params['slad.grubosc']);
     ui.row('slad.krycie', REG.params['slad.krycie']);
@@ -11642,22 +11624,16 @@ function drawAnalyticsPanel(ui){
 
 // ── Panel Debug — live stats ─────────────────────────────────────────
 function drawDebugPanel(ui){
-  ui.display('Cząstki',   debugStats.particles);
-  ui.display('FPS · ms',  debugStats.fps + ' fps · ' + debugStats.ms + ' ms');
-  ui.display('Zoom',      debugStats.zoom);
-  ui.display('Seed',      debugStats.seed);
-  ui.display('Log Δ',     debugStats.log);
-  if(debugStats.status && debugStats.status !== 'booting…'){
-    const s = String(debugStats.status);
-    ui.display('Status', s.length > 32 ? s.substring(0,30)+'…' : s);
+  if(ui.section('dbg.sys', 'System', ui.T.dim)){
+    ui.display('Cząstki',   debugStats.particles);
+    ui.display('FPS · ms',  debugStats.fps + ' fps · ' + debugStats.ms + ' ms');
+    ui.display('Seed',      debugStats.seed);
+    ui.display('Log Δ',     debugStats.log);
+    if(debugStats.status && debugStats.status !== 'booting…'){
+      const s = String(debugStats.status);
+      ui.display('Status', s.length > 32 ? s.substring(0,30)+'…' : s);
+    }
   }
-  ui.row('dbg.recMeta', {
-    label: 'Meta z filmem',
-    type: 'list',
-    opts: ['✕', '✓'],
-    get: () => simState.recSaveMeta ? 1 : 0,
-    set: (v) => { simState.recSaveMeta = v === 1; },
-  });
 }
 
 function drawControlsPanel(ui){
@@ -11694,32 +11670,6 @@ function drawSensorBigPanel(ui){
 }
 
 // ── SESSION panel content ─────────────────────────────────────────────
-function drawSessionPanel(ui){
-  const mode      = sessionRec.mode;
-  const hasStates = sessionRec.states.length > 0;
-  const isRec     = mode === 'recording';
-
-  // ── Pełnia — ciemna materia, pełny stan GPU ───────────────────────────
-  if(ui.section('ses.dark', 'Pełnia .dark', UI_COLORS.text)){
-    const actD = ui.buttonGroup([
-      { label: isRec ? 'Stop' : 'Nagraj',
-        icon: isRec ? ICONS.stopRec : ICONS.rec,
-        active: isRec, activeColor: '#ef4444', danger: isRec },
-      { label: 'Zapisz', icon: ICONS.zapisz, disabled: !hasStates },
-      { label: 'Wczytaj', icon: ICONS.wczytaj },
-      { label: 'Wyczyść', icon: ICONS.usun,
-        disabled: !hasStates || isRec, danger: true },
-    ]);
-    if(actD === 0){ if(isRec) sessionRecStop(); else sessionRecStart(); }
-    if(actD === 1 && hasStates) sessionExportDark();
-    if(actD === 2) sessionImportDark();
-    if(actD === 3 && hasStates && !isRec){
-      if(confirm('Wyczyścić z pamięci RAM?')) sessionRecClear();
-    }
-    ui.display('Stanów', sessionRec.states.length);
-    ui.display('Pamięć', sessionRecMB() + ' MB');
-  }
-}
 
 // ── Lazy init windows once uiCanvas dimensions are known ──────────────
 function ensureWins(){
@@ -11877,6 +11827,18 @@ function ensureWins(){
     icon: ICONS.debog,
     color: UI_COLORS.debug,
     content: (ui)=>{ ui.display('Przeniesione', 'Obserwacja › Debóg'); },
+    visible: false,
+    collapsed: false
+  }));
+
+  winManager.add(new FloatWin({
+    id: 'export',
+    x: 390, y: 380,
+    title: tx('Eksporty'),
+    icon: ICONS.zapisz,
+    color: UI_COLORS.acc,
+    w: LAYOUT.winW,
+    content: drawExportPanel,
     visible: false,
     collapsed: false
   }));
@@ -12065,6 +12027,12 @@ function drawAudioPanel(ui){
   });
   ui.row('audio.glowne.powiaz', REG.params['audio.glowne.powiaz']);
   ui.row('audio.glowne.sila',     REG.params['audio.glowne.sila']);
+  ui.row('audio.master', {
+    type:'number', label:'Master plik', min:0, max:100, step:1, unit:'integer',
+    fmt:v=>v+'%', get:()=>audioState.master, set:v=>{
+      audioState.master = v;
+      if(audioState._fileGain) audioState._fileGain.gain.value = clamp(v/100,0,1);
+    } });
   ui.row('audio.glowne.wygladzenie',    REG.params['audio.glowne.wygladzenie']);
   ui.row('audio.glowne.onsetNuta',    REG.params['audio.glowne.onsetNuta']);
 
@@ -12132,10 +12100,16 @@ function drawAudioPanel(ui){
 
     ui.row('audio.mic.master', {
       type:'number', label:'Master mic', min:0, max:100, step:1, unit:'integer',
-      fmt:v=>v+'%', get:()=>micState.master, set:v=>{ micState.master = v; } });
+      fmt:v=>v+'%', get:()=>micState.master, set:v=>{
+        micState.master = v;
+        if(micState._recGain) micState._recGain.gain.value = clamp(v/100,0,1);
+      } });
     ui.row('audio.mic.sila', {
       type:'number', label:'Siła efektów', min:0, max:1000, step:10, unit:'multiplier',
       fmt:v=>v+'%', get:()=>micState.strength, set:v=>{ micState.strength = v; } });
+    ui.row('audio.mic.gate', {
+      type:'number', label:'Próg (gate)', min:0, max:50, step:1, unit:'integer',
+      fmt:v=>v===0?'off':v+'‰', get:()=>micState.gate, set:v=>{ micState.gate = v; } });
 
     if(micState.active){
       const m = micState.norm;
@@ -12991,17 +12965,10 @@ qcInput.addEventListener('keydown', (e)=>{
             }
           }
           try {
-            const blob = new Blob([out.join('\n')], {type:'text/plain;charset=utf-8'});
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            const seedFrag = sessionSeedHex().slice(0,8);
-            const stamp = new Date().toISOString().replace(/[:T.]/g,'-').slice(0,19);
-            const tag = scope.replace(/\?/g,'q');   // ? → q, ?? → qq...
-            a.href = url;
-            a.download = `snie-params-${tag}-${seedFrag}-${stamp}.txt`;
-            document.body.appendChild(a); a.click(); document.body.removeChild(a);
-            setTimeout(()=>URL.revokeObjectURL(url), 1000);
-            _qcPushDirect(`✓ Wyeksportowano ${scope}: ${a.download} (${rows.length} params)`, 'header');
+            const tag = scope.replace(/\?/g,'q');
+            const fname = `snie-params-${tag}-${exportSeedFrag()}-${exportStamp()}.txt`;
+            exportFile(out.join('\n'), fname, 'text/plain;charset=utf-8');
+            _qcPushDirect(`✓ Wyeksportowano ${scope}: ${fname} (${rows.length} params)`, 'header');
           } catch(err){
             _qcPushDirect(`Błąd eksportu ${scope}: ${err.message||err}`, 'err');
           }
@@ -13029,18 +12996,9 @@ qcInput.addEventListener('keydown', (e)=>{
             const txt = child.textContent || '';
             lines.push(txt);
           }
-          const blob = new Blob([lines.join('\n')], {type:'text/plain;charset=utf-8'});
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          const seedFrag = (typeof sessionSeedHex === 'function') ? sessionSeedHex().slice(0,8) : 'session';
-          const stamp = new Date().toISOString().replace(/[:T.]/g,'-').slice(0,19);
-          a.href = url;
-          a.download = `snie-konsola-${seedFrag}-${stamp}.txt`;
-          document.body.appendChild(a);
-          a.click();
-          document.body.removeChild(a);
-          setTimeout(()=>URL.revokeObjectURL(url), 1000);
-          _qcPushDirect(`✓ Wyeksportowano log: ${a.download} (${lines.length} linii)`, 'header');
+          const fname = `snie-konsola-${exportSeedFrag()}-${exportStamp()}.txt`;
+          exportFile(lines.join('\n'), fname, 'text/plain;charset=utf-8');
+          _qcPushDirect(`✓ Wyeksportowano log: ${fname} (${lines.length} linii)`, 'header');
         } catch(err){
           _qcPushDirect(`Błąd eksportu: ${err.message || err}`, 'err');
         }
@@ -13570,7 +13528,6 @@ function drawCodePanel(ui){
 function drawToolsPanel(ui){
   drawControlsPanel(ui);
   drawCameraPanel(ui);
-  drawSessionPanel(ui);
 }
 
 // Panel Audio (reaktywność: wczytanie pliku, FFT, BPM, onset)
@@ -13640,6 +13597,7 @@ function drawSidebarContent(ui){
     {id:'audio',     icon: ICONS.icoAudio},       // Audio
     {id:'terminal',  icon: ICONS.icoTerminal},    // Kod
     {id:'controls',  icon: ICONS.sterowanie},     // Narzędzia
+    {id:'export',    icon: ICONS.zapisz},          // Eksporty
     {id:'ui',        icon: ICONS.light},          // UI (meta-interfejs)
   ];
 
@@ -13726,12 +13684,9 @@ function drawBottomBarContent(ui){
     h.dot(dotColor);
     
     // Sztywne wymiary dla tekstu (ok. 36px dla czasu i 48px dla danych)
-    h.fixedText(recElapsedStr(), 40, { bold: true, dim: rm === 'paused' });
-    h.fixedText(recMB() + ' MB', 50, { small: true, dim: true });
-    
-    const pW = 38;
-    if(h.pill(rm === 'recording' ? ICONS.pause : ICONS.play, '', pW, rm === 'paused', h.hovAt(pW), '#fbbf24')) recPause();
-    
+    h.fixedText(recElapsedStr(), 40, { bold: true });
+    h.fixedText(recSizeMB() + ' MB', 50, { small: true, dim: true });
+
     const sW = 38;
     if(h.pill(ICONS.stopRec, '', 36, false, h.hovAt(36), '#c04040')) recStop();
   }
@@ -13784,8 +13739,6 @@ function drawCanvasUI(){
     const gasWin = winManager.get('gas');
     if(gasWin) gasWin.color = simState.gases[selectedLayer].color || UI_COLORS.gas;
     syncBigSensorWindow();
-    const sessionWin = winManager.get('session');
-    if(sessionWin) sessionWin.title = `Sesja    ${sessionRec.states.length}`;
     winManager.render(uiCtx);
 
     // PPM w pustym obszarze symulatora (poza wszystkimi oknami) → menu ogólne.
@@ -14709,7 +14662,6 @@ function frame(t){
     anaSampleSchedule(encoder);
     device.queue.submit([encoder.finish()]);
     recCopyFrame(t); // tylko po submicie — gotowa klatka GPU
-    sessionRecTick(); // snapshot simState/view jeśli SESSION RECORDER aktywny
     readTrailIndex = currentRead;
     if(hasPointLayers) amandaStartMapAsync();
     observeStartMapAsync();
