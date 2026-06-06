@@ -2128,6 +2128,19 @@ function micRuntimeTick(){
   micComputeNorm();
 }
 
+// Mic steruje symulacją przez własne więzi (ten sam silnik applyWiez co audio).
+function micApplyToSim(){
+  if(!micState.active || !micState.driveEnabled) return;
+  const sila = clamp(micState.strength / 100, 0, 10);
+  const tg = micState.targetGas, lc = simState.layerCount;
+  for(const w of micState.wiezi){
+    if(!w.on) continue;
+    if(w.mode === 'cycle') continue;
+    applyWiez(w, sila, tg, lc);
+  }
+  layersDirty = true;
+}
+
 // ══════════════════════════════════════════════════════════════════════
 // WIĘŹ — uniwersalny backend param→param (źródło steruje celem)
 // Fundament: audio (teraz), node'y i reguły (1.2). Źródło daje znormalizowaną
@@ -14573,7 +14586,6 @@ function randomizeEmitters(){
 }
 
 function frame(t){
- try {
   // ── GPU frame counter — zawsze rośnie, nie zależy od pauzy ───────────
   _gpuFrameCount++;
   const dt = Math.min(0.05, lastTime ? (t-lastTime)/1000 : 1/60); lastTime = t;
@@ -14731,17 +14743,7 @@ function frame(t){
   // flush deferred UI actions (called outside drawCanvasUI to avoid re-entrancy)
   if(_uiPending.rebuild){ _uiPending.rebuild=false; rebuild(); }
   if(_uiPending.randomize){ _uiPending.randomize=false; randomizeEmitters(); }
- } catch(err){
-  // Wyjątek w klatce NIE może zabić pętli rAF (inaczej apka zamarza, częste na mobile
-  // gdzie nie widać konsoli). Logujemy raz do statusu i lecimy dalej.
-  if(!frame._errShown){
-    frame._errShown = true;
-    try { setStatus('Błąd klatki: ' + (err && err.message || err)); } catch(_){}
-    console.error('[frame] uncaught:', err);
-  }
- } finally {
   requestAnimationFrame(frame);
- }
 }
 
 function updateDnaDots(){
