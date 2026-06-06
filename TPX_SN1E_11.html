@@ -1960,8 +1960,69 @@ function audioUnloadFile(){
   setStatus('Audio · plik usunięty');
 }
 
+// ══════════════════════════════════════════════════════════════════════
+// AUDIO GRAPH — stały graf WebAudio budowany raz. Źródła (plik, mic) →
+// własne gainy → masterMixer → głośniki (zawsze) + recDest (przy nagrywaniu).
+// createMediaElementSource jest jednorazowy, więc graf żyje od pierwszego play.
+// Fundament pod 1.2: dodanie źródła = jedna linia .connect(masterMixer).
+// ══════════════════════════════════════════════════════════════════════
+function ensureAudioCtx(){
+  if(!audioState._audioCtx){
+    audioState._audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  }
+  if(audioState._audioCtx.state === 'suspended') audioState._audioCtx.resume();
+  return audioState._audioCtx;
+}
+
+function ensureAudioGraph(){
+  const ctx = ensureAudioCtx();
+  // masterMixer — wspólny węzeł zbiorczy (stereo), zawsze → głośniki
+  if(!audioState._mixer){
+    const mixer = ctx.createGain();
+    mixer.channelCount = 2;
+    mixer.channelCountMode = 'explicit';
+    mixer.channelInterpretation = 'speakers';
+    mixer.connect(ctx.destination);
+    audioState._mixer = mixer;
+  }
+  return audioState._mixer;
+}
+
+// Podłącz plik do grafu (raz — createMediaElementSource jednorazowy).
+function ensureFileGraph(){
+  if(!audioState.audioEl) return;
+  const ctx = ensureAudioCtx();
+  const mixer = ensureAudioGraph();
+  if(!audioState._audioSrc){
+    audioState._audioSrc = ctx.createMediaElementSource(audioState.audioEl);
+    audioState._fileGain = ctx.createGain();
+    audioState._audioSrc.connect(audioState._fileGain);
+    audioState._fileGain.connect(mixer);
+  }
+  audioState._fileGain.gain.value = clamp((audioState.master ?? 100)/100, 0, 1);
+}
+
+// Podłącz mic do grafu — mono→stereo przez ChannelMerger (jawny upmix do L+R).
+function ensureMicGraph(){
+  if(!micState.source) return;
+  const ctx = ensureAudioCtx();
+  const mixer = ensureAudioGraph();
+  if(!micState._recGain){
+    micState._recGain = ctx.createGain();
+    // ChannelMerger: jeden mono kanał → oba wyjścia (L, R) = środek, nie tylko lewy
+    const merger = ctx.createChannelMerger(2);
+    micState.source.connect(merger, 0, 0);   // mono → L
+    micState.source.connect(merger, 0, 1);   // mono → R
+    merger.connect(micState._recGain);
+    micState._recGain.connect(mixer);
+    micState._merger = merger;
+  }
+  micState._recGain.gain.value = clamp((micState.master ?? 100)/100, 0, 1);
+}
+
 function audioPlay(){
   if(!audioState.audioEl) return;
+  ensureFileGraph();
   audioState.audioEl.play();
   audioState.isPlaying = true;
 }
@@ -2059,6 +2120,7 @@ async function micStart(){
     micState._re      = new Float32Array(analyser.fftSize);
     micState._im      = new Float32Array(analyser.fftSize);
     micState.active   = true;
+    ensureMicGraph();   // podłącz mic do stałego grafu (stereo merger → recGain → mixer)
     return true;
   } catch(err){
     setStatus('Mikrofon · błąd: ' + (err && err.message || err));
@@ -10680,71 +10742,29 @@ function recStart(){
   recState._nextFrameAt = 0;
   recState._lastFrameTs = 0;
 
-  // ── Audio capture — miks PLIK + MIKROFON do streama (master-gainy per kanał) ──
+  // ── Audio capture — graf już zbudowany (ensureFileGraph/ensureMicGraph).
+  //    Rec tylko podłącza recDest do masterMixera. ──
   recState._hasAudio = false;
   const wantFile = audioState.audioEl && audioState.isAnalyzed;
   const wantMic  = micState.active && micState.source;
-  console.log('[rec] audio mix — plik:', wantFile, 'mic:', wantMic);
   if(wantFile || wantMic){
     try {
-      if(!audioState._audioCtx){ audioState._audioCtx = new AudioContext(); }
-      if(audioState._audioCtx.state === 'suspended'){ audioState._audioCtx.resume(); }
-      const ctx = audioState._audioCtx;
-      // Zawsze świeży dest na każde nagranie (stary mógł mieć odłączone węzły)
+      const ctx = ensureAudioCtx();
+      if(wantFile) ensureFileGraph();
+      if(wantMic)  ensureMicGraph();
+      const mixer = ensureAudioGraph();
+      // świeży recDest na każde nagranie; mixer pozostaje stały
       audioState._audioDest = ctx.createMediaStreamDestination();
-      const dest = audioState._audioDest;
-
-      // MIKSER — wymusza stereo (speakers upmix), oba kanały sumują się poprawnie.
-      // Bez tego: mono mic ląduje tylko w L, a dwa źródła do dest mogą się gryźć.
-      const mixer = ctx.createGain();
-      mixer.channelCount = 2;
-      mixer.channelCountMode = 'explicit';
-      mixer.channelInterpretation = 'speakers';
-      mixer.connect(dest);
-      audioState._mixer = mixer;
-
-      // PLIK → fileGain(master pliku) → mixer + głośniki
-      if(wantFile){
-        if(!audioState._audioSrc){
-          audioState._audioSrc = ctx.createMediaElementSource(audioState.audioEl);
-        }
-        if(!audioState._fileGain){ audioState._fileGain = ctx.createGain(); }
-        try { audioState._audioSrc.disconnect(); } catch(_){}
-        try { audioState._fileGain.disconnect(); } catch(_){}
-        audioState._audioSrc.connect(audioState._fileGain);
-        audioState._fileGain.connect(mixer);
-        audioState._fileGain.connect(ctx.destination);
-        audioState._fileGain.gain.value = clamp((audioState.master ?? 100)/100, 0, 1);
-      }
-
-      // MIKROFON → recGain → upmix stereo → mixer (głośniki tylko gdy monitorOut)
-      if(wantMic){
-        if(!micState._recGain){ micState._recGain = ctx.createGain(); }
-        try { micState._recGain.disconnect(); } catch(_){}
-        try { micState.source.disconnect(micState._recGain); } catch(_){}
-        // upmix mono→stereo: recGain z interpretacją speakers wrzuca mono do obu kanałów
-        micState._recGain.channelCount = 2;
-        micState._recGain.channelCountMode = 'explicit';
-        micState._recGain.channelInterpretation = 'speakers';
-        micState.source.connect(micState._recGain);
-        micState._recGain.connect(mixer);
-        if(micState.monitorOut) micState._recGain.connect(ctx.destination);
-        micState._recGain.gain.value = clamp((micState.master ?? 100)/100, 0, 1);
-      }
-
-      const audioTrack = dest.stream.getAudioTracks()[0];
+      mixer.connect(audioState._audioDest);
+      const audioTrack = audioState._audioDest.stream.getAudioTracks()[0];
       if(audioTrack){
         recState._stream.addTrack(audioTrack);
         recState._hasAudio = true;
         console.log('[rec] Audio track added (plik:'+wantFile+' mic:'+wantMic+')');
-      } else {
-        console.warn('[rec] No audio tracks in dest stream');
       }
     } catch(e){
       console.warn('[rec] Audio capture setup failed:', e);
     }
-  } else {
-    console.log('[rec] No audio — plik:', wantFile, 'mic:', wantMic);
   }
 
   // MIME — z opus gdy jest audio
@@ -10774,6 +10794,10 @@ function recStart(){
     }
   };
   recState.recorder.onstop = async () => {
+    // odłącz recDest od mixera — mixer zostaje (głośniki grają), dest świeży na kolejne nagranie
+    if(audioState._mixer && audioState._audioDest){
+      try { audioState._mixer.disconnect(audioState._audioDest); } catch(_){}
+    }
     if(recState._cancelled){ recState._cancelled = false; return; }   // anulowane — nie zapisuj
     const ts         = Date.now();
     const wallMs     = recWallClockMs();
