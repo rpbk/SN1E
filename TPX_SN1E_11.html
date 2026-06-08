@@ -3435,12 +3435,15 @@ function renderGasPreviewCPU(gi, targetCanvas) {
   const distScale = sensorScale / Math.max(W, H) * (SENSOR_UNIT_PX);
 
   // ── inicjalizacja cząstek ───────────────────────────────────────
+  // Lokalny RNG (NIE globalny _rng): podgląd bywa wołany w dowolnym momencie i nie może
+  // konsumować deterministycznego strumienia symulacji. Daje też stabilne miniaturki per gaz.
+  const _prng = makeSeededRNG(SESSION_SEED ^ ((gi + 1) * 0x85ebca6b));
   const px = new Float32Array(N), py = new Float32Array(N);
   const hdx = new Float32Array(N), hdy = new Float32Array(N);
   for (let i = 0; i < N; i++) {
-    px[i] = g.emitter.x + (Math.random()-0.5)*0.15;
-    py[i] = g.emitter.y + (Math.random()-0.5)*0.15;
-    const a = Math.random() * Math.PI * 2;
+    px[i] = g.emitter.x + (_prng()-0.5)*0.15;
+    py[i] = g.emitter.y + (_prng()-0.5)*0.15;
+    const a = _prng() * Math.PI * 2;
     hdx[i] = Math.cos(a); hdy[i] = Math.sin(a);
   }
 
@@ -4069,12 +4072,14 @@ function writeTreePresetSlot(gi){
 }
 
 function buildParticles(count, layers) {
-  // Reset RNG do deterministycznego stanu przed każdą inicjalizacją
-  _rng = makeSeededRNG(SESSION_SEED ^ (layers * 0x9e3779b9));
+  // Determinizm: każdy gaz dostaje WŁASNY strumień RNG zależny tylko od (seed, indeks gazu).
+  // → pozycja cząstki (gaz li, k) = f(seed, li, k), niezależnie od liczby cząstek innych gazów.
+  //   "Obsada pod salę": ten sam seed → ta sama k-ta cząstka gazu li, jakkolwiek liczna reszta.
   const out = new Float32Array(count * PARTICLE_FLOATS);
   let idx = 0;
-  
+
   for (let li = 0; li < layers; li++) {
+    _rng = makeSeededRNG(SESSION_SEED ^ ((li + 1) * 0x9e3779b9));
     const g = simState.gases[li];
     const gasCount = getGasParticleCount(li);
     
