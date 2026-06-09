@@ -3567,7 +3567,7 @@ function amandaStartMapAsync(){
       const raw = new Float32Array(amandaReadBuf.getMappedRange().slice(0));
       amandaReadBuf.unmap();
       amandaGPU.readPending = false;
-      if(simState.amandaMode) amandaGPU.pending = raw; // hand off to frame()
+      amandaGPU.pending = raw; // ZAWSZE — sync emitera niezależny od amandaMode (decyzje gated w apply)
     }).catch(()=>{ amandaGPU.readPending = false; });
   }
 
@@ -3836,12 +3836,19 @@ function pickParticle(clientX, clientY){
   }).catch(()=>{});
 }
 
-function amandaApplyPending(){
-  // particle 0..layerCount-1 ARE the emitters — GPU moves them, no position sync needed
-  // CPU only handles DNA state changes based on what the emitter sensed
-  if(!amandaGPU.pending || !simState.amandaMode) return;
-  const raw = amandaGPU.pending;
-  amandaGPU.pending = null;
+function syncEmitterPositions(raw){
+  // Pozycja emitera z GPU → overlay (g.emitter), dla WSZYSTKICH gazów, niezależnie od amandaMode.
+  for(let li=0; li<simState.layerCount; li++){
+    if(dragMode==='emitter' && li===dragEmitGi) continue; // strażnik: nie nadpisuj emitera ciągniętego myszą
+    const g = simState.gases[li];
+    const base2 = (MAX_LAYERS + li) * 4;
+    if(raw[base2] !== undefined){
+      const _gs = clampToWorld(raw[base2+0], raw[base2+1]); g.emitter.x = _gs.x; g.emitter.y = _gs.y;
+    }
+  }
+}
+// Decyzje Amandy (bits/DNA/sensor/życie) — sterowane sygnałem z sensora emitera. Wołane tylko gdy amandaMode.
+function amandaApplyDecisions(raw){
   const interval = simState.amandaIntervalFrames || 0;
   let dirty = false;
   for(let li=0; li<simState.layerCount; li++){
@@ -3892,15 +3899,14 @@ function amandaApplyPending(){
       dirty = true;
     }
   }
-  // sync JS overlay positions from GPU particle actual pos
-  for(let li=0; li<simState.layerCount; li++){
-    const g = simState.gases[li];
-    const base2 = (MAX_LAYERS + li) * 4;
-    if(raw[base2] !== undefined){
-      const _gs = clampToWorld(raw[base2+0], raw[base2+1]); g.emitter.x = _gs.x; g.emitter.y = _gs.y;
-    }
-  }
   if(dirty){ writeLayerData(false); updateSensorViz(); }
+}
+// Wejście z pętli klatki: sync emitera ZAWSZE; decyzje Amandy tylko w trybie Amandy.
+function amandaApplyPending(){
+  if(!amandaGPU.pending) return;
+  const raw = amandaGPU.pending; amandaGPU.pending = null;
+  syncEmitterPositions(raw);
+  if(simState.amandaMode) amandaApplyDecisions(raw);
   renderOverlay();
 }
 
@@ -5707,19 +5713,20 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32) -> vec4f 
 @compute @workgroup_size(${MAX_LAYERS})
 fn amandaStep(@builtin(global_invocation_id) gid: vec3u) {
   let li = gid.x;
-  if (f32(li) >= sim.layerCount) { amandaOut[li] = vec4f(0.0); return; }
+  if (f32(li) >= sim.layerCount) { amandaOut[li] = vec4f(0.0); amandaOut[li + ${MAX_LAYERS}u] = vec4f(0.0); return; }
+
+  let emitterIndex = u32(max(layers[li].rel.w, 0.0));
+  let emitter = particles[emitterIndex];
+  let pos     = emitter.pos;
+  amandaOut[li + ${MAX_LAYERS}u] = vec4f(pos.x, pos.y, 0.0, 0.0);  // pozycja emitera ZAWSZE (sync overlay, niezależnie od sensorów)
 
   if (layers[li].senseInfo.y < 0.5) {
     amandaOut[li] = vec4f(0.0, 0.0, -1.0, 0.0);
     return;
   }
-  let emitterIndex = u32(max(layers[li].rel.w, 0.0));
-  let emitter = particles[emitterIndex];
-  let pos     = emitter.pos;
   let heading = emitter.vel;
   let result  = evaluateSampler(pos, heading, li, f32(li) * 17.123);
   amandaOut[li] = result;
-  amandaOut[li + ${MAX_LAYERS}u] = vec4f(pos.x, pos.y, 0.0, 0.0);  // actual emitter pos for overlay sync
 
 }
 `; }
@@ -13837,6 +13844,10 @@ function drawUiPanel(ui){
     ui.row('ui.paleta.jasnosc',  REG.params['ui.paleta.jasnosc']);
     ui.display(tx('Tryb edytowany'), themeState.dark ? tx('Ciemny') : tx('Jasny'));
   }
+  if(ui.section('gizma', 'Gizma', UI_COLORS.controls)){
+    ui.row('ui.gizmo.emiter', REG.params['ui.gizmo.emiter']);
+    ui.row('ui.gizmo.drzewo', REG.params['ui.gizmo.drzewo']);
+  }
 }
 
 function drawSidebarContent(ui){
@@ -14014,6 +14025,108 @@ function drawCanvasUI(){
 }
 
 
+// ── PODSYSTEM GIZM OVERLAY ──────────────────────────────────────────────────
+// Jedno miejsce definicji gizm rysowanych NA symulacji. Każde gizmo: widoczność
+// (globalna lub 3-stanowa per-gaz: WSZYSTKIE/WYBRANY/ŻADEN) + funkcja rysująca
+// (własna jak drawEmiterGizmo, lub delegowana do istniejącej funkcji).
+const GIZMO_VIS = ['all','selected','none'];
+const GIZMO_VIS_LABELS = ['WSZYSTKIE','WYBRANY','ŻADEN'];
+const GIZMOS = {};
+function regGizmo(def){ GIZMOS[def.id] = Object.assign({ perGas:false, vis:'all', visible:true, draw:()=>{} }, def); return GIZMOS[def.id]; }
+function gizmoVisibleForGas(giz, gi){
+  if(!giz || giz.vis==='none') return false;
+  if(giz.vis==='selected') return gi===selectedLayer;
+  return true; // 'all'
+}
+// Per-gaz API „na zawołanie": tryb 3-stanowy + skróty.
+function setGizmoVis(id, mode){ if(GIZMOS[id] && GIZMO_VIS.includes(mode)){ GIZMOS[id].vis = mode; renderOverlay(); } }
+function showAllEmitters(){ setGizmoVis('emiter','all'); }
+function hideAllEmitters(){ setGizmoVis('emiter','none'); }
+
+// Rdzeń rysunku emitera — bezstanowy (ctx + pozycja ekranowa + styl), reużywalny w podglądzie.
+function drawEmiterGizmo(ctx, sx, sy, opt){
+  const isPoint=opt.isPoint, active=opt.active, dpr=opt.dpr||1;
+  const alpha = isPoint ? (active?'':'88') : (active?'55':'33');
+  ctx.strokeStyle = opt.color + alpha;
+  ctx.lineWidth   = isPoint ? 2*dpr : 1*dpr;
+  if(!isPoint) ctx.setLineDash([4*dpr, 4*dpr]);
+  const r = isPoint ? 10*dpr : 7*dpr;
+  ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI*2); ctx.stroke();
+  const arm = isPoint ? 14*dpr : 10*dpr;
+  ctx.beginPath(); ctx.moveTo(sx-arm,sy); ctx.lineTo(sx+arm,sy); ctx.moveTo(sx,sy-arm); ctx.lineTo(sx,sy+arm); ctx.stroke();
+  if(!isPoint) ctx.setLineDash([]);
+}
+// Drzewo sensora wokół emitera gazu gi — overlay-specyficzne (worldToScreen + scale).
+function drawSensorTreeGizmo(gi, ctx, dpr){
+  const g = simState.gases[gi];
+  const walk = buildTreeWalk(g.sampler.tree);
+  if(!walk) return;
+  const sensorScale = Math.max(0.05, g.sampler.sensorScale || 1);
+  const hx = g.emitter.vx || 0.001, hy = g.emitter.vy || 0;
+  const hlen = Math.hypot(hx, hy) || 1;
+  const hdx = hx/hlen, hdy = hy/hlen;
+  const cpx = Math.min(overlayCanvas.width, overlayCanvas.height) * (scale||1);
+  const worldFromPx = (cpx > 0) ? 1.0 / cpx : 0.001;
+  const project = (lx, ly, copyIdx, totalCopies)=>{
+    if(totalCopies > 1){
+      const phi = 2 * Math.PI * copyIdx / totalCopies;
+      const cphi = Math.cos(phi), sphi = Math.sin(phi);
+      const nx = lx*cphi - ly*sphi;
+      const ny = lx*sphi + ly*cphi;
+      lx = nx; ly = ny;
+    }
+    const wx = (lx * hdx - ly * hdy) * worldFromPx * sensorScale;
+    const wy = (lx * hdy + ly * hdx) * worldFromPx * sensorScale;
+    return worldToScreen(g.emitter.x + wx, g.emitter.y + wy);
+  };
+  const N = Math.max(1, Math.min(16, walk.copies|0));
+  const drawTree = (copyIdx)=>{
+    const hue = (copyIdx * 360 / Math.max(1, N)) | 0;
+    const colMain = `hsla(${hue},85%,60%,0.55)`;
+    const colDim  = `hsla(${hue},60%,45%,0.30)`;
+    const colNode = `hsla(${hue},85%,60%,0.9)`;
+    const colNodeDim = `hsla(${hue},60%,45%,0.55)`;
+    ctx.lineWidth = 1*dpr;
+    for(let i=0;i<walk.total;i++){
+      const L=2*i+1, R=2*i+2;
+      if(L>=walk.total) break;
+      const lvlChild = Math.floor(Math.log2(L+1));
+      const inRender = lvlChild <= walk.renderDepth;
+      for(const ch of [L, R]){
+        if(ch>=walk.total) continue;
+        const live = walk.mask[i] && walk.mask[ch];
+        if(!live) continue;
+        const a = project(walk.px[i], walk.py[i], copyIdx, N);
+        const b = project(walk.px[ch], walk.py[ch], copyIdx, N);
+        ctx.strokeStyle = inRender ? colMain : colDim;
+        ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(b.x,b.y); ctx.stroke();
+      }
+    }
+    for(let i=1;i<walk.total;i++){
+      if(!walk.mask[i]) continue;
+      const lvl = Math.floor(Math.log2(i+1));
+      const a = project(walk.px[i], walk.py[i], copyIdx, N);
+      ctx.fillStyle = (lvl<=walk.renderDepth) ? colNode : colNodeDim;
+      ctx.beginPath(); ctx.arc(a.x, a.y, 3*dpr, 0, Math.PI*2); ctx.fill();
+    }
+  };
+  for(let k=0; k<N; k++) drawTree(k);
+}
+// Rejestracja gizm per-gaz (etap 1). Cele/granice/ślady dołączą w etapie 2.
+regGizmo({ id:'emiter', label:'Emitery', perGas:true, vis:'all',
+  draw:(gi,env)=>{ const g=simState.gases[gi]; const ep=worldToScreen(g.emitter.x,g.emitter.y);
+    drawEmiterGizmo(env.ctx, ep.x, ep.y, {color:g.color, isPoint:g.lc.mode==='point', active:gi===selectedLayer, dpr:env.dpr}); } });
+regGizmo({ id:'drzewo', label:'Drzewo sensora', perGas:true, vis:'selected',
+  draw:(gi,env)=>drawSensorTreeGizmo(gi, env.ctx, env.dpr) });
+regParam({id:'ui.gizmo.emiter', label:'Gizmo emitera', type:'list', opts:GIZMO_VIS_LABELS, unit:'list',
+  limits:{ note:'widoczność gizm emiterów na płótnie: WSZYSTKIE / WYBRANY / ŻADEN' },
+  get:()=>Math.max(0, GIZMO_VIS.indexOf(GIZMOS.emiter?.vis||'all')),
+  set:v=>{ if(GIZMOS.emiter){ GIZMOS.emiter.vis = GIZMO_VIS[v]||'all'; } renderOverlay(); }});
+regParam({id:'ui.gizmo.drzewo', label:'Gizmo drzewa', type:'list', opts:GIZMO_VIS_LABELS, unit:'list',
+  limits:{ note:'widoczność drzewa sensora wokół emitera: WSZYSTKIE / WYBRANY / ŻADEN' },
+  get:()=>Math.max(0, GIZMO_VIS.indexOf(GIZMOS.drzewo?.vis||'selected')),
+  set:v=>{ if(GIZMOS.drzewo){ GIZMOS.drzewo.vis = GIZMO_VIS[v]||'selected'; } renderOverlay(); }});
+
 function renderOverlay(){
   overlayCtx.clearRect(0,0,overlayCanvas.width,overlayCanvas.height);
   const dpr=Math.min(devicePixelRatio||1,2);
@@ -14059,6 +14172,7 @@ function renderOverlay(){
     const isPoint = g.lc.mode === 'point';
     const active  = gi === selectedLayer;
     const alpha   = isPoint ? (active?'':'88') : (active?'55':'33');
+    if(gizmoVisibleForGas(GIZMOS.emiter, gi)){
     overlayCtx.strokeStyle = g.color + alpha;
     overlayCtx.lineWidth   = isPoint ? 2*dpr : 1*dpr;
     if(!isPoint) overlayCtx.setLineDash([4*dpr, 4*dpr]);
@@ -14068,9 +14182,10 @@ function renderOverlay(){
     overlayCtx.beginPath(); overlayCtx.moveTo(ep.x-arm,ep.y); overlayCtx.lineTo(ep.x+arm,ep.y);
                              overlayCtx.moveTo(ep.x,ep.y-arm); overlayCtx.lineTo(ep.x,ep.y+arm); overlayCtx.stroke();
     if(!isPoint) overlayCtx.setLineDash([]);
+    } // koniec widoczności gizma emitera
 
     // Drzewo wokół emitera — jeden system dla preview/render/overlay.
-    if(gi === selectedLayer){
+    if(gizmoVisibleForGas(GIZMOS.drzewo, gi)){
       const walk = buildTreeWalk(g.sampler.tree);
       if(walk){
         const sensorScale = Math.max(0.05, g.sampler.sensorScale || 1);
@@ -14836,7 +14951,7 @@ function frame(t){
   fpsEl.textContent = fpsSmooth.toFixed(1); msEl.textContent = (dt*1000).toFixed(2);
   debugStats.seed = SESSION_SEED.toString(16).toUpperCase();
   debugStats.log = sessionLog.events.length;
-  if(simState.amandaMode) amandaApplyPending();
+  amandaApplyPending();  // sync emitera ZAWSZE; decyzje Amandy gated wewnątrz
   if(layersDirty) writeLayerData(false);
   const emittersMoved = false;
   updateBrownSensors();
@@ -14915,7 +15030,7 @@ function frame(t){
     const view = context.getCurrentTexture().createView();
     const displayPass = encoder.beginRenderPass({colorAttachments:[{view, clearValue:{r:0,g:0,b:0,a:1}, loadOp:'clear', storeOp:'store'}]});
     displayPass.setPipeline(displayPipeline); displayPass.setBindGroup(0, displayBindGroups[currentRead]); displayPass.draw(3,1,0,0); displayPass.end();
-    if(hasPointLayers && amandaOutBuffer) amandaScheduleReadback(encoder);
+    if(amandaOutBuffer && simState.layerCount>0) amandaScheduleReadback(encoder);  // sync emiterów wszystkich gazów
     observeScheduleReadback(encoder);
     layerSampleSchedule(encoder);
     voteSampleSchedule(encoder);
