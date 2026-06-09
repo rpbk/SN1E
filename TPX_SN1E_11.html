@@ -3508,6 +3508,8 @@ function renderGasPreviewCPU(gi, targetCanvas) {
   ctx.strokeStyle = `rgba(${Math.round(r*255)},${Math.round(gC*255)},${Math.round(b*255)},0.5)`;
   ctx.lineWidth = 1;
   ctx.strokeRect(0.5, 0.5, W-1, H-1);
+  // Gizmo emitera w podglądzie — reuse tej samej funkcji co overlay (etap 2).
+  drawEmiterGizmo(ctx, g.emitter.x*W, g.emitter.y*H, { color:g.color, isPoint:true, active:false, dpr:1 });
 }
 
 // COLONY: sort per-layer sensors by emitter heading each frame
@@ -13847,6 +13849,9 @@ function drawUiPanel(ui){
   if(ui.section('gizma', 'Gizma', UI_COLORS.controls)){
     ui.row('ui.gizmo.emiter', REG.params['ui.gizmo.emiter']);
     ui.row('ui.gizmo.drzewo', REG.params['ui.gizmo.drzewo']);
+    ui.row('ui.gizmo.granica', REG.params['ui.gizmo.granica']);
+    ui.row('ui.gizmo.cel', REG.params['ui.gizmo.cel']);
+    ui.row('ui.gizmo.obserwowane', REG.params['ui.gizmo.obserwowane']);
   }
 }
 
@@ -14113,10 +14118,10 @@ function drawSensorTreeGizmo(gi, ctx, dpr){
   for(let k=0; k<N; k++) drawTree(k);
 }
 // Rejestracja gizm per-gaz (etap 1). Cele/granice/ślady dołączą w etapie 2.
-regGizmo({ id:'emiter', label:'Emitery', perGas:true, vis:'all',
+regGizmo({ id:'emiter', label:'Emitery', perGas:true, vis:'all', z:10,
   draw:(gi,env)=>{ const g=simState.gases[gi]; const ep=worldToScreen(g.emitter.x,g.emitter.y);
     drawEmiterGizmo(env.ctx, ep.x, ep.y, {color:g.color, isPoint:g.lc.mode==='point', active:gi===selectedLayer, dpr:env.dpr}); } });
-regGizmo({ id:'drzewo', label:'Drzewo sensora', perGas:true, vis:'selected',
+regGizmo({ id:'drzewo', label:'Drzewo sensora', perGas:true, vis:'selected', z:20,
   draw:(gi,env)=>drawSensorTreeGizmo(gi, env.ctx, env.dpr) });
 regParam({id:'ui.gizmo.emiter', label:'Gizmo emitera', type:'list', opts:GIZMO_VIS_LABELS, unit:'list',
   limits:{ note:'widoczność gizm emiterów na płótnie: WSZYSTKIE / WYBRANY / ŻADEN' },
@@ -14126,128 +14131,54 @@ regParam({id:'ui.gizmo.drzewo', label:'Gizmo drzewa', type:'list', opts:GIZMO_VI
   limits:{ note:'widoczność drzewa sensora wokół emitera: WSZYSTKIE / WYBRANY / ŻADEN' },
   get:()=>Math.max(0, GIZMO_VIS.indexOf(GIZMOS.drzewo?.vis||'selected')),
   set:v=>{ if(GIZMOS.drzewo){ GIZMOS.drzewo.vis = GIZMO_VIS[v]||'selected'; } renderOverlay(); }});
+regParam({id:'ui.gizmo.granica', label:'Granice świata', type:'list', opts:['UKRYJ','POKAŻ'], unit:'list',
+  limits:{ note:'pokaż/ukryj gizmo granic świata' },
+  get:()=>GIZMOS.granica?.visible===false?0:1, set:v=>{ if(GIZMOS.granica){ GIZMOS.granica.visible=(v===1); } renderOverlay(); }});
+regParam({id:'ui.gizmo.cel', label:'Cele', type:'list', opts:['UKRYJ','POKAŻ'], unit:'list',
+  limits:{ note:'pokaż/ukryj gizma celów' },
+  get:()=>GIZMOS.cel?.visible===false?0:1, set:v=>{ if(GIZMOS.cel){ GIZMOS.cel.visible=(v===1); } renderOverlay(); }});
+regParam({id:'ui.gizmo.obserwowane', label:'Ślady obserw.', type:'list', opts:['UKRYJ','POKAŻ'], unit:'list',
+  limits:{ note:'pokaż/ukryj ślady obserwowanych cząstek' },
+  get:()=>GIZMOS.obserwowane?.visible===false?0:1, set:v=>{ if(GIZMOS.obserwowane){ GIZMOS.obserwowane.visible=(v===1); } renderOverlay(); }});
 
-function renderOverlay(){
-  overlayCtx.clearRect(0,0,overlayCanvas.width,overlayCanvas.height);
-  const dpr=Math.min(devicePixelRatio||1,2);
-
-  // ── Granice topologii ──────────────────────────────────────────────────────
+// Granice świata — global gizmo.
+function drawBoundariesGizmo(env){
+  const ctx=env.ctx;
   const _wShape = (simState.worldShape||0);
   if(_wShape >= 1){
     const r  = simState.circleRadius ?? 0.45;
     const c  = worldToScreen(0.5, 0.5);
     const px = r * Math.min(overlayCanvas.width, overlayCanvas.height);
-    overlayCtx.save();
-    overlayCtx.strokeStyle = 'rgba(255,255,255,0.12)';
-    overlayCtx.lineWidth = 1;
-    overlayCtx.setLineDash([4,8]);
-    overlayCtx.beginPath(); overlayCtx.arc(c.x, c.y, px, 0, Math.PI*2); overlayCtx.stroke();
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4,8]);
+    ctx.beginPath(); ctx.arc(c.x, c.y, px, 0, Math.PI*2); ctx.stroke();
     if((simState.innerType||0) >= 1){
       const wr = simState.wormholeR ?? 0.04;
       const wx = wr * Math.min(overlayCanvas.width, overlayCanvas.height);
-      overlayCtx.strokeStyle = 'rgba(239, 68, 68, 0.25)';
-      overlayCtx.beginPath(); overlayCtx.arc(c.x, c.y, wx, 0, Math.PI*2); overlayCtx.stroke();
+      ctx.strokeStyle = 'rgba(239, 68, 68, 0.25)';
+      ctx.beginPath(); ctx.arc(c.x, c.y, wx, 0, Math.PI*2); ctx.stroke();
     }
-    overlayCtx.restore();
+    ctx.restore();
   } else if((simState.innerType||0) >= 1){
-    // Prostokąt: rysuj tylko wewnętrzny kwadrat (zewnętrzny to brzeg canvasu)
     const wr = simState.wormholeR ?? 0.04;
     const c  = worldToScreen(0.5, 0.5);
     const sx = wr * overlayCanvas.width;
     const sy = wr * overlayCanvas.height;
-    overlayCtx.save();
-    overlayCtx.strokeStyle = 'rgba(239, 68, 68, 0.25)';
-    overlayCtx.lineWidth = 1;
-    overlayCtx.setLineDash([4,8]);
-    overlayCtx.beginPath();
-    overlayCtx.rect(c.x - sx, c.y - sy, 2*sx, 2*sy);
-    overlayCtx.stroke();
-    overlayCtx.restore();
+    ctx.save();
+    ctx.strokeStyle = 'rgba(239, 68, 68, 0.25)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4,8]);
+    ctx.beginPath();
+    ctx.rect(c.x - sx, c.y - sy, 2*sx, 2*sy);
+    ctx.stroke();
+    ctx.restore();
   }
-
-  // ── Emitory i sensory ──────────────────────────────────────────────────────
-  for(let gi=0; gi<simState.layerCount; gi++){
-    const g   = simState.gases[gi];
-    const ep  = worldToScreen(g.emitter.x, g.emitter.y);
-    const isPoint = g.lc.mode === 'point';
-    const active  = gi === selectedLayer;
-    const alpha   = isPoint ? (active?'':'88') : (active?'55':'33');
-    if(gizmoVisibleForGas(GIZMOS.emiter, gi)){
-    overlayCtx.strokeStyle = g.color + alpha;
-    overlayCtx.lineWidth   = isPoint ? 2*dpr : 1*dpr;
-    if(!isPoint) overlayCtx.setLineDash([4*dpr, 4*dpr]);
-    const r   = isPoint ? 10*dpr : 7*dpr;
-    overlayCtx.beginPath(); overlayCtx.arc(ep.x, ep.y, r, 0, Math.PI*2); overlayCtx.stroke();
-    const arm = isPoint ? 14*dpr : 10*dpr;
-    overlayCtx.beginPath(); overlayCtx.moveTo(ep.x-arm,ep.y); overlayCtx.lineTo(ep.x+arm,ep.y);
-                             overlayCtx.moveTo(ep.x,ep.y-arm); overlayCtx.lineTo(ep.x,ep.y+arm); overlayCtx.stroke();
-    if(!isPoint) overlayCtx.setLineDash([]);
-    } // koniec widoczności gizma emitera
-
-    // Drzewo wokół emitera — jeden system dla preview/render/overlay.
-    if(gizmoVisibleForGas(GIZMOS.drzewo, gi)){
-      const walk = buildTreeWalk(g.sampler.tree);
-      if(walk){
-        const sensorScale = Math.max(0.05, g.sampler.sensorScale || 1);
-        const hx = g.emitter.vx || 0.001, hy = g.emitter.vy || 0;
-        const hlen = Math.hypot(hx, hy) || 1;
-        const hdx = hx/hlen, hdy = hy/hlen;
-        // canvas-px na jednostkę świata
-        const cpx = Math.min(overlayCanvas.width, overlayCanvas.height) * (scale||1);
-        // SENSOR_UNIT_PX (12) ÷ canvas-domyślny dla mapowania na świat
-        const worldFromPx = (cpx > 0) ? 1.0 / cpx : 0.001;
-        const project = (lx, ly, copyIdx, totalCopies)=>{
-          // N kopii: rotuj punkt o 2π·copyIdx / N
-          if(totalCopies > 1){
-            const phi = 2 * Math.PI * copyIdx / totalCopies;
-            const cphi = Math.cos(phi), sphi = Math.sin(phi);
-            const nx = lx*cphi - ly*sphi;
-            const ny = lx*sphi + ly*cphi;
-            lx = nx; ly = ny;
-          }
-          // obrót lokalnego (heading=+X) do world headingu
-          const wx = (lx * hdx - ly * hdy) * worldFromPx * sensorScale;
-          const wy = (lx * hdy + ly * hdx) * worldFromPx * sensorScale;
-          return worldToScreen(g.emitter.x + wx, g.emitter.y + wy);
-        };
-        const N = Math.max(1, Math.min(16, walk.copies|0));
-        const drawTree = (copyIdx)=>{
-          const hue = (copyIdx * 360 / Math.max(1, N)) | 0;
-          const colMain = `hsla(${hue},85%,60%,0.55)`;
-          const colDim  = `hsla(${hue},60%,45%,0.30)`;
-          const colNode = `hsla(${hue},85%,60%,0.9)`;
-          const colNodeDim = `hsla(${hue},60%,45%,0.55)`;
-          overlayCtx.lineWidth = 1*dpr;
-          for(let i=0;i<walk.total;i++){
-            const L=2*i+1, R=2*i+2;
-            if(L>=walk.total) break;
-            const lvlChild = Math.floor(Math.log2(L+1));
-            const inRender = lvlChild <= walk.renderDepth;
-            for(const ch of [L, R]){
-              if(ch>=walk.total) continue;
-              const live = walk.mask[i] && walk.mask[ch];
-              if(!live) continue;
-              const a = project(walk.px[i], walk.py[i], copyIdx, N);
-              const b = project(walk.px[ch], walk.py[ch], copyIdx, N);
-              overlayCtx.strokeStyle = inRender ? colMain : colDim;
-              overlayCtx.beginPath(); overlayCtx.moveTo(a.x,a.y); overlayCtx.lineTo(b.x,b.y); overlayCtx.stroke();
-            }
-          }
-          // węzły
-          for(let i=1;i<walk.total;i++){
-            if(!walk.mask[i]) continue;
-            const lvl = Math.floor(Math.log2(i+1));
-            const a = project(walk.px[i], walk.py[i], copyIdx, N);
-            overlayCtx.fillStyle = (lvl<=walk.renderDepth) ? colNode : colNodeDim;
-            overlayCtx.beginPath(); overlayCtx.arc(a.x, a.y, 3*dpr, 0, Math.PI*2); overlayCtx.fill();
-          }
-        };
-        for(let k=0; k<N; k++) drawTree(k);
-      }
-    }
-  }
-
-  // ── Cele (diamenty) ─────────────────────────────────────────────────────
+}
+// Cele (diamenty) — global gizmo (pętla po celach wewnątrz).
+function drawGoalsGizmo(env){
+  const ctx=env.ctx, dpr=env.dpr;
   for(let gi=0; gi<(simState.goals?.length||0); gi++){
     const goal = simState.goals[gi];
     if(!goal) continue;
@@ -14255,61 +14186,91 @@ function renderOverlay(){
     const active = gi === selectedGoal && winManager.get('goals')?.visible;
     const hasW = goalHasAnyWeight(goal);
     const r = (active ? 11 : 8) * dpr;
-    // Promień działania (tylko gdy tłumienie != brak)
     if(hasW && (goal.falloff||0) !== 0 && goal.radius){
       const rPx = goal.radius * Math.min(overlayCanvas.width, overlayCanvas.height) * (scale||1);
-      overlayCtx.save();
-      overlayCtx.strokeStyle = 'rgba(120,230,160,0.18)';
-      overlayCtx.lineWidth = 1*dpr;
-      overlayCtx.setLineDash([3*dpr, 6*dpr]);
-      overlayCtx.beginPath(); overlayCtx.arc(gp.x, gp.y, rPx, 0, Math.PI*2); overlayCtx.stroke();
-      overlayCtx.restore();
+      ctx.save();
+      ctx.strokeStyle = 'rgba(120,230,160,0.18)';
+      ctx.lineWidth = 1*dpr;
+      ctx.setLineDash([3*dpr, 6*dpr]);
+      ctx.beginPath(); ctx.arc(gp.x, gp.y, rPx, 0, Math.PI*2); ctx.stroke();
+      ctx.restore();
     }
-    overlayCtx.save();
-    // diament
-    overlayCtx.translate(gp.x, gp.y);
-    overlayCtx.rotate(Math.PI/4);
-    overlayCtx.strokeStyle = hasW ? 'rgba(120,230,160,0.95)' : 'rgba(150,150,150,0.55)';
-    overlayCtx.fillStyle   = hasW ? 'rgba(120,230,160,0.18)' : 'rgba(150,150,150,0.10)';
-    overlayCtx.lineWidth = (active ? 2 : 1.3) * dpr;
-    overlayCtx.beginPath();
-    overlayCtx.rect(-r, -r, 2*r, 2*r);
-    overlayCtx.fill(); overlayCtx.stroke();
-    overlayCtx.restore();
-    // etykieta
-    overlayCtx.fillStyle = hasW ? 'rgba(120,230,160,0.95)' : 'rgba(150,150,150,0.6)';
-    overlayCtx.font = `${10*dpr}px "Inter",system-ui,sans-serif`;
-    overlayCtx.textAlign = 'center';
-    overlayCtx.fillText('G'+(gi+1), gp.x, gp.y - r - 4*dpr);
-    overlayCtx.textAlign = 'left';
+    ctx.save();
+    ctx.translate(gp.x, gp.y);
+    ctx.rotate(Math.PI/4);
+    ctx.strokeStyle = hasW ? 'rgba(120,230,160,0.95)' : 'rgba(150,150,150,0.55)';
+    ctx.fillStyle   = hasW ? 'rgba(120,230,160,0.18)' : 'rgba(150,150,150,0.10)';
+    ctx.lineWidth = (active ? 2 : 1.3) * dpr;
+    ctx.beginPath();
+    ctx.rect(-r, -r, 2*r, 2*r);
+    ctx.fill(); ctx.stroke();
+    ctx.restore();
+    ctx.fillStyle = hasW ? 'rgba(120,230,160,0.95)' : 'rgba(150,150,150,0.6)';
+    ctx.font = `${10*dpr}px "Inter",system-ui,sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText('G'+(gi+1), gp.x, gp.y - r - 4*dpr);
+    ctx.textAlign = 'left';
   }
-
-  // ── Observed particles overlay ─────────────────────────────────────────────
+}
+// Ślady obserwowanych cząstek — global gizmo.
+function drawObservedGizmo(env){
+  const ctx=env.ctx, dpr=env.dpr;
   for(const op of observed.particles){
     if(op.trail.length < 2) continue;
     const tLen   = Math.max(2, Math.min(op.trail.length, trailStyle.length));
     const startI = op.trail.length - tLen;
     const alphaHex = Math.round(trailStyle.opacity * 255).toString(16).padStart(2,'0');
-    overlayCtx.save();
-    overlayCtx.strokeStyle = op.color + alphaHex;
-    overlayCtx.lineWidth   = trailStyle.width * dpr;
-    overlayCtx.shadowColor = op.color;
-    overlayCtx.shadowBlur  = trailStyle.glow;
-    overlayCtx.beginPath();
+    ctx.save();
+    ctx.strokeStyle = op.color + alphaHex;
+    ctx.lineWidth   = trailStyle.width * dpr;
+    ctx.shadowColor = op.color;
+    ctx.shadowBlur  = trailStyle.glow;
+    ctx.beginPath();
     for(let i = startI; i < op.trail.length; i++){
       const sp = worldToScreen(op.trail[i].x, op.trail[i].y);
-      i === startI ? overlayCtx.moveTo(sp.x, sp.y) : overlayCtx.lineTo(sp.x, sp.y);
+      i === startI ? ctx.moveTo(sp.x, sp.y) : ctx.lineTo(sp.x, sp.y);
     }
-    overlayCtx.stroke();
+    ctx.stroke();
     const last = op.trail[op.trail.length - 1];
     const lsp = worldToScreen(last.x, last.y);
-    overlayCtx.shadowBlur = trailStyle.glow * 2;
-    overlayCtx.beginPath(); overlayCtx.arc(lsp.x, lsp.y, trailStyle.dotR * dpr, 0, Math.PI*2);
-    overlayCtx.strokeStyle = op.color;
-    overlayCtx.lineWidth   = 2 * dpr;
-    overlayCtx.stroke();
-    overlayCtx.restore();
+    ctx.shadowBlur = trailStyle.glow * 2;
+    ctx.beginPath(); ctx.arc(lsp.x, lsp.y, trailStyle.dotR * dpr, 0, Math.PI*2);
+    ctx.strokeStyle = op.color;
+    ctx.lineWidth   = 2 * dpr;
+    ctx.stroke();
+    ctx.restore();
   }
+}
+regGizmo({ id:'granica',     label:'Granice świata',      perGas:false, z:0,  draw:drawBoundariesGizmo });
+regGizmo({ id:'cel',         label:'Cele',                perGas:false, z:30, draw:drawGoalsGizmo });
+regGizmo({ id:'obserwowane', label:'Ślady obserwowanych', perGas:false, z:40, draw:drawObservedGizmo });
+
+function renderOverlay(){
+  overlayCtx.clearRect(0,0,overlayCanvas.width,overlayCanvas.height);
+  const dpr=Math.min(devicePixelRatio||1,2);
+
+  // ── Pętla rejestru gizm ─────────────────────────────────────────────────────
+  // Globalne (perGas=false) rysują raz; per-gaz wg 3-stanowej widoczności (WSZYSTKIE/WYBRANY/ŻADEN).
+  const _genv = { ctx: overlayCtx, dpr, scale, worldToScreen, canvas: overlayCanvas };
+  const _gorder = Object.values(GIZMOS).slice().sort((a,b)=>(a.z||0)-(b.z||0));
+  for(const giz of _gorder){
+    if(giz.perGas){
+      if(giz.vis==='none') continue;
+      for(let gi=0; gi<simState.layerCount; gi++){
+        if(!gizmoVisibleForGas(giz, gi)) continue;
+        giz.draw(gi, _genv);
+      }
+    } else {
+      if(giz.visible===false) continue;
+      giz.draw(_genv);
+    }
+  }
+
+  // (emiter + drzewo rysowane teraz przez rejestr gizm — patrz pętla wyżej)
+
+  // (cele rysowane teraz przez rejestr gizm — drawGoalsGizmo)
+
+  // (ślady obserwowanych rysowane teraz przez rejestr gizm — drawObservedGizmo)
 
   drawCanvasUI();
 }
