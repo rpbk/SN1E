@@ -9550,9 +9550,9 @@ class LabUI {
     // wartość bieżąca — mała, szara (kontekst; trend czytasz z wykresu)
     ctx.fillStyle = this.T.text;
     ctx.font = '11px "Inter",system-ui,sans-serif';
-    ctx.fillText(typeof value === 'number' ? value.toFixed(2) : '—', x2, y + 17);
+    ctx.fillText(opts.display != null ? String(opts.display) : (typeof value === 'number' ? value.toFixed(2) : '—'), x2, y + 17);
     // sparkline DOKŁADNIE w kolumnie i szerokości slidera
-    this._sparkAt('lbl:'+label, value, x3, wCtrl, y, rowH, opts.color);
+    this._sparkAt(opts.key != null ? 'k:'+opts.key : 'lbl:'+label, value, x3, wCtrl, y, rowH, opts.color);
     this.y += rowH + gap;
   }
 
@@ -12262,6 +12262,15 @@ function _bindingsByParam(){
   return map;
 }
 
+// Filtry IN/OUT dla wiezRow per kontekst (te same reguły co panele audio/mic/rac).
+function _ctxFilters(ctx){
+  const numOut = (id, reg) => reg.type!=='list' && reg.type!=='string' && reg.unit!=='tozsamosc.kolor' && !/\.kolor$/.test(id);
+  if(ctx==='audio') return { filterIn:(id)=>id.startsWith('audio.feature.'), filterInKey:'audsrc', filterOut:(id,reg)=>!id.startsWith('audio.feature.')&&numOut(id,reg), filterOutKey:'audval' };
+  if(ctx==='mic')   return { filterIn:(id)=>id.startsWith('audio.mic.'),     filterInKey:'micsrc', filterOut:(id,reg)=>!id.startsWith('audio.mic.')&&!id.startsWith('audio.feature.')&&numOut(id,reg), filterOutKey:'micval' };
+  if(ctx==='rac')   return { filterIn:(id)=>id.startsWith('amanda.'),         filterInKey:'racsrc', filterOut:(id,reg)=>!id.startsWith('amanda.')&&numOut(id,reg), filterOutKey:'racval' };
+  return { filterIn:(id)=>id.startsWith('audio.feature.')||id.startsWith('audio.mic.')||id.startsWith('amanda.'), filterInKey:'gensrc', filterOut:numOut, filterOutKey:'genval' };
+}
+
 function drawMaszynaPanel(ui){
   const f = maszynaFilter;
   // Filtry treści — oba domyślnie ON = pełny podgląd maszyny.
@@ -12274,6 +12283,7 @@ function drawMaszynaPanel(ui){
 
   ui.display('Neuronów (params)', Object.keys(REG.params).length);
   const bindMap = f.wiezi ? _bindingsByParam() : null;
+  let _wkey = 0;
 
   const drawLeaf = (leaf) => {
     if(f.params){
@@ -12281,16 +12291,23 @@ function drawMaszynaPanel(ui){
       const val = (p && typeof p.get === 'function')
         ? (p.fmt ? p.fmt(p.get()) : _unitFmt(p.unit, p.get(), p))
         : '—';
-      ui.display(leaf.label, val);
+      // Numeryczne → sparkline (neuron tętni; klucz=id by historie się nie zlewały); reszta → display.
+      if(p && p.type === 'number'){
+        ui.sparkline(leaf.label, _paramNorm(p), { key: leaf.id, display: val, color: UI_COLORS.acc });
+      } else {
+        ui.display(leaf.label, val);
+      }
     }
     if(f.wiezi && bindMap){
       const bs = bindMap.get(leaf.id);
       if(bs && bs.length){
         for(const e of bs){
-          const w = e.w;
-          const srcLbl = REG.params[w.src]?.label || w.src;
-          ui.label('   ⊸ ' + srcLbl + '  ×' + (w.gain ?? 1).toFixed(2)
-            + '  [' + e.src + (w.on ? '' : ' · off') + (w.mode === 'cycle' ? ' · cykl' : '') + ']');
+          // Edytowalna więź (redefinicja) tym samym komponentem co panele; filtry z kontekstu.
+          const flt = _ctxFilters(e.src);
+          ui.wiezRow(e.w, { key: 'masz' + (_wkey++), mode: 'active',
+            filterIn: flt.filterIn, filterInKey: flt.filterInKey,
+            filterOut: flt.filterOut, filterOutKey: flt.filterOutKey,
+            onChange: () => {} });
         }
       }
     }
