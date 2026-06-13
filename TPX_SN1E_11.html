@@ -1163,13 +1163,23 @@ function racStep(n = 1){
   return m.dump();
 }
 
+// ── iter006: MAGAZYN WIĘZI ZUNIFIKOWANY ──────────────────────────────────────
+// Jedna lista `bindings` = te same OBIEKTY co premade'y audio/mic/rac + tag `ctx`.
+// Sterowniki czytają z niej (filtr po ctx); edycje w panelach działają (współdzielone referencje).
+// Dynamiczne add/remove + rejestr BINDING_CTX + jeden applyBindings → iter007.
+audioState.wiezi.forEach(w => { w.ctx = 'audio'; });
+micState.wiezi.forEach(w => { w.ctx = 'mic'; });
+racState.wiezi.forEach(w => { w.ctx = 'rac'; });
+const bindings = [...audioState.wiezi, ...micState.wiezi, ...racState.wiezi];
+
 // RAC steruje symulacją przez własne więzi (ten sam silnik applyWiez co audio/mic).
 function racApplyToSim(){
   if(!racState.active || !racState.driveEnabled) return;
   if(!Array.isArray(racState.wiezi)) return;
   const sila = clamp(racState.strength / 100, 0, 10);
   const tg = racState.targetGas, lc = simState.layerCount;
-  for(const w of racState.wiezi){
+  for(const w of bindings){
+    if(w.ctx !== 'rac') continue;
     if(!w.on || w.mode === 'cycle') continue;
     applyWiez(w, sila, tg, lc);
   }
@@ -2472,7 +2482,8 @@ function audioApplyToSim(){
     return false;
   })();
 
-  for(const w of audioState.wiezi){
+  for(const w of bindings){
+    if(w.ctx !== 'audio') continue;
     if(!w.on) continue;
     // W trybie Amandy: biasy i onset-cykl są wyłączone (Amanda przejmuje decyzje).
     if(simState.amandaMode){
@@ -2493,7 +2504,8 @@ function micApplyToSim(){
   if(!Array.isArray(micState.wiezi)) return;
   const sila = clamp(micState.strength / 100, 0, 10);
   const tg = micState.targetGas, lc = simState.layerCount;
-  for(const w of micState.wiezi){
+  for(const w of bindings){
+    if(w.ctx !== 'mic') continue;
     if(!w.on || w.mode === 'cycle') continue;
     applyWiez(w, sila, tg, lc);
   }
@@ -12228,11 +12240,12 @@ const maszynaFilter = { params: true, wiezi: true };
 
 // Wszystkie więzi z trzech silosów (audio/mic/rac) + ich targetGas.
 function _allWiezi(){
-  const out = [];
-  if(typeof audioState!=='undefined' && Array.isArray(audioState.wiezi)) for(const w of audioState.wiezi) out.push({ w, src:'audio', tg:audioState.targetGas });
-  if(typeof micState!=='undefined'   && Array.isArray(micState.wiezi))   for(const w of micState.wiezi)   out.push({ w, src:'mic',   tg:micState.targetGas });
-  if(typeof racState!=='undefined'   && Array.isArray(racState.wiezi))   for(const w of racState.wiezi)   out.push({ w, src:'rac',   tg:racState.targetGas });
-  return out;
+  // Jedno źródło: zunifikowany `bindings`. tg z kontekstu (subsystem) lub z samej więzi (general).
+  const tgOf = (w) => w.ctx==='audio' ? audioState.targetGas
+                    : w.ctx==='mic'   ? micState.targetGas
+                    : w.ctx==='rac'   ? racState.targetGas
+                    : (w.targetGas ?? 6);
+  return (typeof bindings!=='undefined' ? bindings : []).map(w => ({ w, src: (w.ctx || '?'), tg: tgOf(w) }));
 }
 // Odwrócony indeks: rozwinięty param → [więzi nań celujące]. gaz* rozwijane (bulk = pętla po gazach).
 function _bindingsByParam(){
