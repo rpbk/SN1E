@@ -1172,6 +1172,67 @@ micState.wiezi.forEach(w => { w.ctx = 'mic'; });
 racState.wiezi.forEach(w => { w.ctx = 'rac'; });
 const bindings = [...audioState.wiezi, ...micState.wiezi, ...racState.wiezi];
 
+// ── iter012 (etap B.2a): rejestr kontekstów + jeden driver applyBindings ──────
+// Kontekst = DOSTAWCA parametrów więzi (siła/cel/enabled/gate). Subsystem = współdzielone
+// params + premade; general = więź wolnostojąca z własnymi params (iter013+). Behavior-preserving:
+// kolejność bindings [...audio,...mic,...rac] zachowuje dotychczasowy porządek aplikacji.
+const BINDING_CTX = {
+  audio: {
+    enabled: () => audioState.driveEnabled && !!audioState.audioEl && audioState.isAnalyzed,
+    sila:    () => clamp(audioState.strength / 100, 0, 10),
+    targetGas: () => audioState.targetGas,
+    gate: (w, env) => {
+      if(simState.amandaMode){ const dp = REG.params[w.dst.replace('gaz*','gaz0')]; if(dp?.unit === 'bias' || w.mode === 'cycle') return true; }
+      if(w.mode === 'cycle' && !env.onsetReady) return true;
+      return false;
+    },
+  },
+  mic: {
+    enabled: () => micState.active && micState.driveEnabled,
+    sila:    () => clamp(micState.strength / 100, 0, 10),
+    targetGas: () => micState.targetGas,
+    gate: (w) => w.mode === 'cycle',
+  },
+  rac: {
+    enabled: () => racState.active && racState.driveEnabled,
+    sila:    () => clamp(racState.strength / 100, 0, 10),
+    targetGas: () => racState.targetGas,
+    gate: (w) => w.mode === 'cycle',
+  },
+  general: {
+    enabled: () => true,
+    sila:    (w) => clamp((w.sila ?? 100) / 100, 0, 10),
+    targetGas: (w) => (w.targetGas ?? 6),
+    gate: (w) => w.mode === 'cycle',
+  },
+};
+
+// Jeden przebieg po wszystkich więziach: kontekst daje params/gating → applyWiez.
+// Onset audio (gate eventowy) liczony raz na klatkę (mutuje cooldown).
+function applyBindings(){
+  const lc = simState.layerCount;
+  let onsetReady = false;
+  if(BINDING_CTX.audio.enabled()){
+    if(audioState._onsetCooldown > 0){ audioState._onsetCooldown--; }
+    else if((audioState.sample?.onset || 0) > 0.35){
+      const nk = ['whole','half','quarter','eighth','sixteenth'][audioState.onsetNote ?? 2];
+      audioState._onsetCooldown = audioState.noteFrames ? (audioState.noteFrames[nk] || 18) : 18;
+      onsetReady = true;
+    }
+  }
+  const env = { onsetReady };
+  let any = false;
+  for(const w of bindings){
+    if(!w.on) continue;
+    const cx = BINDING_CTX[w.ctx] || BINDING_CTX.general;
+    if(!cx.enabled()) continue;
+    if(cx.gate && cx.gate(w, env)) continue;
+    applyWiez(w, cx.sila(w), cx.targetGas(w), lc);
+    any = true;
+  }
+  if(any) layersDirty = true;
+}
+
 // RAC steruje symulacją przez własne więzi (ten sam silnik applyWiez co audio/mic).
 function racApplyToSim(){
   if(!racState.active || !racState.driveEnabled) return;
@@ -2520,7 +2581,7 @@ function audioRuntimeTick(){
 
   audioSampleAtTime(t);
   audioComputeNorm();   // źródła audio.feature.* świeże niezależnie od driveEnabled
-  if(simState._stepFrameActive) audioApplyToSim();   // pauza zamraża napęd; krok rusza raz (flaga z pętli)
+  // (napęd audio aplikuje teraz applyBindings() w pętli klatki — tu zostaje samo próbkowanie + norm)
 }
 
 function mixToMono(audioBuffer){
@@ -15174,9 +15235,8 @@ function frame(t){
   micRuntimeTick();
   // Pauza zamraża maszynę; krok (.) rusza całość raz. Flaga złapana wyżej, zanim _stepOnce się skonsumował.
   if(simState._stepFrameActive){
-    micApplyToSim();
-    racTick(dt * 1000);
-    racApplyToSim();
+    racTick(dt * 1000);   // bije maszynę B-W (produkuje fale amanda.*)
+    applyBindings();      // jeden driver: audio/mic/rac/general przez BINDING_CTX (zastępuje 3 sterowniki)
   }
   // Uruchom playback po jednej klatce od rebuild (GPU ready)
   if(shouldSimStep && (!simState.paused || simState._stepOnce)){
