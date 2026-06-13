@@ -12025,6 +12025,18 @@ function ensureWins(){
   }));
 
   winManager.add(new FloatWin({
+    id: 'maszyna',
+    x: LEFT_X,
+    y: WINDOW_Y + 140,
+    title: 'Maszyna',
+    icon: ICONS.czasteczka,
+    color: UI_COLORS.acc,
+    content: drawMaszynaPanel,
+    visible: false,
+    collapsed: false
+  }));
+
+  winManager.add(new FloatWin({
     id: 'goals',
     x: RIGHT_X,
     y: H - 260,
@@ -12208,6 +12220,83 @@ function ensureWins(){
 // AUDIO PANEL
 
 // ── Panel RAC (Oscylator Amanda na maszynie Borkowski-Wójcik) ──────────────
+// ── Panel MASZYNA — inspektor WYSIWYG: pełne drzewo parametrów + wartości + więzi ──
+// Powód 2: debug. Cokolwiek się w maszynie poustawia, finalnie to lista X parametrów
+// (neuronów) z wartościami + więzi (synapsy). Etap A: READ-ONLY, zero zmian w silniku.
+// Arbitraż „1 aktywna więź per param" dochodzi w etapie B (iter005).
+const maszynaFilter = { params: true, wiezi: true };
+
+// Wszystkie więzi z trzech silosów (audio/mic/rac) + ich targetGas.
+function _allWiezi(){
+  const out = [];
+  if(typeof audioState!=='undefined' && Array.isArray(audioState.wiezi)) for(const w of audioState.wiezi) out.push({ w, src:'audio', tg:audioState.targetGas });
+  if(typeof micState!=='undefined'   && Array.isArray(micState.wiezi))   for(const w of micState.wiezi)   out.push({ w, src:'mic',   tg:micState.targetGas });
+  if(typeof racState!=='undefined'   && Array.isArray(racState.wiezi))   for(const w of racState.wiezi)   out.push({ w, src:'rac',   tg:racState.targetGas });
+  return out;
+}
+// Odwrócony indeks: rozwinięty param → [więzi nań celujące]. gaz* rozwijane (bulk = pętla po gazach).
+function _bindingsByParam(){
+  const map = new Map();
+  const lc = simState.layerCount;
+  for(const e of _allWiezi()){
+    let ids;
+    try { ids = _wiezExpandDst(e.w.dst, e.tg, lc); } catch(_) { ids = [e.w.dst]; }
+    for(const id of (ids||[])){
+      if(!map.has(id)) map.set(id, []);
+      map.get(id).push(e);
+    }
+  }
+  return map;
+}
+
+function drawMaszynaPanel(ui){
+  const f = maszynaFilter;
+  // Filtry treści — oba domyślnie ON = pełny podgląd maszyny.
+  const act = ui.buttonGroup([
+    { label: (f.params ? '◉' : '○') + ' Parametry' },
+    { label: (f.wiezi  ? '◉' : '○') + ' Więzi' },
+  ]);
+  if(act === 0) f.params = !f.params;
+  if(act === 1) f.wiezi  = !f.wiezi;
+
+  ui.display('Neuronów (params)', Object.keys(REG.params).length);
+  const bindMap = f.wiezi ? _bindingsByParam() : null;
+
+  const drawLeaf = (leaf) => {
+    if(f.params){
+      const p = REG.params[leaf.id];
+      const val = (p && typeof p.get === 'function')
+        ? (p.fmt ? p.fmt(p.get()) : _unitFmt(p.unit, p.get(), p))
+        : '—';
+      ui.display(leaf.label, val);
+    }
+    if(f.wiezi && bindMap){
+      const bs = bindMap.get(leaf.id);
+      if(bs && bs.length){
+        for(const e of bs){
+          const w = e.w;
+          const srcLbl = REG.params[w.src]?.label || w.src;
+          ui.label('   ⊸ ' + srcLbl + '  ×' + (w.gain ?? 1).toFixed(2)
+            + '  [' + e.src + (w.on ? '' : ' · off') + (w.mode === 'cycle' ? ' · cykl' : '') + ']');
+        }
+      }
+    }
+  };
+
+  const tree = buildParamTree('all');
+  for(const grp of tree){
+    if(ui.section('masz.' + grp.key, grp.label, UI_COLORS.acc)){
+      for(const child of grp.children){
+        if(child.type === 'leaf'){ drawLeaf(child); }
+        else {
+          ui.subHeader(child.label, UI_COLORS.acc);
+          for(const leaf of child.children) drawLeaf(leaf);
+        }
+      }
+    }
+  }
+}
+
 function drawRacPanel(ui){
   // GRUPA: Oscylator — włącznik, napęd, tempo, głębia, siła
   if(ui.section('rac.grp.osc', 'Oscylator', UI_COLORS.amanda)){
@@ -13873,6 +13962,7 @@ function drawSidebarContent(ui){
     {id:'rac',       icon: ICONS.amanda},          // Amanda RAC (oscylator)
     {id:'terminal',  icon: ICONS.icoTerminal},    // Kod
     {id:'controls',  icon: ICONS.sterowanie},     // Narzędzia
+    {id:'maszyna',   icon: ICONS.czasteczka},     // Maszyna (inspektor params+więzi)
     {id:'export',    icon: ICONS.zapisz},          // Eksporty
     {id:'ui',        icon: ICONS.light},          // UI (meta-interfejs)
   ];
