@@ -2520,7 +2520,7 @@ function audioRuntimeTick(){
 
   audioSampleAtTime(t);
   audioComputeNorm();   // źródła audio.feature.* świeże niezależnie od driveEnabled
-  if(!simState.paused) audioApplyToSim();   // pauza zamraża napęd audio (próbkowanie leci dalej)
+  if(simState._stepFrameActive) audioApplyToSim();   // pauza zamraża napęd; krok rusza raz (flaga z pętli)
 }
 
 function mixToMono(audioBuffer){
@@ -15039,6 +15039,8 @@ function frame(t){
   const hasPointLayers = simState.gases.slice(0,simState.layerCount).some(g=>g.lc.mode==='point');
 
   // ── Simulation step — tylko gdy powinniśmy i nie jesteśmy na pauzie ──
+  // Krok (.) rusza CAŁĄ maszynę: złap flagę kroku ZANIM się skonsumuje (czytają ją audio + więzi niżej).
+  simState._stepFrameActive = (!simState.paused || simState._stepOnce);
   if(shouldSimStep && (!simState.paused || simState._stepOnce)){
     simState._stepOnce = false;
     const substeps = Math.max(1, simState.simSubsteps||1);
@@ -15131,8 +15133,8 @@ function frame(t){
   renderOverlay();
   audioRuntimeTick();
   micRuntimeTick();
-  // Pauza zamraża CAŁĄ maszynę (opcja 1): więzi audio/mic/rac i maszyna B-W nie tykają na pauzie.
-  if(!simState.paused){
+  // Pauza zamraża maszynę; krok (.) rusza całość raz. Flaga złapana wyżej, zanim _stepOnce się skonsumował.
+  if(simState._stepFrameActive){
     micApplyToSim();
     racTick(dt * 1000);
     racApplyToSim();
