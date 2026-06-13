@@ -7517,6 +7517,23 @@ regParam({id:'amanda.operacja', label:'RAC · Operacja', type:'number', unit:'mu
   limits:{ logical:{min:0,max:1}, note:'fala operacji (0-15 / 15, sterowana ręcznie/skryptem)' },
   get:()=>racState.out.operacja||0, set:()=>{} });
 
+// ── Stan maszyny B-W jako read-only params (accessible + widoczne w Maszynie/konsoli) ──
+regParam({id:'rac.maszyna.lok', label:'Taśma lokalna', type:'string', unit:'string',
+  limits:{ note:'bity taśmy lokalnej maszyny B-W (read-only)' },
+  get:()=>racState.machine ? racState.machine.local.join('') : '—' });
+regParam({id:'rac.maszyna.buf', label:'Taśma bufor', type:'string', unit:'string',
+  limits:{ note:'bity taśmy buforowej (read-only)' },
+  get:()=>racState.machine ? (racState.machine.buffer.join('')||'∅') : '—' });
+regParam({id:'rac.maszyna.napiecie', label:'Napięcie bufora', type:'number', min:-64, max:64, step:1, unit:'',
+  limits:{ note:'napięcie taśmy buforowej (suma ±1; neutralność=0)' },
+  get:()=>racState.machine ? BWMachine.voltage(racState.machine.buffer) : 0 });
+regParam({id:'rac.maszyna.global', label:'Taśma globalna', type:'string', unit:'string',
+  limits:{ note:'bity taśmy globalnej (zawsze neutralna; read-only)' },
+  get:()=>racState.machine ? (racState.machine.global.join('')||'∅') : '—' });
+regParam({id:'rac.maszyna.flushy', label:'Neutralne flushy', type:'number', min:0, max:99999, step:1, unit:'',
+  limits:{ note:'liczba neutralnych zdarzeń (flushów do taśmy globalnej)' },
+  get:()=>racState.machine ? racState.machine.globalBits : 0 });
+
 // ── Parametry sterujące oscylatorem RAC (Amanda) — API/skrypt/UI ───────────
 regParam({id:'rac.tryb', label:'Oscylator', type:'list', opts:['Nie','Tak'], unit:'list',
   limits:{ note:'czy oscylator RAC pracuje (maszyna bije, fale aktualizują się)' },
@@ -12347,8 +12364,9 @@ function drawRacPanel(ui){
     // podgląd taśm (stan maszyny)
     const m = racState.machine;
     if(m){
-      ui.label('lok: ' + m.local.join('') );
-      ui.label('buf: ' + (m.buffer.join('')||'∅') + '  (napięcie ' + BWMachine.voltage(m.buffer) + ')');
+      ui.display('Taśma lokalna', m.local.join(''));
+      ui.display('Taśma bufor', (m.buffer.join('')||'∅') + '  (napięcie ' + BWMachine.voltage(m.buffer) + ')');
+      ui.display('Taśma globalna', m.global.join('')||'∅');
       ui.display('Neutralne flushy', m.globalBits);
     }
   }
