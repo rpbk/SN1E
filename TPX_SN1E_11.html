@@ -12253,7 +12253,8 @@ function ensureWins(){
 // Powód 2: debug. Cokolwiek się w maszynie poustawia, finalnie to lista X parametrów
 // (neuronów) z wartościami + więzi (synapsy). Etap A: READ-ONLY, zero zmian w silniku.
 // Arbitraż „1 aktywna więź per param" dochodzi w etapie B (iter005).
-const maszynaFilter = { params: true, wiezi: true };
+const maszynaFilter = { params: true, wiezi: true, tylkoWiezi: false };
+const _maszynaInit = new Set();  // grupy domyślnie zwinięte (raz na grupę, potem user steruje)
 
 // Wszystkie więzi z trzech silosów (audio/mic/rac) + ich targetGas.
 function _allWiezi(){
@@ -12290,36 +12291,38 @@ function _ctxFilters(ctx){
 
 function drawMaszynaPanel(ui){
   const f = maszynaFilter;
-  // Filtry treści — oba domyślnie ON = pełny podgląd maszyny.
+  // Parametry/Więzi = co pokazać per neuron. „z więziami" = które neurony (tylko okablowane).
   const act = ui.buttonGroup([
     { label: (f.params ? '◉' : '○') + ' Parametry' },
     { label: (f.wiezi  ? '◉' : '○') + ' Więzi' },
+    { label: (f.tylkoWiezi ? '◉' : '○') + ' z więziami' },
   ]);
   if(act === 0) f.params = !f.params;
   if(act === 1) f.wiezi  = !f.wiezi;
+  if(act === 2) f.tylkoWiezi = !f.tylkoWiezi;
 
-  ui.display('Neuronów (params)', Object.keys(REG.params).length);
-  const bindMap = f.wiezi ? _bindingsByParam() : null;
+  const bindMap = _bindingsByParam();   // zawsze — do liczników i filtra
+  ui.display('Neurony · synapsy', Object.keys(REG.params).length + ' · ' + (typeof bindings!=='undefined' ? bindings.length : '?'));
   let _wkey = 0;
 
+  const hasBind = (leaf) => (bindMap.get(leaf.id)?.length || 0) > 0;
   const drawLeaf = (leaf) => {
+    if(f.tylkoWiezi && !hasBind(leaf)) return;
     if(f.params){
       const p = REG.params[leaf.id];
       const val = (p && typeof p.get === 'function')
         ? (p.fmt ? p.fmt(p.get()) : _unitFmt(p.unit, p.get(), p))
         : '—';
-      // Numeryczne → sparkline (neuron tętni; klucz=id by historie się nie zlewały); reszta → display.
       if(p && p.type === 'number'){
         ui.sparkline(leaf.label, _paramNorm(p), { key: leaf.id, display: val, color: UI_COLORS.acc });
       } else {
         ui.display(leaf.label, val);
       }
     }
-    if(f.wiezi && bindMap){
+    if(f.wiezi){
       const bs = bindMap.get(leaf.id);
       if(bs && bs.length){
         for(const e of bs){
-          // Edytowalna więź (redefinicja) tym samym komponentem co panele; filtry z kontekstu.
           const flt = _ctxFilters(e.src);
           ui.wiezRow(e.w, { key: 'masz' + (_wkey++), mode: 'active',
             filterIn: flt.filterIn, filterInKey: flt.filterInKey,
@@ -12330,12 +12333,30 @@ function drawMaszynaPanel(ui){
     }
   };
 
-  const tree = buildParamTree('active');  // tylko aktywne gazy/cele/reguły — stan, nie wszystkie sloty
+  // policz params + więzi w grupie (rekurencyjnie) — liczniki na nagłówku
+  const countGroup = (grp) => {
+    let np = 0, nb = 0;
+    const visit = (node) => {
+      if(node.type === 'leaf'){ np++; nb += (bindMap.get(node.id)?.length || 0); }
+      else if(node.children) node.children.forEach(visit);
+    };
+    grp.children.forEach(visit);
+    return { np, nb };
+  };
+
+  const tree = buildParamTree('active');
   for(const grp of tree){
-    if(ui.section('masz.' + grp.key, grp.label, UI_COLORS.acc)){
+    const { np, nb } = countGroup(grp);
+    if(f.tylkoWiezi && nb === 0) continue;          // w trybie filtra ukryj grupy bez więzi
+    const sid = 'masz.' + grp.key;
+    if(!_maszynaInit.has(sid)){ ui.sectionOpen[sid] = false; _maszynaInit.add(sid); }  // domyślnie zwinięte (raz)
+    const label = grp.label + '   ' + np + (nb ? '  ' + nb + '⊸' : '');
+    const open = ui.section(sid, label, UI_COLORS.acc);
+    if(open || f.tylkoWiezi){                        // „z więziami" rozwija (mało elementów)
       for(const child of grp.children){
         if(child.type === 'leaf'){ drawLeaf(child); }
         else {
+          if(f.tylkoWiezi && !child.children?.some(l => hasBind(l))) continue;
           ui.subHeader(child.label, UI_COLORS.acc);
           for(const leaf of child.children) drawLeaf(leaf);
         }
