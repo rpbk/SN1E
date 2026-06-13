@@ -12283,7 +12283,7 @@ function drawMaszynaPanel(ui){
     }
   };
 
-  const tree = buildParamTree('all');
+  const tree = buildParamTree('active');  // tylko aktywne gazy/cele/reguły — stan, nie wszystkie sloty
   for(const grp of tree){
     if(ui.section('masz.' + grp.key, grp.label, UI_COLORS.acc)){
       for(const child of grp.children){
