@@ -2520,7 +2520,7 @@ function audioRuntimeTick(){
 
   audioSampleAtTime(t);
   audioComputeNorm();   // źródła audio.feature.* świeże niezależnie od driveEnabled
-  audioApplyToSim();
+  if(!simState.paused) audioApplyToSim();   // pauza zamraża napęd audio (próbkowanie leci dalej)
 }
 
 function mixToMono(audioBuffer){
@@ -15131,9 +15131,12 @@ function frame(t){
   renderOverlay();
   audioRuntimeTick();
   micRuntimeTick();
-  micApplyToSim();
-  racTick(dt * 1000);
-  racApplyToSim();
+  // Pauza zamraża CAŁĄ maszynę (opcja 1): więzi audio/mic/rac i maszyna B-W nie tykają na pauzie.
+  if(!simState.paused){
+    micApplyToSim();
+    racTick(dt * 1000);
+    racApplyToSim();
+  }
   // Uruchom playback po jednej klatce od rebuild (GPU ready)
   if(shouldSimStep && (!simState.paused || simState._stepOnce)){
     bibliaSchedulerTick();
