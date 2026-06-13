@@ -12350,6 +12350,19 @@ function _ctxFilters(ctx){
   return { filterIn:(id)=>id.startsWith('audio.feature.')||id.startsWith('audio.mic.')||id.startsWith('amanda.'), filterInKey:'gensrc', filterOut:numOut, filterOutKey:'genval' };
 }
 
+// ── iter013 (etap B.2b): dynamiczne więzi — twórz/usuń. Apply-order = najnowsza wygrywa per param.
+function removeBinding(w){
+  for(const arr of [bindings, audioState.wiezi, micState.wiezi, racState.wiezi]){
+    const i = arr.indexOf(w); if(i >= 0) arr.splice(i, 1);
+  }
+}
+function createGeneralBinding(dst){
+  // Wolnostojąca więź: kontekst general, własne params. on:false → konfiguruj, potem włącz.
+  const w = { src:'amanda.lokalna', dst: dst || 'swiat.swiat.napiecie', gain:1, on:false, mode:'value', ctx:'general', sila:100, targetGas:6 };
+  bindings.push(w);   // na koniec listy → po włączeniu wygrywa apply-order (aktywna)
+  return w;
+}
+
 function drawMaszynaPanel(ui){
   const f = maszynaFilter;
   // Parametry/Więzi = co pokazać per neuron. „z więziami" = które neurony (tylko okablowane).
@@ -12384,6 +12397,7 @@ function drawMaszynaPanel(ui){
       const bs = bindMap.get(leaf.id);
       if(bs && bs.length){
         for(const e of bs){
+          if(e.w.ctx === 'general') continue;   // general pokazujemy w sekcji „Więzi general", nie pod paramem
           const flt = _ctxFilters(e.src);
           ui.wiezRow(e.w, { key: 'masz' + (_wkey++), mode: 'active',
             filterIn: flt.filterIn, filterInKey: flt.filterInKey,
@@ -12404,6 +12418,20 @@ function drawMaszynaPanel(ui){
     grp.children.forEach(visit);
     return { np, nb };
   };
+
+  // ── Sekcja więzi general (wolnostojące) — twórz/usuń dynamicznie (sedno first-class) ──
+  if(ui.section('masz.general', '✛ Więzi general', UI_COLORS.acc)){
+    const gens = bindings.filter(b => b.ctx === 'general');
+    if(!gens.length) ui.label('  (brak — „+ nowa więź" tworzy wolnostojącą)');
+    for(const w of gens){
+      const flt = _ctxFilters('general');
+      ui.wiezRow(w, { key: 'gen' + (_wkey++), mode: 'active',
+        filterIn: flt.filterIn, filterInKey: flt.filterInKey,
+        filterOut: flt.filterOut, filterOutKey: flt.filterOutKey, onChange: () => {} });
+      if(ui.buttonGroup([{ label: '× usuń', danger: true }]) === 0){ removeBinding(w); }
+    }
+    if(ui.buttonGroup([{ label: '+ nowa więź' }]) === 0){ createGeneralBinding(); }
+  }
 
   const tree = buildParamTree('active');
   for(const grp of tree){
