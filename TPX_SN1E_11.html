@@ -12424,10 +12424,11 @@ function drawMaszynaPanel(ui){
     const gens = bindings.filter(b => b.ctx === 'general');
     if(!gens.length) ui.label('  (brak — „+ nowa więź" tworzy wolnostojącą)');
     for(const w of gens){
-      const flt = _ctxFilters('general');
+      // general = BEZ filtra: dowolny param jako wejście I wyjście (surowa więź, fundament node-editora 1.2).
+      // Filtry per-kontekst zostają tam, gdzie więzi są kuratorowane (panele audio/mic/rac, więzi pod paramem).
       ui.wiezRow(w, { key: 'gen' + (_wkey++), mode: 'active',
-        filterIn: flt.filterIn, filterInKey: flt.filterInKey,
-        filterOut: flt.filterOut, filterOutKey: flt.filterOutKey, onChange: () => {} });
+        filterIn: null, filterInKey: 'genIn',
+        filterOut: null, filterOutKey: 'genOut', onChange: () => {} });
       if(ui.buttonGroup([{ label: '× usuń', danger: true }]) === 0){ removeBinding(w); }
     }
     if(ui.buttonGroup([{ label: '+ nowa więź' }]) === 0){ createGeneralBinding(); }
