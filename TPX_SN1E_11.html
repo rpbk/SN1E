@@ -3359,8 +3359,9 @@ function clampToWorld(x, y) {
       return { x: 0.5 + (wr + 0.002), y: 0.5 };
     return { x, y };
   }
-  // Prostokąt — clamp do [0,1] plus push z wewnętrznego kwadratu jeśli włączony
-  const cx = clamp(x, 0, 1), cy = clamp(y, 0, 1);
+  // Prostokąt — clamp do [0,1]×[0,A] (Y wg aspektu świata) plus push z wewn. kwadratu jeśli włączony
+  const _A = _worldAspectY();
+  const cx = clamp(x, 0, 1), cy = clamp(y, 0, _A);
   if (inner >= 1 && wr > 0) {
     const ddx = cx - 0.5, ddy = cy - 0.5;
     const adx = Math.abs(ddx), ady = Math.abs(ddy);
@@ -3582,7 +3583,7 @@ function renderGasPreviewCPU(gi, targetCanvas) {
   ctx.lineWidth = 1;
   ctx.strokeRect(0.5, 0.5, W-1, H-1);
   // Gizmo emitera w podglądzie — reuse tej samej funkcji co overlay (etap 2).
-  drawEmiterGizmo(ctx, g.emitter.x*W, g.emitter.y*H, { color:g.color, isPoint:true, active:false, dpr:1 });
+  drawEmiterGizmo(ctx, g.emitter.x*W, (g.emitter.y/_worldAspectY())*H, { color:g.color, isPoint:true, active:false, dpr:1 });
 }
 
 // COLONY: sort per-layer sensors by emitter heading each frame
@@ -4157,6 +4158,7 @@ function buildParticles(count, layers) {
   // → pozycja cząstki (gaz li, k) = f(seed, li, k), niezależnie od liczby cząstek innych gazów.
   //   "Obsada pod salę": ten sam seed → ta sama k-ta cząstka gazu li, jakkolwiek liczna reszta.
   const out = new Float32Array(count * PARTICLE_FLOATS);
+  const _A = _worldAspectY();   // [0,A] świat: seed Y po pełnej wysokości (A=1 → kwadrat bez zmian)
   let idx = 0;
 
   for (let li = 0; li < layers; li++) {
@@ -4178,7 +4180,7 @@ function buildParticles(count, layers) {
           out[base+1] = 0.5 + Math.sin(a) * r2;
         } else {
           out[base+0] = _rng() * 0.9999;
-          out[base+1] = _rng() * 0.9999;
+          out[base+1] = _rng() * _A * 0.9999;
         }
       } 
       // 2. SENSORY - na pozycjach czułków lub na emiterze
@@ -4228,7 +4230,7 @@ function buildParticles(count, layers) {
 
         const r = _rng() * 0.01;
         out[base+0] = clamp(ex + Math.cos(a)*r, 0, 0.9999);
-        out[base+1] = clamp(ey + Math.sin(a)*r, 0, 0.9999);
+        out[base+1] = clamp(ey + Math.sin(a)*r, 0, _A*0.9999);
         // przekaż kierunek startowy przez `a` używane przy wektorze prędkości niżej
         // (już jest używane przez out[base+2/3] po sekcji; nadpisujemy `a`)
         if (useTree && g.sampler.tree.spawnHeading === 'branch') {
@@ -4240,7 +4242,7 @@ function buildParticles(count, layers) {
       else {
         const r = _rng() * 0.04;
         out[base+0] = clamp(g.emitter.x + Math.cos(a)*r, 0, 0.9999);
-        out[base+1] = clamp(g.emitter.y + Math.sin(a)*r, 0, 0.9999);
+        out[base+1] = clamp(g.emitter.y + Math.sin(a)*r, 0, _A*0.9999);
       }
       
       // -- Reszta parametrów cząstki --
@@ -4564,6 +4566,8 @@ fn applyLogicTurbo(a:u32, b:u32, mask:u32, bits:u32) -> u32 {
 
 // wrap01: zawijanie do [0,1] poprawne dla liczb ujemnych.
 fn wrap01(v:f32) -> f32 { return fract(fract(v) + 1.0); }
+fn worldA() -> f32 { return sim.worldH / max(1.0, sim.worldW); }   // aspekt Y świata; 1 = kwadrat
+fn wrapA(v:f32, A:f32) -> f32 { return A * fract(fract(v / A) + 1.0); }   // wrap do [0,A]; A=1 == wrap01
 
 // ── Topologia przestrzeni ─────────────────────────────────────────────────────
 // Topologia: worldShape (kształt) + outer (granica zewn.) + innerType (środek)
@@ -4583,7 +4587,7 @@ fn wrap01(v:f32) -> f32 { return fract(fract(v) + 1.0); }
 //   • "Twist wormhole" (wychodzisz pod kątem θ+α) — interesujące, ale wymaga dodatkowego parametru;
 //     mogę dodać osobno gdy będzie potrzebny.
 
-fn applyTopologyPos(pos:vec2f) -> vec2f {
+fn applyTopologyPosN(pos:vec2f) -> vec2f {
   let shape = i32(sim.worldShape + 0.5);
   let outer = i32(sim.outer + 0.5);
   let inner = i32(sim.innerType + 0.5);
@@ -4591,10 +4595,12 @@ fn applyTopologyPos(pos:vec2f) -> vec2f {
   if (shape == 1) {
     // ── KOŁO ────────────────────────────────────────────────────────
     let cr = sim.circleRadius;
-    let d = pos - vec2f(0.5);
+    let _Acirc = worldA();
+    let d = (pos - vec2f(0.5)) * vec2f(1.0, _Acirc);   // metryka świata: koło izotropowe (pos znormalizowany)
     let dist = length(d);
     if (dist < 0.0001) { return pos; }
-    let nd = normalize(d);
+    let ndw = normalize(d);
+    let nd = vec2f(ndw.x, ndw.y / _Acirc);             // kierunek z powrotem do przestrzeni znormalizowanej
 
     // Granica zewnętrzna
     if (dist > cr) {
@@ -4722,6 +4728,13 @@ fn applyTopologyPos(pos:vec2f) -> vec2f {
   // Wrap (outer == 0)
   return vec2f(wrap01(pos.x), wrap01(pos.y));
 }
+// Wrapper [0,A]: normalizuj Y → topologia w [0,1] (möbius/klein/center/fract NIETKNIĘTE) → denormalizuj *A.
+// Spójne z applyTopologyFull @5462. Sensor-sample-pos wchodzi w [0,A]; kształty koło/inner = elipsa (rodzina b).
+fn applyTopologyPos(pos:vec2f) -> vec2f {
+  let _A = worldA();
+  let r = applyTopologyPosN(vec2f(pos.x, pos.y / _A));
+  return vec2f(r.x, r.y * _A);
+}
 
 // ── Topologia cząstek (ruch) ──────────────────────────────────────────────────
 fn applyTopologyFull(pos:vec2f, vel:vec2f) -> vec2f {
@@ -4731,10 +4744,12 @@ fn applyTopologyFull(pos:vec2f, vel:vec2f) -> vec2f {
 
   if (shape == 1) {
     let cr = sim.circleRadius;
-    let d = pos - vec2f(0.5);
+    let _Acirc = worldA();
+    let d = (pos - vec2f(0.5)) * vec2f(1.0, _Acirc);   // metryka świata: koło izotropowe (pos znormalizowany)
     let dist = length(d);
     if (dist < 0.0001) { return pos; }
-    let nd = normalize(d);
+    let ndw = normalize(d);
+    let nd = vec2f(ndw.x, ndw.y / _Acirc);             // kierunek z powrotem do przestrzeni znormalizowanej
 
     if (dist > cr) {
       if (outer == 1 || outer == 6) {
@@ -4874,7 +4889,7 @@ fn sampleDnaSlot(pos:vec2f, layerIndex:u32, rawBits:u32, zoomBias:i32) -> f32 {
   let tpos = applyTopologyPos(pos);
   let dim  = textureDimensions(dnaArrayTex);
   let cx   = min(u32(tpos.x * f32(dim.x)), dim.x - 1u);
-  let cy   = min(u32(tpos.y * f32(dim.y)), dim.y - 1u);
+  let cy   = min(u32(fract(tpos.y) * f32(dim.y)), dim.y - 1u);   // slot DNA kafelkuje per 1.0 w [0,A]
   let v    = textureLoad(dnaArrayTex, vec2i(i32(cx), i32(cy)), i32(layerIndex), 0).r;
   // v∈[0,1], 0.5=neutral → centrum napięcia
   return (v - 0.5) * 2.0 * f32(clamp(i32(rawBits) + zoomBias, 1, 28));
@@ -4916,7 +4931,7 @@ fn sampleTrail(pos:vec2f) -> vec3f {
   let tpos = applyTopologyPos(pos);
   let dim  = textureDimensions(trailTex);
   let sx   = min(u32(tpos.x * f32(dim.x)), dim.x - 1u);
-  let sy   = min(u32(tpos.y * f32(dim.y)), dim.y - 1u);
+  let sy   = min(u32((tpos.y / worldA()) * f32(dim.y)), dim.y - 1u);   // ślad = pojedynczy bufor [0,A] → /A
   return textureLoad(trailTex, vec2i(i32(sx), i32(sy)), 0).rgb;
 }
 
@@ -5269,7 +5284,7 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
   let lp = layers[layerIndex];
 
   if(lp.perGas.x > 0.5){
-    p.pos = vec2f(wrap01(p.pos.x - p.vel.x), wrap01(p.pos.y - p.vel.y));
+    p.pos = vec2f(wrap01(p.pos.x - p.vel.x), wrapA(p.pos.y - p.vel.y, worldA()));
     p.age = max(0.0, p.age - abs(sim.dt));
     particles[i] = p;
     return;
@@ -5320,10 +5335,10 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
       let wrapsX = (_om == 0 || _om == 3 || _om == 4);
       let wrapsY = (_om == 0 || _om == 4);
       if(wrapsX){ fullMove.x = fullMove.x - round(fullMove.x); }
-      if(wrapsY){ fullMove.y = fullMove.y - round(fullMove.y); }
+      if(wrapsY){ let _A = worldA(); fullMove.y = fullMove.y - _A * round(fullMove.y / _A); }
     }
     let newPos   = p.pos + fullMove * stepFraction * energyScale;
-    p.pos = vec2f(wrap01(newPos.x), wrap01(newPos.y));
+    p.pos = vec2f(wrap01(newPos.x), wrapA(newPos.y, worldA()));
     p.vel = select(dir * baseStep, normalize(fullMove) * (length(fullMove) * stepFraction * energyScale), length(fullMove) > 0.00001);
     // Skok do dobrego miejsca = mały zysk energii
     p.energy = min(1.0, p.energy + 0.002);
@@ -5455,7 +5470,7 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
     }
   }
 
-  p.pos = applyTopologyFull(p.pos, p.vel);
+  { let _A = worldA(); let _tf = applyTopologyFull(vec2f(p.pos.x, p.pos.y / _A), vec2f(p.vel.x, p.vel.y / _A)); p.pos = vec2f(_tf.x, _tf.y * _A); }
 
   // Odbicie / Tłumienie prędkości (zewn. granica)
   let needsOuterReflect = (outerMode == 1 || outerMode == 6);
@@ -5525,12 +5540,12 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
       if (respawnMode == 1) {
         p.pos = vec2f(ex + cos(a)*r, ey + sin(a)*r);
       } else if (respawnMode == 2) {
-        p.pos = vec2f(wrap01(p.pos.x), wrap01(p.pos.y));
+        p.pos = vec2f(wrap01(p.pos.x), wrapA(p.pos.y, worldA()));
       } else {
         // respawnMode == 3: scatter — losowa pozycja w całym świecie (kwantowy przeskok)
         let rx = hash11(p.seed + 31.0 + sim.time + f32(i) * 1.13);
         let ry = hash11(p.seed + 53.0 + sim.time + f32(i) * 0.77);
-        p.pos = vec2f(rx, ry);
+        p.pos = vec2f(rx, ry * worldA());
       }
       if (velocityMode == 2) {
         let ev = particles[emitterIndex].vel;
@@ -5648,6 +5663,8 @@ struct LayerParams {
 @group(0) @binding(2) var commonMapOut : texture_storage_2d<r32float, write>;
 @group(0) @binding(3) var bitmapTex   : texture_2d<f32>;
 fn wrap01(v:f32) -> f32 { return fract(fract(v) + 1.0); }
+fn worldA() -> f32 { return sim.worldH / max(1.0, sim.worldW); }   // aspekt Y świata; 1 = kwadrat
+fn wrapA(v:f32, A:f32) -> f32 { return A * fract(fract(v / A) + 1.0); }   // wrap do [0,A]; A=1 == wrap01
 fn applyLogicTurbo(a:u32, b:u32, mask:u32, bits:u32) -> u32 {
   let bm = (1u << bits) - 1u;
   return select(0u, ((~a & bm) & (~b & bm)), (mask & 1u) != 0u)
@@ -5940,15 +5957,13 @@ fn vsTreeLine(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) -
   let localV = v % perCopy;
   let edge = localV / 2u;
   let segEnd = localV % 2u;
-  let aspect = sim.canvasSize.x / max(1.0, sim.canvasSize.y);
-  let fitX = select(1.0, 1.0/aspect, aspect > 1.0);
-  let fitY = select(aspect, 1.0, aspect > 1.0);
+  let _A = sim.canvasSize.y / max(1.0, sim.canvasSize.x);   // [0,A] świat wypełnia canvas izotropowo (zamiast contain)
   if(rDepth == 0u){
     // Kropka tylko dla copy_idx==0; inne kopie nie rysują nic (jedna kropka wystarczy)
     if(localV >= 2u || copy_idx > 0u){ out.pos=vec4f(2.0,2.0,0.0,1.0); out.color=vec4f(0.0); out.energy=0.0; return out; }
     let dotPx = vec2f(1.5 / sim.canvasSize.x, 1.5 / sim.canvasSize.y);
     let o = select(vec2f(0.0,0.0), dotPx, localV == 1u);
-    out.pos = vec4f((p.pos.x*2.0-1.0)*fitX + o.x, (1.0-p.pos.y*2.0)*fitY + o.y, 0.0, 1.0);
+    out.pos = vec4f((p.pos.x*2.0-1.0) + o.x, (1.0-(p.pos.y/_A)*2.0) + o.y, 0.0, 1.0);
     out.color = lp.color; out.energy = clamp(p.energy,0.0,1.0);
     return out;
   }
@@ -5966,7 +5981,7 @@ fn vsTreeLine(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) -
   let offs = treeNode(nodeIdx, hd, reach, spread, lenMult, lp.treeForm2.y,
                       lp.treeForm2.x, lp.treeForm2.z, flags, nodeCount, copy_idx, copies);
   let world = p.pos + offs;
-  out.pos = vec4f((world.x * 2.0 - 1.0) * fitX, (1.0 - world.y * 2.0) * fitY, 0.0, 1.0);
+  out.pos = vec4f((world.x * 2.0 - 1.0), (1.0 - (world.y/_A) * 2.0), 0.0, 1.0);
   out.color = lp.color;
   out.energy = clamp(p.energy, 0.0, 1.0);
   return out;
@@ -6001,10 +6016,8 @@ fn vsTreePoint(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) 
   let reach = max(lp.senseInfo.w, 0.05);
   let offs = treeNode(localV, hd, reach, spread, lenMult, lp.treeForm2.y, lp.treeForm2.x, lp.treeForm2.z, flags, nodeCount, copy_idx, copies);
   let world = p.pos + offs;
-  let aspect = sim.canvasSize.x / max(1.0, sim.canvasSize.y);
-  let fitX = select(1.0, 1.0/aspect, aspect > 1.0);
-  let fitY = select(aspect, 1.0, aspect > 1.0);
-  out.pos = vec4f((world.x*2.0-1.0)*fitX, (1.0-world.y*2.0)*fitY, 0.0, 1.0);
+  let _A = sim.canvasSize.y / max(1.0, sim.canvasSize.x);   // [0,A] świat wypełnia canvas izotropowo (zamiast contain)
+  out.pos = vec4f((world.x*2.0-1.0), (1.0-(world.y/_A)*2.0), 0.0, 1.0);
   out.color = lp.color; out.energy = clamp(p.energy,0.0,1.0);
   return out;
 }
@@ -6043,7 +6056,7 @@ fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) 
     // Trail texture via textureLoad (integer coords, no sampler needed)
     let dim = textureDimensions(trailTex);
     let tx  = i32(clamp(p.pos.x, 0.0, 0.9999) * f32(dim.x));
-    let ty  = i32(clamp(p.pos.y, 0.0, 0.9999) * f32(dim.y));
+    let ty  = i32(clamp(p.pos.y / (f32(dim.y) / max(1.0, f32(dim.x))), 0.0, 0.9999) * f32(dim.y));
     let tv  = textureLoad(trailTex, vec2i(tx, ty), 0);
     if (hMode == 1) {
       zRaw = (tv.r * 0.299 + tv.g * 0.587 + tv.b * 0.114) - 0.5;
@@ -6063,7 +6076,8 @@ fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) 
   let lift = zRaw * sim.isoZ * sim.isoScale * 0.8;
 
   let flatX = p.pos.x * 2.0 - 1.0;
-  let flatY = 1.0 - p.pos.y * 2.0 + lift;
+  let _waR = f32(textureDimensions(trailTex).y) / max(1.0, f32(textureDimensions(trailTex).x));
+  let flatY = 1.0 - (p.pos.y / _waR) * 2.0 + lift;
 
   let ndcX = select(flatX, -4.0, dead);
   let ndcY = select(flatY, -4.0, dead);
@@ -7443,8 +7457,8 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
   regParam({id:`gaz${gi}.emiter.y`,label:'Pozycja Y',type:'number',min:0,max:1000,step:10,
     unit:'world',
     limits:{ logical:{min:0,max:1.0}, technical:{min:0,max:1.0}, note:'pozycja Y emitera w świecie [0..1]; 0.5=środek' },
-    fmt:v=>(v/1000).toFixed(3),get:()=>Math.round(g().emitter.y*1000),set:v=>{
-    g().emitter.y=clamp(v/1000,0,1); layersDirty=true; writeLayerData(false);
+    fmt:v=>(v/1000).toFixed(3),get:()=>Math.round(g().emitter.y/_worldAspectY()*1000),set:v=>{
+    const _A=_worldAspectY(); g().emitter.y=clamp(v/1000,0,1)*_A; layersDirty=true; writeLayerData(false);
     if(device&&particleBuffer) device.queue.writeBuffer(particleBuffer, gi*PARTICLE_FLOATS*4+4, new Float32Array([g().emitter.y]));
     updateSensorViz(); renderOverlay();}});
 }
@@ -7949,16 +7963,19 @@ function s2w(ex,ey){ const p=clientToProjectionCss(ex,ey); const dpr=getDpr(); r
 // Engine liczy w world space — silnik NIE zna rozmiaru okna.
 // sim.worldW / sim.worldH = "ile units świat ma" — używane do sensor distances.
 // Screen = piksele overlayCanvas (fizyczne, nie CSS).
+function _worldAspectY(){ return (simState.worldH && simState.worldW) ? simState.worldH / Math.max(1, simState.worldW) : 1; }
 function worldToScreen(wx, wy){
+  const A = _worldAspectY();
   return {
     x: wx * overlayCanvas.width,
-    y: wy * overlayCanvas.height,
+    y: (wy / A) * overlayCanvas.height,
   };
 }
 function screenToWorld(sx, sy){
+  const A = _worldAspectY();
   return {
     x: sx / Math.max(1, overlayCanvas.width),
-    y: sy / Math.max(1, overlayCanvas.height),
+    y: (sy / Math.max(1, overlayCanvas.height)) * A,
   };
 }
 function worldToProjectionCss(wx, wy){
@@ -8019,7 +8036,7 @@ function moveEmitter(e){
   const _cw=clampToWorld(ww.x,ww.y);
   // Przez reg.set żeby biblia zalogowała zmianę
   REG.params[`gaz${gi}.emiter.x`]?.set(Math.round(_cw.x*1000));
-  REG.params[`gaz${gi}.emiter.y`]?.set(Math.round(_cw.y*1000));
+  REG.params[`gaz${gi}.emiter.y`]?.set(Math.round(_cw.y/_worldAspectY()*1000));
   // Szybki write do GPU bez pełnego writeLayerData (optymalizacja dla drag)
   const base=gi*LAYER_FLOATS;
   if(device&&layerBuffer){ device.queue.writeBuffer(layerBuffer, base*4, layerData.subarray(base, base+LAYER_FLOATS)); }
@@ -11726,7 +11743,7 @@ function drawParticlesPanel(ui){
   if(action === 0 && L) {
     const gi = op.gasLayer % simState.layerCount;
     REG.params[`gaz${gi}.emiter.x`]?.set(Math.round(L.x*1000));
-    REG.params[`gaz${gi}.emiter.y`]?.set(Math.round(L.y*1000));
+    REG.params[`gaz${gi}.emiter.y`]?.set(Math.round(L.y/_worldAspectY()*1000));
     renderOverlay(); updateSensorViz();
   }
   if(action === 1) {
@@ -14319,8 +14336,10 @@ function drawSensorTreeGizmo(gi, ctx, dpr){
   const hx = g.emitter.vx || 0.001, hy = g.emitter.vy || 0;
   const hlen = Math.hypot(hx, hy) || 1;
   const hdx = hx/hlen, hdy = hy/hlen;
-  const cpx = Math.min(overlayCanvas.width, overlayCanvas.height) * (scale||1);
-  const worldFromPx = (cpx > 0) ? 1.0 / cpx : 0.001;
+  // GPU-wierne: scaledDist = dist_px*sensorScale / max(worldW,worldH) (evalOneSensor @5587/4994).
+  // worldToScreen dokłada resztę (1 jedn. świata = width, izotropowo). NIE *scale — zoom robi CSS na cvWrap.
+  const maxWH = Math.max(simState.worldW || 1, simState.worldH || 1, 1);
+  const worldFromPx = 1.0 / maxWH;
   const project = (lx, ly, copyIdx, totalCopies)=>{
     if(totalCopies > 1){
       const phi = 2 * Math.PI * copyIdx / totalCopies;
@@ -14394,10 +14413,11 @@ regParam({id:'ui.gizmo.obserwowane', label:'Ślady obserw.', type:'list', opts:[
 function drawBoundariesGizmo(env){
   const ctx=env.ctx;
   const _wShape = (simState.worldShape||0);
+  const _Ag = _worldAspectY();
   if(_wShape >= 1){
     const r  = simState.circleRadius ?? 0.45;
-    const c  = worldToScreen(0.5, 0.5);
-    const px = r * Math.min(overlayCanvas.width, overlayCanvas.height);
+    const c  = worldToScreen(0.5, _Ag*0.5);                 // środek świata = (0.5, A/2) → środek canvasu
+    const px = r * overlayCanvas.width;                     // koło izotropowe: promień w jedn. świata = width
     ctx.save();
     ctx.strokeStyle = 'rgba(255,255,255,0.12)';
     ctx.lineWidth = 1;
@@ -14405,14 +14425,14 @@ function drawBoundariesGizmo(env){
     ctx.beginPath(); ctx.arc(c.x, c.y, px, 0, Math.PI*2); ctx.stroke();
     if((simState.innerType||0) >= 1){
       const wr = simState.wormholeR ?? 0.04;
-      const wx = wr * Math.min(overlayCanvas.width, overlayCanvas.height);
+      const wx = wr * overlayCanvas.width;
       ctx.strokeStyle = 'rgba(239, 68, 68, 0.25)';
       ctx.beginPath(); ctx.arc(c.x, c.y, wx, 0, Math.PI*2); ctx.stroke();
     }
     ctx.restore();
   } else if((simState.innerType||0) >= 1){
     const wr = simState.wormholeR ?? 0.04;
-    const c  = worldToScreen(0.5, 0.5);
+    const c  = worldToScreen(0.5, _Ag*0.5);                 // inner-kwadrat środek = (0.5, A/2)
     const sx = wr * overlayCanvas.width;
     const sy = wr * overlayCanvas.height;
     ctx.save();
@@ -14436,7 +14456,7 @@ function drawGoalsGizmo(env){
     const hasW = goalHasAnyWeight(goal);
     const r = (active ? 11 : 8) * dpr;
     if(hasW && (goal.falloff||0) !== 0 && goal.radius){
-      const rPx = goal.radius * Math.min(overlayCanvas.width, overlayCanvas.height) * (scale||1);
+      const rPx = goal.radius * overlayCanvas.width;   // izotropowo: 1 jedn. świata = width (jak worldToScreen); zoom robi CSS
       ctx.save();
       ctx.strokeStyle = 'rgba(120,230,160,0.18)';
       ctx.lineWidth = 1*dpr;
