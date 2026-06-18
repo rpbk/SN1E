@@ -6874,13 +6874,13 @@ regParam({id:'swiat.swiat.rozdzielczoscSym',label:'Gęstość',type:'number',min
   fmt:v=>v+'px',
   get:()=>simState.simBase||2048,
   set:v=>{simState.simBase=clamp(Math.round(v),256,8192); simState.worldW=null; simState.worldH=null; resizeTrailPreserving(); writeSimData(); renderUI();}});
-regParam({id:'swiat.swiat.rozdzielczoscDna',label:'Rozdz. DNA',type:'list',
-  unit:'list',
-  limits:{ logical:{min:0,max:3}, technical:{min:0,max:3}, note:'rozdzielczość OPMAP/funkcji DNA: 128/256/512/1024' },
-  opts:['128','256','512','1024'],
-  get:()=>[128,256,512,1024].indexOf(DNA_RES),
+regParam({id:'swiat.swiat.rozdzielczoscDna',label:'Rozdz. DNA',type:'number',min:64,max:2048,step:32,
+  unit:'integer',
+  limits:{ logical:{min:128,max:1024}, technical:{min:64,max:2048}, note:'rozdzielczość bakowanych slotów DNA (funkcja/bitmapa); opmap jest proceduralny → niezależny od tego. real-time = rebake per zmiana' },
+  fmt:v=>v+'px',
+  get:()=>DNA_RES,
   set:v=>{
-    DNA_RES = [128,256,512,1024][v] || 256;
+    DNA_RES = clamp(Math.round(v),64,2048);
     simState.dnaRes = DNA_RES;
     createDnaArrayTarget();
     rebuildTrailBindGroups();
@@ -11414,11 +11414,6 @@ function drawSimPanel(ui){
     ui.row('swiat.swiat.rozdzielczoscDna',          REG.params['swiat.swiat.rozdzielczoscDna']);
     ui.row('sim.worldScale',      REG.params['sim.worldScale']);
     ui.row('swiat.swiat.napiecie',    REG.params['swiat.swiat.napiecie']);
-    ui.row('swiat.swiat.plaskorzezba',            REG.params['swiat.swiat.plaskorzezba']);
-    if((simState.isoZ??0) > 0){
-      ui.row('swiat.swiat.wysokoscSkala',      REG.params['swiat.swiat.wysokoscSkala']);
-      ui.row('swiat.swiat.wysokoscZrodlo',     REG.params['swiat.swiat.wysokoscZrodlo']);
-    }
     ui.row('swiat.swiat.ksztalt',       REG.params['swiat.swiat.ksztalt']);
     ui.row('swiat.swiat.granicaZewn',            REG.params['swiat.swiat.granicaZewn']);
     ui.row('swiat.swiat.granicaWewn',        REG.params['swiat.swiat.granicaWewn']);
@@ -11431,9 +11426,18 @@ function drawSimPanel(ui){
     ui.row('swiat.obraz.kolorTla', REG.params['swiat.obraz.kolorTla']);
     ui.row('swiat.obraz.przezroczystoscTla', REG.params['swiat.obraz.przezroczystoscTla']);
   }
-  if(ui.section('modes','Tryby',UI_COLORS.amanda)){
+  if(ui.section('render','Rendering',UI_COLORS.amanda)){
     ui.row('swiat.tryby.render',  REG.params['swiat.tryby.render']);
-    ui.row('swiat.tryby.blend',   REG.params['swiat.tryby.blend']);
+    if(simState.treeRender){
+      // Tempolux (cząstki-drzewa)
+      ui.row('swiat.tryby.blend',   REG.params['swiat.tryby.blend']);
+    } else {
+      // SDF — płaskorzeźba = mnożnik (Skala wysokości wyjebana, isoScale=1.0 neutralne); źródło zawsze widoczne
+      ui.row('swiat.swiat.plaskorzezba',     REG.params['swiat.swiat.plaskorzezba']);
+      ui.row('swiat.swiat.wysokoscZrodlo',   REG.params['swiat.swiat.wysokoscZrodlo']);
+    }
+  }
+  if(ui.section('modes','Tryby',UI_COLORS.amanda)){
     ui.row('swiat.tryby.brown',   REG.params['swiat.tryby.brown']);
     ui.row('swiat.tryby.brownNoga', REG.params['swiat.tryby.brownNoga']);
     ui.row('swiat.tryby.powiazZoom',REG.params['swiat.tryby.powiazZoom']);
