@@ -4618,18 +4618,10 @@ fn applyTopologyPosN(pos:vec2f) -> vec2f {
         return vec2f(0.5) - nd * max(0.001, bounce_dist);
       }
       // Wrap (outer == 0, 3, 4 — Mobius/Klein w kole fallback do Wrap)
-      // circleSensorMode steruje CO czułek widzi za krawędzią:
-      //   0 = antypoda (sfera): pole z przeciwnej strony dysku
-      //   1 = clamp (wyspa): pole z najbliższego punktu krawędzi
-      //   2 = odbicie (zwierciadło): pole lustrzane względem krawędzi
-      let csm = i32(sim.circleSensorMode + 0.5);
+      // PERCEPCJA = RUCH (iter017): zawsze ANTYPODA (wlot, srednica, wylot). Odbicie/Sciana brane z outer wyzej.
+      // Spojne z applyTopologyFull - sensor mowi tym samym glosem co cialo, jedno pokretlo (outer).
       let bounce_dist = cr - (dist - cr);
-      if (csm == 1) {
-        return vec2f(0.5) + nd * (cr - 0.001);              // clamp na krawędź
-      } else if (csm == 2) {
-        return vec2f(0.5) + nd * max(0.001, bounce_dist);   // odbicie (jak odbicie pozycji)
-      }
-      return vec2f(0.5) - nd * max(0.001, bounce_dist);     // antypoda (domyślnie)
+      return vec2f(0.5) - nd * max(0.001, bounce_dist);     // antypoda
     }
 
     // Granica wewnętrzna (kołowa, promień wormholeR)
@@ -7110,12 +7102,8 @@ regParam({id:'swiat.swiat.promien',label:'Promień świata',type:'number',min:10
   fmt:v=>(v/100).toFixed(2),
   get:()=>Math.round((simState.circleRadius??0.45)*100),
   set:v=>{simState.circleRadius=v/100;}});
-regParam({id:'swiat.swiat.percepcjaKrawedzi',label:'Krawędzie',type:'list',
-  unit:'list',
-  limits:{ logical:{min:0,max:2}, technical:{min:0,max:2}, note:'jak sensor "widzi" przez krawędź okrągłego świata: 0=antypoda(sfera), 1=clamp, 2=odbicie' },
-  opts:['Antypoda · sfera','Clamp · wyspa','Odbicie · zwierciadło'],
-  get:()=>simState.circleSensorMode??0,
-  set:v=>{simState.circleSensorMode=v|0; if(device) writeSimData();}});
+// percepcjaKrawedzi (circleSensorMode) WYJEBANY (iter017) — percepcja sensora wynika teraz z `outer`,
+// jedna topologia dla wszystkich światów: Wrap=antypoda/torus, Odbicie=lustro, Ściana=clamp. Stan circleSensorMode martwy.
 regParam({id:'swiat.swiat.promienWewn',label:'Promień wewn',type:'number',min:1,max:49,step:1,
   unit:'world',
   limits:{ logical:{min:0.01,max:0.4}, technical:{min:0.01,max:0.49}, note:'promień wewn. otworu (wormhole) gdy worldShape=Koło; 0=brak otworu' },
@@ -11436,7 +11424,6 @@ function drawSimPanel(ui){
     ui.row('swiat.swiat.granicaWewn',        REG.params['swiat.swiat.granicaWewn']);
     const _sh = simState.worldShape || 0;
     if(_sh >= 1) ui.row('swiat.swiat.promien', REG.params['swiat.swiat.promien']);
-    if(_sh >= 1 && (simState.outer|0) === 0) ui.row('swiat.swiat.percepcjaKrawedzi', REG.params['swiat.swiat.percepcjaKrawedzi']);
     if((simState.innerType||0) >= 1) ui.row('swiat.swiat.promienWewn', REG.params['swiat.swiat.promienWewn']);
   }
   if(ui.section('disp','Obraz',UI_COLORS.simulator)){
