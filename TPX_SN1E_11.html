@@ -320,6 +320,7 @@ function initDefaultScene(){
   simState.projW = 1024;
   simState.projH = 1024;
   simState.simRes = '2K';
+  simState.simBase = 2048;   // gęstość rastra świata (px dłuższego boku) — zastępuje listę presetów
   simState.worldW = null;
   simState.worldH = null;
   for(let i=0;i<MAX_LAYERS;i++) simState.gases[i] = createDefaultGas(i);
@@ -4364,7 +4365,7 @@ function getSimSize(){
   const projW = Math.max(1, Math.round(simState.projW || canvas.width || 1));
   const projH = Math.max(1, Math.round(simState.projH || canvas.height || 1));
   const aspect = projW / Math.max(1, projH);
-  const base = presets[simState.simRes] || Math.max(canvas.width || 1, canvas.height || 1);
+  const base = Math.max(64, Math.round(simState.simBase || 2048));   // gęstość: px dłuższego boku świata
   if(aspect >= 1){
     return { w: base, h: Math.max(1, Math.round(base / aspect)) };
   }
@@ -6875,12 +6876,12 @@ regParam({id:'swiat.swiat.wysokoscZrodlo',label:'Źródło wysokości',type:'lis
   opts:['Energia','Trail · pole','Charakter','Teren · R','Audio · RMS'],
   get:()=>simState.isoHeight??0,
   set:v=>{simState.isoHeight=v; writeSimData();}});
-regParam({id:'swiat.swiat.rozdzielczoscSym',label:'Rozdzielczość',type:'list',
-  unit:'list',
-  limits:{ logical:{min:0,max:4}, technical:{min:0,max:4}, note:'rozdzielczość trail bufora; wyższe = wolniej, ale więcej detalu' },
-  opts:['Auto · ekran','1K · 1024px','2K · 2048px','4K · 4096px','8K · 8192px'],
-  get:()=>['auto','1K','2K','4K','8K'].indexOf(simState.simRes||'auto'),
-  set:v=>{simState.simRes=['auto','1K','2K','4K','8K'][v]; simState.worldW=null; simState.worldH=null; createTrailTargets(); createCommonMapTarget(); rebuildTrailBindGroups(); writeSimData(); renderUI();}});
+regParam({id:'swiat.swiat.rozdzielczoscSym',label:'Gęstość',type:'number',min:256,max:8192,step:64,
+  unit:'integer',
+  limits:{ logical:{min:512,max:4096}, technical:{min:256,max:8192}, note:'gęstość rastra świata (ślad + pole DNA): px dłuższego boku. wyższe = ostrzej/wolniej. real-time; ślad re-ziarnia się płynnie (ping-pong resample)' },
+  fmt:v=>v+'px',
+  get:()=>simState.simBase||2048,
+  set:v=>{simState.simBase=clamp(Math.round(v),256,8192); simState.worldW=null; simState.worldH=null; resizeTrailPreserving(); writeSimData(); renderUI();}});
 regParam({id:'swiat.swiat.rozdzielczoscDna',label:'Rozdz. DNA',type:'list',
   unit:'list',
   limits:{ logical:{min:0,max:3}, technical:{min:0,max:3}, note:'rozdzielczość OPMAP/funkcji DNA: 128/256/512/1024' },
@@ -7011,31 +7012,7 @@ function loadFactoryRules(gi){
   writeRuleData(); renderUI();
 }
 // ── Projekcja: stały rozmiar ekranu (CSS px) ─────────────────────────────
-const PROJ_PRESETS = [
-  {v:'720p',   lbl:'720p · 1280×720',   w:1280, h:720},
-  {v:'1080p',  lbl:'1080p · 1920×1080', w:1920, h:1080},
-  {v:'1440p',  lbl:'1440p · 2560×1440', w:2560, h:1440},
-  {v:'sq720',  lbl:'1:1 · 720×720',     w:720,  h:720},
-  {v:'sq1024', lbl:'1:1 · 1024×1024',   w:1024, h:1024},
-  {v:'sq1080', lbl:'1:1 · 1080×1080',   w:1080, h:1080},
-  {v:'sq4098', lbl:'1:1 · 4096x4096',   w:4096, h:4096},
-  {v:'custom', lbl:'Custom',            w:null, h:null},
-];
-function applyProjPreset(v){
-  const p = PROJ_PRESETS.find(x=>x.v===v);
-  if(!p || p.w === null) return;
-  simState.projW = p.w; simState.projH = p.h;
-  applyProjectionViewport();
-}
-regParam({id:'swiat.projekcja.format',label:'Format',type:'list',
-  unit:'list',
-  limits:{ note:'preset rozmiaru projekcji; ostatnia opcja=Custom (definiowane przez sim.projW/projH)' },
-  opts: PROJ_PRESETS.map(p=>p.lbl),
-  get:()=>{
-    const i = PROJ_PRESETS.findIndex(p=>p.w===simState.projW && p.h===simState.projH);
-    return i >= 0 ? i : PROJ_PRESETS.length - 1;
-  },
-  set:v=>{ applyProjPreset(PROJ_PRESETS[v].v); }});
+// Format projekcji (preset-list) WYJEBANY (iter016) — Szerokość/Wysokość to teraz jedyne sliderki kształtu płótna.
 regParam({id:'swiat.projekcja.szerokosc',label:'Szerokość',type:'number',min:320,max:3840,step:1,
   unit:'integer',
   limits:{ logical:{min:720,max:3840}, technical:{min:320,max:3840}, note:'szerokość projekcji w pikselach CSS; wpływa na aspect ratio' },
@@ -11442,12 +11419,9 @@ function drawSimPanel(ui){
     ui.row('swiat.symulacja.predkosc',   REG.params['swiat.symulacja.predkosc']);
     ui.row('swiat.symulacja.seed',     REG.params['swiat.symulacja.seed']);
   }
-  if(ui.section('proj','Projekcja',UI_COLORS.simulator)){
-    ui.row('swiat.projekcja.format', REG.params['swiat.projekcja.format']);
+  if(ui.section('world','Świat',UI_COLORS.simulator)){
     ui.row('swiat.projekcja.szerokosc',      REG.params['swiat.projekcja.szerokosc']);
     ui.row('swiat.projekcja.wysokosc',      REG.params['swiat.projekcja.wysokosc']);
-  }
-  if(ui.section('world','Świat',UI_COLORS.simulator)){
     ui.row('swiat.swiat.rozdzielczoscSym',          REG.params['swiat.swiat.rozdzielczoscSym']);
     ui.row('swiat.swiat.rozdzielczoscDna',          REG.params['swiat.swiat.rozdzielczoscDna']);
     ui.row('sim.worldScale',      REG.params['sim.worldScale']);
@@ -12755,8 +12729,8 @@ const TERM_GLOBAL = {
   'NAPIECIE':'swiat.swiat.napiecie',
   // MAPA/BITMAP — aliasy do sim.bitmapEnabled USUNIĘTE (globalny bitmap wycięty)
   'MAPA SRODEK':'swiat.dna.bitmapProg','MAPA PRESET':'swiat.dna.bitmapPreset',
-  'ROZDZIELCZOŚĆ':'swiat.swiat.rozdzielczoscSym','ROZDZIELCZOSC':'swiat.swiat.rozdzielczoscSym',
-  'FORMAT':'swiat.projekcja.format','SZEROKOŚĆ':'swiat.projekcja.szerokosc','SZEROKOSC':'swiat.projekcja.szerokosc',
+  'ROZDZIELCZOŚĆ':'swiat.swiat.rozdzielczoscSym','ROZDZIELCZOSC':'swiat.swiat.rozdzielczoscSym','GĘSTOŚĆ':'swiat.swiat.rozdzielczoscSym','GESTOSC':'swiat.swiat.rozdzielczoscSym',
+  'SZEROKOŚĆ':'swiat.projekcja.szerokosc','SZEROKOSC':'swiat.projekcja.szerokosc',
   'WYSOKOŚĆ':'swiat.projekcja.wysokosc','WYSOKOSC':'swiat.projekcja.wysokosc',
   'SUBSTEPY':'swiat.symulacja.substepy',
   'SEED':'swiat.symulacja.seed','ZIARNO':'swiat.symulacja.seed',
@@ -14761,6 +14735,32 @@ new ResizeObserver(onViewportResize).observe(cvWrap);
 
 
 
+// Zmiana gęstości BEZ czyszczenia śladu: resample stary trail → nowy rozmiar przez fadePipeline
+// (fullscreen, znormalizowane UV, linear sampler) = płynne przejście ziarnistości. Aspekt stały → czysty scale.
+function resizeTrailPreserving(){
+  if(!device || !trailViews.length || !fadePipeline){ createTrailTargets(); createCommonMapTarget(); rebuildTrailBindGroups(); return; }
+  const ss = getSimSize();
+  const oldTex = trailTextures, oldViews = trailViews, oldRead = readTrailIndex;
+  const newTex = [0,1].map(()=>device.createTexture({size:[ss.w, ss.h], format:TRAIL_FORMAT, usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING}));
+  const newViews = newTex.map(t=>t.createView());
+  const [br,bg_,bb] = simState.bgColor;
+  // jednorazowa bind-grupa fade: czyta STARĄ teksturę (stary rozmiar), pisze do nowej → linear sampler resampluje
+  const srcBg = device.createBindGroup({layout: fadePipeline.getBindGroupLayout(0), entries:[
+    {binding:0, resource: trailSampler},
+    {binding:1, resource: oldViews[oldRead]},
+    {binding:2, resource:{buffer:simBuffer}}
+  ]});
+  const encoder = device.createCommandEncoder();
+  for(const v of newViews){
+    const pass = encoder.beginRenderPass({colorAttachments:[{view:v, clearValue:{r:br,g:bg_,b:bb,a:1}, loadOp:'clear', storeOp:'store'}]});
+    pass.setPipeline(fadePipeline); pass.setBindGroup(0, srcBg); pass.draw(3,1,0,0); pass.end();
+  }
+  device.queue.submit([encoder.finish()]);
+  trailTextures = newTex; trailViews = newViews; readTrailIndex = 0;
+  oldTex.forEach(t=>t && t.destroy && t.destroy());
+  createCommonMapTarget();
+  rebuildTrailBindGroups();
+}
 function createTrailTargets(){
   const ss = getSimSize();
   trailTextures.forEach(t=>t && t.destroy && t.destroy());
