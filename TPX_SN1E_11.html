@@ -11462,18 +11462,11 @@ function drawSimPanel(ui){
 // ── FISZKI — wycięte w 1.1 (przemodelowanie na pliki tekstowe w przyszłości) ──
 
 
-function drawGasPanel(ui){
-  const gi = selectedLayer;
-  const gasColor = simState.gases[gi].color || ui.T.acc;
-
-  // Update window title to reflect current gas
-  const gasWin = winManager.get('gas');
-  if(gasWin) gasWin.title = `${tx('Gazy')} ${GAS_NAMES[gi]}  (${gi}/${simState.layerCount})`;
-
-  // Lista gazów: [suwak ile] → [Dodaj/Duplikuj/Usuń] → [gazy buttonGroup]
-  if(ui.section('g.manage','Lista gazów', gasColor)){
+// Lista gazów — osobne okno (iter024): zarządzanie + przełączanie gazów, wyjęte z panelu detalu.
+function drawGasListPanel(ui){
+  const gasColor = simState.gases[selectedLayer]?.color || UI_COLORS.gas;
+  if(ui.section('gl.manage','Lista gazów', gasColor)){
     ui.row('gaz.lista.ile', REG.params['gaz.lista.ile']);
-
     const action = ui.buttonGroup([
       {label: 'Dodaj gaz', icon: ICONS.dodaj,    color: UI_COLORS.text},
       {label: 'Duplikuj',  icon: ICONS.duplikuj},
@@ -11490,11 +11483,19 @@ function drawGasPanel(ui){
       removeSelectedGas();
       _logBibliaEvent({ raw: `USUŃ GAZ ${_gi}`, source: 'INTERFACE' });
     }
-
     const gasesForList = Array.from({length: simState.layerCount}, (_,i) => ({color: simState.gases[i].color}));
     const newSel = ui.gasList(gasesForList, selectedLayer);
     if(newSel !== selectedLayer){ selectedLayer = newSel; updateSensorViz(); }
   }
+}
+
+function drawGasPanel(ui){
+  const gi = selectedLayer;
+  const gasColor = simState.gases[gi].color || ui.T.acc;
+
+  // Update window title to reflect current gas
+  const gasWin = winManager.get('gas');
+  if(gasWin) gasWin.title = `${tx('Gazy')} ${GAS_NAMES[gi]}  (${gi}/${simState.layerCount})`;
 
   if(ui.section('g.id','Tożsamość', gasColor)){
     ui.row(`gas.${gi}.coordMode`, {
@@ -12070,6 +12071,18 @@ function ensureWins(){
     color: simState.gases[0].color || UI_COLORS.gas,
     content: drawGasPanel,
     visible: !_isMobile(),
+    collapsed: false
+  }));
+
+  winManager.add(new FloatWin({
+    id: 'gaslist',
+    x: MID_X,
+    y: WINDOW_Y,
+    title: 'Lista gazów',
+    icon: ICONS.gazy,
+    color: UI_COLORS.gas,
+    content: drawGasListPanel,
+    visible: false,
     collapsed: false
   }));
 
@@ -14106,7 +14119,8 @@ function drawSidebarContent(ui){
 
   const wins = [
     {id:'sim',       icon: ICONS.symulator},      // Środowisko (Sim + Amanda)
-    {id:'gas',       icon: ICONS.gazy},           // Gazy
+    {id:'gas',       icon: ICONS.gazy},           // Gazy (detal wybranego)
+    {id:'gaslist',   icon: ICONS.gazy},           // Lista gazów (osobne okno)
     {id:'rules',     icon: ICONS.czasteczka},     // Reguły
     {id:'goals',     icon: ICONS.czasteczka},     // Cele
     null, // separator
