@@ -3402,13 +3402,7 @@ function sampleFieldAnyJS(pos, layerIndex){
     return 0;
   }
 
-  // wspólnota — per-gaz: blend wszystkich aktywnych gazów
-  if(g.wspolnota){
-    let sum = 0;
-    for(let li=0; li<simState.layerCount; li++) sum += sampleFieldNormJS(pos, li);
-    const norm = sum / Math.max(1, simState.layerCount);
-    return norm * bits;
-  }
+  // (commonmapa wycięta iter032 — gaz czyta własne źródło)
 
   // własne DNA gazu
   const p = 1 << bits;
@@ -4906,21 +4900,7 @@ fn sampleFieldSource(pos:vec2f, layerIndex:u32) -> f32 {
 }
 
 fn sampleFieldAny(pos:vec2f, layerIndex:u32) -> f32 {
-  let lp        = layers[layerIndex];
-  let wspolnota = lp.perGas.y;         // 0=off 1=on
-  // WSPÓLNA MAPA: blend pól wszystkich gazów oznaczonych partOfCommon (coord.w).
-  // Mieszamy źródła per-gaz (każdy swój opmap/funkcja/bitmapa) → emergentna mapa.
-  if(wspolnota > 0.5){
-    var sum = 0.0; var cnt = 0.0;
-    let lc = max(1u, u32(sim.layerCount));
-    for(var li:u32=0u; li<lc; li=li+1u){
-      if(layers[li].coord.w > 0.5){
-        sum += sampleFieldSource(pos, li); cnt += 1.0;
-      }
-    }
-    if(cnt < 0.5){ return sampleFieldSource(pos, layerIndex); }  // nikt nie dołączył → własne
-    return sum / cnt;
-  }
+  // Commonmapa WYCIETA (iter032) — gaz zawsze czyta WLASNE zrodlo. Emergencja miedzy gazami = slad (sampleTrail).
   return sampleFieldSource(pos, layerIndex);
 }
 
@@ -6571,7 +6551,6 @@ let _probkaDebounce = null;
 // DUŻY i OSTRO (draw do canvasa w rozmiarze okna, nie upscale miniaturki). Throttle co 6 klatek.
 const PREVIEWS = [
   { id:'dna',    label:'Dna',     draw:(cv)=>drawDnaVizInto(cv, selectedLayer, cv.width) },
-  { id:'common', label:'Wspólna', draw:(cv)=>{ const c=cv.getContext('2d'); c.imageSmoothingEnabled=true; c.clearRect(0,0,cv.width,cv.height); c.drawImage(commonMini, 0,0, cv.width, cv.height); } },   // JEDNA globalna (commonMini) ładowana do okna, nie liczona osobno
   { id:'sensor', label:'Sensor',  draw:(cv)=>drawSensorVizInto(cv, selectedLayer, cv.width) },
   { id:'karta',  label:'Karta',   draw:(cv)=>drawGasCardInto(cv, selectedLayer) },
 ];
@@ -6599,7 +6578,7 @@ function openBigPreview(id){
   const win = winManager.get('prev.'+id);
   if(win){ win.visible = true; winManager.bringToFront('prev.'+id); renderUI(); }
 }
-function updateSensorViz(){ const gi=selectedLayer; drawDnaVizInto(dnaMini, gi, 100, 'toroid'); drawSensorVizInto(sensorMini, gi, 100); drawCommonVizInto(commonMini, 100); drawGasCardInto(kartaMini, gi); }
+function updateSensorViz(){ const gi=selectedLayer; drawDnaVizInto(dnaMini, gi, 100, 'toroid'); drawSensorVizInto(sensorMini, gi, 100); drawGasCardInto(kartaMini, gi); }
 function mountPreviewCanvases(){} // IMGUI handles previews directly
 
 // ══════════════════════════════════════════════════════════════════════════
@@ -7193,10 +7172,7 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     unit:'list',
     limits:{ note:'preset funkcji generującej DNA dla tego gazu (gdy f.dna=Funkcja)' },
     get:()=>g()._fnPresetIdx ?? 0,set:v=>{ g()._fnPresetIdx = v|0; }});
-  regParam({id:`gaz${gi}.pole.czescWspolnej`,label:'Część wspólnej',type:'switch',
-    unit:'switch',
-    limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'czy gaz wlicza się do wspólnej mapy DNA (suma pól wszystkich gazów)' },
-    get:()=>g().field.partOfCommon ?? false,set:v=>{g().field.partOfCommon = !!v; layersDirty=true; writeLayerData(false); updateSensorViz(); renderUI();}});
+  // gaz*.pole.czescWspolnej (partOfCommon) WYJEBANY (iter032) — commonmapa wycięta.
   regParam({id:`gaz${gi}.tozsamosc.czastki`,label:'Cząstki',type:'number',min:1,max:()=>getGasParticleBudget(gi),step:1000,
     unit:'logcount',
     limits:{ logical:{min:1, max:()=>getGasParticleBudget(gi)},
@@ -7453,13 +7429,7 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     opts:['→ Przód','← Wstecz'],
     get:()=>(g().reversed ? 1 : 0),
     set:v=>{ g().reversed=(v===1); layersDirty=true; writeLayerData(false); }});
-  regParam({id:`gaz${gi}.pole.wspolnota`,label:'Wspólnota',type:'list',
-    unit:'list',
-    limits:{ logical:{min:0,max:1}, technical:{min:0,max:1},
-             note:'0=czyta własne DNA, 1=czyta wspólną pulę wszystkich gazów (wspolnota)' },
-    opts:['Własna DNA','Wspólna pula'],
-    get:()=>(g().wspolnota ? 1 : 0),
-    set:v=>{ g().wspolnota = !!v; layersDirty=true; writeLayerData(false); writeSimData(); updateSensorViz(); renderUI(); }});
+  // gaz*.pole.wspolnota WYJEBANY (iter032) — commonmapa wycięta.
   regParam({id:`gaz${gi}.ksztalt.rozmiar`,label:'Rozmiar cząstki',type:'number',min:0.5,max:200,step:1,
     unit:'multiplier',
     limits:{ logical:{min:0.5,max:20}, technical:{min:0.1,max:200},
@@ -11658,12 +11628,7 @@ function drawGasPanel(ui){
       }
     });
 
-    // Gaz czytający wspólną pulę (wspolnota) widzi mapę wspólną; inaczej własne DNA.
-    const _readsCommon = simState.gases[gi]?.wspolnota;
-    const _mapPrev = _readsCommon
-        ? {label:'Wspólna', cvEl:commonMini, onClick:()=>openBigPreview('common')}
-        : {label:'Dna', cvEl:dnaMini, onClick:()=>openBigPreview('dna')};
-    ui.previewsRow([_mapPrev,{label:'Sensor',cvEl:sensorMini,onClick:()=>openBigPreview('sensor')},{label:'Karta',cvEl:kartaMini,onClick:()=>openBigPreview('karta')}]);
+    ui.previewsRow([{label:'Dna',cvEl:dnaMini,onClick:()=>openBigPreview('dna')},{label:'Sensor',cvEl:sensorMini,onClick:()=>openBigPreview('sensor')},{label:'Karta',cvEl:kartaMini,onClick:()=>openBigPreview('karta')}]);
     ui.row(`gaz${gi}.tozsamosc.kolor`,         REG.params[`gaz${gi}.tozsamosc.kolor`]);
     ui.row(`gaz${gi}.tozsamosc.czastki`, REG.params[`gaz${gi}.tozsamosc.czastki`]);
     // Rzeczywista liczba cząstek w GPU (z samplingu, aktualizowana co sekundę)
@@ -11710,9 +11675,7 @@ function drawGasPanel(ui){
         if(bmAct===1) loadDnaIconToGas(gi, 'symulator');
         if(!dnaSlotFilled[gi]) ui.display('Slot pusty', UI_COLORS.dim);
       }
-      ui.row(`gaz${gi}.pole.czescWspolnej`, REG.params[`gaz${gi}.pole.czescWspolnej`]);
     }
-    ui.row(`gaz${gi}.pole.wspolnota`, REG.params[`gaz${gi}.pole.wspolnota`]);
   }
   // ── RENDER SDF — tylko gdy aktywny tryb SDF (Sprite/Quad) ──────────────
   if(!simState.treeRender){
@@ -12962,7 +12925,6 @@ const TERM_GAS = {
   'ZACHOWANIE':'decyzja.zachowanie','SPAWN TRYB':'zycie.trybSpawnu','TRYB SPAWNU':'zycie.trybSpawnu',
   'EMITER X':'emiter.x','EMITER Y':'emiter.y',
   'KIERUNEK':'decyzja.kierunekCzasu','CZAS':'decyzja.kierunekCzasu',
-  'WSPÓLNOTA':'pole.wspolnota','WSPOLNOTA':'pole.wspolnota',
   'ROZMIAR':'ksztalt.rozmiar','ROZMIAR CZĄSTKI':'ksztalt.rozmiar','ROZMIAR CZASTKI':'ksztalt.rozmiar',
   // ROZMIAR ENERGIA/WIEK — usunięte (drzewo zastąpi)
   'KSZTAŁT':'ksztalt.ksztalt','KSZTALT':'ksztalt.ksztalt',
