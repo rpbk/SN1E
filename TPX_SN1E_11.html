@@ -4312,7 +4312,7 @@ function writeLayerData(randomize=false){
     layerData[base+0]=g.emitter.x; layerData[base+1]=g.emitter.y;
     layerData[base+2]=clamp(g.body.threshold||0, 0, 9999);
     layerData[base+3]=Math.max(0, g.body.bodyRange||0);  // głębokość drzewa: węzły ≤ to = ciało
-    layerData[base+4]=r; layerData[base+5]=gc; layerData[base+6]=b; layerData[base+7]=clamp(g.body.opacity??1.0, 0, 1);
+    layerData[base+4]=r; layerData[base+5]=gc; layerData[base+6]=b; layerData[base+7]=g.hidden ? 0 : clamp(g.body.opacity??1.0, 0, 1);
     const life = gasLife(g);
     const velocityModeIdx = life.birth === 'keep' ? 1 : life.birth === 'emitter' ? 2 : 0;
     layerData[base+8]=velocityModeIdx; layerData[base+9]=g.field.dna;
@@ -8993,35 +8993,75 @@ class LabUI {
     return newSel;
   }
 
-  // Lista gazów (iter023) — pełny wiersz per gaz: swatch + ●/○ GAS N + liczba cząstek; klik = wybór.
-  gasList(gases, selected){
-    const n = gases.length, ctx = this.ctx;
-    const w = this.W - this.p*2, rh = 24;
-    let newSel = selected;
-    for(let i=0;i<n;i++){
-      const ry = this.y, col = gases[i].color || this.T.acc;
-      const active = i === selected;
-      const hov = this.isHov(this.p, ry, w, rh-2);
-      if(hov && Input.click && !this.dropdown) newSel = i;
-      ctx.fillStyle = active ? withAlpha(col, 0.20) : (hov ? UI_COLORS.blockHover : UI_COLORS.noBg);
-      ctx.beginPath(); ctx.roundRect(this.p, ry, w, rh-2, LAYOUT.btnR); ctx.fill();
-      if(active){ ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.stroke(); }
-      ctx.fillStyle = col;
-      ctx.beginPath(); ctx.roundRect(this.p+8, ry+(rh-2)/2-5, 10, 10, 2); ctx.fill();
+  // ── LISTA — reużywalny komponent (iter025) ───────────────────────────────────
+  // rows: [{ color?, label, value?, actions?:[{icon, active}] }]; opts: { selected }.
+  // Aktyw = SKALA SZAROŚCI (nie kolor gazu), bez bolda, bez ●/○, 1px border. Ikony akcji od prawej, value przed nimi.
+  // Zwraca { sel:idx|null (klik w wiersz), act:{row,ai}|null (klik w ikonę) }. Klocek pod Gazy/Cele/Reguły.
+  list(rows, opts){
+    opts = opts || {};
+    const sel = opts.selected, ctx = this.ctx;
+    const w = this.W - this.p*2, rh = opts.rowH || 24, iconSz = 18, iconGap = 2;
+    const res = { sel: null, act: null };
+    for(let i=0;i<rows.length;i++){
+      const r = rows[i], ry = this.y, active = i === sel;
+      const rowHov = this.isHov(this.p, ry, w, rh-2);
+      ctx.fillStyle = active ? 'rgba(127,127,127,0.18)' : (rowHov ? UI_COLORS.blockHover : 'transparent');
+      ctx.beginPath(); ctx.roundRect(this.p, ry, w, rh-2, 4); ctx.fill();
+      ctx.strokeStyle = active ? UI_COLORS.lineStrong : UI_COLORS.line;
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.roundRect(this.p+0.5, ry+0.5, w-1, rh-3, 4); ctx.stroke();
+      let lx = this.p + 8;
+      if(r.color){
+        ctx.fillStyle = r.color;
+        ctx.beginPath(); ctx.roundRect(lx, ry+(rh-2)/2-5, 10, 10, 2); ctx.fill();
+        lx += 18;
+      }
       ctx.fillStyle = UI_COLORS.text;
-      ctx.font = (active?'bold ':'') + '11px "Inter",system-ui,sans-serif';
+      ctx.font = '11px "Inter",system-ui,sans-serif';
       ctx.textAlign = 'left';
-      ctx.fillText((active?'● ':'○ ') + 'GAS ' + i, this.p+24, ry+(rh-2)/2+4);
-      const c = getGasParticleCount(i);
-      const cs = c >= 1000 ? (c/1000).toFixed(c>=100000?0:1).replace(/\.0$/,'') + 'k' : ''+c;
-      ctx.fillStyle = this.T.dim;
-      ctx.textAlign = 'right';
-      ctx.fillText(cs, this.p + w - 8, ry+(rh-2)/2+4);
-      ctx.textAlign = 'left';
+      ctx.fillText(r.label || '', lx, ry+(rh-2)/2+4);
+      let rx = this.p + w - 6;
+      const acts = r.actions || [];
+      for(let ai=acts.length-1; ai>=0; ai--){
+        const a = acts[ai], ix = rx - iconSz, iy = ry + (rh-2)/2 - iconSz/2;
+        const iHov = this.isHov(ix, iy, iconSz, iconSz);
+        if(iHov){ ctx.fillStyle = UI_COLORS.blockHover; ctx.beginPath(); ctx.roundRect(ix, iy, iconSz, iconSz, 3); ctx.fill(); }
+        drawIcon(ctx, a.icon, ix+1, iy+1, iconSz-2, a.active ? UI_COLORS.text : UI_COLORS.dim);
+        if(iHov && Input.click && !this.dropdown) res.act = { row:i, ai };
+        rx -= iconSz + iconGap;
+      }
+      if(r.value != null){
+        ctx.fillStyle = this.T.dim;
+        ctx.textAlign = 'right';
+        ctx.fillText(r.value, rx - 4, ry+(rh-2)/2+4);
+        ctx.textAlign = 'left';
+      }
+      if(rowHov && Input.click && !this.dropdown && !res.act) res.sel = i;
       this.y += rh;
     }
     this.y += 4;
-    return newSel;
+    return res;
+  }
+
+  // gasList — wrapper listy pod Gazy: swatch + nazwa + liczba cząstek (pełna) + [visibility, losuj].
+  gasList(gases, selected){
+    const rows = gases.map((g,i) => ({
+      color: g.color,
+      label: 'GAS ' + i,
+      value: getGasParticleCount(i).toLocaleString('pl-PL'),
+      actions: [
+        { icon: g.hidden ? ICONS.off : ICONS.on, active: !g.hidden },
+        { icon: ICONS.losuj, active: false },
+      ],
+    }));
+    const res = this.list(rows, { selected });
+    if(res.act){
+      const gi = res.act.row;
+      if(res.act.ai === 0){ simState.gases[gi].hidden = !simState.gases[gi].hidden; writeLayerData(false); }
+      else if(res.act.ai === 1){ randomizeGas(gi); }
+      return selected;
+    }
+    return res.sel != null ? res.sel : selected;
   }
 
   buttonGroup(btns){
@@ -11483,7 +11523,7 @@ function drawGasListPanel(ui){
       removeSelectedGas();
       _logBibliaEvent({ raw: `USUŃ GAZ ${_gi}`, source: 'INTERFACE' });
     }
-    const gasesForList = Array.from({length: simState.layerCount}, (_,i) => ({color: simState.gases[i].color}));
+    const gasesForList = simState.gases.slice(0, simState.layerCount);
     const newSel = ui.gasList(gasesForList, selectedLayer);
     if(newSel !== selectedLayer){ selectedLayer = newSel; updateSensorViz(); }
   }
@@ -15103,19 +15143,17 @@ function resetParticles(){
   setStatus('Tasuj · nowe pozycje startowe');
 }
 
-function randomizeEmitters(){
-  // Reset RNG deterministycznie — ta sama sesja = te same wyniki LOSUJ
-  _rng = makeSeededRNG(SESSION_SEED ^ (_frameCount * 0x45d9f3b));
-  const archetypes = [
-    {selfBias: 1.0, otherBias: -0.4, emptyBias: -0.1},
-    {selfBias: -0.5, otherBias: 1.0, emptyBias: -0.2},
-    {selfBias: -0.4, otherBias: -0.2, emptyBias: 1.0},
-    {selfBias: 0.8, otherBias: 0.4, emptyBias: -0.5},
-    {selfBias: 0.2, otherBias: -0.9, emptyBias: 0.6},
-  ];
-  for(let i=0; i<simState.layerCount; i++){
+const _RANDO_ARCH = [
+  {selfBias: 1.0, otherBias: -0.4, emptyBias: -0.1},
+  {selfBias: -0.5, otherBias: 1.0, emptyBias: -0.2},
+  {selfBias: -0.4, otherBias: -0.2, emptyBias: 1.0},
+  {selfBias: 0.8, otherBias: 0.4, emptyBias: -0.5},
+  {selfBias: 0.2, otherBias: -0.9, emptyBias: 0.6},
+];
+// Losowanie JEDNEGO gazu (rdzeń, bez resetu RNG / writeLayerData) — wspólne dla globalnego losuj i per-gaz.
+function _randomizeGasCore(i){
     const g = simState.gases[i];
-    const arch = archetypes[(_rng()*archetypes.length)|0];
+    const arch = _RANDO_ARCH[(_rng()*_RANDO_ARCH.length)|0];
     g.field.dna = Math.floor(_rng() * DNA_OPTIONS.length);
     g.field.bits = 2 + Math.floor(_rng() * 20);
     g.sampler.preset = SENSOR_PRESETS[Math.floor(_rng() * SENSOR_PRESETS.length)].id;
@@ -15149,10 +15187,21 @@ function randomizeEmitters(){
     g.emitter.y = 0.5 + Math.sin(a + _rng()*1.2)*_rrad2;
     g.emitter.vx = (_rng()*2-1) * 0.004;
     g.emitter.vy = (_rng()*2-1) * 0.004;
-  }
+}
+function randomizeEmitters(){
+  // Reset RNG deterministycznie — ta sama sesja = te same wyniki LOSUJ
+  _rng = makeSeededRNG(SESSION_SEED ^ (_frameCount * 0x45d9f3b));
+  for(let i=0; i<simState.layerCount; i++){ _randomizeGasCore(i); }
   writeLayerData(true);
-  // Nie odbudowuj pozycji cząstek — tylko parametry gazów się zmieniają
-  // Cząstki same znajdą nowe wzorce z nowymi parametrami DNA/sensor/behavior
+  // Nie odbudowuj pozycji cząstek — cząstki same znajdą nowe wzorce
+  renderOverlay(); updateSensorViz(); renderUI();
+}
+// Losuj JEDEN gaz — ikona w liście gazów.
+function randomizeGas(gi){
+  if(gi < 0 || gi >= simState.layerCount) return;
+  _rng = makeSeededRNG(SESSION_SEED ^ ((gi+1)*0x9e3779b1) ^ (_frameCount * 0x45d9f3b));
+  _randomizeGasCore(gi);
+  writeLayerData(true);
   renderOverlay(); updateSensorViz(); renderUI();
 }
 
