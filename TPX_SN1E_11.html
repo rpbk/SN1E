@@ -7420,18 +7420,18 @@ regParam({id:'kamera.zoom', label:'Zoom', type:'number', min:10, max:2000, step:
   limits:{ logical:{min:10,max:2000}, note:'powiększenie widoku w % (100=1:1)' },
   fmt: v => (v/100).toFixed(2)+'×',
   get: () => Math.round(scale*100),
-  set: v => { scale = clamp(v/100, 0.1, 20); }});
+  set: v => { scale = clamp(v/100, 0.1, 20); applyTransform(); }});
 regParam({id:'kamera.panX', label:'Pan X', type:'number', min:-4000, max:4000, step:10, unit:'integer',
   limits:{ logical:{min:-4000,max:4000}, note:'przesunięcie widoku w poziomie (px)' },
-  get: () => Math.round(panX), set: v => { panX = v; }});
+  get: () => Math.round(panX), set: v => { panX = v; applyTransform(); }});
 regParam({id:'kamera.panY', label:'Pan Y', type:'number', min:-4000, max:4000, step:10, unit:'integer',
   limits:{ logical:{min:-4000,max:4000}, note:'przesunięcie widoku w pionie (px)' },
-  get: () => Math.round(panY), set: v => { panY = v; }});
+  get: () => Math.round(panY), set: v => { panY = v; applyTransform(); }});
 regParam({id:'kamera.obrot', label:'Obrót', type:'number', min:-180, max:180, step:1, unit:'angle',
   limits:{ logical:{min:-180,max:180}, note:'obrót widoku w stopniach' },
   fmt: v => v+'°',
   get: () => Math.round(rotation*180/Math.PI),
-  set: v => { rotation = v*Math.PI/180; }});
+  set: v => { rotation = v*Math.PI/180; applyTransform(); }});
 
 // ── ŚLAD — trail rysowany za cząstkami (trailStyle) ──────────────────
 regParam({id:'slad.dlugosc', label:'Długość', type:'number', min:2, max:MAX_TRAIL, step:50, unit:'count',
