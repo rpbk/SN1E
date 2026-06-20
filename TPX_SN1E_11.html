@@ -6499,6 +6499,38 @@ function getBrownPresetOrders(presetId){
 
 function getPreviewLayer(){ return selectedLayer; }
 let _probkaDebounce = null;
+// ── PREVIEW KIT · rejestr + generyczne okna (iter029) ───────────────────────
+// Każda miniaturka = wpis {id,label,draw(cv)}. Klik → własne okno 'prev.<id>' renderujące podgląd
+// DUŻY i OSTRO (draw do canvasa w rozmiarze okna, nie upscale miniaturki). Throttle co 6 klatek.
+const PREVIEWS = [
+  { id:'dna',    label:'Dna',     draw:(cv)=>drawDnaVizInto(cv, selectedLayer, cv.width) },
+  { id:'common', label:'Wspólna', draw:(cv)=>drawCommonVizInto(cv, cv.width) },
+  { id:'sensor', label:'Sensor',  draw:(cv)=>drawSensorVizInto(cv, selectedLayer, cv.width) },
+];
+function getPreview(id){ return PREVIEWS.find(p=>p.id===id); }
+function makeBigPreviewContent(id){
+  const big = document.createElement('canvas'); big.width = big.height = 320;
+  let tick = 0;
+  return (ui)=>{
+    const p = ui.p;
+    const size = Math.max(32, Math.min(ui.W - p*2, (ui._maxH || 360) - p*2 - 8));
+    const px = Math.round(size);
+    if(big.width !== px){ big.width = big.height = px; tick = 0; }
+    if((tick++ % 6) === 0){ const prev = getPreview(id); if(prev){ try{ prev.draw(big); }catch(_){} } }
+    ui.ctx.fillStyle = UI_COLORS.paperSolid;
+    ui.ctx.beginPath(); ui.ctx.roundRect(p, ui.y, size, size, LAYOUT.btnR); ui.ctx.fill();
+    ui.ctx.strokeStyle = UI_COLORS.previewFrame; ui.ctx.stroke();
+    ui.ctx.save();
+    ui.ctx.beginPath(); ui.ctx.roundRect(p, ui.y, size, size, LAYOUT.btnR); ui.ctx.clip();
+    ui.ctx.drawImage(big, p, ui.y, size, size);
+    ui.ctx.restore();
+    ui.y += size + 8;
+  };
+}
+function openBigPreview(id){
+  const win = winManager.get('prev.'+id);
+  if(win){ win.visible = true; winManager.bringToFront('prev.'+id); renderUI(); }
+}
 function updateSensorViz(){ const gi=selectedLayer; drawDnaVizInto(dnaMini, gi, 100, 'toroid'); drawSensorVizInto(sensorMini, gi, 100); drawCommonVizInto(commonMini, 100); }
 function mountPreviewCanvases(){} // IMGUI handles previews directly
 
@@ -11561,9 +11593,9 @@ function drawGasPanel(ui){
     // Gaz czytający wspólną pulę (wspolnota) widzi mapę wspólną; inaczej własne DNA.
     const _readsCommon = simState.gases[gi]?.wspolnota;
     const _mapPrev = _readsCommon
-        ? {label:'Wspólna', cvEl:commonMini}
-        : {label:'Dna', cvEl:dnaMini};
-    ui.previewsRow([_mapPrev,{label:'Sensor',cvEl:sensorMini,onClick:openBigSensorWindow}]);
+        ? {label:'Wspólna', cvEl:commonMini, onClick:()=>openBigPreview('common')}
+        : {label:'Dna', cvEl:dnaMini, onClick:()=>openBigPreview('dna')};
+    ui.previewsRow([_mapPrev,{label:'Sensor',cvEl:sensorMini,onClick:()=>openBigPreview('sensor')}]);
     ui.row(`gaz${gi}.tozsamosc.kolor`,         REG.params[`gaz${gi}.tozsamosc.kolor`]);
     ui.row(`gaz${gi}.tozsamosc.czastki`, REG.params[`gaz${gi}.tozsamosc.czastki`]);
     // Rzeczywista liczba cząstek w GPU (z samplingu, aktualizowana co sekundę)
@@ -12283,6 +12315,20 @@ function ensureWins(){
     visible: false,
     collapsed: false
   }));
+
+  // Generyczne okna podglądu — jedno per wpis PREVIEWS (klik miniaturki je otwiera, ostry render).
+  PREVIEWS.forEach((prev, i)=>{
+    winManager.add(new FloatWin({
+      id: 'prev.'+prev.id,
+      x: RIGHT_X - 48 - i*28, y: WINDOW_Y + 130 + i*28,
+      title: 'Podgląd · ' + prev.label,
+      icon: ICONS.czasteczka,
+      color: UI_COLORS.camera,
+      w: LAYOUT.winW, maxH: 380,
+      content: makeBigPreviewContent(prev.id),
+      visible: false, collapsed: false
+    }));
+  });
 
   winManager.add(new FloatWin({
     id: 'particles',
