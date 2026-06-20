@@ -1660,6 +1660,7 @@ let readTrailIndex = 0;
 const TRAIL_FORMAT = 'rgba8unorm';
 let particleCount = 0, perLayerCount = 0, selectedLayer = 0, selectedObserved = 0;
 let lastTime = 0, fpsSmooth = 0, _frameCount = 0;
+let _simFpsActual = 0, _simStepsWin = 0, _simTimeWin = 0;   // realny rate kroków sim (okno 0,5s) — „czy wyrabia"
 let _simReady = false;  // true po klatce 1 — blokuje logowanie przed inicjalizacją
 let _gpuFrameCount = 0;   // zawsze rośnie — niezależny od pauzy i simFps
 let _simAccum = 0;        // akumulator dt dla simFps throttle
@@ -7017,12 +7018,7 @@ regParam({id:'swiat.projekcja.wysokosc',label:'Wysokość',type:'number',min:180
   fmt:v=>v+'px',
   get:()=>simState.projH||720,
   set:v=>{ simState.projH=clamp(Math.round(v),180,2160); applyProjectionViewport(); }});
-regParam({id:'swiat.symulacja.substepy',label:'Substepy',type:'number',min:1,max:32,step:1,
-  unit:'integer',
-  limits:{ logical:{min:1,max:8}, technical:{min:1,max:32}, note:'ile razy fizyka się aktualizuje per klatka renderu; >1 = wolniejszy fps ale gładszy ruch' },
-  fmt:v=>`${Math.round(v)}× sim`,
-  get:()=>simState.simSubsteps||1,
-  set:v=>{simState.simSubsteps=clamp(Math.round(v),1,32); renderUI();}});
+// Substepy WYJEBANE (iter019) — zunifikowane w jedną dźwignię Prędkość (simFps). Akumulator nadrabia kroki sam (SIM_DT stały).
 // Seed jako specjalny action-param (klik → prompt z polskihex/hex)
 regParam({id:'swiat.symulacja.seed',label:'Seed',type:'list',
   unit:'string',
@@ -7044,12 +7040,12 @@ regParam({id:'swiat.symulacja.seed',label:'Seed',type:'list',
   },
   _seedParam: true  // marker dla renderowania
 });
-regParam({id:'swiat.symulacja.predkosc',label:'Prędkość',type:'number',min:1,max:60,step:1,
+regParam({id:'swiat.symulacja.predkosc',label:'Prędkość',type:'number',min:1,max:600,step:1,
   unit:'integer',
-  limits:{ logical:{min:1,max:60}, technical:{min:1,max:60}, note:'ile klatek fizyki na sekundę; 60=realtime, 1=krok/s do debugu' },
-  fmt: v => v >= 60 ? '60 fps · max' : v === 1 ? '1 fps · krok/s' : v + ' fps',
+  limits:{ logical:{min:1,max:120}, technical:{min:1,max:600}, note:'klatki sim na sekundę — JEDYNA dźwignia prędkości (frame=jednostka sim, second=ludzka). 60=domyślne, 600=10× szybciej, 1=krok/s' },
+  fmt: v => v === 1 ? '1 fps · krok/s' : Math.round(v) + ' fps',
   get: () => simState.simFps ?? 60,
-  set: v => { simState.simFps = Math.max(1, Math.min(60, Math.round(v))); }});
+  set: v => { simState.simFps = Math.max(1, Math.min(600, Math.round(v))); }});
 regParam({id:'swiat.symulacja.dziala',label:'Działa',type:'list',opts:['PAUZA','GRA'],unit:'list',
   limits:{ note:'stan symulacji: GRA=fizyka biegnie, PAUZA=zatrzymana. Wejście do API/sterowania.' },
   fmt:v=>v?'GRA':'PAUZA', get:()=>simState.paused?0:1, set:v=>{ simState.paused=!v; }});
@@ -7705,7 +7701,7 @@ function buildList(){
     pushSection('root','global','global',[
       pRow('gaz.lista.ile'), pRow('swiat.symulacja.czastkiNaGaz'), pRow('swiat.obraz.zanikSladu'), pRow('swiat.obraz.kolorTla'), pRow('swiat.obraz.przezroczystoscTla'), pRow('swiat.symulacja.hud'), pRow('swiat.tryby.kierunekCzasu'),
       pRow('swiat.swiat.ksztalt'), pRow('swiat.swiat.granicaZewn'), pRow('swiat.swiat.granicaWewn'), pRow('swiat.swiat.promien'), pRow('swiat.swiat.promienWewn'),
-      pRow('swiat.tryby.brown'), pRow('swiat.tryby.brownNoga'), pRow('swiat.tryby.powiazZoom'), pRow('sim.worldScale'), pRow('swiat.swiat.rozdzielczoscSym'), pRow('swiat.symulacja.substepy')
+      pRow('swiat.tryby.brown'), pRow('swiat.tryby.brownNoga'), pRow('swiat.tryby.powiazZoom'), pRow('sim.worldScale'), pRow('swiat.swiat.rozdzielczoscSym')
     ]);
     pushSection('root','common','commonmind · wspólny pałac',[
       {type:'preview',kind:'common'},
@@ -11403,7 +11399,6 @@ function drawTransportBar(ctx, canvasW, canvasH){
 // ── SIM panel content ────────────────────────────────────────────────
 function drawSimPanel(ui){
   if(ui.section('sim','Symulacja',UI_COLORS.simulator)){
-    ui.row('swiat.symulacja.substepy', REG.params['swiat.symulacja.substepy']);
     ui.row('swiat.symulacja.predkosc',   REG.params['swiat.symulacja.predkosc']);
     ui.row('swiat.symulacja.seed',     REG.params['swiat.symulacja.seed']);
   }
@@ -11933,6 +11928,7 @@ function drawDebugPanel(ui){
     ui.display('Stan', simState.paused ? 'Pauza' : 'Gra', simState.paused ? UI_COLORS.negative : UI_COLORS.positive);
     ui.display('Cząstki',   debugStats.particles);
     ui.display('FPS · ms',  debugStats.fps + ' fps · ' + debugStats.ms + ' ms');
+    ui.display('Sim · cel', simState.paused ? 'pauza' : `${Math.round(debugStats.simFps||0)} / ${debugStats.simTarget||60} fps  ${(debugStats.simFps||0) >= (debugStats.simTarget||60)*0.9 ? '✓ wyrabia' : '⚠ nie wyrabia'}`);
     ui.display('Seed',      debugStats.seed);
     ui.display('Log Δ',     debugStats.log);
     if(debugStats.status && debugStats.status !== 'booting…'){
@@ -12723,7 +12719,6 @@ const TERM_GLOBAL = {
   'ROZDZIELCZOŚĆ':'swiat.swiat.rozdzielczoscSym','ROZDZIELCZOSC':'swiat.swiat.rozdzielczoscSym','GĘSTOŚĆ':'swiat.swiat.rozdzielczoscSym','GESTOSC':'swiat.swiat.rozdzielczoscSym',
   'SZEROKOŚĆ':'swiat.projekcja.szerokosc','SZEROKOSC':'swiat.projekcja.szerokosc',
   'WYSOKOŚĆ':'swiat.projekcja.wysokosc','WYSOKOSC':'swiat.projekcja.wysokosc',
-  'SUBSTEPY':'swiat.symulacja.substepy',
   'SEED':'swiat.symulacja.seed','ZIARNO':'swiat.symulacja.seed',
   'KLATKA':'swiat.symulacja.klatka','FRAME':'swiat.symulacja.klatka',
   'PRĘDKOŚĆ SIM':'swiat.symulacja.predkosc','PREDKOSC SIM':'swiat.symulacja.predkosc','FPS':'swiat.symulacja.predkosc',
@@ -15136,21 +15131,27 @@ function frame(t){
   const dt = Math.min(0.05, lastTime ? (t-lastTime)/1000 : 1/60); lastTime = t;
   fpsSmooth = fpsSmooth ? fpsSmooth*0.9 + (1/dt)*0.1 : 1/dt;
 
-  // ── Simulation FPS throttle ──────────────────────────────────────────
-  // simFps=60 → każda klatka GPU = klatka sim. simFps=1 → co ~1s.
-  const targetSimInterval = 1 / Math.max(1, simState.simFps ?? 60);
-  _simAccum = (_simAccum || 0) + dt;
-  const shouldSimStep = _simAccum >= targetSimInterval;
-  if(shouldSimStep) _simAccum -= targetSimInterval;
-
-  // ── Simulation frame counter — tylko gdy sim jest aktywna ────────────
-  if(shouldSimStep && !simState.paused){
-    _frameCount++;
-  } else if(shouldSimStep && simState._stepOnce){
-    _frameCount++;  // krok ręczny liczy jako klatka
+  // ── JEDNA DŹWIGNIA PRĘDKOŚCI ─────────────────────────────────────────
+  // simFps = klatki sim na sekundę (czas ludzki). Klatka = STAŁA jednostka czasu sim (SIM_DT).
+  // Akumulator nadrabia: ile klatek mieści się w realnym dt → tyle kroków. Brak osobnych substepów, brak ifów prędkości.
+  const SIM_DT = 1/60;   // jeden frame = stała jednostka sim-czasu (silnik nastrojony pod to)
+  const stepInterval = 1 / Math.max(1, Math.min(600, simState.simFps ?? 60));
+  let simSteps = 0;
+  if(simState.paused){
+    simSteps = simState._stepOnce ? 1 : 0;     // pauza: tylko ręczny krok (.)
+    _simAccum = 0;
+  } else {
+    _simAccum = (_simAccum || 0) + dt;
+    while(_simAccum >= stepInterval && simSteps < 32){ _simAccum -= stepInterval; simSteps++; }
+    if(simSteps >= 32) _simAccum = 0;           // anty-spirala: obetnij zaległość
   }
+  const wasZeroFrames = (_frameCount === 0);
+  _frameCount += simSteps;
+  // Realny rate kroków sim (okno 0,5s) → porównanie z celem simFps
+  _simStepsWin += simSteps; _simTimeWin += dt;
+  if(_simTimeWin >= 0.5){ _simFpsActual = _simStepsWin / _simTimeWin; _simStepsWin = 0; _simTimeWin = 0; }
 
-  if(_frameCount===1){
+  if(wasZeroFrames && _frameCount>=1){
     // bibliaGenesis tylko gdy log pusty (wczytana biblia ma już wpisy 0.x)
     if(!bibliaLog._entries().some(e => e.addr === '0.0')){
       bibliaGenesis();
@@ -15172,6 +15173,7 @@ function frame(t){
   fpsEl.textContent = fpsSmooth.toFixed(1); msEl.textContent = (dt*1000).toFixed(2);
   debugStats.seed = SESSION_SEED.toString(16).toUpperCase();
   debugStats.log = sessionLog.events.length;
+  debugStats.simFps = _simFpsActual; debugStats.simTarget = Math.round(simState.simFps||60);
   amandaApplyPending();  // sync emitera ZAWSZE; decyzje Amandy gated wewnątrz
   if(layersDirty) writeLayerData(false);
   const emittersMoved = false;
@@ -15180,11 +15182,9 @@ function frame(t){
 
   // ── Simulation step — tylko gdy powinniśmy i nie jesteśmy na pauzie ──
   // Krok (.) rusza CAŁĄ maszynę: złap flagę kroku ZANIM się skonsumuje (czytają ją audio + więzi niżej).
-  simState._stepFrameActive = (!simState.paused || simState._stepOnce);
-  if(shouldSimStep && (!simState.paused || simState._stepOnce)){
+  simState._stepFrameActive = (!simState.paused || simSteps > 0);
+  if(simSteps > 0){
     simState._stepOnce = false;
-    const substeps = Math.max(1, simState.simSubsteps||1);
-    const subDt = dt / substeps;
     const encoder = device.createCommandEncoder();
     let currentRead = readTrailIndex;
     const isLight = bgLuma() > 0.5;
@@ -15192,9 +15192,9 @@ function frame(t){
     const clearCol = {r:br,g:bg_,b:bb,a:1};
     // Zbuduj commonmap zanim cząstki zaczną z niej korzystać
     // ensureCommonMapCache wycięte — commonMapTex już nie jest czytany w sampleFieldAny
-    for(let si=0; si<substeps; si++){
+    for(let si=0; si<simSteps; si++){
       _simStep++;
-      writeSimData(subDt);
+      writeSimData(SIM_DT);
       const writeTrailIndex = 1 - currentRead;
       const cpass = encoder.beginComputePass();
       cpass.setPipeline(computePipeline); cpass.setBindGroup(0, computeBindGroups[currentRead]); cpass.dispatchWorkgroups(Math.ceil(particleCount / WORKGROUP));
@@ -15279,7 +15279,7 @@ function frame(t){
     applyBindings();      // jeden driver: audio/mic/rac/general przez BINDING_CTX (zastępuje 3 sterowniki)
   }
   // Uruchom playback po jednej klatce od rebuild (GPU ready)
-  if(shouldSimStep && (!simState.paused || simState._stepOnce)){
+  if(simSteps > 0){
     bibliaSchedulerTick();
   }
   // Auto-odświeżanie podglądów (DNA / Sensor / Próbka / Wspólna) — jeden punkt,
