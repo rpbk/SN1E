@@ -6767,7 +6767,7 @@ regParam({id:'gaz.lista.ile',label:'Gazy',type:'number',min:1,max:MAX_LAYERS,ste
            note:'liczba aktywnych gazów (1..32); więcej = wolniej (każdy ma własną fizykę i sensory)' },
   get:()=>simState.layerCount,set:v=>{simState.layerCount=clamp(Math.round(v),1,MAX_LAYERS); if(selectedLayer>=simState.layerCount) selectedLayer=simState.layerCount-1; sanitizeGasParticleCounts(); invalidateCommonGpuCache(); rebuildDebounced(120); renderUI();}});
 regParam({id:'swiat.symulacja.czastkiNaGaz',label:'Cząstki/gaz',type:'number',min:1,max:()=>getMaxPerLayerByApi(simState.layerCount),step:10000,
-  unit:'count',
+  unit:'logcount',
   limits:{ logical:{min:1, max:()=>getMaxPerLayerByApi(simState.layerCount)},
            technical:{min:1, max:()=>getMaxParticlesByApi()},
            note:'cząstek na gaz; logical max = MAX_GPU/layers, technical = MAX_GPU; mnóż przez sim.layers dla totalu' },
@@ -7114,7 +7114,7 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'czy gaz wlicza się do wspólnej mapy DNA (suma pól wszystkich gazów)' },
     get:()=>g().field.partOfCommon ?? false,set:v=>{g().field.partOfCommon = !!v; layersDirty=true; writeLayerData(false);}});
   regParam({id:`gaz${gi}.tozsamosc.czastki`,label:'Cząstki',type:'number',min:1,max:()=>getGasParticleBudget(gi),step:1000,
-    unit:'count',
+    unit:'logcount',
     limits:{ logical:{min:1, max:()=>getGasParticleBudget(gi)},
              technical:{min:1, max:()=>getMaxParticlesByApi()},
              note:'cząstek w tym gazie; logical max = MAX_GPU − cząstki innych gazów; technical = MAX_GPU sam dla siebie' },
@@ -8276,8 +8276,16 @@ const Components = {
       const ax = (spec.originX != null) ? (globalX - spec.originX) : cursorX;
       const raw = (ax - (x + inset)) / usableW;
       const t = (isFinite(raw) ? Math.max(0, Math.min(1, raw)) : (value-min)/(max-min));
-      let nv = min + t * (max - min);
-      if(step) nv = Math.round(nv / step) * step;
+      let nv;
+      if(M === 'log' && min > 0 && max > min){
+        nv = min * Math.pow(max/min, t);   // log: równy ruch suwaka = równy stosunek
+        const p10 = Math.pow(10, Math.round(Math.log10(Math.max(1,nv))));   // magnetyczny snap do potęg 10
+        if(Math.abs(Math.log10(Math.max(1,nv)) - Math.log10(p10)) < 0.05) nv = p10;
+        nv = Math.round(nv);
+      } else {
+        nv = min + t * (max - min);
+        if(step) nv = Math.round(nv / step) * step;
+      }
       if(M === 'bias' && Math.abs(nv) < (Math.abs(max-min) * 0.025)) nv = 0;
       if(M === 'multiplier'){
         const range = max - min;
@@ -8333,6 +8341,18 @@ const Components = {
           const tx2 = x + inset + usableW * (i / steps);
           ctx.fillRect(tx2 - 0.5, trackY + trackH + 1, 1, 2);
         }
+      }
+      drawKnob(valX);
+    } else if(M === 'log' && min > 0 && max > min){
+      const t = Math.max(0, Math.min(1, Math.log(Math.max(min, value)/min) / Math.log(max/min)));
+      const valX = x + inset + usableW * t;
+      fillSeg(x, valX);
+      // kreski przy potęgach 10
+      ctx.fillStyle = pal.dim || 'rgba(0,0,0,0.18)';
+      const _p0 = Math.ceil(Math.log10(min)), _p1 = Math.floor(Math.log10(max));
+      for(let p=_p0; p<=_p1; p++){
+        const tp = Math.log(Math.pow(10,p)/min) / Math.log(max/min);
+        ctx.fillRect(x + inset + usableW * tp - 0.5, trackY + trackH + 1, 1, 3);
       }
       drawKnob(valX);
     } else {
@@ -9229,6 +9249,7 @@ class LabUI {
     const unit = reg?.unit;
     if(unit === 'bias' && min < 0 && max > 0) mode = 'bias';
     else if(unit === 'multiplier' && min < 1 && max > 1) mode = 'multiplier';
+    else if(unit === 'logcount') mode = 'log';
     else if(unit === 'integer' || unit === 'count' || unit === 'angle') mode = 'integer';
 
     // Cursor w LOCAL space (ctx jest po translate o (_winX, contentY))
