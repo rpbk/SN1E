@@ -6383,40 +6383,42 @@ function voltageToRGB(v){
   return [r, g, b];
 }
 
+// ── PREVIEW KIT · rdzeń raster (iter028) ────────────────────────────────────
+// drawField(canvas, sample, opts): scalar f(u,v)∈[-1,1] → voltageToRGB(v·vs) → putImageData.
+// Jeden rdzeń pod DNA-opmap / funkcję / commonmapę. opts.normalize:'auto' = 2-pass min/max (funkcja).
+function drawField(canvasEl, sample, opts){
+  opts = opts || {};
+  const ctx = canvasEl.getContext('2d');
+  const W = canvasEl.width, H = canvasEl.height;
+  const img = ctx.createImageData(W, H);
+  const vs = simState.voltageScale ?? 1.0;
+  if(opts.normalize === 'auto'){
+    const vals = new Float32Array(W*H); let mn=Infinity, mx=-Infinity;
+    for(let y=0;y<H;y++) for(let x=0;x<W;x++){ let v=sample(x/(W-1), y/(H-1)); if(!Number.isFinite(v))v=0; vals[y*W+x]=v; if(v<mn)mn=v; if(v>mx)mx=v; }
+    const span = Math.max(1e-6, mx-mn);
+    for(let i=0;i<W*H;i++){ const nv=((vals[i]-mn)/span)*2-1; const [r,g2,b]=voltageToRGB(nv*vs); img.data[i*4]=r; img.data[i*4+1]=g2; img.data[i*4+2]=b; img.data[i*4+3]=255; }
+  } else {
+    for(let y=0;y<H;y++) for(let x=0;x<W;x++){ let v=sample(x/W, y/H); if(!Number.isFinite(v))v=0; const [r,g2,b]=voltageToRGB(v*vs); const i=(y*W+x)*4; img.data[i]=r; img.data[i+1]=g2; img.data[i+2]=b; img.data[i+3]=255; }
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+// DNA preview — funkcja (auto-norm) / bitmap (znacznik) / opmap (field) — raster przez drawField.
 function drawDnaVizInto(canvasEl, gi, size=48, domain='toroid'){
-  const ctx=canvasEl.getContext('2d'); const g=simState.gases[gi];
-  const W=canvasEl.width, H=canvasEl.height;
+  const g = simState.gases[gi];
   const src = g.field.source ?? 0;
-  // FUNKCJA — rysuj z wyrażenia (live), znormalizowane jak slot GPU
   if(src===1 && g.field.fnExpr){
     let fn=null; try{ fn=fnCompile(g.field.fnExpr); }catch(_){}
-    if(fn){
-      const img=ctx.createImageData(W,H);
-      const vals=new Float32Array(W*H); let mn=Infinity,mx=-Infinity;
-      for(let y=0;y<H;y++)for(let x=0;x<W;x++){ let v=fn(x/(W-1),y/(H-1)); if(!Number.isFinite(v))v=0; vals[y*W+x]=v; if(v<mn)mn=v; if(v>mx)mx=v; }
-      const span=Math.max(1e-6,mx-mn); const vs=simState.voltageScale??1.0;
-      for(let i=0;i<W*H;i++){ const nv=((vals[i]-mn)/span)*2-1; const [r,g2,b]=voltageToRGB(nv*vs); img.data[i*4]=r;img.data[i*4+1]=g2;img.data[i*4+2]=b;img.data[i*4+3]=255; }
-      ctx.putImageData(img,0,0); return;
-    }
+    if(fn){ drawField(canvasEl, (u,v)=>{ const x=fn(u,v); return Number.isFinite(x)?x:0; }, {normalize:'auto'}); return; }
   }
-  // BITMAP — slot na GPU, brak taniego readbacku → znacznik
   if(src===2){
+    const ctx=canvasEl.getContext('2d'); const W=canvasEl.width, H=canvasEl.height;
     ctx.fillStyle='#1a1a1a'; ctx.fillRect(0,0,W,H);
     ctx.fillStyle='#888'; ctx.font='10px sans-serif'; ctx.textAlign='center';
     ctx.fillText(dnaSlotFilled[gi]?'BITMAP':'pusty', W/2, H/2); ctx.textAlign='left'; return;
   }
-  // OPMAP — domyślnie
-  const bits=Math.max(1,Math.min(12,g.field.bits|0)); const mode=g.field.dna|0;
-  const img=ctx.createImageData(W,H);
-  for(let y=0;y<H;y++) for(let x=0;x<W;x++){
-    const ax=((x/W)*(1<<bits))|0, by=((y/H)*(1<<bits))|0;
-    const raw = spinFromValue(fieldValueForMode(ax,by,mode,bits), bits); // [-bits,+bits]
-    const vs = simState.voltageScale ?? 1.0;
-    const [r,g2,b] = voltageToRGB(raw / Math.max(1, bits) * vs);
-    const i=(y*W+x)*4;
-    img.data[i]=r; img.data[i+1]=g2; img.data[i+2]=b; img.data[i+3]=255;
-  }
-  ctx.putImageData(img,0,0);
+  const bits=Math.max(1,Math.min(12,g.field.bits|0)), mode=g.field.dna|0;
+  drawField(canvasEl, (u,v)=>{ const ax=(u*(1<<bits))|0, by=(v*(1<<bits))|0; return spinFromValue(fieldValueForMode(ax,by,mode,bits),bits)/Math.max(1,bits); });
 }
 
 const BROWN_BUCKETS = 64;
@@ -6443,49 +6445,31 @@ function layerComplexityLabel(gi){
   const tier = score < 12 ? 'LOW' : score < 28 ? 'MID' : score < 60 ? 'HIGH' : 'WILD';
   return `${tier} · ${score.toFixed(1)} · s${sampleCount}×c${commonFactor}`;
 }
+// Commonmapa — blend pól gazów partOfCommon. Raster przez drawField (sampler = średnia członków).
 function drawCommonVizInto(canvasEl, size=48){
-  const ctx = canvasEl.getContext('2d'); const W=canvasEl.width, H=canvasEl.height;
   const n = simState.layerCount;
-  // Tylko gazy oznaczone partOfCommon (jak w shaderze sampleFieldAny)
   const members = [];
   for(let li=0; li<n; li++){
     const g = simState.gases[li];
     if(g?.field?.partOfCommon){
-      let fn=null;
-      if((g.field.source??0)===1 && g.field.fnExpr){ try{ fn=fnCompile(g.field.fnExpr); }catch(_){} }
+      let fn=null; if((g.field.source??0)===1 && g.field.fnExpr){ try{ fn=fnCompile(g.field.fnExpr); }catch(_){} }
       members.push({g, src:g.field.source??0, fn});
     }
   }
-  const img = ctx.createImageData(W,H);
-  const vs = simState.voltageScale ?? 1.0;
-  // Brak członków wspólnej puli → shader czyta własne pole gazu. Podgląd też.
   if(members.length===0){
     const g = simState.gases[selectedLayer];
-    if(g){
-      let fn=null;
-      if((g.field.source??0)===1 && g.field.fnExpr){ try{ fn=fnCompile(g.field.fnExpr); }catch(_){} }
-      members.push({g, src:g.field.source??0, fn});
-    } else {
-      ctx.fillStyle='#141414'; ctx.fillRect(0,0,W,H); return;
-    }
+    if(g){ let fn=null; if((g.field.source??0)===1 && g.field.fnExpr){ try{ fn=fnCompile(g.field.fnExpr); }catch(_){} } members.push({g, src:g.field.source??0, fn}); }
+    else { const ctx=canvasEl.getContext('2d'); ctx.fillStyle='#141414'; ctx.fillRect(0,0,canvasEl.width,canvasEl.height); return; }
   }
-  for(let y=0;y<H;y++) for(let x=0;x<W;x++){
-    const fx=x/(W-1), fy=y/(H-1);
+  drawField(canvasEl, (u,v)=>{
     let sum=0, cnt=0;
     for(const m of members){
-      if(m.src===1 && m.fn){ let v=m.fn(fx,fy); if(!Number.isFinite(v))v=0; sum+=Math.max(-1,Math.min(1,v)); cnt++; }
-      else if(m.src===0){
-        const lb=Math.max(1,Math.min(12,m.g.field.bits|0)); const p=1<<lb;
-        const ax=(fx*p)|0, by=(fy*p)|0;
-        sum += spinFromValue(fieldValueForMode(ax,by,m.g.field.dna|0,lb), lb)/lb; cnt++;
-      }
-      // src===2 (bitmap): brak taniego readbacku — pomijamy w podglądzie
+      if(m.src===1 && m.fn){ let x=m.fn(u,v); if(!Number.isFinite(x))x=0; sum+=Math.max(-1,Math.min(1,x)); cnt++; }
+      else if(m.src===0){ const lb=Math.max(1,Math.min(12,m.g.field.bits|0)); const p=1<<lb; const ax=(u*p)|0, by=(v*p)|0; sum+=spinFromValue(fieldValueForMode(ax,by,m.g.field.dna|0,lb),lb)/lb; cnt++; }
+      // src===2 (bitmap): brak taniego readbacku — pomijamy
     }
-    const v = cnt? sum/cnt : 0;
-    const [r,g2,b] = voltageToRGB(v*vs);
-    const i=(y*W+x)*4; img.data[i]=r; img.data[i+1]=g2; img.data[i+2]=b; img.data[i+3]=255;
-  }
-  ctx.putImageData(img,0,0);
+    return cnt? sum/cnt : 0;
+  });
 }
 function getBrownPresetOrders(presetId){
   if(brownPresetCache.has(presetId)) return brownPresetCache.get(presetId);
