@@ -6571,7 +6571,7 @@ let _probkaDebounce = null;
 // DUŻY i OSTRO (draw do canvasa w rozmiarze okna, nie upscale miniaturki). Throttle co 6 klatek.
 const PREVIEWS = [
   { id:'dna',    label:'Dna',     draw:(cv)=>drawDnaVizInto(cv, selectedLayer, cv.width) },
-  { id:'common', label:'Wspólna', draw:(cv)=>drawCommonVizInto(cv, cv.width) },
+  { id:'common', label:'Wspólna', draw:(cv)=>{ const c=cv.getContext('2d'); c.imageSmoothingEnabled=true; c.clearRect(0,0,cv.width,cv.height); c.drawImage(commonMini, 0,0, cv.width, cv.height); } },   // JEDNA globalna (commonMini) ładowana do okna, nie liczona osobno
   { id:'sensor', label:'Sensor',  draw:(cv)=>drawSensorVizInto(cv, selectedLayer, cv.width) },
   { id:'karta',  label:'Karta',   draw:(cv)=>drawGasCardInto(cv, selectedLayer) },
 ];
@@ -7196,7 +7196,7 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
   regParam({id:`gaz${gi}.pole.czescWspolnej`,label:'Część wspólnej',type:'switch',
     unit:'switch',
     limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'czy gaz wlicza się do wspólnej mapy DNA (suma pól wszystkich gazów)' },
-    get:()=>g().field.partOfCommon ?? false,set:v=>{g().field.partOfCommon = !!v; layersDirty=true; writeLayerData(false);}});
+    get:()=>g().field.partOfCommon ?? false,set:v=>{g().field.partOfCommon = !!v; layersDirty=true; writeLayerData(false); updateSensorViz(); renderUI();}});
   regParam({id:`gaz${gi}.tozsamosc.czastki`,label:'Cząstki',type:'number',min:1,max:()=>getGasParticleBudget(gi),step:1000,
     unit:'logcount',
     limits:{ logical:{min:1, max:()=>getGasParticleBudget(gi)},
