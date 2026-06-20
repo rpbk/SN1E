@@ -5277,14 +5277,9 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
   let layerIndex = u32(p.layer) % max(1u, u32(sim.layerCount));
   let lp = layers[layerIndex];
 
-  // Efektywny kierunek = gaz XOR global (podwojne cofniecie = przod). Cofanie = retrace (pos -= vel).
+  // Kierunek = gaz XOR global. TYL (iter021): policz ruch do PRZODU (sensory + decyzja) i wykonaj MINUS ten ruch.
   let effRev = (lp.perGas.x > 0.5) != (sim.reversed > 0.5);
-  if(effRev){
-    p.pos = vec2f(wrap01(p.pos.x - p.vel.x), wrapA(p.pos.y - p.vel.y, worldA()));
-    p.age = max(0.0, p.age - abs(sim.dt));
-    particles[i] = p;
-    return;
-  }
+  let moveSign = select(1.0, -1.0, effRev);
 
   let eval = evaluateSampler(p.pos, p.vel, layerIndex, p.seed + f32(i));
   let stepFraction = max(0.05, lp.motionInfo.y);
@@ -5333,15 +5328,15 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
       if(wrapsX){ fullMove.x = fullMove.x - round(fullMove.x); }
       if(wrapsY){ let _A = worldA(); fullMove.y = fullMove.y - _A * round(fullMove.y / _A); }
     }
-    let newPos   = p.pos + fullMove * stepFraction * energyScale;
+    let newPos   = p.pos + fullMove * stepFraction * energyScale * moveSign;
     p.pos = vec2f(wrap01(newPos.x), wrapA(newPos.y, worldA()));
-    p.vel = select(dir * baseStep, normalize(fullMove) * (length(fullMove) * stepFraction * energyScale), length(fullMove) > 0.00001);
+    p.vel = moveSign * select(dir * baseStep, normalize(fullMove) * (length(fullMove) * stepFraction * energyScale), length(fullMove) > 0.00001);
     // Skok do dobrego miejsca = mały zysk energii
     p.energy = min(1.0, p.energy + 0.002);
   } else if(evalMode > -0.5){
     let mindDir = normalize(select(vec2f(1.0,0.0), eval.xy, length(eval.xy) > 0.00001));
-    p.pos += mindDir * baseStep * energyScale;
-    p.vel  = mindDir * baseStep * energyScale;
+    p.pos += mindDir * baseStep * energyScale * moveSign;
+    p.vel  = mindDir * baseStep * energyScale * moveSign;
   } else {
     // Fallback — głodna cząstka kręci się bardziej (szuka jedzenia)
     let hungerSpin = 0.3926991 * (1.0 + (1.0 - p.energy) * abs(p.character));
@@ -5354,8 +5349,8 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
     p.energy = max(0.0, p.energy - 0.001);
   }
 
-  // Wiek rośnie każdą klatkę
-  p.age = p.age + sim.dt;
+  // Wiek rośnie każdą klatkę (tył: maleje — moveSign)
+  p.age = max(0.0, p.age + sim.dt * moveSign);
 
   // ── ANXIETY: EMA niezgodności bieżącego ruchu z kierunkiem do celów ──
   // alignment = dot(ruch, goalDir); anxiety→(1-align)/2: 0=do celu, 1=ucieka.
