@@ -4430,7 +4430,7 @@ function writeGoalData(){
 
 function writeSimData(dt=1/60){
   const ss = getSimSize();
-  const realDt = simState.reversed ? -Math.abs(dt) : Math.abs(dt);
+  const realDt = Math.abs(dt);   // dt zawsze dodatni; cofanie czasu = retrace per gaz (XOR global), nie znak dt
   simData[0]=ss.w; simData[1]=ss.h;
   simData[2]=realDt; simData[3]=particleCount;
   simData[4]=simState.layerCount; simData[5]=selectedLayer;
@@ -5277,7 +5277,9 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
   let layerIndex = u32(p.layer) % max(1u, u32(sim.layerCount));
   let lp = layers[layerIndex];
 
-  if(lp.perGas.x > 0.5){
+  // Efektywny kierunek = gaz XOR global (podwojne cofniecie = przod). Cofanie = retrace (pos -= vel).
+  let effRev = (lp.perGas.x > 0.5) != (sim.reversed > 0.5);
+  if(effRev){
     p.pos = vec2f(wrap01(p.pos.x - p.vel.x), wrapA(p.pos.y - p.vel.y, worldA()));
     p.age = max(0.0, p.age - abs(sim.dt));
     particles[i] = p;
@@ -6833,16 +6835,7 @@ regParam({id:'swiat.tryby.brownNoga',label:'Pierwsza noga',type:'list',opts:['Le
            note:'kierunek pierwszego kroku Browna; wpływa na symetrię ruchu kolonii' },
   get:()=>simState.brownFirst==='right'?1:0,
   set:v=>{simState.brownFirst=v?'right':'left';}});
-regParam({id:'swiat.tryby.powiazZoom',label:'Powiąż zoom',type:'list',opts:['OFF','ON'],
-  unit:'list',
-  limits:{ logical:{min:0,max:1}, technical:{min:0,max:1},
-           note:'czy zoom kamery wpływa na zasięg sensora (parallax/cinematic effect)' },
-  get:()=>simState.observerLink?1:0,
-  set:v=>{
-    simState.observerLink=!!v;
-    if(v) simState.observerBaseScale=scale;
-    renderUI();
-  }});
+// Powiąż zoom (observerLink) WYJEBANY z UI (iter020). Stan zostaje (default false) — logika zoom→sensor dormant.
 regParam({id:'swiat.swiat.napiecie',label:'Siła napięć',type:'number',min:0,max:2000,step:5,
   unit:'multiplier',
   limits:{ logical:{min:0.1,max:5.0}, technical:{min:0,max:20.0},
@@ -7701,7 +7694,7 @@ function buildList(){
     pushSection('root','global','global',[
       pRow('gaz.lista.ile'), pRow('swiat.symulacja.czastkiNaGaz'), pRow('swiat.obraz.zanikSladu'), pRow('swiat.obraz.kolorTla'), pRow('swiat.obraz.przezroczystoscTla'), pRow('swiat.symulacja.hud'), pRow('swiat.tryby.kierunekCzasu'),
       pRow('swiat.swiat.ksztalt'), pRow('swiat.swiat.granicaZewn'), pRow('swiat.swiat.granicaWewn'), pRow('swiat.swiat.promien'), pRow('swiat.swiat.promienWewn'),
-      pRow('swiat.tryby.brown'), pRow('swiat.tryby.brownNoga'), pRow('swiat.tryby.powiazZoom'), pRow('sim.worldScale'), pRow('swiat.swiat.rozdzielczoscSym')
+      pRow('swiat.tryby.brown'), pRow('swiat.tryby.brownNoga'), pRow('sim.worldScale'), pRow('swiat.swiat.rozdzielczoscSym')
     ]);
     pushSection('root','common','commonmind · wspólny pałac',[
       {type:'preview',kind:'common'},
@@ -11435,7 +11428,6 @@ function drawSimPanel(ui){
   if(ui.section('modes','Tryby',UI_COLORS.amanda)){
     ui.row('swiat.tryby.brown',   REG.params['swiat.tryby.brown']);
     ui.row('swiat.tryby.brownNoga', REG.params['swiat.tryby.brownNoga']);
-    ui.row('swiat.tryby.powiazZoom',REG.params['swiat.tryby.powiazZoom']);
     ui.row('swiat.tryby.kierunekCzasu',    REG.params['swiat.tryby.kierunekCzasu']);
   }
 }
@@ -12737,7 +12729,6 @@ const TERM_GLOBAL = {
   'PROMIEŃ':'swiat.swiat.promien','PROMIEN':'swiat.swiat.promien',
   'WORMHOLE':'swiat.swiat.promienWewn',
   'BROWN':'swiat.tryby.brown','BROWN NOGA':'swiat.tryby.brownNoga',
-  'OBSERWATOR':'swiat.tryby.powiazZoom',
   'AUDIO GAZ':'audio.glowne.gaz','AUDIO SIŁA':'audio.glowne.sila',
   'AUDIO SILA':'audio.glowne.sila','AUDIO WYGŁADZENIE':'audio.glowne.wygladzenie',
   'AUDIO WYGLADZENIE':'audio.glowne.wygladzenie','AUDIO NUTA':'audio.glowne.onsetNuta',
