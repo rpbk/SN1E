@@ -7254,7 +7254,7 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     unit:'integer',
     limits:{ logical:{min:0,max:6}, technical:{min:0,max:6},
              note:'ile poziomów drzewa CZUJE (sensuje pole); może być > renderDepth — czuje więcej niż widać' },
-    fmt:v=>`d${v} · ${(1<<(v+1))-1} węzłów`,
+    fmt:v=>`${(1<<(v+1))-1} węzłów`,
     get:()=>_ensureTree().depth|0,
     set:v=>{ _ensureTree().depth = clamp(Math.round(v),0,TREE_MAX_DEPTH); _treeChanged(); }});
   regParam({id:`gaz${gi}.forma.kat`,label:'Kąt',type:'number',min:0,max:720,step:1,
@@ -7268,7 +7268,7 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     unit:'integer',
     limits:{ logical:{min:0,max:6}, technical:{min:0,max:6},
              note:'ile poziomów rysujemy; 0=kropka, 6=63 węzły; wpływa na vertex budget!' },
-    fmt:v=>v===0?'kropka':`d${v} · ${(1<<(v+1))-1} węzłów`,
+    fmt:v=>v===0?'kropka':`${(1<<(v+1))-1} węzłów`,
     get:()=>_ensureTree().renderDepth ?? 4,
     set:v=>{ _ensureTree().renderDepth = clamp(Math.round(v),0,6); _treeChanged(); }});
   regParam({id:`gaz${gi}.forma.skret`,label:'Skręt',type:'switch',opts:['—','spin'],
@@ -7288,7 +7288,7 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     limits:{ logical:{min:0,max:2}, technical:{min:0,max:2},
              note:'0=tylko węzły(kropki), 1=tylko gałęzie(linie), 2=oba' },
     get:()=>_ensureTree().drawMode ?? 1, set:v=>{ _ensureTree().drawMode=v|0; _treeChanged(); }});
-  regParam({id:`gaz${gi}.forma.dlugosc`,label:'Długość',type:'number',min:5,max:2000,step:5,
+  regParam({id:`gaz${gi}.forma.dlugosc`,label:'Długość',type:'number',min:5,max:300,step:5,
     unit:'multiplier',
     limits:{ logical:{min:0.1,max:5.0}, technical:{min:0.05,max:20.0},
              note:'długość bazowa gałęzi (×); 1.00=1 jednostka SENSOR_UNIT_PX' },
@@ -15261,6 +15261,19 @@ function _randomizeGasCore(i){
     g.particleSize  = 0.5 + _rng() * 2.5;  // 0.5–3× (subtelnie, nie za duże)
     g.energySizeScale = (_rng() > 0.5) ? Math.round((_rng()*2-1) * 100) / 100 : 0;
     g.ageSizeScale    = (_rng() > 0.5) ? Math.round((_rng()*2-1) * 100) / 100 : 0;
+    // ── Drzewo sensora — losuj z biasem na NIŻSZE (długość/skala/kopie/render); kopie max ×3 ──
+    if(!g.sampler.tree) g.sampler.tree = {enabled:true, spread:90, length:1, scale:1, subAngle:1, rotation:0, mask:'', spawnHeading:'branch', drawMode:0};
+    const _t = g.sampler.tree;
+    _t.enabled  = true;
+    _t.depth    = 1 + Math.floor(_rng() * TREE_MAX_DEPTH);                  // czucie 1..5
+    _t.renderDepth = Math.min(_t.depth, Math.round(_rng()*_rng() * 6));     // bias-low, ≤ depth
+    _t.length   = Math.round((0.2 + _rng()*_rng() * 2.6) * 100) / 100;      // bias-low ~0.2..2.8×
+    _t.scale    = Math.round((0.4 + _rng()*_rng() * 1.6) * 100) / 100;      // bias-low ~0.4..2.0×
+    _t.subAngle = Math.round((0.4 + _rng() * 1.6) * 100) / 100;            // 0.4..2.0
+    _t.spread   = Math.round(30 + _rng() * 150);                           // 30..180°
+    _t.rotation = Math.round((_rng()*2-1) * 180);                         // -180..180°
+    _t.copies   = 1 + Math.floor(_rng()*_rng() * 3);                       // bias-low, 1..3 (max ×3)
+    writeTreePresetSlot(i);                                                // próbki sensora drzewa → GPU
     const a = (i / Math.max(1, simState.layerCount)) * Math.PI * 2;
     const rad = 0.18 + _rng() * 0.2;
     const _rrad2 = (simState.worldShape||0)>=1 ? Math.min(rad, (simState.circleRadius??0.45)*0.9) : rad;
