@@ -174,6 +174,7 @@ const cvWrap = document.getElementById('cv-wrap');
 const sensorMini = document.getElementById('sensorMini');
 const dnaMini = document.getElementById('dnaMini');
 const commonMini = document.getElementById('commonMini');
+const kartaMini = Object.assign(document.createElement('canvas'), {width:100, height:100});   // karta gazu (offscreen → miniatura)
 // USUNIĘTE: sensorBig (overlay prawy-dolny) i probkaMini — zostawione stuby żeby reszta nie sypała się
 const _dummyCanvas = document.createElement('canvas'); _dummyCanvas.width = _dummyCanvas.height = 1;
 const sensorBig = _dummyCanvas;
@@ -1282,6 +1283,7 @@ let dnaArrayTex = null, dnaArrayView = null;
 let DNA_RES = 256;                           // globalna rozdzielczość slotów (128/256/512/1024)
 let _previewTick = 0;                         // licznik throttle odświeżania podglądów
 const dnaSlotFilled = new Array(MAX_LAYERS).fill(false);   // czy slot ma narysowane pole
+const dnaSlotPreview = new Array(MAX_LAYERS).fill(null);    // {gray,res} kopia CPU slotu DNA per-gaz → podgląd bitmapy
 function createDnaArrayTarget(){
   if(dnaArrayTex){ try{ dnaArrayTex.destroy(); }catch{} }
   dnaArrayTex = device.createTexture({
@@ -1300,6 +1302,7 @@ function createDnaArrayTarget(){
   }
   dnaArrayView = dnaArrayTex.createView({dimension:'2d-array'});
   dnaSlotFilled.fill(false);
+  dnaSlotPreview.fill(null);
 }
 // Renderuje canvas (funkcja/bitmapa) do slotu gazu w tablicy.
 function uploadDnaSlot(gasIdx, srcCanvas){
@@ -1332,6 +1335,7 @@ function uploadDnaSlot(gasIdx, srcCanvas){
     {width: DNA_RES, height: DNA_RES, depthOrArrayLayers:1}
   );
   dnaSlotFilled[gasIdx] = true;
+  dnaSlotPreview[gasIdx] = { gray, res: DNA_RES };   // kopia CPU do podglądu (bez readbacku GPU)
 }
 let bitmapPreviewData = null;              // {gray:Uint8Array, w, h} — kopia CPU do podglądu
 let bitmapVersion = 0;                     // inkrementowany przy każdym uploadzie — inwaliduje cache viz
@@ -6358,11 +6362,17 @@ function drawSensorVizInto(canvasEl, gi, size=64){
     const legendX = CX - outerR + 2;
     let legendY = CY + outerR - Math.max(18,size/7.5);
     const row = (txt, color) => { ctx.fillStyle = color; ctx.fillText(txt, legendX, legendY); legendY += fs + 3; };
-    if(hasRel) row('● względne', relColor);
-    if(hasAbs) row('● absolutne', absColor);
-    row(`○ ciało ${bodyRange.toFixed(1)}`, bodyColor);
-    row(`— DNA ${Math.round(g.sampler.wDna)}`, dnaColor);
-    row(`— ślad ${Math.round(g.sampler.wTrail)}`, trailColor);
+    // Budowa parametryczna drzewa (zamiast legendy wag); preset → liczba czułków.
+    if(useTree){
+      const t = g.sampler.tree || {};
+      row(`drzewo d${t.depth??0}·render d${t.renderDepth??0}`, relColor);
+      row(`kąt ${Math.round(t.spread??0)}°·podkąt ${(t.subAngle??1).toFixed(2)}`, absColor);
+      row(`dł ${(t.length??1).toFixed(2)}·skala ${(t.scale??1).toFixed(2)}`, bodyColor);
+      row(`obrót ${Math.round(t.rotation??0)}°·kopie ${t.copies??1}`, trailColor);
+    } else {
+      row(`preset · ${samples.length} czułków`, relColor);
+      row(`○ ciało ${bodyRange.toFixed(1)}`, bodyColor);
+    }
     if(hasRel){
       ctx.fillStyle = 'rgba(255,210,60,0.55)';
       ctx.fillText('fwd', CX + outerR - Math.max(20,size/5) + 2, CY - Math.max(4,size/20));
@@ -6412,10 +6422,17 @@ function drawDnaVizInto(canvasEl, gi, size=48, domain='toroid'){
     if(fn){ drawField(canvasEl, (u,v)=>{ const x=fn(u,v); return Number.isFinite(x)?x:0; }, {normalize:'auto'}); return; }
   }
   if(src===2){
-    const ctx=canvasEl.getContext('2d'); const W=canvasEl.width, H=canvasEl.height;
-    ctx.fillStyle='#1a1a1a'; ctx.fillRect(0,0,W,H);
-    ctx.fillStyle='#888'; ctx.font='10px sans-serif'; ctx.textAlign='center';
-    ctx.fillText(dnaSlotFilled[gi]?'BITMAP':'pusty', W/2, H/2); ctx.textAlign='left'; return;
+    const bd = dnaSlotPreview[gi];   // kopia CPU slotu per-gaz (uploadDnaSlot); pole = (gray − 0.5)·2 jak sampleDnaSlot
+    if(bd && bd.gray){
+      const r = bd.res;
+      drawField(canvasEl, (u,v)=>{ const bx=Math.min(r-1,(u*r)|0), by=Math.min(r-1,(v*r)|0); return Math.max(-1,Math.min(1,(bd.gray[by*r+bx]/255 - 0.5)*2)); });
+    } else {
+      const ctx=canvasEl.getContext('2d'); const W=canvasEl.width, H=canvasEl.height;
+      ctx.fillStyle='#1a1a1a'; ctx.fillRect(0,0,W,H);
+      ctx.fillStyle='#888'; ctx.font='10px sans-serif'; ctx.textAlign='center';
+      ctx.fillText(dnaSlotFilled[gi]?'wczytano · odśwież':'pusty', W/2, H/2); ctx.textAlign='left';
+    }
+    return;
   }
   const bits=Math.max(1,Math.min(12,g.field.bits|0)), mode=g.field.dna|0;
   drawField(canvasEl, (u,v)=>{ const ax=(u*(1<<bits))|0, by=(v*(1<<bits))|0; return spinFromValue(fieldValueForMode(ax,by,mode,bits),bits)/Math.max(1,bits); });
@@ -6453,12 +6470,12 @@ function drawCommonVizInto(canvasEl, size=48){
     const g = simState.gases[li];
     if(g?.field?.partOfCommon){
       let fn=null; if((g.field.source??0)===1 && g.field.fnExpr){ try{ fn=fnCompile(g.field.fnExpr); }catch(_){} }
-      members.push({g, src:g.field.source??0, fn});
+      members.push({g, gi:li, src:g.field.source??0, fn});
     }
   }
   if(members.length===0){
     const g = simState.gases[selectedLayer];
-    if(g){ let fn=null; if((g.field.source??0)===1 && g.field.fnExpr){ try{ fn=fnCompile(g.field.fnExpr); }catch(_){} } members.push({g, src:g.field.source??0, fn}); }
+    if(g){ let fn=null; if((g.field.source??0)===1 && g.field.fnExpr){ try{ fn=fnCompile(g.field.fnExpr); }catch(_){} } members.push({g, gi:selectedLayer, src:g.field.source??0, fn}); }
     else { const ctx=canvasEl.getContext('2d'); ctx.fillStyle='#141414'; ctx.fillRect(0,0,canvasEl.width,canvasEl.height); return; }
   }
   drawField(canvasEl, (u,v)=>{
@@ -6466,10 +6483,60 @@ function drawCommonVizInto(canvasEl, size=48){
     for(const m of members){
       if(m.src===1 && m.fn){ let x=m.fn(u,v); if(!Number.isFinite(x))x=0; sum+=Math.max(-1,Math.min(1,x)); cnt++; }
       else if(m.src===0){ const lb=Math.max(1,Math.min(12,m.g.field.bits|0)); const p=1<<lb; const ax=(u*p)|0, by=(v*p)|0; sum+=spinFromValue(fieldValueForMode(ax,by,m.g.field.dna|0,lb),lb)/lb; cnt++; }
-      // src===2 (bitmap): brak taniego readbacku — pomijamy
+      else if(m.src===2){ const bd=dnaSlotPreview[m.gi]; if(bd&&bd.gray){ const r=bd.res; const bx=Math.min(r-1,(u*r)|0), by=Math.min(r-1,(v*r)|0); sum+=Math.max(-1,Math.min(1,(bd.gray[by*r+bx]/255-0.5)*2)); cnt++; } }   // bitmapa z kopii CPU
     }
     return cnt? sum/cnt : 0;
   });
+}
+// ── Karta gazu (iter030, próbna) — złoty podział, bez labelek, kod polskihex + glify, „jak do gry" ──
+function drawGasCardInto(canvasEl, gi){
+  const ctx = canvasEl.getContext('2d');
+  const W = canvasEl.width, H = canvasEl.height;
+  const g = simState.gases[gi];
+  ctx.clearRect(0,0,W,H);
+  if(!g) return;
+  const PHI = 1.618;
+  let ch = Math.min(H*0.96, W*0.96*PHI), cw = ch/PHI;
+  if(cw > W*0.96){ cw = W*0.96; ch = cw*PHI; }
+  const x0 = (W-cw)/2, y0 = (H-ch)/2;
+  const col = g.color || '#888';
+  ctx.fillStyle = '#0e0e12';
+  ctx.beginPath(); ctx.roundRect(x0, y0, cw, ch, 6); ctx.fill();
+  ctx.strokeStyle = col; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.roundRect(x0+0.75, y0+0.75, cw-1.5, ch-1.5, 6); ctx.stroke();
+  const hb = Math.max(16, ch*0.15);
+  ctx.save(); ctx.beginPath(); ctx.roundRect(x0, y0, cw, hb, [6,6,0,0]); ctx.clip();
+  ctx.fillStyle = col; ctx.fillRect(x0, y0, cw, hb); ctx.restore();
+  ctx.fillStyle = readableTextOn(col);
+  ctx.font = `bold ${Math.round(hb*0.55)}px 'Inter',system-ui,sans-serif`;
+  ctx.textAlign='left'; ctx.textBaseline='middle';
+  ctx.fillText('GAS '+gi, x0+8, y0+hb*0.55);
+  // odcisk konfiguracji → polskihex (8 liter, stała dla danej konfiguracji)
+  const fp = ((g.field.dna|0) | ((g.field.bits|0)<<5) | ((g.dec.behavior|0)<<10) | (((g.sampler.tree?.depth|0)&7)<<15) | ((g.lc.mode==='point'?1:0)<<18) | ((g.reversed?1:0)<<19)) >>> 0;
+  ctx.fillStyle = col; ctx.textAlign='center';
+  ctx.font = `bold ${Math.round(cw*0.135)}px ui-monospace,'SF Mono',monospace`;
+  ctx.fillText(seedToPolski(fp), x0+cw/2, y0+hb+cw*0.16);
+  // glify + wartości (bez labelek, kodowo/kompresyjnie)
+  const cnt = getGasParticleCount(gi);
+  const cntS = cnt>=1000 ? (cnt/1000).toFixed(cnt>=100000?0:1).replace(/\.0$/,'')+'k' : ''+cnt;
+  const sens = gasUsesTree(g) ? ('d'+(g.sampler.tree?.depth??0)+'/'+(g.sampler.tree?.renderDepth??0)) : ('s'+getActiveSensorSamples(g).length);
+  const stats = [
+    ['◆', cntS],
+    ['#', (g.field.dna|0)+'·'+(g.field.bits|0)+'b'],
+    ['⌖', sens],
+    ['~', ''+(g.dec.behavior|0)],
+    [(gasLife(g).mode==='mortal'?'†':'∞'), (g.reversed?'↤':'↦')+(g.lc.mode==='point'?'•':'∴')],
+  ];
+  const top = y0+hb+cw*0.30, sgap = Math.max(12, (ch-(hb+cw*0.30)-8)/stats.length);
+  const sfs = Math.max(8, Math.min(cw*0.12, sgap*0.6));
+  ctx.textAlign='left';
+  for(let i=0;i<stats.length;i++){
+    const yy = top + i*sgap;
+    ctx.font = `${Math.round(sfs)}px ui-monospace,monospace`;
+    ctx.fillStyle = col; ctx.fillText(stats[i][0], x0+10, yy);
+    ctx.fillStyle = 'rgba(235,235,240,0.92)'; ctx.fillText(stats[i][1], x0+10+sfs*1.9, yy);
+  }
+  ctx.textBaseline='alphabetic';
 }
 function getBrownPresetOrders(presetId){
   if(brownPresetCache.has(presetId)) return brownPresetCache.get(presetId);
@@ -6506,6 +6573,7 @@ const PREVIEWS = [
   { id:'dna',    label:'Dna',     draw:(cv)=>drawDnaVizInto(cv, selectedLayer, cv.width) },
   { id:'common', label:'Wspólna', draw:(cv)=>drawCommonVizInto(cv, cv.width) },
   { id:'sensor', label:'Sensor',  draw:(cv)=>drawSensorVizInto(cv, selectedLayer, cv.width) },
+  { id:'karta',  label:'Karta',   draw:(cv)=>drawGasCardInto(cv, selectedLayer) },
 ];
 function getPreview(id){ return PREVIEWS.find(p=>p.id===id); }
 function makeBigPreviewContent(id){
@@ -6531,7 +6599,7 @@ function openBigPreview(id){
   const win = winManager.get('prev.'+id);
   if(win){ win.visible = true; winManager.bringToFront('prev.'+id); renderUI(); }
 }
-function updateSensorViz(){ const gi=selectedLayer; drawDnaVizInto(dnaMini, gi, 100, 'toroid'); drawSensorVizInto(sensorMini, gi, 100); drawCommonVizInto(commonMini, 100); }
+function updateSensorViz(){ const gi=selectedLayer; drawDnaVizInto(dnaMini, gi, 100, 'toroid'); drawSensorVizInto(sensorMini, gi, 100); drawCommonVizInto(commonMini, 100); drawGasCardInto(kartaMini, gi); }
 function mountPreviewCanvases(){} // IMGUI handles previews directly
 
 // ══════════════════════════════════════════════════════════════════════════
@@ -11595,7 +11663,7 @@ function drawGasPanel(ui){
     const _mapPrev = _readsCommon
         ? {label:'Wspólna', cvEl:commonMini, onClick:()=>openBigPreview('common')}
         : {label:'Dna', cvEl:dnaMini, onClick:()=>openBigPreview('dna')};
-    ui.previewsRow([_mapPrev,{label:'Sensor',cvEl:sensorMini,onClick:()=>openBigPreview('sensor')}]);
+    ui.previewsRow([_mapPrev,{label:'Sensor',cvEl:sensorMini,onClick:()=>openBigPreview('sensor')},{label:'Karta',cvEl:kartaMini,onClick:()=>openBigPreview('karta')}]);
     ui.row(`gaz${gi}.tozsamosc.kolor`,         REG.params[`gaz${gi}.tozsamosc.kolor`]);
     ui.row(`gaz${gi}.tozsamosc.czastki`, REG.params[`gaz${gi}.tozsamosc.czastki`]);
     // Rzeczywista liczba cząstek w GPU (z samplingu, aktualizowana co sekundę)
