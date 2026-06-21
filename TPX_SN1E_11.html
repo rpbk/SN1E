@@ -7465,11 +7465,11 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
              note:'do której głębokości węzły są ciałem/fizyką (≤ forma); głębsze = umysł (percepcja)' },
     fmt:v=>`${v}(${(1<<(v+1))-1})`,
     get:()=>Math.min(g().body.bodyRange??0, _ensureTree().depth), set:v=>{g().body.bodyRange=clamp(Math.round(v),0,_ensureTree().depth); layersDirty=true; writeLayerData(false);}});
-  regParam({id:`gaz${gi}.decyzja.progGrawitacji`,label:'Próg grawitacji',type:'number',min:0,max:999,step:1,
+  regParam({id:`gaz${gi}.decyzja.progGrawitacji`,label:'Próg grawitacji',type:'number',min:0,max:150,step:1,
     unit:'integer',
     limits:{ logical:{min:0,max:100}, technical:{min:0,max:999},
-             note:'minimalny signal sensora żeby uznać że "coś tam jest"; 0=off (zawsze reaguj)' },
-    fmt:v=>v===0?'OFF':v.toFixed(2),
+             note:'minimalny signal sensora żeby uznać że "coś tam jest"; 0=off (zawsze reaguj). Góra >100 i tak martwa (signal mały) — max ucięty do 150.' },
+    fmt:v=>v===0?'OFF':String(v),
     get:()=>g().body.threshold||0, set:v=>{g().body.threshold=v; layersDirty=true; writeLayerData(false);}});
 
   regParam({id:`gaz${gi}.decyzja.kierunekCzasu`,label:'Kierunek czasu',type:'list',
@@ -11763,7 +11763,7 @@ function drawGasPanel(ui){
     ui.row(`gaz${gi}.forma.kopie`,       REG.params[`gaz${gi}.forma.kopie`]);
     // STRUKTURA
     ui.row(`gaz${gi}.forma.maska`,         REG.params[`gaz${gi}.forma.maska`]);
-    ui.row(`gaz${gi}.forma.headingSpawnu`, REG.params[`gaz${gi}.forma.headingSpawnu`]);
+    // headingSpawnu (Kierunek startu) przeniesiony do Cyklu życia (dotyczy spawnu, nie geometrii drzewa)
   }
   if(ui.section('g.perc','Obserwacja',UI_COLORS.camera)){
     ui.row(`gaz${gi}.czucie.wagaDna`,      REG.params[`gaz${gi}.czucie.wagaDna`]);
@@ -11787,6 +11787,7 @@ function drawGasPanel(ui){
   }
   if(ui.section('g.life','Cykl życia',UI_COLORS.amanda)){
     ui.row(`gaz${gi}.zycie.trybSpawnu`,        REG.params[`gaz${gi}.zycie.trybSpawnu`]);
+    ui.row(`gaz${gi}.forma.headingSpawnu`, REG.params[`gaz${gi}.forma.headingSpawnu`]);  // Kierunek startu — działa w trybie spawnu Sensory
     ui.row(`gaz${gi}.zycie.preset`,   REG.params[`gaz${gi}.zycie.preset`]);
     ui.row(`gaz${gi}.zycie.tryb`,     REG.params[`gaz${gi}.zycie.tryb`]);
     const isMortal = gasLife(simState.gases[gi]).mode === 'mortal';
