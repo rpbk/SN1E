@@ -911,7 +911,7 @@ function getActiveSensorPresetIdx(g, gi){
 
 const SPAWN_OPTIONS = [
   {v:'chaos', lbl:'Wszędzie'},
-  {v:'point', lbl:'Emiter)'},
+  {v:'point', lbl:'Emiter'},
   {v:'sensors', lbl:'Sensory'},
 ];
 
@@ -7353,28 +7353,22 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     fmt:v=>v===0?'∞':String(v),
     get:()=>g().motion.lifespan||0,
     set:v=>{g().motion.lifespan=Math.max(0,Math.round(v)); layersDirty=true; writeLayerData(false);}});
-  regParam({id:`gaz${gi}.zycie.preset`,label:'Preset życia',type:'list',
+  // zycie.preset + zycie.opis WYCIĘTE (iter048, C3) — presety zastąpione jawnym modelem cyklu życia.
+  regParam({id:`gaz${gi}.zycie.wysiew`,label:'Wysiew',type:'list',opts:['Jednorazowy','Ciągły'],
     unit:'list',
-    limits:{ note:'gotowy preset cyklu życia: Nieśmiertelne, Rebirth, Fade, Bloom...' },
-    opts:LIFE_PRESETS.map(p=>p.lbl),
-    get:()=>{ const id=(g().life&&g().life.preset)||'immortal'; const i=LIFE_PRESETS.findIndex(p=>p.id===id); return i<0?0:i; },
-    set:v=>{ applyLifePreset(g(), LIFE_PRESETS[v].id); layersDirty=true; writeLayerData(false); renderUI(); }});
-  regParam({id:`gaz${gi}.zycie.opis`,label:'Opis',type:'info',
-    unit:'string',
-    limits:{ note:'tekstowy opis aktualnego presetu życia (read-only)' },
-    get:()=>{ const id=(g().life&&g().life.preset)||'immortal'; const p=LIFE_PRESETS.find(x=>x.id===id); return p?p.note:''; }});
-
-  // zycie.tryb (Wieczna/Śmiertelna) WYWALONY (iter044, C1) — śmiertelność WYNIKA z Długości życia (0=∞, >0=śmiertelna).
-  regParam({id:`gaz${gi}.zycie.poSmierci`,label:'Po śmierci',type:'list',
+    limits:{ note:'kiedy rodzą się cząstki: Jednorazowy=wszystkie na starcie; Ciągły=sieje w czasie (Tempo niżej). = spawnRate 0 vs >0.' },
+    get:()=>(((g().life&&g().life.spawnRate)||0) > 0) ? 1 : 0,
+    set:v=>{ if(!g().life) g().life={}; g().life.spawnRate = v ? ((g().life.spawnRate>0) ? g().life.spawnRate : 0.05) : 0; layersDirty=true; writeLayerData(false); renderUI(); }});
+  // Po śmierci → BINARNE (iter048 C1/collapse): Na stałe vs Renarodziny (pozycja z Miejsca narodzin).
+  regParam({id:`gaz${gi}.zycie.poSmierci`,label:'Po śmierci',type:'list',opts:['Na stałe','Renarodziny'],
     unit:'list',
-    limits:{ logical:{min:0,max:3}, technical:{min:0,max:3}, note:'co robi cząstka po śmierci: 0=znika, 1=wraca do emitera, 2=reset w miejscu, 3=teleport' },
-    opts:['Gaśnie · znika','Emiter · wraca do źródła','Tu · reset w miejscu','Kwant · losowe miejsce'],
-    get:()=>{ const m=gasLife(g()).onDeath; return m==='emitter'?1:m==='here'?2:m==='scatter'?3:0; },
-    set:v=>{ if(!g().life) g().life={}; g().life.onDeath=['vanish','emitter','here','scatter'][v]; layersDirty=true; writeLayerData(false); }});
-  regParam({id:`gaz${gi}.zycie.narodziny`,label:'Narodziny',type:'list',
+    limits:{ note:'Na stałe=znika; Renarodziny=odradza się w Miejscu narodzin i cykl leci od nowa. (Śmierć też z komendy ZABIJ w Regułach/terminalu.)' },
+    get:()=>(gasLife(g()).onDeath==='vanish')?0:1,
+    set:v=>{ if(!g().life) g().life={}; g().life.onDeath = v ? (g().lc.mode==='chaos'?'scatter':'emitter') : 'vanish'; layersDirty=true; writeLayerData(false); }});
+  // narodziny (life.birth) — NAPRAWA ETYKIETY: to PĘD/wektor przy (od)narodzinach, nie pozycja (pozycję robi Miejsce).
+  regParam({id:`gaz${gi}.zycie.narodziny`,label:'Pęd startowy',type:'list',opts:['Losowy','Zachowany','Z emitera'],
     unit:'list',
-    limits:{ logical:{min:0,max:2}, technical:{min:0,max:2}, note:'gdzie startuje nowa cząstka: 0=losowo w świecie, 1=stara pozycja, 2=z emitera' },
-    opts:['Losowa','Zachowana','Emiter'],
+    limits:{ note:'wektor cząstki przy (od)narodzinach: Losowy, Zachowany (trzyma pęd sprzed śmierci), Z emitera' },
     get:()=>{ const m=gasLife(g()).birth; return m==='keep'?1:m==='emitter'?2:0; },
     set:v=>{ if(!g().life) g().life={}; g().life.birth=['random','keep','emitter'][v]; layersDirty=true; writeLayerData(false); }});
   regParam({id:`gaz${gi}.zycie.tempoSpawnu`,label:'Tempo spawnu',type:'number',min:0,max:100,step:0.5,
@@ -7444,10 +7438,15 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     set:v=>{ g().particleShape=clamp(Math.round(v),0,12); layersDirty=true; writeLayerData(false); }});
   // Rozmiar × Energia + Rozmiar × Wiek — USUNIĘTE (drzewo zastąpi te role)
   // Śmierć-przez-rozmiar + Migracja usunięte — pokrywają je Reguły (Zabij / Migruj→gaz).
-  regParam({id:`gaz${gi}.zycie.trybSpawnu`,label:'Tryb spawnu',type:'list',opts:SPAWN_OPTIONS.map(o=>o.lbl),
+  // Miejsce narodzin (lc.mode) — GDZIE cząstki się pojawiają (start i renarodziny). Było „Tryb spawnu".
+  regParam({id:`gaz${gi}.zycie.trybSpawnu`,label:'Miejsce narodzin',type:'list',opts:SPAWN_OPTIONS.map(o=>o.lbl),
     unit:'list',
-    limits:{ note:'tryb startowy cząstek: punkt, losowo, linia, grid, kółko...' },
-    get:()=>SPAWN_OPTIONS.findIndex(o=>o.v===g().lc.mode),set:v=>{g().lc.mode=SPAWN_OPTIONS[v].v; layersDirty=true; rebuild(); updateSensorViz(); renderUI();}});
+    limits:{ note:'gdzie rodzą się cząstki: Wszędzie (losowo), Emiter (punkt), Sensory (na czułkach). Renarodziny też tu.' },
+    get:()=>SPAWN_OPTIONS.findIndex(o=>o.v===g().lc.mode),
+    set:v=>{ g().lc.mode=SPAWN_OPTIONS[v].v;
+      // jeśli gaz się odradza, pozycja renarodzin idzie za Miejscem
+      if(g().life && g().life.onDeath && g().life.onDeath!=='vanish'){ g().life.onDeath = (g().lc.mode==='chaos'?'scatter':'emitter'); }
+      layersDirty=true; rebuild(); updateSensorViz(); renderUI(); }});
   regParam({id:`gaz${gi}.emiter.x`,label:'Pozycja X',type:'number',min:0,max:1000,step:10,
     unit:'world',
     limits:{ logical:{min:0,max:1.0}, technical:{min:0,max:1.0}, note:'pozycja X emitera w świecie [0..1]; 0.5=środek' },
@@ -7773,16 +7772,16 @@ function buildList(){
       pRow(`gaz${gi}.decyzja.zachowanie`), pRow(`gaz${gi}.ruch.predkosc`), pRow(`gaz${gi}.forma.glebokoscCiala`), pRow(`gaz${gi}.decyzja.progGrawitacji`),
       {type:'note',label:'Prędkość 100%=pełny skok · <100=ślizg · >100=overshoot'}
     ], gi);
-    const lifePreset=LIFE_PRESETS.find(x=>x.id===((simState.gases[gi].life&&simState.gases[gi].life.preset)||'immortal'));
     const lifeIsMortal = (simState.gases[gi].motion.lifespan||0) > 0;   // śmiertelność z Długości życia (C1)
+    const lifeCiagly = (((simState.gases[gi].life&&simState.gases[gi].life.spawnRate)||0) > 0);
     pushSection('gas','life','życie',[
-      pRow(`gaz${gi}.zycie.trybSpawnu`),
-      pRow(`gaz${gi}.zycie.preset`),
-      lifePreset ? {type:'note',label:`${lifePreset.mode} · po śmierci: ${lifePreset.onDeath} · narodziny: ${lifePreset.birth}${lifePreset.spawnRate>0?' · spawn: '+lifePreset.spawnRate:''}`} : null,
+      pRow(`gaz${gi}.zycie.trybSpawnu`),    // Miejsce narodzin
+      pRow(`gaz${gi}.zycie.narodziny`),     // Pęd startowy
+      pRow(`gaz${gi}.forma.headingSpawnu`), // Kierunek startu
+      pRow(`gaz${gi}.zycie.wysiew`),
+      lifeCiagly ? pRow(`gaz${gi}.zycie.tempoSpawnu`) : null,
       pRow(`gaz${gi}.zycie.dlugoscZycia`),
       lifeIsMortal ? pRow(`gaz${gi}.zycie.poSmierci`) : null,
-      lifeIsMortal ? pRow(`gaz${gi}.zycie.narodziny`) : null,
-      pRow(`gaz${gi}.zycie.tempoSpawnu`),
     ], gi);
     if(simState.gases[gi].lc.mode==='point') pushSection('gas','emitter','emiter',[
       pRow(`gaz${gi}.emiter.x`), pRow(`gaz${gi}.emiter.y`), {type:'action',label:'DRAG punkt na płótnie',key:'~',act:'noop'}
@@ -11735,17 +11734,21 @@ function drawGasPanel(ui){
     // Krycie przeniesione do Tożsamości (D3 — wygląd pod kolorem).
   }
   if(ui.section('g.life','Cykl życia',UI_COLORS.amanda)){
-    ui.row(`gaz${gi}.zycie.trybSpawnu`,        REG.params[`gaz${gi}.zycie.trybSpawnu`]);
-    ui.row(`gaz${gi}.forma.headingSpawnu`, REG.params[`gaz${gi}.forma.headingSpawnu`]);  // Kierunek startu — działa w trybie spawnu Sensory
-    ui.row(`gaz${gi}.zycie.preset`,   REG.params[`gaz${gi}.zycie.preset`]);
-    // Długość życia zawsze widoczna — to ONA decyduje o śmiertelności (0=∞, >0=śmiertelna). Tryb życia wywalony (C1).
-    ui.row(`gaz${gi}.zycie.dlugoscZycia`,   REG.params[`gaz${gi}.zycie.dlugoscZycia`]);
-    const isMortal = (simState.gases[gi].motion.lifespan||0) > 0;
-    if(isMortal){
-      ui.row(`gaz${gi}.zycie.poSmierci`, REG.params[`gaz${gi}.zycie.poSmierci`]);
-      ui.row(`gaz${gi}.zycie.narodziny`,   REG.params[`gaz${gi}.zycie.narodziny`]);
+    // NARODZINY — gdzie + jak (pęd) + kierunek startu
+    ui.row(`gaz${gi}.zycie.trybSpawnu`,    REG.params[`gaz${gi}.zycie.trybSpawnu`]);   // Miejsce narodzin
+    ui.row(`gaz${gi}.zycie.narodziny`,     REG.params[`gaz${gi}.zycie.narodziny`]);    // Pęd startowy
+    ui.row(`gaz${gi}.forma.headingSpawnu`, REG.params[`gaz${gi}.forma.headingSpawnu`]);// Kierunek startu (tryb Sensory)
+    // WYSIEW — kiedy (jednorazowy/ciągły + tempo gdy ciągły)
+    ui.row(`gaz${gi}.zycie.wysiew`,        REG.params[`gaz${gi}.zycie.wysiew`]);
+    if((((simState.gases[gi].life&&simState.gases[gi].life.spawnRate)||0) > 0)){
+      ui.row(`gaz${gi}.zycie.tempoSpawnu`, REG.params[`gaz${gi}.zycie.tempoSpawnu`]);
     }
-    ui.row(`gaz${gi}.zycie.tempoSpawnu`, REG.params[`gaz${gi}.zycie.tempoSpawnu`]);
+    // ŚMIERĆ — próg wieku (0=∞). Drugi wyzwalacz: komenda ZABIJ z Reguł.
+    ui.row(`gaz${gi}.zycie.dlugoscZycia`,  REG.params[`gaz${gi}.zycie.dlugoscZycia`]);
+    // PO ŚMIERCI — tylko gdy śmiertelna (lifespan>0)
+    if((simState.gases[gi].motion.lifespan||0) > 0){
+      ui.row(`gaz${gi}.zycie.poSmierci`,   REG.params[`gaz${gi}.zycie.poSmierci`]);
+    }
   }
 
 }
@@ -12927,7 +12930,6 @@ const TERM_GAS = {
   'PRÓG':'decyzja.progGrawitacji','PROG':'decyzja.progGrawitacji',
   'WIEK ZANIK':'ksztalt.zanikZWiekiem',
   'PRZEZROCZYSTOŚĆ':'ksztalt.przezroczystosc','PRZEZROCZYSTOSC':'ksztalt.przezroczystosc',
-  'ŻYCIE PRESET':'zycie.preset','ZYCIE PRESET':'zycie.preset',
   'ŚMIERĆ':'zycie.poSmierci','SMIERC':'zycie.poSmierci',
   'NARODZINY':'zycie.narodziny','SPAWN':'zycie.tempoSpawnu',
   'ZACHOWANIE':'decyzja.zachowanie','SPAWN TRYB':'zycie.trybSpawnu','TRYB SPAWNU':'zycie.trybSpawnu',
