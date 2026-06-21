@@ -301,6 +301,8 @@ function createDefaultGas(index){
       otherBias: -0.2,    // UI: -0.20
       emptyBias: 0.0,
       normalizeDna: false,
+      brownMode: 'off',     // per-gaz dyscyplina percepcji: 'off' | 'colony' | 'individual' (iter046)
+      brownFirst: 'left',   // per-gaz pierwsza noga (tie-break sortu): 'left' | 'right'
       tree: {
         enabled: true,
         depth: 3,            // czujemy 15 węzłów (głębiej niż widzimy — to się opłaca)
@@ -3629,11 +3631,13 @@ function renderGasPreviewCPU(gi, targetCanvas) {
 // COLONY: czułki drzewa sortowane wg headingu EMITERA (wspólny priorytet kolonii) raz/klatkę.
 // D1: realny sort po emiterze (było 1:1 = ≈off). D3: niesiemy nodeDepth. D4: legacy-preset branch wycięty.
 function updateBrownSensors(){
-  if(simState.brownMode !== 'colony') return;
-  const firstSign = (simState.brownFirst === 'right') ? 1 : -1;
+  let any = false;
   for(let gi=0; gi<simState.layerCount; gi++){
     const g = simState.gases[gi];
-    if(!gasUsesTree(g)) continue;   // wszystkie gazy = drzewa; brak ścieżki legacy
+    if((g.sampler.brownMode||'off') !== 'colony') continue;   // per-gaz: tylko kolonia wypełnia bufor (iter046)
+    if(!gasUsesTree(g)) continue;
+    any = true;
+    const firstSign = (g.sampler.brownFirst === 'right') ? 1 : -1;   // per-gaz pierwsza noga
     const samples = generateTreeSamples(g.sampler.tree);
     // heading emitera (czułki relative obracają się z nim)
     const hx = g.emitter.vx||0.001, hy = g.emitter.vy||0;
@@ -3660,7 +3664,7 @@ function updateBrownSensors(){
       }
     }
   }
-  if(device&&brownSensorBuffer) device.queue.writeBuffer(brownSensorBuffer,0,brownSensorData);
+  if(any && device&&brownSensorBuffer) device.queue.writeBuffer(brownSensorBuffer,0,brownSensorData);
 }
 
 
@@ -4380,8 +4384,8 @@ function writeLayerData(randomize=false){
     layerData[base+35] = Math.max(0, g.particleShape ?? 0);
     layerData[base+36] = clamp(g.energySizeScale ?? 0.0, -1, 1);
     layerData[base+37] = clamp(g.ageSizeScale ?? 0.0, -1, 1);
-    layerData[base+38] = Math.max(0, g.sizeDeathMin ?? 0.0);  // 0=wyłączony
-    layerData[base+39] = Math.max(0, g.sizeDeathMax ?? 0.0);
+    layerData[base+38] = ['off','colony','individual'].indexOf(g.sampler.brownMode||'off');  // sizeInfo.z = brownMode per-gaz (iter046; despawn-z-rozmiaru wycięty)
+    layerData[base+39] = (g.sampler.brownFirst==='right') ? 1 : 0;                            // sizeInfo.w = brownFirst per-gaz
     const mg2 = g.migration ?? {};
     layerData[base+40] = mg2.param     ?? 0;
     layerData[base+41] = clamp(mg2.threshold ?? 0.5, 0, 1);
@@ -5062,7 +5066,7 @@ struct LayerParams {
   zeroSense  : f32,    // 0=raw 1=inertia
   extra      : vec4f,  // x=baseSpeed y=ageFade z=normalizeDna w=sensorsMode
   perGas     : vec4f,  // x=reversed(0/1) y=wspolnota(0/1) z=particleSize w=particleShape
-  sizeInfo   : vec4f,  // x=energySizeScale y=ageSizeScale z/w=reserved
+  sizeInfo   : vec4f,  // x=energySizeScale y=ageSizeScale z=brownMode(0off/1colony/2indiv) w=brownFirst(0L/1R) — per-gaz (iter046)
   migrate    : vec4f,  // x=param(0=energia 1=wiek 2=charakter) y=próg z=op(0=< 1=>) w=targetGas(-1=off)
   coord      : vec4f,  // x=porzadek (0=Cartesian 1=Gray) y=treeSpawnHeading (0=emitter 1=branch) z=source w=odczyt (0=napiecie 1=parzystosc)
   treeForm   : vec4f,  // TPX: x=renderDepth y=spread(rad) z=lenMult w=flags(twist|pulsar<<1|rekat<<2)
@@ -5154,7 +5158,7 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32)->vec4f{
   var bestMindMetric = -1e9; var bestMindDir = vec2f(0.0,0.0); var hasMind = false;
   var fallbackAngle = 0.3926991;
   let n = min(preset.count, ${MAX_SAMPLES}u);
-  let brownMode = i32(sim.brownMode + 0.5);
+  let brownMode = i32(lp.sizeInfo.z + 0.5);   // per-gaz (iter046)
 
   // ── INDIVIDUAL: inline insertion sort by angle-from-heading ──────────
   if(brownMode == 2){
@@ -5178,7 +5182,7 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32)->vec4f{
       for(; j>=0 && inserting; j=j-1){
         let jk = lKey[u32(j)];
         let absK=abs(kk); let absJ=abs(jk);
-        let tieBreak = select((kk < 0.0), (kk > 0.0), (sim.brownFirst > 0.5));
+        let tieBreak = select((kk < 0.0), (kk > 0.0), (lp.sizeInfo.w > 0.5));   // brownFirst per-gaz
         let smaller = absK < absJ;
         let equal   = absK == absJ;
         let before  = smaller || (equal && tieBreak);
@@ -5528,22 +5532,8 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
   let emitterIndex = u32(max(lp.rel.w, 0.0));
   let isEmitter = i == emitterIndex;
 
-  // ── despawn z rozmiaru ───────────────────────────────────────────────────────
-  if (!isDead && !isEmitter) {
-    let sMin = lp.sizeInfo.z;
-    let sMax = lp.sizeInfo.w;
-    let eScale2 = lp.sizeInfo.x;
-    let aScale2 = lp.sizeInfo.y;
-    let ageN2   = clamp(p.age * (60.0 / lifespan), 0.0, 1.0);
-    let eM = 1.0 + eScale2 * (p.energy - 0.5) * 2.0;
-    let aM = 1.0 + aScale2 * (ageN2 - 0.5) * 2.0;
-    let effSize = max(0.05, eM) * max(0.05, aM);
-    if ((sMin > 0.0 && effSize < sMin) || (sMax > 0.0 && effSize > sMax)) {
-      p.pos = vec2f(-2.0, -2.0);
-      p.vel = vec2f(0.0, 0.0);
-      isDead = true;
-    }
-  }
+  // despawn-z-rozmiaru WYCIĘTY (iter046) — feature martwy (sizeDeathMin/Max zawsze 0).
+  // sizeInfo.z/.w repurpose'owane na brownMode/brownFirst per-gaz.
   if (!isDead && !isEmitter && deathMode > 0 && p.life <= 0.0) {
     let emPos = particles[emitterIndex].pos;
     let ex = emPos.x; let ey = emPos.y;
@@ -5670,7 +5660,7 @@ struct LayerParams {
   zeroSense  : f32,    // 0=raw 1=inertia
   extra      : vec4f,  // x=baseSpeed y=ageFade z=normalizeDna w=_
   perGas     : vec4f,  // x=reversed y=wspolnota z=particleSize w=particleShape
-  sizeInfo   : vec4f,  // x=energySizeScale y=ageSizeScale z/w=reserved
+  sizeInfo   : vec4f,  // x=energySizeScale y=ageSizeScale z=brownMode(0off/1colony/2indiv) w=brownFirst(0L/1R) — per-gaz (iter046)
   migrate    : vec4f,  // x=param(0=energia 1=wiek 2=charakter) y=próg z=op(0=< 1=>) w=targetGas(-1=off)
   coord      : vec4f,  // x=porzadek (0=Cartesian 1=Gray) y=treeSpawnHeading (0=emitter 1=branch) z=source w=odczyt (0=napiecie 1=parzystosc)
   treeForm   : vec4f,  // TPX: x=renderDepth y=spread(rad) z=lenMult w=flags(twist|pulsar<<1|rekat<<2)
@@ -5761,7 +5751,7 @@ struct LayerParams {
   zeroSense  : f32,    // 0=raw 1=inertia
   extra      : vec4f,  // x=baseSpeed y=ageFade z=normalizeDna w=_
   perGas     : vec4f,  // x=reversed y=wspolnota z=particleSize w=particleShape
-  sizeInfo   : vec4f,  // x=energySizeScale y=ageSizeScale z/w=reserved
+  sizeInfo   : vec4f,  // x=energySizeScale y=ageSizeScale z=brownMode(0off/1colony/2indiv) w=brownFirst(0L/1R) — per-gaz (iter046)
   migrate    : vec4f,  // x=param(0=energia 1=wiek 2=charakter) y=próg z=op(0=< 1=>) w=targetGas(-1=off)
   coord      : vec4f,  // x=porzadek (0=Cartesian 1=Gray) y=treeSpawnHeading (0=emitter 1=branch) z=source w=odczyt (0=napiecie 1=parzystosc)
   treeForm   : vec4f,  // TPX: x=renderDepth y=spread(rad) z=lenMult w=flags(twist|pulsar<<1|rekat<<2)
@@ -5858,7 +5848,7 @@ struct LayerParams {
   zeroSense  : f32,    // 0=raw 1=inertia
   extra      : vec4f,  // x=baseSpeed y=ageFade z=normalizeDna w=_
   perGas     : vec4f,  // x=reversed y=wspolnota z=particleSize w=particleShape
-  sizeInfo   : vec4f,  // x=energySizeScale y=ageSizeScale z/w=reserved
+  sizeInfo   : vec4f,  // x=energySizeScale y=ageSizeScale z=brownMode(0off/1colony/2indiv) w=brownFirst(0L/1R) — per-gaz (iter046)
   migrate    : vec4f,  // x=param(0=energia 1=wiek 2=charakter) y=próg z=op(0=< 1=>) w=targetGas(-1=off)
   coord      : vec4f,  // x=porzadek (0=Cartesian 1=Gray) y=treeSpawnHeading (0=emitter 1=branch) z=source w=odczyt (0=napiecie 1=parzystosc)
   treeForm   : vec4f,  // TPX: x=renderDepth y=spread(rad) z=lenMult w=flags(twist|pulsar<<1|rekat<<2)
@@ -6472,7 +6462,8 @@ function layerComplexityBreakdown(gi){
   const commonFactor = simState.gases.slice(0, simState.layerCount).some(g => g.wspolnota) ? 1.35 : 1;
   const topoFactor = 1 + 0.08*((simState.worldShape||0)!==0) + 0.06*((simState.outer||0)!==0 || (simState.innerType||0)!==0);
   const behFactor = [1.0, 1.05, 1.15, 1.1][g.dec.behavior|0] || 1.0;
-  const brownFactor = simState.brownMode==='colony' ? 1.12 : simState.brownMode==='individual' ? 1.06 : 1.0;
+  const _bm = g.sampler.brownMode||'off';  // per-gaz (iter046)
+  const brownFactor = _bm==='colony' ? 1.12 : _bm==='individual' ? 1.06 : 1.0;
   const amandaFactor = (simState.amandaMode && g.lc.mode==='point') ? 1.18 : 1.0;
   const trailFactor = 1 + Math.abs((g.sampler.wTrail||0)/100)*0.12;
   const dnaFactor = 1 + Math.abs((g.sampler.wDna||0)/100)*0.08;
@@ -6903,18 +6894,7 @@ regParam({id:'swiat.tryby.blend',label:'Blend',type:'list',
   opts:['Alpha · płaski','Additive · glow','Multiply · atrament'],
   get:()=>simState.blendMode|0,
   set:v=>{simState.blendMode=v|0; renderUI();}});
-regParam({id:'swiat.tryby.brown',label:'Tryb Browna',type:'list',opts:['Wył','Kolonia','Indywidualny'],
-  unit:'list',
-  limits:{ logical:{min:0,max:2}, technical:{min:0,max:2},
-           note:'losowe odchylenia ruchu: 0=off, 1=kolonia (wspólny szum), 2=indywidualny (per cząstka)' },
-  get:()=>['off','colony','individual'].indexOf(simState.brownMode),
-  set:v=>{simState.brownMode=['off','colony','individual'][v]; renderUI();}});
-regParam({id:'swiat.tryby.brownNoga',label:'Pierwsza noga',type:'list',opts:['Lewo','Prawo'],
-  unit:'list',
-  limits:{ logical:{min:0,max:1}, technical:{min:0,max:1},
-           note:'kierunek pierwszego kroku Browna; wpływa na symetrię ruchu kolonii' },
-  get:()=>simState.brownFirst==='right'?1:0,
-  set:v=>{simState.brownFirst=v?'right':'left';}});
+// swiat.tryby.brown / .brownNoga (globalne) WYCIĘTE (iter046) — Brown jest teraz PER GAZ (gaz*.czucie.brownMode/brownFirst).
 // Powiąż zoom (observerLink) WYJEBANY z UI (iter020). Stan zostaje (default false) — logika zoom→sensor dormant.
 regParam({id:'swiat.swiat.napiecie',label:'Siła napięć',type:'number',min:0,max:2000,step:5,
   unit:'multiplier',
@@ -7237,6 +7217,17 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     unit:'list',
     limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'jak reagować gdy signal sensora = 0' },
     get:()=>g().sampler.zeroSense==='inertia'?1:0,set:v=>{g().sampler.zeroSense=v?'inertia':'raw'; layersDirty=true; writeLayerData(false); renderUI();}});
+  // ── BROWN per-gaz (iter046) — dyscyplina percepcji: kolejność przeglądania czułek drzewa ──
+  regParam({id:`gaz${gi}.czucie.brownMode`,label:'Tryb Browna',type:'list',opts:['Wył','Kolonia','Indywidualny'],
+    unit:'list',
+    limits:{ note:'kolejność przeglądania czułek (bije przy remisach i Progu>0): off=wrodzony BFS, kolonia=wspólny po emiterze, individual=per cząstka' },
+    get:()=>['off','colony','individual'].indexOf(g().sampler.brownMode||'off'),
+    set:v=>{ g().sampler.brownMode=['off','colony','individual'][v]; layersDirty=true; writeLayerData(false); updateBrownSensors(); renderUI(); }});
+  regParam({id:`gaz${gi}.czucie.brownFirst`,label:'Pierwsza noga',type:'list',opts:['Lewo','Prawo'],
+    unit:'list',
+    limits:{ note:'kierunek rozstrzygania remisów sortu Browna (tie-break L/R)' },
+    get:()=>g().sampler.brownFirst==='right'?1:0,
+    set:v=>{ g().sampler.brownFirst=v?'right':'left'; layersDirty=true; writeLayerData(false); updateBrownSensors(); renderUI(); }});
   // czucie.zasieg (Zasięg sensora) WYWALONY (iter042, decyzja Rafała O1) — był param-widmo, nieobecny w UI.
   // sensorScale zostaje 1.0 (default); zasięg czułków robią Długość/Skala drzewa.
   regParam({id:`gaz${gi}.decyzja.chceSwoich`,label:'Swoi',type:'number',min:-1,max:1,step:0.01,
@@ -7750,7 +7741,7 @@ function buildList(){
     pushSection('root','global','global',[
       pRow('gaz.lista.ile'), pRow('swiat.symulacja.czastkiNaGaz'), pRow('swiat.obraz.zanikSladu'), pRow('swiat.obraz.kolorTla'), pRow('swiat.obraz.przezroczystoscTla'), pRow('swiat.symulacja.hud'), pRow('swiat.tryby.kierunekCzasu'),
       pRow('swiat.swiat.ksztalt'), pRow('swiat.swiat.granicaZewn'), pRow('swiat.swiat.granicaWewn'), pRow('swiat.swiat.promien'), pRow('swiat.swiat.promienWewn'),
-      pRow('swiat.tryby.brown'), pRow('swiat.tryby.brownNoga'), pRow('sim.worldScale'), pRow('swiat.swiat.rozdzielczoscSym')
+      pRow('sim.worldScale'), pRow('swiat.swiat.rozdzielczoscSym')
     ]);
     pushSection('root','common','commonmind · wspólny pałac',[
       {type:'preview',kind:'common'},
@@ -11573,13 +11564,7 @@ function drawSimPanel(ui){
       ui.row('swiat.swiat.wysokoscZrodlo',   REG.params['swiat.swiat.wysokoscZrodlo']);
     }
   }
-  if(ui.section('modes','Brown',UI_COLORS.amanda)){
-    ui.row('swiat.tryby.brown',   REG.params['swiat.tryby.brown']);
-    ui.row('swiat.tryby.brownNoga', REG.params['swiat.tryby.brownNoga']);
-    // Próg grawitacji wybranego gazu — Brown bije TYLKO gdy próg>0 (inaczej off≡kolonia≡individual). D2.
-    ui.row(`gaz${selectedLayer}.decyzja.progGrawitacji`, REG.params[`gaz${selectedLayer}.decyzja.progGrawitacji`]);
-    ui.display('', '↑ próg wybranego gazu', UI_COLORS.dim);
-  }
+  // Grupa Brown WYCIĘTA z panelu świata (iter046) — Brown jest per-gaz, w panelu gazu (sekcja Obserwacja).
 }
 
 // ── GAS panel content ─────────────────────────────────────────────────
@@ -11731,6 +11716,13 @@ function drawGasPanel(ui){
     ui.row(`gaz${gi}.czucie.wagaSladu`,    REG.params[`gaz${gi}.czucie.wagaSladu`]);
     ui.row(`gaz${gi}.czucie.trybSladu`, REG.params[`gaz${gi}.czucie.trybSladu`]);
     ui.row(`gaz${gi}.czucie.czujnikZera`, REG.params[`gaz${gi}.czucie.czujnikZera`]);
+    // Brown per-gaz (iter046) — dyscyplina percepcji + próg, który ją uruchamia
+    ui.row(`gaz${gi}.czucie.brownMode`,   REG.params[`gaz${gi}.czucie.brownMode`]);
+    if((simState.gases[gi].sampler.brownMode||'off') !== 'off'){
+      ui.row(`gaz${gi}.czucie.brownFirst`,        REG.params[`gaz${gi}.czucie.brownFirst`]);
+      ui.row(`gaz${gi}.decyzja.progGrawitacji`,   REG.params[`gaz${gi}.decyzja.progGrawitacji`]);
+      ui.display('', 'Brown bije mocniej przy progu > 0', UI_COLORS.dim);
+    }
   }
   if(ui.section('g.rel','Decyzja',UI_COLORS.particle)){
     ui.row(`gaz${gi}.decyzja.zachowanie`,          REG.params[`gaz${gi}.decyzja.zachowanie`]);
@@ -12908,7 +12900,6 @@ const TERM_GLOBAL = {
   'ŚRODEK':'swiat.swiat.granicaWewn','SRODEK':'swiat.swiat.granicaWewn','WORMHOLE TRYB':'swiat.swiat.granicaWewn',
   'PROMIEŃ':'swiat.swiat.promien','PROMIEN':'swiat.swiat.promien',
   'WORMHOLE':'swiat.swiat.promienWewn',
-  'BROWN':'swiat.tryby.brown','BROWN NOGA':'swiat.tryby.brownNoga',
   'AUDIO GAZ':'audio.glowne.gaz','AUDIO SIŁA':'audio.glowne.sila',
   'AUDIO SILA':'audio.glowne.sila','AUDIO WYGŁADZENIE':'audio.glowne.wygladzenie',
   'AUDIO WYGLADZENIE':'audio.glowne.wygladzenie','AUDIO NUTA':'audio.glowne.onsetNuta',
