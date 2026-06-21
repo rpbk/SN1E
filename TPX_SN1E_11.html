@@ -1317,6 +1317,7 @@ let DNA_RES = 256;                           // globalna rozdzielczość slotów
 let _previewTick = 0;                         // licznik throttle odświeżania podglądów
 const dnaSlotFilled = new Array(MAX_LAYERS).fill(false);   // czy slot ma narysowane pole
 const dnaSlotName = new Array(MAX_LAYERS).fill('');         // wyświetlana nazwa źródła bitmapy (nazwa pliku / 'ŚN1E logo')
+const dnaSlotBitmap = new Array(MAX_LAYERS).fill(null);     // zapamiętany canvas bitmapy per-gaz → przepieczenie slotu po Funkcja↔Bitmapa (slot wspólny!)
 const dnaSlotPreview = new Array(MAX_LAYERS).fill(null);    // {gray,res} kopia CPU slotu DNA per-gaz → podgląd bitmapy
 function createDnaArrayTarget(){
   if(dnaArrayTex){ try{ dnaArrayTex.destroy(); }catch{} }
@@ -1486,6 +1487,7 @@ function loadDnaBitmapToGas(gasIdx){
       const c = Object.assign(document.createElement('canvas'), {width:DNA_RES, height:DNA_RES});
       c.getContext('2d').drawImage(img, 0, 0, DNA_RES, DNA_RES);
       uploadDnaSlot(gasIdx, c);
+      dnaSlotBitmap[gasIdx] = c;              // zapamiętaj źródło → przeżyje round-trip przez Funkcję
       dnaSlotName[gasIdx] = file.name || 'plik';
       const g = simState.gases[gasIdx];
       if(g){ g.field.source = 2; }
@@ -1505,6 +1507,7 @@ function loadDnaIconToGas(gasIdx, iconKey, name){
   cx.strokeStyle='white'; cx.lineWidth=1.0; cx.lineCap='round'; cx.lineJoin='round';
   cx.save(); cx.scale(DNA_RES/32, DNA_RES/32); cx.stroke(path); cx.restore();
   uploadDnaSlot(gasIdx, c);
+  dnaSlotBitmap[gasIdx] = c;              // zapamiętaj źródło (logo/ikona) → przeżyje round-trip przez Funkcję
   dnaSlotName[gasIdx] = name || iconKey;
   const g = simState.gases[gasIdx];
   if(g){ g.field.source = 2; }
@@ -11680,10 +11683,17 @@ function drawGasPanel(ui){
         set:v=>{
           const src=v|0; const gg=simState.gases[gi];
           gg.field.source = src;
-          // Auto-default przy przełączeniu: funkcja → zastosuj wybrany wzór (gdy brak własnego);
-          // bitmapa → wczytaj domyślną ikonę ŚN1E (słoneczko) gdy slot pusty.
-          if(src===1 && !gg.field.fnExpr){ const pre=FN_DNA_PRESETS[gg._fnPresetIdx ?? 0]; if(pre) applyFunctionDNA(pre.expr, gi); }
-          if(src===2 && !dnaSlotFilled[gi]){ loadDnaIconToGas(gi, 'symulator', 'ŚN1E logo'); }
+          // Slot DNA jest WSPÓLNY dla funkcji i bitmapy (jedna tekstura per gaz, sim czyta sampleDnaSlot
+          // identycznie dla src 1 i 2). Więc przy zmianie źródła trzeba PRZEPIEC slot zawartością tego
+          // źródła — inaczej zostaje stara (np. po Funkcji slot miał gradient, a Bitmapa go pokazywała).
+          if(src===1){
+            const expr = gg.field.fnExpr || (FN_DNA_PRESETS[gg._fnPresetIdx ?? 0]?.expr);
+            if(expr) applyFunctionDNA(expr, gi);          // przepiecz slot funkcją (zapamiętany/preset wzór)
+          } else if(src===2){
+            if(dnaSlotBitmap[gi]) uploadDnaSlot(gi, dnaSlotBitmap[gi]);  // przywróć zapamiętaną bitmapę gazu
+            else loadDnaIconToGas(gi, 'symulator', 'ŚN1E logo');         // brak żadnej → domyślne logo ŚN1E
+          }
+          gg.field.source = src;   // bakery mogły nadpisać source — utrwal wybór usera
           layersDirty=true; writeLayerData(false); invalidateCommonGpuCache(); updateSensorViz(); renderUI();
         }});
 
