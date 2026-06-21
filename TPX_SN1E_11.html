@@ -1064,7 +1064,6 @@ const audioState = {
     { src:'audio.feature.treble',   dst:'gaz*.decyzja.chceObcych', gain:1, on:true, mode:'value' },
     { src:'audio.feature.bass',     dst:'gaz*.decyzja.chcePustki', gain:1, on:true, mode:'value' },
     { src:'audio.feature.rms',      dst:'gaz*.ruch.predkosc',      gain:1, on:true, mode:'value' },
-    { src:'audio.feature.treble',   dst:'gaz*.ruch.krok',          gain:1, on:true, mode:'value' },
     { src:'audio.feature.centroid', dst:'gaz*.pole.bity',          gain:1, on:true, mode:'value' },
     { src:'audio.feature.bass',     dst:'swiat.swiat.napiecie',    gain:1, on:true, mode:'value' },
     { src:'audio.feature.onset',    dst:'gaz*.decyzja.zachowanie', gain:1, on:true, mode:'cycle', prog:0.35 },
@@ -5309,8 +5308,10 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
   let moveSign = select(1.0, -1.0, effRev);
 
   let eval = evaluateSampler(p.pos, p.vel, layerIndex, p.seed + f32(i));
-  let stepFraction = max(0.05, lp.motionInfo.y);
-  let baseStep     = 0.0015 * max(0.01, lp.extra.x);  // per-gas speed multiplier
+  // JEDEN mnożnik ruchu (Prędkość/100, domyślnie 1.0): ruch = wektor do wygranego sensora × mult.
+  // Skok i błądzenie skalują się tym samym mult (koniec dwóch osobnych mnożników krok/prędkość).
+  let mult     = max(0.05, lp.extra.x);
+  let baseStep = 0.0015 * mult;            // krok błądzenia/gradientu
 
   // Charakter moduluje decyzję — agresywny (+1) preferuje silniejszy sygnał, pasywny (-1) słabszy
   let charBias = p.character * 0.3;   // ±30% wpływ na próg decyzji
@@ -5355,9 +5356,9 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
       if(wrapsX){ fullMove.x = fullMove.x - round(fullMove.x); }
       if(wrapsY){ let _A = worldA(); fullMove.y = fullMove.y - _A * round(fullMove.y / _A); }
     }
-    let newPos   = p.pos + fullMove * stepFraction * energyScale * moveSign;
+    let newPos   = p.pos + fullMove * mult * energyScale * moveSign;
     p.pos = vec2f(wrap01(newPos.x), wrapA(newPos.y, worldA()));
-    p.vel = select(dir * baseStep, normalize(fullMove) * (length(fullMove) * stepFraction * energyScale), length(fullMove) > 0.00001);   // heading ZAWSZE w przód (moonwalk: twarz w przód, ruch w tył)
+    p.vel = select(dir * baseStep, normalize(fullMove) * (length(fullMove) * mult * energyScale), length(fullMove) > 0.00001);   // heading ZAWSZE w przód (moonwalk: twarz w przód, ruch w tył)
     // Skok do dobrego miejsca = mały zysk energii
     p.energy = min(1.0, p.energy + 0.002);
   } else if(evalMode > -0.5){
@@ -7430,17 +7431,11 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     fmt:v=>Number(v).toFixed(1)+'%',
     get:()=>Math.round((((g().life&&g().life.spawnRate)||0)*1000))/10,
     set:v=>{ if(!g().life) applyLifePreset(g(),'rebirth'); g().life.spawnRate=Math.max(0,Math.min(1.0, Number(v)/100)); layersDirty=true; writeLayerData(false); }});
-  regParam({id:`gaz${gi}.ruch.krok`,label:'Krok ruchu',type:'number',min:0.1,max:1000,step:1,
-    unit:'multiplier',
-    limits:{ logical:{min:0.1,max:5.0}, technical:{min:0.001,max:10.0},
-             note:'mnożnik wektora ruchu per klatka; 1=naturalny, <1=ślimak, >1=teleport' },
-    fmt:v=>(v/100).toFixed(2)+'×',
-    get:()=>Math.round((g().body.stepFraction||1.0)*100),
-    set:v=>{g().body.stepFraction=v/100; layersDirty=true; writeLayerData(false);}});
+  // ruch.krok (Krok ruchu / stepFraction) WYWALONY (iter043, D1) — scalony z Prędkością w jeden mnożnik.
   regParam({id:`gaz${gi}.ruch.predkosc`,label:'Prędkość',type:'number',min:1,max:2000,step:5,
     unit:'multiplier',
     limits:{ logical:{min:10,max:500}, technical:{min:1,max:2000},
-             note:'prędkość bazowa cząstki (%); 100=naturalna; wpływa na wielkość kroku' },
+             note:'JEDEN mnożnik ruchu: ruch = wektor do wygranego sensora × (%/100). 100=naturalna (pełny skok).' },
     fmt:v=>v+'%',
     get:()=>Math.round(g().motion.speed??100),
     set:v=>{g().motion.speed=Math.max(1,v); layersDirty=true; writeLayerData(false);}});
@@ -7822,8 +7817,8 @@ function buildList(){
       {type:'note',label:'JA = mój ślad · NIE JA = suma innych · NIC = pustka'}
     ], gi);
     pushSection('gas','motion','ruch i ciało',[
-      pRow(`gaz${gi}.decyzja.zachowanie`), pRow(`gaz${gi}.ruch.krok`), pRow(`gaz${gi}.forma.glebokoscCiala`), pRow(`gaz${gi}.decyzja.progGrawitacji`),
-      {type:'note',label:'1.0=pełny skok · <1=ślizg · >1=overshoot'}
+      pRow(`gaz${gi}.decyzja.zachowanie`), pRow(`gaz${gi}.ruch.predkosc`), pRow(`gaz${gi}.forma.glebokoscCiala`), pRow(`gaz${gi}.decyzja.progGrawitacji`),
+      {type:'note',label:'Prędkość 100%=pełny skok · <100=ślizg · >100=overshoot'}
     ], gi);
     const lifePreset=LIFE_PRESETS.find(x=>x.id===((simState.gases[gi].life&&simState.gases[gi].life.preset)||'immortal'));
     const lifeIsMortal = gasLife(simState.gases[gi]).mode === 'mortal';
@@ -11665,8 +11660,9 @@ function drawGasPanel(ui){
   if(ui.section('g.id','Tożsamość', gasColor)){
     // 1. podglądy na samą górę
     ui.previewsRow([{label:'Dna',cvEl:dnaMini,onClick:()=>openBigPreview('dna')},{label:'Sensor',cvEl:sensorMini,onClick:()=>openBigPreview('sensor')},{label:'Karta',cvEl:kartaMini,onClick:()=>openBigPreview('karta')}]);
-    // 2. kolor
+    // 2. kolor + krycie (przeniesione z Decyzji, D3 — to wygląd, pod kolorem)
     ui.row(`gaz${gi}.tozsamosc.kolor`,         REG.params[`gaz${gi}.tozsamosc.kolor`]);
+    ui.row(`gaz${gi}.ksztalt.przezroczystosc`, REG.params[`gaz${gi}.ksztalt.przezroczystosc`]);
     // 3. cząstki (target)
     ui.row(`gaz${gi}.tozsamosc.czastki`, REG.params[`gaz${gi}.tozsamosc.czastki`]);
     // 4. Cząstki aktywne — realna liczba w GPU (sampling ~1/s) jako value + sparkline.
@@ -11780,10 +11776,9 @@ function drawGasPanel(ui){
     ui.row(`gaz${gi}.decyzja.chcePustki`,    REG.params[`gaz${gi}.decyzja.chcePustki`]);
     // bodyRange (Ciało · głębokość) przeniesione do sekcji Drzewo
     ui.row(`gaz${gi}.decyzja.progGrawitacji`,    REG.params[`gaz${gi}.decyzja.progGrawitacji`]);
-    ui.row(`gaz${gi}.ruch.krok`, REG.params[`gaz${gi}.ruch.krok`]);
-    ui.row(`gaz${gi}.ruch.predkosc`,        REG.params[`gaz${gi}.ruch.predkosc`]);
-    ui.row(`gaz${gi}.ksztalt.zanikZWiekiem`,      REG.params[`gaz${gi}.ksztalt.zanikZWiekiem`]);
-    ui.row(`gaz${gi}.ksztalt.przezroczystosc`,      REG.params[`gaz${gi}.ksztalt.przezroczystosc`]);
+    ui.row(`gaz${gi}.ruch.predkosc`,        REG.params[`gaz${gi}.ruch.predkosc`]);  // jeden mnożnik ruchu (Krok scalony, D1)
+    // Krok ruchu wywalony (D1, scalony z Prędkością). Zanik z wiekiem wywalony z Decyzji (D3 — to mini-fiszka, nie decyzja).
+    // Krycie przeniesione do Tożsamości (D3 — wygląd pod kolorem).
   }
   if(ui.section('g.life','Cykl życia',UI_COLORS.amanda)){
     ui.row(`gaz${gi}.zycie.trybSpawnu`,        REG.params[`gaz${gi}.zycie.trybSpawnu`]);
@@ -12975,7 +12970,7 @@ const TERM_GAS = {
   'JA':'decyzja.chceSwoich','NIE JA':'decyzja.chceObcych','NIC':'decyzja.chcePustki',
   'PRĘDKOŚĆ':'ruch.predkosc','PREDKOSC':'ruch.predkosc',
   'ŻYCIE':'zycie.dlugoscZycia','ZYCIE':'zycie.dlugoscZycia',
-  'KROK':'ruch.krok','CIAŁO':'forma.glebokoscCiala','CIALO':'forma.glebokoscCiala',
+  'CIAŁO':'forma.glebokoscCiala','CIALO':'forma.glebokoscCiala',
   'PRÓG':'decyzja.progGrawitacji','PROG':'decyzja.progGrawitacji',
   'WIEK ZANIK':'ksztalt.zanikZWiekiem',
   'PRZEZROCZYSTOŚĆ':'ksztalt.przezroczystosc','PRZEZROCZYSTOSC':'ksztalt.przezroczystosc',
