@@ -580,6 +580,74 @@ function polskiToSeed(word){
 }
 
 function sessionSeedPolski(){ return seedToPolski(SESSION_SEED); }
+
+// ═══════════════════════════════════════════════════════════════════════
+// REG-PARAM DUMP → POLSKIHEX — generyczny, dwustronny kodek (iter052)
+// Buduje się AUTO z rejestru regParam: każdy param deklaruje `opts` ALBO
+// `min/max/step` → liczność → szerokość bitowa = ceil(log2(liczność)). Strumień
+// bitów (kolejność = podana lista id) → kawałki po 5 → litery (32-znakowy ABC).
+// Pełna wierność (bez kwantyzacji). Brak wstecznej kompat. między wersjami
+// params — świadome (params zamrażamy na 1.1; alfabet i tak auto-świeży z gazu).
+// Pierwsza instancja: gazy. Potem ten sam kodek na cały symulator.
+// ═══════════════════════════════════════════════════════════════════════
+function _phResolve(x){ return typeof x === 'function' ? x() : x; }
+function _phCardinality(p){
+  if(p.type === 'tozsamosc.kolor') return 1 << 24;            // RGB888
+  if(p.opts) return Math.max(1, p.opts.length);
+  const mn = _phResolve(p.min) ?? 0, mx = _phResolve(p.max) ?? 0, st = p.step || 1;
+  return Math.max(1, Math.floor((mx - mn) / st) + 1);
+}
+function _phBits(p){ return p.type === 'string' ? 0 : Math.max(1, Math.ceil(Math.log2(_phCardinality(p)))); }
+function _phIndex(p){
+  if(p.type === 'tozsamosc.kolor') return (parseInt(String(p.get() || '#000000').replace('#',''), 16) || 0) & 0xFFFFFF;
+  if(p.opts) return Math.max(0, Math.min(p.opts.length - 1, p.get() | 0));
+  const mn = _phResolve(p.min) ?? 0, st = p.step || 1;
+  const c = _phCardinality(p);
+  return Math.max(0, Math.min(c - 1, Math.round((Number(p.get()) - mn) / st)));
+}
+function _phSetIndex(p, idx){
+  if(p.type === 'tozsamosc.kolor'){ p.set('#' + ((idx >>> 0) & 0xFFFFFF).toString(16).padStart(6, '0')); return; }
+  if(p.opts){ p.set(Math.max(0, Math.min(p.opts.length - 1, idx))); return; }
+  const mn = _phResolve(p.min) ?? 0, st = p.step || 1;
+  p.set(mn + idx * st);
+}
+// Dowolny zestaw id rejestru → POLSKIHEX
+function regDumpToPolski(ids){
+  const bits = [];
+  const push = (val, w) => { for(let b = w - 1; b >= 0; b--) bits.push((val >>> b) & 1); };
+  for(const id of ids){
+    const p = REG.params[id]; if(!p) continue;
+    if(p.type === 'string'){ const s = String(p.get() || ''); push(s.length & 0xFF, 8); for(const c of s) bits.push(c === '1' ? 1 : 0); continue; }
+    push(_phIndex(p) >>> 0, _phBits(p));
+  }
+  while(bits.length % 5) bits.push(0);
+  let out = '';
+  for(let i = 0; i < bits.length; i += 5){ let v = 0; for(let b = 0; b < 5; b++) v = (v << 1) | bits[i + b]; out += POLSKIHEX_ABC[v]; }
+  return out;
+}
+function polskiToRegDump(str, ids){
+  const bits = [];
+  for(const ch of String(str)){ const v = POLSKIHEX_IDX[ch.toUpperCase()]; if(v == null) continue; for(let b = 4; b >= 0; b--) bits.push((v >> b) & 1); }
+  let pos = 0;
+  const read = (w) => { let v = 0; for(let i = 0; i < w; i++) v = (v << 1) | (bits[pos++] || 0); return v >>> 0; };
+  for(const id of ids){
+    const p = REG.params[id]; if(!p) continue;
+    if(p.type === 'string'){ const len = read(8); let s = ''; for(let i = 0; i < len; i++) s += read(1) ? '1' : '0'; p.set(s); continue; }
+    _phSetIndex(p, read(_phBits(p)));   // szerokość liczona PO ustawieniu wcześniejszych (dyn. max np. głębokość → render działa)
+  }
+  return true;
+}
+// Ile bitów zajmie zestaw (do raportu/UI)
+function regDumpBitLen(ids){ let n = 0; for(const id of ids){ const p = REG.params[id]; if(!p) continue; n += p.type === 'string' ? (8 + String(p.get() || '').length) : _phBits(p); } return n; }
+
+// ── Gaz: wszystkie params gaz{gi}.* POZA regułami (bez per-cząstkowych reguł) ──
+function gasParamIds(gi){
+  const pre = `gaz${gi}.`;
+  return Object.keys(REG.params).filter(id => id.startsWith(pre) && !/\.regula\d/.test(id));
+}
+function gazToPolski(gi){ return regDumpToPolski(gasParamIds(gi)); }
+function polskiToGaz(str, gi){ return polskiToRegDump(str, gasParamIds(gi)); }
+
 function sessionSeedHex(){ return SESSION_SEED.toString(16).toUpperCase().padStart(8, '0'); }
 function sessionSeedBits(){ return SESSION_SEED.toString(2).padStart(32, '0'); }
 
@@ -13097,6 +13165,26 @@ function termExecute(rawLine) {
     const ok = applyFunctionDNA(expr, gi);
     if (ok) termPush(`✓ FUNKCJA gaz ${gi} → ${expr.slice(0,32)}`, 'ok');
     else    termPush(`✗ FUNKCJA — błąd składni we wzorze`, 'err');
+    _termDone(); return;
+  }
+
+  // ── POLSKIHEX — kodowanie/dekodowanie gazu (reg-param dump) ────────────
+  // POLSKIHEX [GAZ n]            → wypisz kod gazu (+ params/bity/litery)
+  // POLSKIHEX <kod> [GAZ n]      → wczytaj kod do gazu
+  if (tokens[0] === 'POLSKIHEX' || tokens[0] === 'PHEX') {
+    const gIdx = tokens.indexOf('GAZ');
+    const gi = gIdx >= 0 ? clamp((parseInt(tokens[gIdx+1],10)||1) - 1, 0, simState.layerCount-1) : selectedLayer;
+    const codeTok = tokens.slice(1).find(t => t !== 'GAZ' && t.length > 4 && [...t].every(c => POLSKIHEX_IDX[c] != null));
+    if (codeTok) {
+      polskiToGaz(codeTok, gi);
+      renderUI(); updateSensorViz();
+      termPush(`✓ POLSKIHEX → gaz ${gi+1} (${codeTok.length} liter wczytane)`, 'ok');
+    } else {
+      const ids = gasParamIds(gi);
+      const code = regDumpToPolski(ids);
+      termPush(`gaz ${gi+1} = ${code}`, 'ok');
+      termPush(`  ${ids.length} params · ${regDumpBitLen(ids)} bitów · ${code.length} liter`, 'ok');
+    }
     _termDone(); return;
   }
 
