@@ -7371,11 +7371,11 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     limits:{ note:'wektor cząstki przy (od)narodzinach: Losowy, Zachowany (trzyma pęd sprzed śmierci), Z emitera' },
     get:()=>{ const m=gasLife(g()).birth; return m==='keep'?1:m==='emitter'?2:0; },
     set:v=>{ if(!g().life) g().life={}; g().life.birth=['random','keep','emitter'][v]; layersDirty=true; writeLayerData(false); }});
-  regParam({id:`gaz${gi}.zycie.tempoSpawnu`,label:'Tempo spawnu',type:'number',min:0,max:100,step:0.5,
+  regParam({id:`gaz${gi}.zycie.tempoSpawnu`,label:'Tempo',type:'number',min:0,max:100,step:0.5,
     unit:'world',
     limits:{ logical:{min:0,max:1.0}, technical:{min:0,max:1.0},
-             note:'frakcja cząstek odradzanych per klatka; 0=spawn off, 1=wszystkie naraz' },
-    fmt:v=>Number(v).toFixed(1)+'%',
+             note:'wysiew ciągły: ile cząstek/klatkę ożywia martwe sloty (= frakcja × przydział). 0=stop.' },
+    fmt:v=>{ const n=Math.round((v/100)*(g().particleCount||0)); return '~'+n.toLocaleString()+' cz/kl'; },
     get:()=>Math.round((((g().life&&g().life.spawnRate)||0)*1000))/10,
     set:v=>{ if(!g().life) applyLifePreset(g(),'rebirth'); g().life.spawnRate=Math.max(0,Math.min(1.0, Number(v)/100)); layersDirty=true; writeLayerData(false); }});
   // ruch.krok (Krok ruchu / stepFraction) WYWALONY (iter043, D1) — scalony z Prędkością w jeden mnożnik.
@@ -11749,6 +11749,10 @@ function drawGasPanel(ui){
     if((simState.gases[gi].motion.lifespan||0) > 0){
       ui.row(`gaz${gi}.zycie.poSmierci`,   REG.params[`gaz${gi}.zycie.poSmierci`]);
     }
+    // AKCJE (dla wszystkich cząstek): zabij teraz / odrodź wszystkie
+    const _lifeAct = ui.buttonGroup([{label:'☠ Śmierć'},{label:'↺ Renarodziny'}]);
+    if(_lifeAct===0) killAllParticles();
+    else if(_lifeAct===1) resetParticles();
   }
 
 }
@@ -15236,6 +15240,16 @@ function resetParticles(){
   if(!device || !particleBuffer) return;
   device.queue.writeBuffer(particleBuffer, 0, buildParticles(particleCount, simState.layerCount));
   setStatus('Tasuj · nowe pozycje startowe');
+}
+
+// Śmierć dla wszystkich — zabija wszystkie cząstki (life=-1, pos offscreen). Layer/seed zachowane,
+// więc następne klatki odradzają je ścieżką cyklu gazu (vanish=zostają martwe, respawn/ciągły=wracają).
+function killAllParticles(){
+  if(!device || !particleBuffer || particleCount===0) return;
+  const arr = buildParticles(particleCount, simState.layerCount);
+  for(let i=0;i<particleCount;i++){ const b=i*PARTICLE_FLOATS; arr[b+0]=-2; arr[b+1]=-2; arr[b+4]=-1; }
+  device.queue.writeBuffer(particleBuffer, 0, arr);
+  setStatus('Śmierć · wszystkie cząstki zabite');
 }
 
 const _RANDO_ARCH = [
