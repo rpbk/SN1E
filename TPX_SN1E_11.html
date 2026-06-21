@@ -3626,37 +3626,35 @@ function renderGasPreviewCPU(gi, targetCanvas) {
   drawEmiterGizmo(ctx, g.emitter.x*W, (g.emitter.y/_worldAspectY())*H, { color:g.color, isPoint:true, active:false, dpr:1 });
 }
 
-// COLONY: sort per-layer sensors by emitter heading each frame
+// COLONY: czułki drzewa sortowane wg headingu EMITERA (wspólny priorytet kolonii) raz/klatkę.
+// D1: realny sort po emiterze (było 1:1 = ≈off). D3: niesiemy nodeDepth. D4: legacy-preset branch wycięty.
 function updateBrownSensors(){
   if(simState.brownMode !== 'colony') return;
-  const side = simState.brownFirst === 'right' ? 'right' : 'left';
+  const firstSign = (simState.brownFirst === 'right') ? 1 : -1;
   for(let gi=0; gi<simState.layerCount; gi++){
     const g = simState.gases[gi];
-    if(gasUsesTree(g)){
-      // Tree mode — sortowanie BFS od razu obraca z headingiem, więc kopiujemy 1:1
-      const samples = generateTreeSamples(g.sampler.tree);
-      for(let i=0;i<MAX_SAMPLES;i++){
-        const base=(gi*MAX_SAMPLES+i)*4;
-        if(i<samples.length){
-          const s=samples[i];
-          brownSensorData[base+0]=s[0]; brownSensorData[base+1]=s[1];
-          brownSensorData[base+2]=s[2]; brownSensorData[base+3]=0;
-        } else {
-          brownSensorData[base+0]=brownSensorData[base+1]=brownSensorData[base+2]=brownSensorData[base+3]=0;
-        }
-      }
-      continue;
-    }
-    const preset = getSensorPresetById(g.sampler.preset);
-    const heading = Math.atan2(g.emitter.vy||0, g.emitter.vx||0.001);
-    const bucket = ((Math.round(((heading + Math.PI) / (Math.PI*2)) * BROWN_BUCKETS) % BROWN_BUCKETS) + BROWN_BUCKETS) % BROWN_BUCKETS;
-    const order = getBrownPresetOrders(g.sampler.preset)[bucket][side];
+    if(!gasUsesTree(g)) continue;   // wszystkie gazy = drzewa; brak ścieżki legacy
+    const samples = generateTreeSamples(g.sampler.tree);
+    // heading emitera (czułki relative obracają się z nim)
+    const hx = g.emitter.vx||0.001, hy = g.emitter.vy||0;
+    const hlen = Math.hypot(hx,hy)||1; const hdx=hx/hlen, hdy=hy/hlen;
+    const ordered = samples.map(s=>{
+      const ca=Math.cos(s[1]), sa=Math.sin(s[1]); const rel=s[2]>0.5;
+      const dx = rel ? hdx*ca-hdy*sa : ca;
+      const dy = rel ? hdx*sa+hdy*ca : sa;
+      return {s, key: Math.atan2(hdx*dy-hdy*dx, hdx*dx+hdy*dy)};
+    }).sort((a,b)=>{
+      const da=Math.abs(a.key), db=Math.abs(b.key);
+      if(Math.abs(da-db)<1e-6) return firstSign*(a.key-b.key);   // pierwsza noga rozstrzyga remis
+      return da-db;
+    });
     for(let i=0;i<MAX_SAMPLES;i++){
       const base=(gi*MAX_SAMPLES+i)*4;
-      if(i<order.length){
-        const s=preset.samples[order[i]];
+      if(i<ordered.length){
+        const s=ordered[i].s;
         brownSensorData[base+0]=s[0]; brownSensorData[base+1]=s[1];
-        brownSensorData[base+2]=s[2]; brownSensorData[base+3]=0;
+        brownSensorData[base+2]=s[2];
+        brownSensorData[base+3]=(s[3]!==undefined)?(s[3]+1):0;   // nodeDepth+1 — ciało/umysł po głębokości drzewa (D3)
       } else {
         brownSensorData[base+0]=brownSensorData[base+1]=brownSensorData[base+2]=brownSensorData[base+3]=0;
       }
@@ -5164,16 +5162,17 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32)->vec4f{
     var lAng:   array<f32, ${MAX_SAMPLES}>;
     var lRel:   array<f32, ${MAX_SAMPLES}>;
     var lKey:   array<f32, ${MAX_SAMPLES}>;   // signed angle from heading (for sort key)
+    var lDepth: array<f32, ${MAX_SAMPLES}>;   // nodeDepth czułka (D3 — ciało/umysł po głębokości drzewa)
     for(var k:u32=0u; k<n; k=k+1u){
       let ss = sensorSamples[preset.offset + k];
-      lDist[k]=ss.dist; lAng[k]=ss.angle; lRel[k]=ss.relative;
+      lDist[k]=ss.dist; lAng[k]=ss.angle; lRel[k]=ss.relative; lDepth[k]=ss.nodeDepth;
       let ca=cos(ss.angle); let sa=sin(ss.angle);
       let d = select(vec2f(ca,sa), vec2f(hd.x*ca-hd.y*sa, hd.x*sa+hd.y*ca), ss.relative>0.5);
       lKey[k] = atan2(hd.x*d.y - hd.y*d.x, dot(hd,d));
     }
     // insertion sort: smallest |key| first; brownFirst breaks sign ties
     for(var k:u32=1u; k<n; k=k+1u){
-      let kd=lDist[k]; let ka=lAng[k]; let kr=lRel[k]; let kk=lKey[k];
+      let kd=lDist[k]; let ka=lAng[k]; let kr=lRel[k]; let kk=lKey[k]; let kdep=lDepth[k];
       var j:i32 = i32(k)-1;
       var inserting = true;
       for(; j>=0 && inserting; j=j-1){
@@ -5186,15 +5185,15 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32)->vec4f{
         if(!before){ inserting=false; }
         else {
           lDist[u32(j+1)]=lDist[u32(j)]; lAng[u32(j+1)]=lAng[u32(j)];
-          lRel[u32(j+1)]=lRel[u32(j)];   lKey[u32(j+1)]=jk;
+          lRel[u32(j+1)]=lRel[u32(j)];   lKey[u32(j+1)]=jk; lDepth[u32(j+1)]=lDepth[u32(j)];
         }
       }
-      lDist[u32(j+1)]=kd; lAng[u32(j+1)]=ka; lRel[u32(j+1)]=kr; lKey[u32(j+1)]=kk;
+      lDist[u32(j+1)]=kd; lAng[u32(j+1)]=ka; lRel[u32(j+1)]=kr; lKey[u32(j+1)]=kk; lDepth[u32(j+1)]=kdep;
     }
     for(var k:u32=0u; k<n; k=k+1u){
       let ca=cos(lAng[k]); let sa=sin(lAng[k]);
       let dir=select(vec2f(ca,sa), vec2f(hd.x*ca-hd.y*sa,hd.x*sa+hd.y*ca), lRel[k]>0.5);
-      let rawDist = lDist[k]; let isBody = rawDist <= bodyRange;
+      let rawDist = lDist[k]; let isBody = select(rawDist <= bodyRange, (lDepth[k]-1.0) <= bodyRange, lDepth[k] > 0.5);   // D3: po głębokości drzewa jak off/kolonia
       let ev = evalOneSensor(pos,hd,dir,rawDist*sensorScale,wDna,wTrail,rel,lp.color.rgb,beh,own,layerIndex,seed,trailMode);
       if(ev.w > 0.5){
         if(isBody && ev.z > bestBodyMetric){ bestBodyMetric=ev.z; bestBodyPos=ev.xy; hasBody=true; if(threshold>0.0&&ev.z>=threshold){break;} }
@@ -6465,9 +6464,7 @@ function drawDnaVizInto(canvasEl, gi, size=48, domain='toroid'){
   drawField(canvasEl, (u,v)=>{ const rx=(u*(1<<bits))|0, ry=(v*(1<<bits))|0; const wx=coordValueForGas(rx,bits,g), wy=coordValueForGas(ry,bits,g); return spinFromValue(fieldValueForMode(wx,wy,mode,bits),bits,rdo)/Math.max(1,bits); });
 }
 
-const BROWN_BUCKETS = 64;
-const brownPresetCache = new Map();
-function getSensorPresetById(id){ return SENSOR_PRESETS.find(p=>p.id===id) || SENSOR_PRESETS[0]; }
+// BROWN_BUCKETS / brownPresetCache / getSensorPresetById WYCIĘTE (iter045, D4) — Brown czyta drzewo wprost.
 function getSensorSampleCount(gi){ return getActiveSensorSamples(simState.gases[gi]).length; }
 function layerComplexityBreakdown(gi){
   const g = simState.gases[gi];
@@ -6565,29 +6562,7 @@ function drawGasCardInto(canvasEl, gi){
   }
   ctx.textBaseline='alphabetic';
 }
-function getBrownPresetOrders(presetId){
-  if(brownPresetCache.has(presetId)) return brownPresetCache.get(presetId);
-  const preset = getSensorPresetById(presetId);
-  const buckets = [];
-  for(let bi=0; bi<BROWN_BUCKETS; bi++){
-    const heading = (bi / BROWN_BUCKETS) * Math.PI * 2;
-    const hdx = Math.cos(heading), hdy = Math.sin(heading);
-    const makeOrder = (firstSign) => preset.samples.map((s,idx)=>{
-      const ca=Math.cos(s[1]), sa=Math.sin(s[1]);
-      const rel = s[2]>0.5;
-      const dx = rel ? hdx*ca-hdy*sa : ca;
-      const dy = rel ? hdx*sa+hdy*ca : sa;
-      return {idx, key: Math.atan2(hdx*dy-hdy*dx, hdx*dx+hdy*dy)};
-    }).sort((a,b)=>{
-      const da=Math.abs(a.key), db=Math.abs(b.key);
-      if(Math.abs(da-db)<1e-6) return firstSign*(a.key-b.key);
-      return da-db;
-    }).map(o=>o.idx);
-    buckets.push({left: makeOrder(-1), right: makeOrder(1)});
-  }
-  brownPresetCache.set(presetId, buckets);
-  return buckets;
-}
+// getBrownPresetOrders WYCIĘTE (iter045, D4) — Brown-kolonia sortuje drzewo po emiterze w updateBrownSensors.
 
 
 
@@ -7230,10 +7205,8 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     unit:'integer',
     limits:{ logical:{min:4,max:16}, technical:{min:1,max:28}, note:'głębia bitowa OPMAP/XOR-fraktala; więcej = więcej detalu w polu DNA' },
     get:()=>g().field.bits,set:v=>{g().field.bits=v; layersDirty=true; writeLayerData(false); invalidateCommonGpuCache(); updateSensorViz();}});
-  regParam({id:`gaz${gi}.czucie.preset`,label:'Preset sensora',type:'list',opts:SENSOR_PRESETS.map(p=>p.lbl),
-    unit:'list',
-    limits:{ note:'legacy preset sensora (pre-drzewo); obecnie drzewo zastępuje te presety' },
-    get:()=>SENSOR_PRESETS.findIndex(p=>p.id===g().sampler.preset),set:v=>{g().sampler.preset=SENSOR_PRESETS[v].id; layersDirty=true; writeLayerData(false); updateSensorViz(); renderUI();}});
+  // gaz*.czucie.preset (legacy preset sensora) WYCIĘTY (iter045, D4/O3) — drzewo zastąpiło presety w pełni.
+  // Pole g.sampler.preset zostaje jako dane (fallback w getActiveSensorSamples dla nie-drzew, których nie ma).
   // wDna jest przechowywane jako gain×100 (GPU czyta wDna/100). Suwak 1:1 z tym gainem — koniec „poza skalą".
   // Zakres: ~±1–3 = regularne zachowania, do ±10 = przester. 0 = ignoruj.
   regParam({id:`gaz${gi}.czucie.wagaDna`,label:'Waga DNA',type:'number',min:-1000,max:1000,step:10,
@@ -11568,6 +11541,7 @@ function drawSimPanel(ui){
   if(ui.section('sim','Symulacja',UI_COLORS.simulator)){
     ui.row('swiat.symulacja.predkosc',   REG.params['swiat.symulacja.predkosc']);
     ui.row('swiat.symulacja.seed',     REG.params['swiat.symulacja.seed']);
+    ui.row('swiat.tryby.kierunekCzasu',  REG.params['swiat.tryby.kierunekCzasu']);  // globalny czas — przeniesiony z Tryby (D2)
   }
   if(ui.section('world','Świat',UI_COLORS.simulator)){
     ui.row('swiat.projekcja.szerokosc',      REG.params['swiat.projekcja.szerokosc']);
@@ -11599,10 +11573,12 @@ function drawSimPanel(ui){
       ui.row('swiat.swiat.wysokoscZrodlo',   REG.params['swiat.swiat.wysokoscZrodlo']);
     }
   }
-  if(ui.section('modes','Tryby',UI_COLORS.amanda)){
+  if(ui.section('modes','Brown',UI_COLORS.amanda)){
     ui.row('swiat.tryby.brown',   REG.params['swiat.tryby.brown']);
     ui.row('swiat.tryby.brownNoga', REG.params['swiat.tryby.brownNoga']);
-    ui.row('swiat.tryby.kierunekCzasu',    REG.params['swiat.tryby.kierunekCzasu']);
+    // Próg grawitacji wybranego gazu — Brown bije TYLKO gdy próg>0 (inaczej off≡kolonia≡individual). D2.
+    ui.row(`gaz${selectedLayer}.decyzja.progGrawitacji`, REG.params[`gaz${selectedLayer}.decyzja.progGrawitacji`]);
+    ui.display('', '↑ próg wybranego gazu', UI_COLORS.dim);
   }
 }
 
@@ -11762,8 +11738,7 @@ function drawGasPanel(ui){
     ui.row(`gaz${gi}.decyzja.chceSwoich`,     REG.params[`gaz${gi}.decyzja.chceSwoich`]);
     ui.row(`gaz${gi}.decyzja.chceObcych`,    REG.params[`gaz${gi}.decyzja.chceObcych`]);
     ui.row(`gaz${gi}.decyzja.chcePustki`,    REG.params[`gaz${gi}.decyzja.chcePustki`]);
-    // bodyRange (Ciało · głębokość) przeniesione do sekcji Drzewo
-    ui.row(`gaz${gi}.decyzja.progGrawitacji`,    REG.params[`gaz${gi}.decyzja.progGrawitacji`]);
+    // bodyRange → Drzewo; Próg grawitacji → grupa Brown (D2, bo to ono uruchamia Browna)
     ui.row(`gaz${gi}.ruch.predkosc`,        REG.params[`gaz${gi}.ruch.predkosc`]);  // jeden mnożnik ruchu (Krok scalony, D1)
     // Krok ruchu wywalony (D1, scalony z Prędkością). Zanik z wiekiem wywalony z Decyzji (D3 — to mini-fiszka, nie decyzja).
     // Krycie przeniesione do Tożsamości (D3 — wygląd pod kolorem).
