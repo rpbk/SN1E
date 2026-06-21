@@ -1315,6 +1315,7 @@ let dnaArrayTex = null, dnaArrayView = null;
 let DNA_RES = 256;                           // globalna rozdzielczość slotów (128/256/512/1024)
 let _previewTick = 0;                         // licznik throttle odświeżania podglądów
 const dnaSlotFilled = new Array(MAX_LAYERS).fill(false);   // czy slot ma narysowane pole
+const dnaSlotName = new Array(MAX_LAYERS).fill('');         // wyświetlana nazwa źródła bitmapy (nazwa pliku / 'ŚN1E logo')
 const dnaSlotPreview = new Array(MAX_LAYERS).fill(null);    // {gray,res} kopia CPU slotu DNA per-gaz → podgląd bitmapy
 function createDnaArrayTarget(){
   if(dnaArrayTex){ try{ dnaArrayTex.destroy(); }catch{} }
@@ -1484,6 +1485,7 @@ function loadDnaBitmapToGas(gasIdx){
       const c = Object.assign(document.createElement('canvas'), {width:DNA_RES, height:DNA_RES});
       c.getContext('2d').drawImage(img, 0, 0, DNA_RES, DNA_RES);
       uploadDnaSlot(gasIdx, c);
+      dnaSlotName[gasIdx] = file.name || 'plik';
       const g = simState.gases[gasIdx];
       if(g){ g.field.source = 2; }
       layersDirty = true; writeLayerData(false);
@@ -1494,7 +1496,7 @@ function loadDnaBitmapToGas(gasIdx){
   };
   inp.click();
 }
-function loadDnaIconToGas(gasIdx, iconKey){
+function loadDnaIconToGas(gasIdx, iconKey, name){
   const path = ICONS[iconKey]; if(!path) return;
   const c = Object.assign(document.createElement('canvas'), {width:DNA_RES, height:DNA_RES});
   const cx = c.getContext('2d');
@@ -1502,6 +1504,7 @@ function loadDnaIconToGas(gasIdx, iconKey){
   cx.strokeStyle='white'; cx.lineWidth=1.0; cx.lineCap='round'; cx.lineJoin='round';
   cx.save(); cx.scale(DNA_RES/32, DNA_RES/32); cx.stroke(path); cx.restore();
   uploadDnaSlot(gasIdx, c);
+  dnaSlotName[gasIdx] = name || iconKey;
   const g = simState.gases[gasIdx];
   if(g){ g.field.source = 2; }
   layersDirty = true; writeLayerData(false);
@@ -6449,7 +6452,8 @@ function drawDnaVizInto(canvasEl, gi, size=48, domain='toroid'){
     return;
   }
   const bits=Math.max(1,Math.min(12,g.field.bits|0)), mode=g.field.dna|0;
-  drawField(canvasEl, (u,v)=>{ const ax=(u*(1<<bits))|0, by=(v*(1<<bits))|0; return spinFromValue(fieldValueForMode(ax,by,mode,bits),bits)/Math.max(1,bits); });
+  // coordValueForGas: Gray/Hamming na współrzędnych — JAK GPU sampleFieldDNA (inaczej Hamming nie był widać w podglądzie).
+  drawField(canvasEl, (u,v)=>{ const rx=(u*(1<<bits))|0, ry=(v*(1<<bits))|0; const wx=coordValueForGas(rx,bits,g), wy=coordValueForGas(ry,bits,g); return spinFromValue(fieldValueForMode(wx,wy,mode,bits),bits)/Math.max(1,bits); });
 }
 
 const BROWN_BUCKETS = 64;
@@ -7205,7 +7209,7 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
   regParam({id:`gaz${gi}.pole.wzor`,label:'Wzór',type:'list',opts:FN_DNA_PRESETS.map(p=>p.label),
     unit:'list',
     limits:{ note:'preset funkcji generującej DNA dla tego gazu (gdy f.dna=Funkcja)' },
-    get:()=>g()._fnPresetIdx ?? 0,set:v=>{ g()._fnPresetIdx = v|0; }});
+    get:()=>g()._fnPresetIdx ?? 0,set:v=>{ g()._fnPresetIdx = v|0; const pre=FN_DNA_PRESETS[v|0]; if(pre) applyFunctionDNA(pre.expr, gi); }});
   // gaz*.pole.czescWspolnej (partOfCommon) WYJEBANY (iter032) — commonmapa wycięta.
   regParam({id:`gaz${gi}.tozsamosc.czastki`,label:'Cząstki',type:'number',min:1,max:()=>getGasParticleBudget(gi),step:1000,
     unit:'logcount',
@@ -11668,7 +11672,15 @@ function drawGasPanel(ui){
       ui.row(`gas.${gi}.fieldSource`, {
         label:'Źródło', type:'list', opts:['OPMAP','Funkcja','Bitmapa'],
         get:()=> simState.gases[gi].field.source ?? 0,
-        set:v=>{ simState.gases[gi].field.source = v|0; layersDirty=true; writeLayerData(false); invalidateCommonGpuCache(); updateSensorViz(); renderUI(); }});
+        set:v=>{
+          const src=v|0; const gg=simState.gases[gi];
+          gg.field.source = src;
+          // Auto-default przy przełączeniu: funkcja → zastosuj wybrany wzór (gdy brak własnego);
+          // bitmapa → wczytaj domyślną ikonę ŚN1E (słoneczko) gdy slot pusty.
+          if(src===1 && !gg.field.fnExpr){ const pre=FN_DNA_PRESETS[gg._fnPresetIdx ?? 0]; if(pre) applyFunctionDNA(pre.expr, gi); }
+          if(src===2 && !dnaSlotFilled[gi]){ loadDnaIconToGas(gi, 'symulator', 'ŚN1E logo'); }
+          layersDirty=true; writeLayerData(false); invalidateCommonGpuCache(); updateSensorViz(); renderUI();
+        }});
 
       if(_src===0){
         // Koord (Gray/Hamming) — wchodzi WYŁĄCZNIE w OPMAP (sampleFieldDNA),
@@ -11680,22 +11692,24 @@ function drawGasPanel(ui){
         ui.row(`gaz${gi}.pole.regula`,  REG.params[`gaz${gi}.pole.regula`]);
         ui.row(`gaz${gi}.pole.bity`, REG.params[`gaz${gi}.pole.bity`]);
       } else if(_src===1){
-        ui.row(`gaz${gi}.pole.bity`, REG.params[`gaz${gi}.pole.bity`]);
+        // Funkcja: wybór wzoru auto-zastosowany (set paramu woła applyFunctionDNA). Bez głębi bitowej.
         ui.row(`gaz${gi}.pole.wzor`, REG.params[`gaz${gi}.pole.wzor`]);
-        const fnAct = ui.buttonGroup([{label:'✓ Zastosuj wzór'}]);
-        if(fnAct===0){
-          const pre = FN_DNA_PRESETS[simState.gases[gi]._fnPresetIdx ?? 0];
-          if(pre) applyFunctionDNA(pre.expr, gi);
-        }
         const _ex = simState.gases[gi].field.fnExpr;
         if(_ex) ui.display('Wzór', _ex.slice(0,24));
-        ui.display('Własny', 'terminal: FUNKCJA <wzór>');
+        // Własny wzór skryptem: konsola tyldowa z prefillem FUNKCJA <bieżący wzór>.
+        const cuAct = ui.buttonGroup([{label:'✎ Własny wzór'}]);
+        if(cuAct===0){
+          const gg=simState.gases[gi];
+          const expr = gg.field.fnExpr || (FN_DNA_PRESETS[gg._fnPresetIdx??0]?.expr) || 'sin(x*pi*6)*cos(y*pi*6)';
+          qcOpen();
+          qcInput.value = 'FUNKCJA ' + expr;
+          setTimeout(()=>{ qcInput.focus(); qcInput.setSelectionRange(qcInput.value.length, qcInput.value.length); }, 90);
+        }
       } else {
-        ui.row(`gaz${gi}.pole.bity`, REG.params[`gaz${gi}.pole.bity`]);
-        const bmAct = ui.buttonGroup([{label:'↑ Plik'},{label:'◆ Ikona'}]);
+        // Bitmapa: nazwa pliku (default 'ŚN1E logo') + przycisk wgrania. Bez głębi bitowej, bez Ikony (jest defaultem).
+        ui.display('Plik', dnaSlotName[gi] || 'ŚN1E logo');
+        const bmAct = ui.buttonGroup([{label:'↑ Wgraj plik'}]);
         if(bmAct===0) loadDnaBitmapToGas(gi);
-        if(bmAct===1) loadDnaIconToGas(gi, 'symulator');
-        if(!dnaSlotFilled[gi]) ui.display('Slot pusty', UI_COLORS.dim);
       }
     }
   }
