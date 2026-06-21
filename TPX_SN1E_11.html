@@ -5956,7 +5956,9 @@ fn vsTreeLine(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) -
   let edgeCount = select(nodeCount - 1u, 0u, nodeCount == 0u);
   let copies = max(1u, u32(lp.treeForm2.w + 0.5));   // N kopii (1..16)
   // Budżet linii podzielony na N kopii. Każda dostaje (edgeCount*2) vertices.
-  let perCopy = TREE_MAX_EDGES * 2u;                  // verty na jedną kopię
+  // perCopy MUSI = stride budżetu draw w frame() (_edgeCount*2), inaczej copy_id=v/perCopy
+  // ucina kopie: stare TREE_MAX_EDGES*2 (=124) przy draw=edgeCount*2*copies dawało ~2 kopie.
+  let perCopy = max(1u, edgeCount) * 2u;              // verty na jedną kopię (adaptive, jak budżet)
   let copy_idx = v / perCopy;
   if(copy_idx >= copies){
     out.pos=vec4f(2.0,2.0,0.0,1.0); out.color=vec4f(0.0); out.energy=0.0; return out;
