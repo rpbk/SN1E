@@ -11721,7 +11721,6 @@ function drawGasPanel(ui){
     if((simState.gases[gi].sampler.brownMode||'off') !== 'off'){
       ui.row(`gaz${gi}.czucie.brownFirst`,        REG.params[`gaz${gi}.czucie.brownFirst`]);
       ui.row(`gaz${gi}.decyzja.progGrawitacji`,   REG.params[`gaz${gi}.decyzja.progGrawitacji`]);
-      ui.display('', 'Brown bije mocniej przy progu > 0', UI_COLORS.dim);
     }
   }
   if(ui.section('g.rel','Decyzja',UI_COLORS.particle)){
