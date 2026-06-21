@@ -94,9 +94,41 @@ canvas#uiCanvas{
   #sensorBigWrap{width:224px;height:224px;right:8px;bottom:8px}
   #sensorBig{width:208px;height:208px}
 }
+/* ── SPLASH startowy — przykrywa czerń inicjalizacji WebGPU (adapter/device/
+   kompilacja shaderów/buildParticles) zanim padnie pierwsza klatka. Czysty DOM,
+   maluje sie natychmiast; znika z fade'em przy _simReady. */
+#splash{
+  position:fixed; inset:0; z-index:5000;
+  background:#111;
+  display:flex; align-items:center; justify-content:center;
+  font-family:var(--ui-font);
+  transition:opacity .55s ease;
+}
+#splash.gone{ opacity:0; pointer-events:none; }
+#splash-core{ text-align:center; color:#f3f3f0; }
+#splash-mark{ font-size:54px; line-height:1; color:#cfe6ff;
+  animation:splashBreath 2.4s ease-in-out infinite; }
+#splash-title{ font-size:30px; font-weight:700; letter-spacing:.14em; margin-top:10px; }
+#splash-sub{ font-size:11px; font-weight:400; letter-spacing:.22em; opacity:.45; margin-top:6px; text-transform:uppercase; }
+#splash-bar{ width:148px; height:2px; margin:18px auto 0; background:rgba(255,255,255,.08); overflow:hidden; border-radius:2px; }
+#splash-bar i{ display:block; width:40%; height:100%; background:linear-gradient(90deg,transparent,#cfe6ff,transparent);
+  animation:splashSlide 1.15s ease-in-out infinite; }
+#splash-msg{ font-size:11px; color:#ff9a8a; margin-top:14px; min-height:14px; letter-spacing:.04em; }
+@keyframes splashBreath{ 0%,100%{opacity:.55; transform:scale(.97)} 50%{opacity:1; transform:scale(1.04)} }
+@keyframes splashSlide{ 0%{transform:translateX(-120%)} 100%{transform:translateX(320%)} }
 </style>
 </head>
 <body>
+<!-- SPLASH startowy — w DOM od pierwszej klatki przegladarki, zanim init() WebGPU ruszy -->
+<div id="splash">
+  <div id="splash-core">
+    <div id="splash-mark">&#x2299;</div>
+    <div id="splash-title">&#346;N1E</div>
+    <div id="splash-sub">&#346;wiat&#322;o NOTREAL 1 ENGINE</div>
+    <div id="splash-bar"><i></i></div>
+    <div id="splash-msg"></div>
+  </div>
+</div>
 <!-- KONSOLA TYLDOWA — overlay full-width na dole, otwierana ~, klimat z gier Quake/HL -->
 <div id="quakeConsole" style="
   display:none;
@@ -15005,11 +15037,15 @@ function pickRandomStartupPreset(){
   initDefaultScene();
 }
 
+function splashFail(msg){
+  const c=document.getElementById('splash-msg'); if(c) c.textContent=msg;
+  const b=document.getElementById('splash-bar'); if(b) b.style.display='none';
+}
 async function init(){
   console.log('[init] start, navigator.gpu=', !!navigator.gpu);
-  if(!navigator.gpu){ setStatus('WebGPU not available'); return; }
+  if(!navigator.gpu){ setStatus('WebGPU not available'); splashFail('WebGPU niedostepne w tej przegladarce'); return; }
   const adapter = await navigator.gpu.requestAdapter();
-  if(!adapter){ setStatus('No WebGPU adapter'); return; }
+  if(!adapter){ setStatus('No WebGPU adapter'); splashFail('Brak adaptera WebGPU (GPU?)'); return; }
   adapterLimits = adapter.limits;
   WORKGROUP = Math.max(1, Math.min(TARGET_WORKGROUP, adapterLimits.maxComputeInvocationsPerWorkgroup || TARGET_WORKGROUP));
   maxParticlesByApi = getMaxParticlesByApi();
@@ -15334,6 +15370,8 @@ function frame(t){
       termPush(`Biblia · start domyślny · ${_n} wpisów · SEED #${sessionSeedHex()}`, 'ok');
     }
     _simReady = true;
+    // Pierwsza realna klatka jest na ekranie → zdejmij splash (fade przez CSS).
+    const _sp = document.getElementById('splash'); if(_sp) _sp.classList.add('gone');
     console.log('[frame 1] canvas=',canvas.width+'×'+canvas.height,
       'particles=',particleCount,
       'trails=',trailTextures.length,
