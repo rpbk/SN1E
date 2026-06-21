@@ -7354,11 +7354,7 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     get:()=>g().motion.lifespan||0,
     set:v=>{g().motion.lifespan=Math.max(0,Math.round(v)); layersDirty=true; writeLayerData(false);}});
   // zycie.preset + zycie.opis WYCIĘTE (iter048, C3) — presety zastąpione jawnym modelem cyklu życia.
-  regParam({id:`gaz${gi}.zycie.wysiew`,label:'Wysiew',type:'list',opts:['Jednorazowy','Ciągły'],
-    unit:'list',
-    limits:{ note:'kiedy rodzą się cząstki: Jednorazowy=wszystkie na starcie; Ciągły=sieje w czasie (Tempo niżej). = spawnRate 0 vs >0.' },
-    get:()=>(((g().life&&g().life.spawnRate)||0) > 0) ? 1 : 0,
-    set:v=>{ if(!g().life) g().life={}; g().life.spawnRate = v ? ((g().life.spawnRate>0) ? g().life.spawnRate : 0.05) : 0; layersDirty=true; writeLayerData(false); renderUI(); }});
+  // zycie.wysiew (toggle Jednorazowy/Ciągły) WYWALONY (iter050) — slider Wysiew sam to obejmuje: 0=jednorazowy, >0=ciągły.
   // Po śmierci → BINARNE (iter048 C1/collapse): Na stałe vs Renarodziny (pozycja z Miejsca narodzin).
   regParam({id:`gaz${gi}.zycie.poSmierci`,label:'Po śmierci',type:'list',opts:['Na stałe','Renarodziny'],
     unit:'list',
@@ -7371,11 +7367,11 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     limits:{ note:'wektor cząstki przy (od)narodzinach: Losowy, Zachowany (trzyma pęd sprzed śmierci), Z emitera' },
     get:()=>{ const m=gasLife(g()).birth; return m==='keep'?1:m==='emitter'?2:0; },
     set:v=>{ if(!g().life) g().life={}; g().life.birth=['random','keep','emitter'][v]; layersDirty=true; writeLayerData(false); }});
-  regParam({id:`gaz${gi}.zycie.tempoSpawnu`,label:'Tempo',type:'number',min:0,max:100,step:0.5,
+  regParam({id:`gaz${gi}.zycie.tempoSpawnu`,label:'Wysiew',type:'number',min:0,max:100,step:0.5,
     unit:'world',
     limits:{ logical:{min:0,max:1.0}, technical:{min:0,max:1.0},
-             note:'wysiew ciągły: ile cząstek/klatkę ożywia martwe sloty (= frakcja × przydział). 0=stop.' },
-    fmt:v=>{ const n=Math.round((v/100)*(g().particleCount||0)); return '~'+n.toLocaleString()+' cz/kl'; },
+             note:'0=jednorazowy (wszystkie na starcie, brak wysiewu); >0=ciągły, ~N cząstek/klatkę ożywia martwe sloty.' },
+    fmt:v=>{ if(v<=0) return 'jednorazowy'; const n=Math.round((v/100)*(g().particleCount||0)); return '~'+n.toLocaleString()+' cz/kl'; },
     get:()=>Math.round((((g().life&&g().life.spawnRate)||0)*1000))/10,
     set:v=>{ if(!g().life) applyLifePreset(g(),'rebirth'); g().life.spawnRate=Math.max(0,Math.min(1.0, Number(v)/100)); layersDirty=true; writeLayerData(false); }});
   // ruch.krok (Krok ruchu / stepFraction) WYWALONY (iter043, D1) — scalony z Prędkością w jeden mnożnik.
@@ -7773,13 +7769,11 @@ function buildList(){
       {type:'note',label:'Prędkość 100%=pełny skok · <100=ślizg · >100=overshoot'}
     ], gi);
     const lifeIsMortal = (simState.gases[gi].motion.lifespan||0) > 0;   // śmiertelność z Długości życia (C1)
-    const lifeCiagly = (((simState.gases[gi].life&&simState.gases[gi].life.spawnRate)||0) > 0);
     pushSection('gas','life','życie',[
       pRow(`gaz${gi}.zycie.trybSpawnu`),    // Miejsce narodzin
       pRow(`gaz${gi}.zycie.narodziny`),     // Pęd startowy
       pRow(`gaz${gi}.forma.headingSpawnu`), // Kierunek startu
-      pRow(`gaz${gi}.zycie.wysiew`),
-      lifeCiagly ? pRow(`gaz${gi}.zycie.tempoSpawnu`) : null,
+      pRow(`gaz${gi}.zycie.tempoSpawnu`),   // Wysiew (0=jednorazowy)
       pRow(`gaz${gi}.zycie.dlugoscZycia`),
       lifeIsMortal ? pRow(`gaz${gi}.zycie.poSmierci`) : null,
     ], gi);
@@ -11738,11 +11732,8 @@ function drawGasPanel(ui){
     ui.row(`gaz${gi}.zycie.trybSpawnu`,    REG.params[`gaz${gi}.zycie.trybSpawnu`]);   // Miejsce narodzin
     ui.row(`gaz${gi}.zycie.narodziny`,     REG.params[`gaz${gi}.zycie.narodziny`]);    // Pęd startowy
     ui.row(`gaz${gi}.forma.headingSpawnu`, REG.params[`gaz${gi}.forma.headingSpawnu`]);// Kierunek startu (tryb Sensory)
-    // WYSIEW — kiedy (jednorazowy/ciągły + tempo gdy ciągły)
-    ui.row(`gaz${gi}.zycie.wysiew`,        REG.params[`gaz${gi}.zycie.wysiew`]);
-    if((((simState.gases[gi].life&&simState.gases[gi].life.spawnRate)||0) > 0)){
-      ui.row(`gaz${gi}.zycie.tempoSpawnu`, REG.params[`gaz${gi}.zycie.tempoSpawnu`]);
-    }
+    // WYSIEW — 0=jednorazowy, >0=ciągły (~N cz/kl). Toggle wywalony (iter050).
+    ui.row(`gaz${gi}.zycie.tempoSpawnu`, REG.params[`gaz${gi}.zycie.tempoSpawnu`]);
     // ŚMIERĆ — próg wieku (0=∞). Drugi wyzwalacz: komenda ZABIJ z Reguł.
     ui.row(`gaz${gi}.zycie.dlugoscZycia`,  REG.params[`gaz${gi}.zycie.dlugoscZycia`]);
     // PO ŚMIERCI — tylko gdy śmiertelna (lifespan>0)
