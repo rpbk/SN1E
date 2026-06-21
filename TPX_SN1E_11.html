@@ -292,9 +292,9 @@ function createDefaultGas(index){
     field: { dna: DEFAULT_GAS_DNA[index%DEFAULT_GAS_DNA.length], bits: 8, source: 0, fnExpr: '', partOfCommon: false },
     sampler: {
       preset: DEFAULT_GAS_PRESET[index%DEFAULT_GAS_PRESET.length],
-      wDna: 250,           // UI: +0.50 — pozytywnie reaguje na DNA, ale nie maxowane
-      wTrail: 200,         // UI: +0.40
-      sensorScale: 1,
+      wDna: 250,           // gain DNA: GPU=wDna/100=2.50 (regularne); UI pokazuje 2.50
+      wTrail: 200,         // gain śladu: GPU=wTrail/100=2.00; UI 2.00
+      sensorScale: 1,      // martwe od iter042 (param Zasięg wywalony) — zostaje 1.0, zasięg robi Długość/Skala drzewa
       zeroSense: 'raw',
       trailMode: 'raw',
       selfBias: 0.5,      // UI: +0.50
@@ -7233,25 +7233,28 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     unit:'list',
     limits:{ note:'legacy preset sensora (pre-drzewo); obecnie drzewo zastępuje te presety' },
     get:()=>SENSOR_PRESETS.findIndex(p=>p.id===g().sampler.preset),set:v=>{g().sampler.preset=SENSOR_PRESETS[v].id; layersDirty=true; writeLayerData(false); updateSensorViz(); renderUI();}});
-  regParam({id:`gaz${gi}.czucie.wagaDna`,label:'Waga DNA',type:'number',min:-100,max:100,step:1,
+  // wDna jest przechowywane jako gain×100 (GPU czyta wDna/100). Suwak 1:1 z tym gainem — koniec „poza skalą".
+  // Zakres: ~±1–3 = regularne zachowania, do ±10 = przester. 0 = ignoruj.
+  regParam({id:`gaz${gi}.czucie.wagaDna`,label:'Waga DNA',type:'number',min:-1000,max:1000,step:10,
     unit:'bias',
-    limits:{ logical:{min:-1,max:+1}, technical:{min:-10,max:+10},
-             note:'-1=maxymalnie odpychany od DNA, 0=ignorowany, +1=maxymalnie pociągany' },
+    limits:{ logical:{min:-3,max:+3}, technical:{min:-10,max:+10},
+             note:'gain sygnału DNA (×). ~1–3 regularnie, do ±10 przester; 0=ignoruj. GPU=wDna/100.' },
     fmt:v=>v===0?'ignore':(v>0?'+':'')+(v/100).toFixed(2),
-    get:()=>Math.round((g().sampler.wDna||0)*100/500*100),
-    set:v=>{g().sampler.wDna=v/100*5; layersDirty=true; writeLayerData(false); updateSensorViz();}});
+    get:()=>Math.round(g().sampler.wDna||0),
+    set:v=>{g().sampler.wDna=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
   regParam({id:`gaz${gi}.czucie.normalizujDna`,label:'Normalizuj DNA',type:'list',opts:['OFF · surowy','ON · [-1,+1]'],
     unit:'switch',
     limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'OFF: signal raw, ON: znormalizowany do [-1,+1]' },
     get:()=>(g().sampler.normalizeDna) ? 1 : 0,
     set:v=>{ g().sampler.normalizeDna=!!v; layersDirty=true; writeLayerData(false); }});
-  regParam({id:`gaz${gi}.czucie.wagaSladu`,label:'Waga śladu',type:'number',min:-100,max:100,step:1,
+  // wTrail jak wDna: gain×100, GPU=wTrail/100. Suwak 1:1.
+  regParam({id:`gaz${gi}.czucie.wagaSladu`,label:'Waga śladu',type:'number',min:-1000,max:1000,step:10,
     unit:'bias',
-    limits:{ logical:{min:-1,max:+1}, technical:{min:-10,max:+10},
-             note:'-1=uciekam od śladów, 0=ignoruję, +1=podążam za śladami' },
+    limits:{ logical:{min:-3,max:+3}, technical:{min:-10,max:+10},
+             note:'gain sygnału śladu (×). ~1–3 regularnie, do ±10 przester; 0=ignoruj. GPU=wTrail/100.' },
     fmt:v=>v===0?'ignore':(v>0?'+':'')+(v/100).toFixed(2),
-    get:()=>Math.round((g().sampler.wTrail||0)*100/500*100),
-    set:v=>{g().sampler.wTrail=v/100*5; layersDirty=true; writeLayerData(false); updateSensorViz();}});
+    get:()=>Math.round(g().sampler.wTrail||0),
+    set:v=>{g().sampler.wTrail=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
   regParam({id:`gaz${gi}.czucie.trybSladu`,label:'Tryb śladu',type:'list',opts:TRAIL_OPTIONS.map(o=>o.lbl),
     unit:'list',
     limits:{ logical:{min:0,max:3}, technical:{min:0,max:3}, note:'0=Surowy 1=Terytorium 2=Mieszanina 3=Cosinus' },
@@ -7260,11 +7263,8 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     unit:'list',
     limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'jak reagować gdy signal sensora = 0' },
     get:()=>g().sampler.zeroSense==='inertia'?1:0,set:v=>{g().sampler.zeroSense=v?'inertia':'raw'; layersDirty=true; writeLayerData(false); renderUI();}});
-  regParam({id:`gaz${gi}.czucie.zasieg`,label:'Zasięg sensora',type:'number',min:5,max:1000,step:5,
-    unit:'multiplier',
-    limits:{ logical:{min:0.05,max:5.0}, technical:{min:0.05,max:10.0},
-             note:'mnożnik długości ramion drzewa sensora; poza ~5× drzewo wychodzi z ekranu' },
-    fmt:v=>(v/100).toFixed(2)+'×',get:()=>Math.round((g().sampler.sensorScale||1)*100),set:v=>{g().sampler.sensorScale=v/100; layersDirty=true; writeLayerData(false); updateSensorViz();}});
+  // czucie.zasieg (Zasięg sensora) WYWALONY (iter042, decyzja Rafała O1) — był param-widmo, nieobecny w UI.
+  // sensorScale zostaje 1.0 (default); zasięg czułków robią Długość/Skala drzewa.
   regParam({id:`gaz${gi}.decyzja.chceSwoich`,label:'Swoi',type:'number',min:-1,max:1,step:0.01,
     unit:'bias',
     limits:{ logical:{min:-1,max:+1}, technical:{min:-10,max:+10},
