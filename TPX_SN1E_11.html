@@ -11647,48 +11647,36 @@ function drawGasPanel(ui){
   if(gasWin) gasWin.title = `${tx('Gazy')} ${GAS_NAMES[gi]}  (${gi}/${simState.layerCount})`;
 
   if(ui.section('g.id','Tożsamość', gasColor)){
-    ui.row(`gas.${gi}.coordMode`, {
-      label:'Koord',
-      type:'switch',
-      opts:['Gray','Hamm'],
-      get:()=>simState.gases[gi].coordMode ?? 0,
-      set:v=>{
-        simState.gases[gi].coordMode=v;
-        layersDirty=true;
-        writeLayerData(false);
-        invalidateCommonGpuCache();
-        writeSimData();
-        renderUI();
-      }
-    });
-
+    // 1. podglądy na samą górę
     ui.previewsRow([{label:'Dna',cvEl:dnaMini,onClick:()=>openBigPreview('dna')},{label:'Sensor',cvEl:sensorMini,onClick:()=>openBigPreview('sensor')},{label:'Karta',cvEl:kartaMini,onClick:()=>openBigPreview('karta')}]);
+    // 2. kolor
     ui.row(`gaz${gi}.tozsamosc.kolor`,         REG.params[`gaz${gi}.tozsamosc.kolor`]);
+    // 3. cząstki (target)
     ui.row(`gaz${gi}.tozsamosc.czastki`, REG.params[`gaz${gi}.tozsamosc.czastki`]);
-    // Rzeczywista liczba cząstek w GPU (z samplingu, aktualizowana co sekundę)
+    // 4. Cząstki aktywne — realna liczba w GPU (sampling ~1/s) jako value + sparkline.
+    //    _sparkAt auto-skaluje do własnej historii → podaję surową liczbę, trend widać sam.
     const _actualCount = _layerCounts[gi];
-    if(_actualCount !== undefined){
-      const _target = simState.gases[gi].particleCount ?? 0;
-      const _diff = _actualCount - _target;
-      const _diffStr = _diff > 0 ? `+${_diff.toLocaleString()}` : _diff.toLocaleString();
-      const _col = Math.abs(_diff) > _target * 0.05 ? UI_COLORS.negative : UI_COLORS.dim;
-      ui.display(`GPU teraz: ~${_actualCount.toLocaleString()}  (${_diffStr})`, _col);
-    }
+    ui.sparkline('Cząstki aktywne', (typeof _actualCount==='number') ? _actualCount : null,
+      { key:`active.${gi}`, color: UI_COLORS.positive,
+        display: (typeof _actualCount==='number') ? _actualCount.toLocaleString() : '—' });
   }
-  // ── POLE — źródło DNA, bity, wspólnota ─────────────────────────────────
+  // ── POLE — źródło DNA, koord (tylko OPMAP), reguła/bity ────────────────
   if(ui.section('g.field','Pole', gasColor)){
     {
       const _src = simState.gases[gi].field.source ?? 0;
-      const srcAct = ui.buttonGroup([
-        {label:'OPMAP',   active:_src===0},
-        {label:'FUNKCJA', active:_src===1},
-        {label:'BITMAP',  active:_src===2},
-      ]);
-      if(srcAct===0){ simState.gases[gi].field.source=0; layersDirty=true; writeLayerData(false); invalidateCommonGpuCache(); updateSensorViz(); renderUI(); }
-      else if(srcAct===1){ simState.gases[gi].field.source=1; layersDirty=true; writeLayerData(false); renderUI(); }
-      else if(srcAct===2){ simState.gases[gi].field.source=2; layersDirty=true; writeLayerData(false); renderUI(); }
+      // Źródło pola jako zwykły dropdown (zamiast buttongroup).
+      ui.row(`gas.${gi}.fieldSource`, {
+        label:'Źródło', type:'list', opts:['OPMAP','Funkcja','Bitmapa'],
+        get:()=> simState.gases[gi].field.source ?? 0,
+        set:v=>{ simState.gases[gi].field.source = v|0; layersDirty=true; writeLayerData(false); invalidateCommonGpuCache(); updateSensorViz(); renderUI(); }});
 
       if(_src===0){
+        // Koord (Gray/Hamming) — wchodzi WYŁĄCZNIE w OPMAP (sampleFieldDNA),
+        // dla funkcji/bitmapy nieużywany. Pod switchem źródła, nad Regułą DNA.
+        ui.row(`gas.${gi}.coordMode`, {
+          label:'Koord', type:'switch', opts:['Gray','Hamm'],
+          get:()=>simState.gases[gi].coordMode ?? 0,
+          set:v=>{ simState.gases[gi].coordMode=v; layersDirty=true; writeLayerData(false); invalidateCommonGpuCache(); updateSensorViz(); renderUI(); }});
         ui.row(`gaz${gi}.pole.regula`,  REG.params[`gaz${gi}.pole.regula`]);
         ui.row(`gaz${gi}.pole.bity`, REG.params[`gaz${gi}.pole.bity`]);
       } else if(_src===1){
