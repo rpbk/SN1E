@@ -7256,11 +7256,7 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
   // Ensure tree obj exists (na wypadek starych .light bez tree)
   const _ensureTree = ()=>{ const gg=g(); if(!gg.sampler.tree) gg.sampler.tree = {enabled:false,depth:1,spread:90,length:1.0,scale:1.0,subAngle:1.0,rotation:0,mask:'',spawnHeading:'branch',copies:1,drawMode:0}; return gg.sampler.tree; };
   const _treeChanged = ()=>{ writeTreePresetSlot(gi); layersDirty=true; writeLayerData(false); updateSensorViz(); };
-  regParam({id:`gaz${gi}.forma.wlacz`,label:'Forma',type:'list',opts:['OFF · preset','ON · drzewo'],
-    unit:'list',
-    limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'0=legacy sensor preset, 1=drzewo tempoluxowe (forma=czucie=render)' },
-    get:()=>_ensureTree().enabled?1:0,
-    set:v=>{ _ensureTree().enabled = !!v; _treeChanged(); renderUI(); }});
+  // gaz*.forma.wlacz (tree.enabled) WYWALONY (iter051) — martwy: ustawiany, nigdy nieczytany (gasUsesTree patrzy na istnienie tree, bramka=globalny treeRender), nie w panelu.
   regParam({id:`gaz${gi}.forma.glebokoscCzucia`,label:'Głębokość formy',type:'number',min:0,max:TREE_MAX_DEPTH,step:1,
     unit:'integer',
     limits:{ logical:{min:0,max:6}, technical:{min:0,max:6},
@@ -12934,7 +12930,6 @@ const TERM_GAS = {
   // ROZMIAR ENERGIA/WIEK — usunięte (drzewo zastąpi)
   'KSZTAŁT':'ksztalt.ksztalt','KSZTALT':'ksztalt.ksztalt',
   // ── DRZEWO sensorów ─────────────────────────────────────────
-  'DRZEWO':'forma.wlacz',
   'DRZEWO GŁĘBOKOŚĆ':'forma.glebokoscCzucia','DRZEWO GLEBOKOSC':'forma.glebokoscCzucia',
   'DRZEWO KĄT':'forma.kat','DRZEWO KAT':'forma.kat',
   'DRZEWO DŁUGOŚĆ':'forma.dlugosc','DRZEWO DLUGOSC':'forma.dlugosc',
