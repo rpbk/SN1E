@@ -289,12 +289,10 @@ function createDefaultGas(index){
   return {
     color: palette[index%palette.length],
     particleCount: 200000,
-    field: { dna: DEFAULT_GAS_DNA[index%DEFAULT_GAS_DNA.length], bits: 8, source: 0, fnExpr: '', partOfCommon: false },
+    field: { dna: DEFAULT_GAS_DNA[index%DEFAULT_GAS_DNA.length], bits: 8, source: 0, fnExpr: '' },
     sampler: {
-      preset: DEFAULT_GAS_PRESET[index%DEFAULT_GAS_PRESET.length],
       wDna: 250,           // gain DNA: GPU=wDna/100=2.50 (regularne); UI pokazuje 2.50
       wTrail: 200,         // gain śladu: GPU=wTrail/100=2.00; UI 2.00
-      sensorScale: 1,      // martwe od iter042 (param Zasięg wywalony) — zostaje 1.0, zasięg robi Długość/Skala drzewa
       zeroSense: 'raw',
       trailMode: 'raw',
       selfBias: 0.5,      // UI: +0.50
@@ -304,7 +302,6 @@ function createDefaultGas(index){
       brownMode: 'off',     // per-gaz dyscyplina percepcji: 'off' | 'colony' | 'individual' (iter046)
       brownFirst: 'left',   // per-gaz pierwsza noga (tie-break sortu): 'left' | 'right'
       tree: {
-        enabled: true,
         depth: 3,            // czujemy 15 węzłów (głębiej niż widzimy — to się opłaca)
         spread: 90,          // deg, rozpiętość L/R poziomu 1
         length: 1.0,         // multiplier of SENSOR_UNIT_PX dla gałęzi poziomu 1
@@ -313,32 +310,27 @@ function createDefaultGas(index){
         rotation: 0,         // deg, dodatkowy obrót drzewa
         mask: '',            // BFS bin string; '' = wszystkie aktywne
         spawnHeading: 'branch', // 'branch' | 'emitter'
-        // ŚN1E TPX — render formy (osobna głębokość niż sensowanie)
         renderDepth: 2,      // rysujemy 7 węzłów — mniej niż czujemy
         twist: false,        // SKRĘT: akumulacja skrętu (spin) → spirala
-        pulsar: false,       // PULSAR: drugie drzewo planaria w tył
-        rekat: false,        // NAPRZEMIENNOŚĆ: flip kierunku skrętu co poziom
-        drawMode: 0,         // Owoce(punkty) — gałęzie zasłaniają, owoce widać lepiej
+        drawMode: 0,         // Owoce(punkty)
         copies: 1,           // N kopii drzewa wokół centrum (mandala). 1=normalne, 2=planaria, 8=oktagram
       },
     },
     dec: { behavior: index===1 ? 1 : 0 },
     motion: { speed: 100, lifespan: 0 },
-    body: { bodyRange: 0, threshold: 0, stepFraction: 1.0, ageFade: 0, opacity: 1.0 },
+    body: { bodyRange: 0, threshold: 0, ageFade: 0, opacity: 1.0 },
     lc: { mode:'chaos' },
     emitter: { x: 0.5, y: 0.5, vx: 0.001, vy: 0 },
-    life: { preset: 'immortal', mode:'eternal', onDeath:'vanish', birth:'emitter', spawnRate: 0.0 },
+    life: { mode:'eternal', onDeath:'vanish', birth:'emitter', spawnRate: 0.0 },
     reversed: false,      // per-gas kierunek czasu
-    wspolnota: false,     // per-gas: czy gaz wchodzi do puli wspólnej i z niej czyta
     coordOrder: 1,      // OŚ 1 porządek współrzędnej: 0=Cartesian (naturalny), 1=Gray (sąsiedzi różnią się 1 bitem). Domyślnie Gray.
     readout: 0,         // OŚ 2 odczyt wyniku: 0=Napięcie (2·pc−bits), 1=Parzystość (pc mod 2)
-    particleSize:   1.0,
-    particleShape:  0,
-    energySizeScale: 0.0,
-    ageSizeScale:    0.0,
-    sizeDeathMin:    0.0,
-    sizeDeathMax:    0.0,
-    migration: { param: 0, threshold: 0.5, op: 1, target: -1 },
+    particleSize:   1.0,   // SDF render (b — potrzebne przy SDF)
+    particleShape:  0,     // SDF
+    energySizeScale: 0.0,  // SDF
+    ageSizeScale:    0.0,   // SDF
+    // deep-clean iter054: wycięte martwe pola — partOfCommon, sampler.preset/sensorScale, tree.enabled/pulsar/rekat,
+    // body.stepFraction, life.preset, wspolnota, sizeDeathMin/Max, migration (zastąpione Regułami).
     rules: Array.from({length:RULES_PER_GAS}, ()=>createDefaultRule()),
   };
 }
@@ -371,21 +363,19 @@ function cloneGas(gas){
 function ensureGasStorage(){
   while(simState.gases.length < MAX_LAYERS) simState.gases.push(createDefaultGas(simState.gases.length));
   if(simState.gases.length > MAX_LAYERS) simState.gases.length = MAX_LAYERS;
-  // Migracja schematu pola DNA (source/fnExpr/partOfCommon)
+  // Migracja schematu pola DNA (source/fnExpr)
   for(const g of simState.gases){
     if(!g.field) g.field = { dna:6, bits:8 };
     if(g.field.source === undefined)       g.field.source = 0;       // 0=opmap 1=funkcja 2=bitmap
     if(g.field.fnExpr === undefined)       g.field.fnExpr = '';
-    if(g.field.partOfCommon === undefined) g.field.partOfCommon = false;
     if(g.sampler){
       // DRZEWO-FIRST: zawsze zapewniamy obiekt tree z domyślnymi wartościami
       if(!g.sampler.tree){
-        g.sampler.tree = { enabled:true, depth:3, spread:90, length:1.0, scale:1.0,
+        g.sampler.tree = { depth:3, spread:90, length:1.0, scale:1.0,
           subAngle:1.0, rotation:0, mask:'', spawnHeading:'branch',
-          renderDepth:2, twist:false, pulsar:false, rekat:false, drawMode:0, copies:1 };
+          renderDepth:2, twist:false, drawMode:0, copies:1 };
       } else {
         const t = g.sampler.tree;
-        if(t.enabled === undefined) t.enabled = true;
         if(t.spawnHeading === undefined) t.spawnHeading = 'branch';
         if(t.depth === undefined) t.depth = 3;
         if(t.spread === undefined) t.spread = 90;
@@ -396,8 +386,6 @@ function ensureGasStorage(){
         if(t.mask === undefined) t.mask = '';
         if(t.renderDepth === undefined) t.renderDepth = 2;
         if(t.twist  === undefined) t.twist  = false;
-        if(t.pulsar === undefined) t.pulsar = false;
-        if(t.rekat  === undefined) t.rekat  = false;
         if(t.drawMode === undefined) t.drawMode = 0;
         if(t.copies === undefined) t.copies = 1;
       }
@@ -967,18 +955,13 @@ function gasUsesTree(g){
   return !!(g && g.sampler && g.sampler.tree);
 }
 
-// Aktywne próbki (drzewo lub preset) — używane przez JS w spawnie, viz, brown
+// Aktywne próbki gazu — zawsze drzewo (SENSOR_PRESETS wycięte, deep-clean iter054).
 function getActiveSensorSamples(g){
-  if(gasUsesTree(g)) return generateTreeSamples(g.sampler.tree);
-  const preset = SENSOR_PRESETS.find(p => p.id === g.sampler.preset) || SENSOR_PRESETS[0];
-  return preset.samples;
+  return (g && g.sampler && g.sampler.tree) ? generateTreeSamples(g.sampler.tree) : [];
 }
 
-// Indeks slotu sensorBuffera dla danego gazu (preset lub jego per-gaz tree slot)
-function getActiveSensorPresetIdx(g, gi){
-  if(gasUsesTree(g)) return TREE_PRESET_OFFSET + gi;
-  return SENSOR_PRESETS.findIndex(p => p.id === g.sampler.preset);
-}
+// Indeks slotu sensorBuffera dla danego gazu — zawsze per-gaz slot drzewa.
+function getActiveSensorPresetIdx(g, gi){ return TREE_PRESET_OFFSET + gi; }
 
 const SPAWN_OPTIONS = [
   {v:'chaos', lbl:'Wszędzie'},
@@ -3319,7 +3302,6 @@ function applyLifePreset(g, preset){
   const def = LIFE_PRESETS.find(p=>p.id===preset) || LIFE_PRESETS[0];
   if(!g.life)   g.life   = {};
   if(!g.motion) g.motion = { speed:110, lifespan:0 };
-  g.life.preset   = def.id;
   g.life.mode     = def.mode;
   g.life.onDeath  = def.onDeath;
   g.life.birth    = def.birth;
@@ -4064,14 +4046,7 @@ function amandaApplyDecisions(raw){
       changed = true; invalidateCommonGpuCache();
     }
 
-    // ── preset sensora ────────────────────────────────────
-    if(simState.amandaSensor){
-      const n = SENSOR_PRESETS.length;
-      const cur = SENSOR_PRESETS.findIndex(p=>p.id===g.sampler.preset);
-      const next = ((cur + dir) % n + n) % n;
-      g.sampler.preset = SENSOR_PRESETS[next].id;
-      changed = true;
-    }
+    // ── preset sensora WYCIĘTY (deep-clean iter054) — sampler.preset martwy, drzewo zastąpiło presety ──
 
     // ── preset życia ──────────────────────────────────────
     if(simState.amandaLife){
@@ -4204,11 +4179,8 @@ function writePresetBuffers(){
   let sensorOffset = 0;
   for(let p=0;p<MAX_PRESETS;p++){
     let samples = null;
-    if(p < STATIC_PRESET_COUNT){
-      const preset = SENSOR_PRESETS[p];
-      samples = preset ? preset.samples : null;
-    } else {
-      // sloty drzew per-gaz — wypełniamy tylko aktywne, reszta pusta
+    // Sloty 0..STATIC_PRESET_COUNT-1 = RESERVED (legacy SENSOR_PRESETS odcięte, deep-clean iter054) → zera.
+    if(p >= STATIC_PRESET_COUNT){
       const gi = p - TREE_PRESET_OFFSET;
       const g  = simState.gases[gi];
       if(g && gasUsesTree(g)) samples = generateTreeSamples(g.sampler.tree);
@@ -4428,7 +4400,7 @@ function writeLayerData(randomize=false){
     const velocityModeIdx = life.birth === 'keep' ? 1 : life.birth === 'emitter' ? 2 : 0;
     layerData[base+8]=velocityModeIdx; layerData[base+9]=g.field.dna;
     layerData[base+10]=g.field.bits; layerData[base+11]=getActiveSensorPresetIdx(g, i);
-    layerData[base+12]=g.dec.behavior; layerData[base+13]=Math.max(0.01, g.body.stepFraction||1.0);
+    layerData[base+12]=g.dec.behavior; layerData[base+13]=0;   // motionInfo.y RESERVED (był stepFraction — D1 scalił z Prędkością)
     const lifespan = g.motion.lifespan||0;
     layerData[base+14]= lifespan===0 ? 1e9 : Math.max(1, lifespan); layerData[base+15]=clamp(life.spawnRate||0,0,1);
     layerData[base+16]=g.sampler.wDna/100; layerData[base+17]=(g.lc.mode==='point') ? 1 : 0;
@@ -4450,18 +4422,15 @@ function writeLayerData(randomize=false){
     layerData[base+31] = (g.lc.mode === 'sensors') ? 1.0 : 0.0;
     // perGas (slots 32-35)
     layerData[base+32] = (g.reversed ?? false) ? 1.0 : 0.0;
-    layerData[base+33] = g.wspolnota ? 1.0 : 0.0;
+    layerData[base+33] = 0;   // perGas.y RESERVED (był wspolnota — commonmapa wycięta iter032)
     layerData[base+34] = Math.max(0.5, g.particleSize  ?? 1.0);
     layerData[base+35] = Math.max(0, g.particleShape ?? 0);
     layerData[base+36] = clamp(g.energySizeScale ?? 0.0, -1, 1);
     layerData[base+37] = clamp(g.ageSizeScale ?? 0.0, -1, 1);
     layerData[base+38] = ['off','colony','individual'].indexOf(g.sampler.brownMode||'off');  // sizeInfo.z = brownMode per-gaz (iter046; despawn-z-rozmiaru wycięty)
     layerData[base+39] = (g.sampler.brownFirst==='right') ? 1 : 0;                            // sizeInfo.w = brownFirst per-gaz
-    const mg2 = g.migration ?? {};
-    layerData[base+40] = mg2.param     ?? 0;
-    layerData[base+41] = clamp(mg2.threshold ?? 0.5, 0, 1);
-    layerData[base+42] = mg2.op        ?? 1;
-    layerData[base+43] = (mg2.target   ?? -1);
+    // migrate vec4f (40-43) RESERVED (była migracja → zastąpiona Regułami; deep-clean iter054)
+    layerData[base+40] = 0; layerData[base+41] = 0; layerData[base+42] = 0; layerData[base+43] = -1;
     layerData[base+44] = (g.coordOrder ?? 1);  // coord.x: OŚ 1 porządek 0=Cartesian 1=Gray
     layerData[base+45] = (gasUsesTree(g) && g.sampler.tree.spawnHeading === 'branch') ? 1.0 : 0.0; // coord.y: tree branch-heading flag
     layerData[base+46] = (g.field?.source ?? 0);        // coord.z
@@ -15354,13 +15323,11 @@ function _randomizeGasCore(i){
     const arch = _RANDO_ARCH[(_rng()*_RANDO_ARCH.length)|0];
     g.field.dna = Math.floor(_rng() * DNA_OPTIONS.length);
     g.field.bits = 2 + Math.floor(_rng() * 20);
-    g.sampler.preset = SENSOR_PRESETS[Math.floor(_rng() * SENSOR_PRESETS.length)].id;
     g.dec.behavior = Math.floor(_rng() * BEH_OPTIONS.length);
     g.color = '#' + [0,1,2].map(()=>Math.floor(_rng()*155+80).toString(16).padStart(2,'0')).join('');
     g.lc.mode = _rng() > 0.42 ? 'point' : 'chaos';
     g.sampler.wDna = [25,50,75,100,125,150][(_rng()*6)|0];
     g.sampler.wTrail = [0,25,50,75,100,125,150][(_rng()*7)|0];
-    g.sampler.sensorScale = 0.5 + _rng() * 2.0;
     g.sampler.zeroSense = _rng() > 0.55 ? 'inertia' : 'raw';
     g.sampler.selfBias = arch.selfBias + (_rng()*0.3-0.15);
     g.sampler.otherBias = arch.otherBias + (_rng()*0.3-0.15);
@@ -15369,7 +15336,6 @@ function _randomizeGasCore(i){
     applyLifePreset(g, LIFE_PRESETS[(_rng()*LIFE_PRESETS.length)|0].id);
     g.life.spawnRate = Math.round(g.life.spawnRate * 1000) / 1000;
     g.body.bodyRange = Math.floor(_rng() * 121);
-    g.body.stepFraction = 0.25 + _rng() * 2.0;
     g.body.threshold = _rng() > 0.6 ? 0 : Math.round(_rng() * 80) / 4;
     g.motion.speed = Math.round(20 + _rng() * 280);
     g.body.ageFade = _rng() > 0.6 ? 0 : Math.round((_rng()*2-1) * 80) / 100;
@@ -15379,9 +15345,8 @@ function _randomizeGasCore(i){
     g.energySizeScale = (_rng() > 0.5) ? Math.round((_rng()*2-1) * 100) / 100 : 0;
     g.ageSizeScale    = (_rng() > 0.5) ? Math.round((_rng()*2-1) * 100) / 100 : 0;
     // ── Drzewo sensora — losuj z biasem na NIŻSZE (długość/skala/kopie/render); kopie max ×3 ──
-    if(!g.sampler.tree) g.sampler.tree = {enabled:true, spread:90, length:1, scale:1, subAngle:1, rotation:0, mask:'', spawnHeading:'branch', drawMode:0};
+    if(!g.sampler.tree) g.sampler.tree = {spread:90, length:1, scale:1, subAngle:1, rotation:0, mask:'', spawnHeading:'branch', drawMode:0};
     const _t = g.sampler.tree;
-    _t.enabled  = true;
     _t.depth    = 1 + Math.floor(_rng() * TREE_MAX_DEPTH);                  // czucie 1..5
     _t.renderDepth = Math.min(_t.depth, Math.round(_rng()*_rng() * 6));     // bias-low, ≤ depth
     _t.length   = Math.round((0.2 + _rng()*_rng() * 2.6) * 100) / 100;      // bias-low ~0.2..2.8×
