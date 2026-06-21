@@ -591,10 +591,13 @@ function sessionSeedPolski(){ return seedToPolski(SESSION_SEED); }
 // Pierwsza instancja: gazy. Potem ten sam kodek na cały symulator.
 // ═══════════════════════════════════════════════════════════════════════
 function _phResolve(x){ return typeof x === 'function' ? x() : x; }
+const POLSKIHEX_MAX_CZASTKI = 2097152;   // 2^21 — stały sufit dla logcount, by kod był deterministyczny (niezależny od budżetu GPU/innych gazów)
 function _phCardinality(p){
   if(p.type === 'tozsamosc.kolor') return 1 << 24;            // RGB888
   if(p.opts) return Math.max(1, p.opts.length);
-  const mn = _phResolve(p.min) ?? 0, mx = _phResolve(p.max) ?? 0, st = p.step || 1;
+  // logcount (Cząstki): dyn-max = budżet (zależny od GPU/innych gazów) → przypnij stały sufit dla „ten sam ciąg = ten sam gaz wszędzie"
+  const mx = (p.unit === 'logcount') ? POLSKIHEX_MAX_CZASTKI : (_phResolve(p.max) ?? 0);
+  const mn = _phResolve(p.min) ?? 0, st = p.step || 1;
   return Math.max(1, Math.floor((mx - mn) / st) + 1);
 }
 function _phBits(p){ return p.type === 'string' ? 0 : Math.max(1, Math.ceil(Math.log2(_phCardinality(p)))); }
@@ -11677,6 +11680,18 @@ function drawGasPanel(ui){
     ui.sparkline('Cząstki aktywne', (typeof _actualCount==='number') ? _actualCount : null,
       { key:`active.${gi}`, color: UI_COLORS.positive,
         display: (typeof _actualCount==='number') ? _actualCount.toLocaleString() : '—' });
+    // ── POLSKIHEX — adres+definicja gazu. Całość się nie zmieści → podgląd + Kopiuj/Wklej (schowek). ──
+    const _phCode = gazToPolski(gi);
+    ui.display('POLSKIHEX', _phCode.slice(0,14)+'… ('+_phCode.length+')', UI_COLORS.dim);
+    const _phAct = ui.buttonGroup([{label:'⧉ Kopiuj'},{label:'⤓ Wklej'}]);
+    if(_phAct===0){
+      const ta=document.createElement('textarea'); ta.value=_phCode; ta.style.position='fixed'; ta.style.opacity='0'; document.body.appendChild(ta); ta.select();
+      try{ document.execCommand('copy'); setStatus('POLSKIHEX skopiowany · '+_phCode.length+' liter'); }catch(_){ }
+      document.body.removeChild(ta);
+    } else if(_phAct===1){
+      const _t = window.prompt('Wklej kod POLSKIHEX (cały gaz):', '');
+      if(_t && _t.trim()){ polskiToGaz(_t.trim(), gi); renderUI(); updateSensorViz(); setStatus('POLSKIHEX wklejony → gaz '+(gi+1)); }
+    }
   }
   // ── POLE — źródło DNA, koord (tylko OPMAP), reguła/bity ────────────────
   if(ui.section('g.field','Pole', gasColor)){
