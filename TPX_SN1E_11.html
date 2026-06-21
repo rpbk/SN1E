@@ -328,7 +328,8 @@ function createDefaultGas(index){
     life: { preset: 'immortal', mode:'eternal', onDeath:'vanish', birth:'emitter', spawnRate: 0.0 },
     reversed: false,      // per-gas kierunek czasu
     wspolnota: false,     // per-gas: czy gaz wchodzi do puli wspólnej i z niej czyta
-    coordMode: 0,       // 0=Gray, 1=Hamming
+    coordOrder: 1,      // OŚ 1 porządek współrzędnej: 0=Cartesian (naturalny), 1=Gray (sąsiedzi różnią się 1 bitem). Domyślnie Gray.
+    readout: 0,         // OŚ 2 odczyt wyniku: 0=Napięcie (2·pc−bits), 1=Parzystość (pc mod 2)
     particleSize:   1.0,
     particleShape:  0,
     energySizeScale: 0.0,
@@ -3266,12 +3267,13 @@ function gasLife(g){
   return { mode, onDeath, birth, spawnRate: l.spawnRate || 0 };
 }
 
+// OŚ 1 — porządek współrzędnej jako ciągu binarnego (bijekcja).
+// 0=Cartesian (k→k, naturalny), 1=Gray (k→k^(k>>1), sąsiedzi różnią się 1 bitem).
 function coordValueForGas(v, bits, g){
   const mask = (1 << bits) - 1;
-  const mode = g?.coordMode ?? 0;
-  if(mode === 0) return ((v >>> 0) ^ ((v >>> 0) >> 1)) & mask; // Gray
-  if(mode === 1){ let c=0, x=v>>>0; while(x){ x &= x-1; c++; } return c & mask; } // Hamming
-  return v & mask;
+  const order = g?.coordOrder ?? 1;
+  if(order === 1) return ((v >>> 0) ^ ((v >>> 0) >> 1)) & mask; // Gray
+  return v & mask;                                              // Cartesian
 }
 
 function fieldValueForMode(x,y,mode,bits){
@@ -3282,7 +3284,8 @@ function fieldValueForMode(x,y,mode,bits){
   if(mode===18) return (a+b)&m;
   return Math.imul(a,b)&m;
 }
-function spinFromValue(v,bits){ let pc=0, x=v>>>0; while(x){ x&=x-1; pc++; } return pc-(bits-pc); }
+// OŚ 2 — odczyt wyniku operacji jako skalar. 0=Napięcie (2·pc−bits), 1=Parzystość (±bits wg pc mod 2).
+function spinFromValue(v,bits,readout){ let pc=0, x=v>>>0; while(x){ x&=x-1; pc++; } if(readout===1) return ((pc&1)*2-1)*bits; return pc-(bits-pc); }
 function wrap01js(v){ return ((v % 1) + 1) % 1; }
 
 function applyTopologyJS(x, y, vx, vy, _unused) {
@@ -3423,7 +3426,7 @@ function sampleFieldNormJS(pos, layerIndex){
   const ry = Math.min(p-1, Math.floor(wrap01js(pos.y) * p));
   const wx = coordValueForGas(rx, bits, g);
   const wy = coordValueForGas(ry, bits, g);
-  return spinFromValue(fieldValueForMode(wx, wy, g.field.dna|0, bits), bits) / bits;
+  return spinFromValue(fieldValueForMode(wx, wy, g.field.dna|0, bits), bits, g?.readout??0) / bits;
 }
 function sampleFieldAnyJS(pos, layerIndex){
   const zoomBias = simState.observerLink ? Math.round(Math.log2(Math.max(0.01, scale / Math.max(0.001, simState.observerBaseScale||1)))) : 0;
@@ -3445,7 +3448,7 @@ function sampleFieldAnyJS(pos, layerIndex){
   const ry = Math.min(p-1, Math.floor(wrap01js(pos.y) * p));
   const wx = coordValueForGas(rx, bits, g);
   const wy = coordValueForGas(ry, bits, g);
-  return spinFromValue(fieldValueForMode(wx, wy, g.field.dna|0, bits), bits);
+  return spinFromValue(fieldValueForMode(wx, wy, g.field.dna|0, bits), bits, g?.readout??0);
 }
 function evaluateEmitterSamplerJS(gi, pos, heading, seed, timeSec){
   const g = simState.gases[gi];
@@ -3536,7 +3539,7 @@ function renderGasPreviewCPU(gi, targetCanvas) {
     const ry = Math.min(p-1, Math.floor(((y%1+1)%1) * p));
     const wx = coordValueForGas(rx, bits, g);
     const wy = coordValueForGas(ry, bits, g);
-    return spinFromValue(fieldValueForMode(wx, wy, dnaMode, bits), bits);
+    return spinFromValue(fieldValueForMode(wx, wy, dnaMode, bits), bits, g?.readout??0);
   }
 
   // dist scaler: mapy GPU są w world-coords, preview jest w [0,1]
@@ -4384,10 +4387,10 @@ function writeLayerData(randomize=false){
     layerData[base+41] = clamp(mg2.threshold ?? 0.5, 0, 1);
     layerData[base+42] = mg2.op        ?? 1;
     layerData[base+43] = (mg2.target   ?? -1);
-    layerData[base+44] = (g.coordMode ?? 0);  // coord.x: 0=Gray, 1=Hamming
+    layerData[base+44] = (g.coordOrder ?? 1);  // coord.x: OŚ 1 porządek 0=Cartesian 1=Gray
     layerData[base+45] = (gasUsesTree(g) && g.sampler.tree.spawnHeading === 'branch') ? 1.0 : 0.0; // coord.y: tree branch-heading flag
     layerData[base+46] = (g.field?.source ?? 0);        // coord.z
-    layerData[base+47] = (g.field?.partOfCommon ?? false) ? 1.0 : 0.0;  // coord.w
+    layerData[base+47] = (g.readout ?? 0);  // coord.w: OŚ 2 odczyt 0=Napięcie 1=Parzystość (było partOfCommon — commonmapa wycięta iter032)
     _packTreeForm(layerData, base, g);
   }
   if(device && layerBuffer){ device.queue.writeBuffer(layerBuffer, 0, layerData); }
@@ -4883,13 +4886,11 @@ fn sampleFieldDNA(pos:vec2f, layerIndex:u32) -> f32 {
   let p = 1u << bits; let mask = p - 1u;
   var wx = min(u32(wrap01(pos.x) * f32(p)), p - 1u);
   var wy = min(u32(wrap01(pos.y) * f32(p)), p - 1u);
-  let coordMode = u32(lp.coord.x + 0.5);
-  if(coordMode == 0u){
+  // OŚ 1 — porządek współrzędnej (bijekcja). 0=Cartesian (bez transformacji), 1=Gray (sąsiedzi 1 bit).
+  let order = u32(lp.coord.x + 0.5);
+  if(order == 1u){
     wx = (wx ^ (wx >> 1u)) & mask;  // Gray code coords
     wy = (wy ^ (wy >> 1u)) & mask;
-  } else if(coordMode == 1u){
-    wx = countOneBits(wx) & mask;   // Hamming-weight coords
-    wy = countOneBits(wy) & mask;
   }
   let mode = u32(lp.fieldInfo.y);
   var res:u32 = 0u;
@@ -4899,7 +4900,11 @@ fn sampleFieldDNA(pos:vec2f, layerIndex:u32) -> f32 {
   else if (mode == 18u) { res = (wx + wy) & mask; }
   else                  { res = (wx * wy) & mask; }
   let pc  = countOneBits(res);
-  let raw = f32(i32(pc) - i32(bits - pc));
+  // OŚ 2 — odczyt. 0=Napięcie (2·pc−bits), 1=Parzystość (±bits wg pc mod 2).
+  let readout = u32(lp.coord.w + 0.5);
+  var raw: f32;
+  if(readout == 1u){ raw = f32(2 * i32(pc & 1u) - 1) * f32(bits); }
+  else             { raw = f32(i32(pc) - i32(bits - pc)); }
   return select(raw, raw / max(1.0, f32(bits)), lp.extra.z > 0.5);
 }
 
@@ -5059,7 +5064,7 @@ struct LayerParams {
   perGas     : vec4f,  // x=reversed(0/1) y=wspolnota(0/1) z=particleSize w=particleShape
   sizeInfo   : vec4f,  // x=energySizeScale y=ageSizeScale z/w=reserved
   migrate    : vec4f,  // x=param(0=energia 1=wiek 2=charakter) y=próg z=op(0=< 1=>) w=targetGas(-1=off)
-  coord      : vec4f,  // x=coordMode (0=Gray 1=Hamming) y=treeSpawnHeading (0=emitter 1=branch)
+  coord      : vec4f,  // x=porzadek (0=Cartesian 1=Gray) y=treeSpawnHeading (0=emitter 1=branch) z=source w=odczyt (0=napiecie 1=parzystosc)
   treeForm   : vec4f,  // TPX: x=renderDepth y=spread(rad) z=lenMult w=flags(twist|pulsar<<1|rekat<<2)
   treeForm2  : vec4f,  // x=baseLen y=subAngle z=rotation(rad) w=zapas
 };
@@ -5664,7 +5669,7 @@ struct LayerParams {
   perGas     : vec4f,  // x=reversed y=wspolnota z=particleSize w=particleShape
   sizeInfo   : vec4f,  // x=energySizeScale y=ageSizeScale z/w=reserved
   migrate    : vec4f,  // x=param(0=energia 1=wiek 2=charakter) y=próg z=op(0=< 1=>) w=targetGas(-1=off)
-  coord      : vec4f,  // x=coordMode (0=Gray 1=Hamming) y=treeSpawnHeading (0=emitter 1=branch)
+  coord      : vec4f,  // x=porzadek (0=Cartesian 1=Gray) y=treeSpawnHeading (0=emitter 1=branch) z=source w=odczyt (0=napiecie 1=parzystosc)
   treeForm   : vec4f,  // TPX: x=renderDepth y=spread(rad) z=lenMult w=flags(twist|pulsar<<1|rekat<<2)
   treeForm2  : vec4f,  // x=baseLen y=subAngle z=rotation(rad) w=zapas
 };
@@ -5755,7 +5760,7 @@ struct LayerParams {
   perGas     : vec4f,  // x=reversed y=wspolnota z=particleSize w=particleShape
   sizeInfo   : vec4f,  // x=energySizeScale y=ageSizeScale z/w=reserved
   migrate    : vec4f,  // x=param(0=energia 1=wiek 2=charakter) y=próg z=op(0=< 1=>) w=targetGas(-1=off)
-  coord      : vec4f,  // x=coordMode (0=Gray 1=Hamming) y=treeSpawnHeading (0=emitter 1=branch)
+  coord      : vec4f,  // x=porzadek (0=Cartesian 1=Gray) y=treeSpawnHeading (0=emitter 1=branch) z=source w=odczyt (0=napiecie 1=parzystosc)
   treeForm   : vec4f,  // TPX: x=renderDepth y=spread(rad) z=lenMult w=flags(twist|pulsar<<1|rekat<<2)
   treeForm2  : vec4f,  // x=baseLen y=subAngle z=rotation(rad) w=zapas
 };
@@ -5852,7 +5857,7 @@ struct LayerParams {
   perGas     : vec4f,  // x=reversed y=wspolnota z=particleSize w=particleShape
   sizeInfo   : vec4f,  // x=energySizeScale y=ageSizeScale z/w=reserved
   migrate    : vec4f,  // x=param(0=energia 1=wiek 2=charakter) y=próg z=op(0=< 1=>) w=targetGas(-1=off)
-  coord      : vec4f,  // x=coordMode (0=Gray 1=Hamming) y=treeSpawnHeading (0=emitter 1=branch)
+  coord      : vec4f,  // x=porzadek (0=Cartesian 1=Gray) y=treeSpawnHeading (0=emitter 1=branch) z=source w=odczyt (0=napiecie 1=parzystosc)
   treeForm   : vec4f,  // TPX: x=renderDepth y=spread(rad) z=lenMult w=flags(twist|pulsar<<1|rekat<<2)
   treeForm2  : vec4f,  // x=baseLen y=subAngle z=rotation(rad) w=zapas
 };
@@ -6451,9 +6456,9 @@ function drawDnaVizInto(canvasEl, gi, size=48, domain='toroid'){
     }
     return;
   }
-  const bits=Math.max(1,Math.min(12,g.field.bits|0)), mode=g.field.dna|0;
-  // coordValueForGas: Gray/Hamming na współrzędnych — JAK GPU sampleFieldDNA (inaczej Hamming nie był widać w podglądzie).
-  drawField(canvasEl, (u,v)=>{ const rx=(u*(1<<bits))|0, ry=(v*(1<<bits))|0; const wx=coordValueForGas(rx,bits,g), wy=coordValueForGas(ry,bits,g); return spinFromValue(fieldValueForMode(wx,wy,mode,bits),bits)/Math.max(1,bits); });
+  const bits=Math.max(1,Math.min(12,g.field.bits|0)), mode=g.field.dna|0, rdo=g.readout??0;
+  // Porządek (coordValueForGas) + odczyt (spinFromValue) JAK GPU sampleFieldDNA — podgląd 1:1 z symulacją.
+  drawField(canvasEl, (u,v)=>{ const rx=(u*(1<<bits))|0, ry=(v*(1<<bits))|0; const wx=coordValueForGas(rx,bits,g), wy=coordValueForGas(ry,bits,g); return spinFromValue(fieldValueForMode(wx,wy,mode,bits),bits,rdo)/Math.max(1,bits); });
 }
 
 const BROWN_BUCKETS = 64;
@@ -11683,12 +11688,17 @@ function drawGasPanel(ui){
         }});
 
       if(_src===0){
-        // Koord (Gray/Hamming) — wchodzi WYŁĄCZNIE w OPMAP (sampleFieldDNA),
-        // dla funkcji/bitmapy nieużywany. Pod switchem źródła, nad Regułą DNA.
-        ui.row(`gas.${gi}.coordMode`, {
-          label:'Koord', type:'switch', opts:['Gray','Hamm'],
-          get:()=>simState.gases[gi].coordMode ?? 0,
-          set:v=>{ simState.gases[gi].coordMode=v; layersDirty=true; writeLayerData(false); invalidateCommonGpuCache(); updateSensorViz(); renderUI(); }});
+        // Dwie osie OPMAP (tylko OPMAP — sampleFieldDNA). Pod switchem źródła, nad Regułą DNA.
+        // OŚ 1: porządek współrzędnej jako ciągu binarnego (Cartesian=naturalny, Gray=sąsiedzi 1 bit).
+        ui.row(`gas.${gi}.coordOrder`, {
+          label:'Porządek', type:'switch', opts:['Cartesian','Gray'],
+          get:()=>simState.gases[gi].coordOrder ?? 1,
+          set:v=>{ simState.gases[gi].coordOrder=v; layersDirty=true; writeLayerData(false); updateSensorViz(); renderUI(); }});
+        // OŚ 2: odczyt wyniku jako skalar (Napięcie=2·pc−bits, Parzystość=pc mod 2).
+        ui.row(`gas.${gi}.readout`, {
+          label:'Odczyt', type:'switch', opts:['Napięcie','Parzystość'],
+          get:()=>simState.gases[gi].readout ?? 0,
+          set:v=>{ simState.gases[gi].readout=v; layersDirty=true; writeLayerData(false); updateSensorViz(); renderUI(); }});
         ui.row(`gaz${gi}.pole.regula`,  REG.params[`gaz${gi}.pole.regula`]);
         ui.row(`gaz${gi}.pole.bity`, REG.params[`gaz${gi}.pole.bity`]);
       } else if(_src===1){
