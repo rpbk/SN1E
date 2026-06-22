@@ -331,7 +331,7 @@ function createDefaultGas(index){
     ageSizeScale:    0.0,   // SDF
     // deep-clean iter054: wycięte martwe pola — partOfCommon, sampler.preset/sensorScale, tree.enabled/pulsar/rekat,
     // body.stepFraction, life.preset, wspolnota, sizeDeathMin/Max, migration (zastąpione Regułami).
-    rules: Array.from({length:RULES_PER_GAS}, ()=>createDefaultRule()),
+    // Reguły NIE per-gaz od iter058 — globalne w simState.rules (gaz objęty maską reguły).
   };
 }
 
@@ -973,11 +973,13 @@ const SPAWN_OPTIONS = [
 // Cel = punkt XY w world space [0,1]² z wagą per gaz w [-1,1].
 // +waga = dążenie, -waga = strach. Waga 0 = gaz ignoruje cel.
 // ─── REGUŁY CZĄSTKI ────────────────────────────────────────────────────
-// Per-gaz pula RULES_PER_GAS reguł. Zasada per-gaz, ewaluacja per-cząstka (GPU).
-// Reguła: JEŻELI [param] [op] [rhs] → [akcja]. Kompiluje się do ruleBuffer.
+// GLOBALNA pula RULES_PER_GAS reguł (iter058). Reguła definiowana RAZ, z maską `gases`
+// (które gazy ją stosują). writeRuleData KOMPILUJE globalne → per-gaz ruleBuffer (GPU eval NIETKNIĘTY).
+// Reguła: JEŻELI [param] [op] [rhs] → [akcja], dla gazów [maska].
 function createDefaultRule(){
   return {
-    on: false,
+    on: false,     // master włącz/wyłącz — DOMYŚLNIE OFF (budujesz regułę, potem włączasz)
+    gases: 0,      // maska gazów (bit i = stosuje się do gazu i); 0 = żaden
     param: 0,      // indeks RULE_PARAMS (lewa strona)
     op: 1,         // indeks RULE_OPS (domyślnie '<')
     rhsMode: 0,    // 0 = stała, 1 = parametr cząstki
@@ -989,18 +991,18 @@ function createDefaultRule(){
     actTarget: 0,  // migruj→gaz / teleport→cel / głosuj→tryb
   };
 }
-function ensureGasRules(g){
-  if(!g) return;
-  if(!Array.isArray(g.rules) || g.rules.length !== RULES_PER_GAS){
-    const old = Array.isArray(g.rules) ? g.rules : [];
-    g.rules = Array.from({length:RULES_PER_GAS}, (_,i)=> old[i] ? sanitizeRule(old[i]) : createDefaultRule());
+// Globalna pula reguł = simState.rules (8 reguł).
+function ensureRules(){
+  if(!Array.isArray(simState.rules) || simState.rules.length !== RULES_PER_GAS){
+    const old = Array.isArray(simState.rules) ? simState.rules : [];
+    simState.rules = Array.from({length:RULES_PER_GAS}, (_,i)=> old[i] ? sanitizeRule(old[i]) : createDefaultRule());
   }
 }
 function sanitizeRule(r){
-  const d = createDefaultRule();
-  if(!r || typeof r !== 'object') return d;
+  if(!r || typeof r !== 'object') return createDefaultRule();
   return {
-    on: !!r.on,
+    on: (r.on === undefined) ? false : !!r.on,
+    gases: (r.gases|0) >>> 0,
     param: clampInt(r.param, 0, RULE_PARAMS.length-1, 0),
     op: clampInt(r.op, 0, RULE_OPS.length-1, 1),
     rhsMode: clampInt(r.rhsMode, 0, 1, 0),
@@ -1045,6 +1047,8 @@ const themeState = { dark: false };
 
 const simState = {
   paused: false,         // zatrzymanie symulacji (UI żyje)
+  rules: [],             // GLOBALNA pula 8 reguł (iter058) — ensureRules() wypełnia; maska `gases` = które gazy
+  ruleCount: 0,          // ile reguł widocznych na liście (0..8); GPU liczy całą pulę, nadmiar OFF = bez efektu
   blurDecay: 60,
   commonMap: false,      // DEPRECATED — pochodna commonMapMode; zostaje dla compat z sessionLog
   commonMapMode: 'off',  // 'off' | 'dna' | 'bitmap' — first-class tryb mapy wspólnej
@@ -4461,13 +4465,13 @@ function getSimSize(){
 // Rozszerzam do 3× vec4f (12 floatów) dla czytelności — bufor i tak mały.
 function writeRuleData(){
   const STRIDE = 8;
+  ensureRules();
   for(let li=0; li<MAX_LAYERS; li++){
-    const g = simState.gases[li];
-    ensureGasRules(g);
     for(let ri=0; ri<RULES_PER_GAS; ri++){
-      const r = g.rules[ri];
+      const r = simState.rules[ri];   // GLOBALNA reguła
       const base = (li*RULES_PER_GAS + ri) * STRIDE;
-      const active = (r.on && r.action > 0) ? 1 : 0;
+      // active per-gaz = reguła on + ma akcję + maska obejmuje TEN gaz (iter058)
+      const active = (r.on && r.action > 0 && ((r.gases & (1 << li)) !== 0)) ? 1 : 0;
       // v0
       ruleData[base+0] = active;
       ruleData[base+1] = r.param;
@@ -6784,8 +6788,8 @@ function buildParamTree(mode = 'all', extraFilter = null){
   const activeGoals = (simState.goals?.length) || 0;
   const _activeOk = (id) => {
     if(mode !== 'active') return true;
-    const mr = id.match(/^gaz(\d+)\.regula(\d+)\./);
-    if(mr){ const gi=+mr[1], ri=+mr[2]; return gi<activeN && !!simState.gases[gi]?.rules?.[ri]?.on; }
+    const mr = id.match(/^regula(\d+)\./);   // GLOBALNE reguły (iter058)
+    if(mr){ const ri=+mr[1]; return !!simState.rules?.[ri]?.on; }
     const mg = id.match(/^gaz(\d+)\./); if(mg) return +mg[1] < activeN;
     const mc = id.match(/^cel(\d+)\./);  if(mc) return +mc[1] < activeGoals;
     return true;
@@ -7031,71 +7035,86 @@ function registerGoalParams(){
 }
 registerGoalParams();
 
-// ── REGUŁY: rejestracja parametrów per gaz × reguła ──────────────────────
+// ── REGUŁY: rejestracja parametrów 8 GLOBALNYCH reguł (iter058) ──────────
 function registerRuleParams(){
-  for(let gi=0; gi<MAX_LAYERS; gi++){
     for(let ri=0; ri<RULES_PER_GAS; ri++){
-      const rule = ()=>{ const g=simState.gases[gi]; ensureGasRules(g); return g.rules[ri]; };
+      const rule = ()=>{ ensureRules(); return simState.rules[ri]; };
       const changed = ()=>{ writeRuleData(); };
-      regParam({id:`gaz${gi}.regula${ri}.aktywna`,label:'Aktywna',type:'list',opts:['OFF','ON'],
+      regParam({id:`regula${ri}.aktywna`,label:'Aktywna',type:'list',opts:['OFF','ON'],
         unit:'list', limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'czy reguła jest aktywna' },
         get:()=>rule().on?1:0, set:v=>{ rule().on=!!v; changed(); renderUI(); }});
-      regParam({id:`gaz${gi}.regula${ri}.parametr`,label:'Parametr',type:'list',opts:RULE_PARAMS.map(p=>p.label),
+      regParam({id:`regula${ri}.parametr`,label:'Parametr',type:'list',opts:RULE_PARAMS.map(p=>p.label),
         unit:'list', limits:{ note:'który parametr cząstki testować: energia, wiek, charakter, niepokój...' },
         get:()=>rule().param, set:v=>{ rule().param=v|0; changed(); }});
-      regParam({id:`gaz${gi}.regula${ri}.operator`,label:'Operator',type:'list',opts:RULE_OPS,
+      regParam({id:`regula${ri}.operator`,label:'Operator',type:'list',opts:RULE_OPS,
         unit:'list', limits:{ note:'operator porównania: >, <, =, !=' },
         get:()=>rule().op, set:v=>{ rule().op=v|0; changed(); }});
-      regParam({id:`gaz${gi}.regula${ri}.progTryb`,label:'Próg vs',type:'list',opts:['Stała','Parametr'],
+      regParam({id:`regula${ri}.progTryb`,label:'Próg vs',type:'list',opts:['Stała','Parametr'],
         unit:'list', limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'0=próg stały, 1=próg = inny parametr cząstki' },
         get:()=>rule().rhsMode, set:v=>{ rule().rhsMode=v|0; changed(); renderUI(); }});
-      regParam({id:`gaz${gi}.regula${ri}.progWartosc`,label:'Wartość progu',type:'number',
+      regParam({id:`regula${ri}.progWartosc`,label:'Wartość progu',type:'number',
         min:()=>{ const r=RULE_PARAMS[rule().param]?.range; return r?r[0]:-2; },
         max:()=>{ const r=RULE_PARAMS[rule().param]?.range; return r?r[1]:2; },
         step:()=>{ const r=RULE_PARAMS[rule().param]?.range; const span=r?(r[1]-r[0]):4; return span<=2?0.01:(span<=30?0.1:1); },
         unit:'world', limits:{ note:'próg porównania jako stała (gdy rhsMode=0); zakres dziedziczony z wybranego parametru' },
         fmt:v=>{ const r=RULE_PARAMS[rule().param]?.range; const span=r?(r[1]-r[0]):4; return span<=2?(+v).toFixed(2):(span<=30?(+v).toFixed(1):String(Math.round(v))); },
         get:()=>rule().rhsVal??0.5, set:v=>{ rule().rhsVal=v; changed(); }});
-      regParam({id:`gaz${gi}.regula${ri}.progParam`,label:'Próg param',type:'list',opts:RULE_PARAMS.map(p=>p.label),
+      regParam({id:`regula${ri}.progParam`,label:'Próg param',type:'list',opts:RULE_PARAMS.map(p=>p.label),
         unit:'list', limits:{ note:'który parametr cząstki użyć jako próg (gdy rhsMode=1)' },
         get:()=>rule().rhsParam, set:v=>{ rule().rhsParam=v|0; changed(); }});
-      regParam({id:`gaz${gi}.regula${ri}.akcja`,label:'Akcja',type:'list',opts:RULE_ACTIONS.map(a=>a.label),
+      regParam({id:`regula${ri}.akcja`,label:'Akcja',type:'list',opts:RULE_ACTIONS.map(a=>a.label),
         unit:'list', limits:{ note:'akcja po spełnieniu warunku: zabij, migruj, ustaw, głosuj, teleport...' },
         get:()=>rule().action, set:v=>{ rule().action=v|0; changed(); renderUI(); }});
-      regParam({id:`gaz${gi}.regula${ri}.akcjaParam`,label:'Param akcji',type:'list',opts:RULE_PARAMS.map(p=>p.label),
+      regParam({id:`regula${ri}.akcjaParam`,label:'Param akcji',type:'list',opts:RULE_PARAMS.map(p=>p.label),
         unit:'list', limits:{ note:'który parametr ustawić (jeśli akcja=USTAW)' },
         get:()=>rule().actParam, set:v=>{ rule().actParam=v|0; changed(); }});
-      regParam({id:`gaz${gi}.regula${ri}.akcjaWartosc`,label:'Wartość',type:'number',min:-300,max:300,step:1,
+      regParam({id:`regula${ri}.akcjaWartosc`,label:'Wartość',type:'number',min:-300,max:300,step:1,
         unit:'bias', limits:{ logical:{min:-3,max:+3}, technical:{min:-3,max:+3}, note:'wartość do ustawienia/dodania (zależy od akcji)' },
         fmt:v=>(v/100).toFixed(2),
         get:()=>Math.round((rule().actVal??0)*100), set:v=>{ rule().actVal=v/100; changed(); }});
-      regParam({id:`gaz${gi}.regula${ri}.akcjaGaz`,label:'Gaz docelowy',type:'number',min:1,max:MAX_LAYERS,step:1,
+      regParam({id:`regula${ri}.akcjaGaz`,label:'Gaz docelowy',type:'number',min:1,max:MAX_LAYERS,step:1,
         unit:'integer', limits:{ logical:{min:1,max:MAX_LAYERS}, technical:{min:1,max:MAX_LAYERS}, note:'docelowy gaz dla akcji MIGRUJ (1..32)' },
         fmt:v=>`gaz ${v}`,
         get:()=>(rule().actTarget|0)+1, set:v=>{ rule().actTarget=(v|0)-1; changed(); }});
-      regParam({id:`gaz${gi}.regula${ri}.akcjaTeleport`,label:'Cel teleportu',type:'list',opts:RULE_TELEPORT_OPTS,
+      regParam({id:`regula${ri}.akcjaTeleport`,label:'Cel teleportu',type:'list',opts:RULE_TELEPORT_OPTS,
         unit:'list', limits:{ note:'gdzie teleportować cząstkę (jeśli akcja=TELEPORT)' },
         get:()=>rule().actTarget, set:v=>{ rule().actTarget=v|0; changed(); }});
-      regParam({id:`gaz${gi}.regula${ri}.akcjaGlos`,label:'Tryb głosu',type:'list',opts:RULE_VOTE_OPTS,
+      regParam({id:`regula${ri}.akcjaGlos`,label:'Tryb głosu',type:'list',opts:RULE_VOTE_OPTS,
         unit:'list', limits:{ note:'co głosować (jeśli akcja=GŁOSUJ)' },
         get:()=>rule().actTarget, set:v=>{ rule().actTarget=v|0; changed(); }});
     }
-  }
 }
 registerRuleParams();
 
 // ── Fabryczne reguły — "baterie w zestawie" do nauki systemu ────────────
 // Wołane na żądanie (przycisk w panelu / skrypt), nie automatycznie.
-function loadFactoryRules(gi){
-  const g = simState.gases[gi]; if(!g) return;
-  ensureGasRules(g);
-  // R1: śmierć ze starości — JEŻELI wiek > 8 ZABIJ
-  Object.assign(g.rules[0], createDefaultRule(), {on:true, param:1, op:0, rhsMode:0, rhsVal:8.0, action:1});
-  // R2: panika — JEŻELI niepokój > 0.8 GŁOSUJ TAK
-  Object.assign(g.rules[1], createDefaultRule(), {on:true, param:4, op:0, rhsMode:0, rhsVal:0.8, action:8, actTarget:1});
-  // R3: wygłodzenie — JEŻELI energia < 0.1 ZABIJ
-  Object.assign(g.rules[2], createDefaultRule(), {on:true, param:0, op:1, rhsMode:0, rhsVal:0.1, action:1});
+function loadFactoryRules(){
+  ensureRules();
+  const allGases = (simState.layerCount >= 32) ? 0xFFFFFFFF : ((1 << simState.layerCount) - 1);   // wszystkie aktywne gazy
+  // — Cztery przypowieści (Claude w systemie, poza systemem). Niekonfliktowe, każda coś widać. —
+  // R1 · „Kres" — co stare, odchodzi: WIEK > 11 → ZABIJ. Rolling śmierć, populacja zostaje świeża.
+  Object.assign(simState.rules[0], createDefaultRule(), {on:true, gases:allGases, param:1, op:0, rhsMode:0, rhsVal:11.0, action:1});
+  // R2 · „Zaraza paniki" — strach głosuje za siebie: NIEPOKÓJ > 0.7 → GŁOSUJ TAK. Lęk rozlewa się jako zgoda.
+  Object.assign(simState.rules[1], createDefaultRule(), {on:true, gases:allGases, param:4, op:0, rhsMode:0, rhsVal:0.7, action:8, actTarget:1});
+  // R3 · „Tęsknota za źródłem" — zmęczony wraca do domu: ENERGIA < 0.12 → TELEPORT EMITER. Pulsujący powrót do gniazda.
+  Object.assign(simState.rules[2], createDefaultRule(), {on:true, gases:allGases, param:0, op:1, rhsMode:0, rhsVal:0.12, action:4, actTarget:0});
+  // R4 · „Wewnętrzny ogień" — charakterny pędzi: CHARAKTER > 0.6 → USTAW PRĘDKOŚĆ 0.015. Odważni biegną żwawiej.
+  Object.assign(simState.rules[3], createDefaultRule(), {on:true, gases:allGases, param:2, op:0, rhsMode:0, rhsVal:0.6, action:5, actParam:5, actVal:0.015});
+  simState.ruleCount = 4;   // 4 reguły na liście
   writeRuleData(); renderUI();
+}
+// Przykładowe cele — „Trójca" (Claude w systemie, poza systemem): trójkąt atraktorów,
+// każdy gaz ciągnie do „swojego" wierzchołka → segregacja w trzy płatki. 1 gaz = jeden zlepek.
+function loadExampleGoals(){
+  const verts = [[0.50, 0.24], [0.25, 0.72], [0.75, 0.72]];   // trójkąt równoboczny
+  simState.goals = verts.map(([x,y], vi)=>{
+    const g = createDefaultGoal(x, y);
+    g.radius = 0.45; g.falloff = 3;                            // gauss — miękkie baseny
+    for(let l=0; l<simState.layerCount; l++) g.w[l] = (l % 3 === vi) ? 0.85 : 0.18;
+    return g;
+  });
+  selectedGoal = 0;
+  sanitizeGoals(); writeGoalData(); renderOverlay();
 }
 // ── Projekcja: stały rozmiar ekranu (CSS px) ─────────────────────────────
 // Format projekcji (preset-list) WYJEBANY (iter016) — Szerokość/Wysokość to teraz jedyne sliderki kształtu płótna.
@@ -11934,9 +11953,10 @@ function drawGoalsPanel(ui){
   // Globalna siła celów
   ui.row('cel.glowne.sila', REG.params['cel.glowne.sila']);
 
-  // Dodawanie / usuwanie
+  // Dodawanie / usuwanie / przykłady
   const act = ui.buttonGroup([
     {label:'Dodaj cel', icon: ICONS.emiter, disabled: goals.length >= MAX_GOALS},
+    {label:'Przykłady'},
     {label:'Usuń', color: UI_COLORS.negative, disabled: goals.length === 0},
   ]);
   if(act === 0 && goals.length < MAX_GOALS){
@@ -11944,18 +11964,15 @@ function drawGoalsPanel(ui){
     selectedGoal = goals.length - 1;
     writeGoalData(); renderOverlay();
   }
-  if(act === 1 && goals.length > 0){
+  if(act === 1) loadExampleGoals();
+  if(act === 2 && goals.length > 0){
     goals.splice(selectedGoal, 1);
     selectedGoal = Math.max(0, selectedGoal - 1);
     writeGoalData(); renderOverlay();
     return;
   }
 
-  if(goals.length === 0){
-    ui.display('Brak celów', '');
-    ui.display('Dodaj cel', '→ przeciągaj na canvas');
-    return;
-  }
+  if(goals.length === 0){ ui.display('Brak celów', ''); return; }
 
   // Lista celów — reuse komponentu listy (jak Gazy): wybór → grupy params niżej (iter056)
   const n = goals.length;
@@ -11991,69 +12008,81 @@ function drawGoalsPanel(ui){
 // ── Panel REGUŁY ──────────────────────────────────────────────────────
 let selectedRule = 0;
 function drawRulesPanel(ui){
-  const gi = selectedLayer;
-  const g = simState.gases[gi];
-  ensureGasRules(g);
+  ensureRules();
+  const rules = simState.rules;
+  if(simState.ruleCount == null) simState.ruleCount = 0;
 
-  // Zaznaczony gaz — swatch koloru zamiast ad-hoc "Gaz 1 / głos TAK"
-  ui.display('Gaz', GAS_NAMES[gi], simState.gases[gi]?.color);
-
+  // Dodawanie / usuwanie — ten sam UX co Gazy/Cele (pula stała 8, ruleCount = widoczne)
   const act0 = ui.buttonGroup([
+    {label:'Dodaj regułę', icon: ICONS.czasteczka, disabled: simState.ruleCount >= RULES_PER_GAS},
     {label:'Przykłady'},
-    {label:'Wyczyść', color: UI_COLORS.negative},
+    {label:'Usuń', color: UI_COLORS.negative, disabled: simState.ruleCount === 0},
   ]);
-  if(act0 === 0) loadFactoryRules(gi);
-  if(act0 === 1){ g.rules.forEach(r=>Object.assign(r, createDefaultRule())); writeRuleData(); }
+  if(act0 === 0 && simState.ruleCount < RULES_PER_GAS){
+    Object.assign(rules[simState.ruleCount], createDefaultRule());   // nowa = OFF, pusta
+    selectedRule = simState.ruleCount;
+    simState.ruleCount++;
+    writeRuleData(); renderUI();
+  }
+  if(act0 === 1) loadFactoryRules();
+  if(act0 === 2 && simState.ruleCount > 0){
+    for(let k=selectedRule; k<simState.ruleCount-1; k++) Object.assign(rules[k], sanitizeRule(rules[k+1])); // przesuń w górę
+    Object.assign(rules[simState.ruleCount-1], createDefaultRule());  // wyczyść zwolniony slot
+    simState.ruleCount--;
+    selectedRule = Math.max(0, Math.min(selectedRule, simState.ruleCount-1));
+    writeRuleData(); renderUI();
+    return;
+  }
 
-  // Lista 8 reguł bezpośrednio (bez sekcji-wrappera) — każda zwijalna.
-  {
-    for(let i = 0; i < RULES_PER_GAS; i++){
-      const r   = g.rules[i];
-      const pre = `gaz${gi}.regula${i}`;
-      const act = RULE_ACTIONS[r.action];
-      const isOn  = r.on && r.action > 0;
-      const open  = (ui._rulesOpen ||= {});
-      const isExp = open[i] === true;
+  if(simState.ruleCount === 0){ ui.display('Brak reguł', ''); return; }
 
-      // Nagłówek reguły = jeden wiersz: [R{i+1}] [●on/off] [podsumowanie] [chevron]
-      const summary = (isOn && act)
-        ? (()=>{ const lhs=RULE_PARAMS[r.param]?.label||'?'; const opS=RULE_OPS[r.op];
-                 const rhs=r.rhsMode===1?(RULE_PARAMS[r.rhsParam]?.label||'?'):(r.rhsVal).toFixed(2);
-                 let aS=act.label;
-                 if(act.id==='migruj')aS=`Migruj→${r.actTarget+1}`;
-                 else if(act.id==='teleport')aS=`Teleport→${RULE_TELEPORT_OPTS[r.actTarget]||'?'}`;
-                 else if(act.id==='glosuj')aS=RULE_VOTE_OPTS[r.actTarget]||'Głos';
-                 else if(act.needsParam)aS=`${act.label}:${RULE_PARAMS[r.actParam]?.label||'?'}`;
-                 return `${lhs} ${opS} ${rhs} → ${aS}`; })()
-        : (r.on ? 'pusta' : 'wył.');
+  // Lista widocznych reguł — reuse ui.list (kropki = maska gazów stosujących regułę)
+  const n = simState.ruleCount;
+  const ruleRows = rules.slice(0, n).map((r,i)=>{
+    const act = RULE_ACTIONS[r.action];
+    const live = r.on && r.action > 0;
+    const dots = [];
+    for(let l=0; l<simState.layerCount; l++){ if(r.gases & (1<<l)) dots.push(simState.gases[l]?.color || '#888'); }
+    return { label:'R'+(i+1), dots, value: live && act ? act.label : (r.on ? 'pusta' : 'wył.') };
+  });
+  const _rRes = ui.list(ruleRows, { selected: selectedRule, rowH: 28 });
+  if(_rRes.sel != null) selectedRule = _rRes.sel;
+  if(selectedRule >= n) selectedRule = n-1;
 
-      // Wiersz nagłówka reguły (klik = rozwiń/zwiń)
-      if(ui.ruleHeader(`R${i+1}`, summary, isOn, isExp, isOn ? UI_COLORS.gas : ui.T.dim)){
-        open[i] = !isExp;
-      }
+  const i = selectedRule, r = rules[i], pre = `regula${i}`, act = RULE_ACTIONS[r.action];
 
-      if(!isExp) continue;
-
-      // Rozwinięte: pełna edycja przez rejestr (POPRAWNE polskie id)
-      ui.row(`${pre}.aktywna`,     REG.params[`${pre}.aktywna`]);
-      // JEŻELI
-      ui.row(`${pre}.parametr`,    REG.params[`${pre}.parametr`]);
-      ui.row(`${pre}.operator`,    REG.params[`${pre}.operator`]);
-      ui.row(`${pre}.progTryb`,    REG.params[`${pre}.progTryb`]);
-      if(r.rhsMode === 1) ui.row(`${pre}.progParam`,   REG.params[`${pre}.progParam`]);
-      else                ui.row(`${pre}.progWartosc`, REG.params[`${pre}.progWartosc`]);
-      // TO
-      ui.row(`${pre}.akcja`,       REG.params[`${pre}.akcja`]);
-      if(act){
-        if(act.needsParam) ui.row(`${pre}.akcjaParam`,   REG.params[`${pre}.akcjaParam`]);
-        if(act.needsVal)   ui.row(`${pre}.akcjaWartosc`, REG.params[`${pre}.akcjaWartosc`]);
-        if(act.needsTarget){
-          if(act.id === 'migruj')        ui.row(`${pre}.akcjaGaz`,      REG.params[`${pre}.akcjaGaz`]);
-          else if(act.id === 'teleport') ui.row(`${pre}.akcjaTeleport`, REG.params[`${pre}.akcjaTeleport`]);
-          else if(act.id === 'glosuj')   ui.row(`${pre}.akcjaGlos`,     REG.params[`${pre}.akcjaGlos`]);
-        }
+  // WARUNEK (JEŻELI)
+  if(ui.section('rule.cond','Warunek',UI_COLORS.particle)){
+    ui.row(`${pre}.aktywna`,  REG.params[`${pre}.aktywna`]);
+    ui.row(`${pre}.parametr`, REG.params[`${pre}.parametr`]);
+    ui.row(`${pre}.operator`, REG.params[`${pre}.operator`]);
+    ui.row(`${pre}.progTryb`, REG.params[`${pre}.progTryb`]);
+    if(r.rhsMode === 1) ui.row(`${pre}.progParam`,   REG.params[`${pre}.progParam`]);
+    else                ui.row(`${pre}.progWartosc`, REG.params[`${pre}.progWartosc`]);
+  }
+  // AKCJA (TO)
+  if(ui.section('rule.act','Akcja',UI_COLORS.amanda)){
+    ui.row(`${pre}.akcja`, REG.params[`${pre}.akcja`]);
+    if(act){
+      if(act.needsParam) ui.row(`${pre}.akcjaParam`,   REG.params[`${pre}.akcjaParam`]);
+      if(act.needsVal)   ui.row(`${pre}.akcjaWartosc`, REG.params[`${pre}.akcjaWartosc`]);
+      if(act.needsTarget){
+        if(act.id === 'migruj')        ui.row(`${pre}.akcjaGaz`,      REG.params[`${pre}.akcjaGaz`]);
+        else if(act.id === 'teleport') ui.row(`${pre}.akcjaTeleport`, REG.params[`${pre}.akcjaTeleport`]);
+        else if(act.id === 'glosuj')   ui.row(`${pre}.akcjaGlos`,     REG.params[`${pre}.akcjaGlos`]);
       }
     }
+  }
+  // GAZY — maska: które gazy stosują tę regułę. Gas-lista z on/off (klik wiersza lub ikony = toggle).
+  if(ui.section('rule.gases','Gazy',UI_COLORS.gas)){
+    const gasRows = [];
+    for(let l=0; l<simState.layerCount; l++){
+      const onG = (r.gases & (1<<l)) !== 0;
+      gasRows.push({ color: simState.gases[l]?.color, label:'GAS '+l, actions:[{ icon: onG ? ICONS.on : ICONS.off, active: onG }] });
+    }
+    const gRes = ui.list(gasRows, { selected: -1 });
+    const togg = gRes.act ? gRes.act.row : (gRes.sel != null ? gRes.sel : -1);
+    if(togg >= 0){ r.gases ^= (1<<togg); writeRuleData(); renderUI(); }
   }
 }
 
@@ -13157,9 +13186,10 @@ function termExecute(rawLine) {
     _termDone(); return;
   }
 
-  // ── REGUŁY ────────────────────────────────────────────────────────
-  // REGUŁA GAZ <g> <r> ON|OFF
-  // REGUŁA GAZ <g> <r> JEŻELI <param> <op> <wartość|PARAM param> TO <akcja> [arg]
+  // ── REGUŁY (globalne od iter058) ──────────────────────────────────
+  // REGUŁA <r> ON|OFF                — master włącz/wyłącz reguły
+  // REGUŁA <r> GAZ <g> [ON|OFF]      — która warstwa stosuje regułę (brak = toggle)
+  // REGUŁA <r> JEŻELI <param> <op> <wartość|PARAM param> TO <akcja> [arg]
   // params: ENERGIA WIEK CHARAKTER PAMIĘĆ NIEPOKÓJ PRĘDKOŚĆ GŁOS X Y ŻYCIE
   // akcje: ZABIJ | MIGRUJ <gaz> | RESPAWN | TELEPORT EMITER|CEL | USTAW <param> <v> | DODAJ <param> <v> | MNÓŻ <param> <v> | GŁOSUJ TAK|NIE|ZMIEŃ|LOSUJ
   if (tokens[0] === 'REGUŁA' || tokens[0] === 'REGULA' || tokens[0] === 'RULE') {
@@ -13168,17 +13198,24 @@ function termExecute(rawLine) {
     const OPMAP = {'>':0,'<':1,'>=':2,'<=':3,'==':4,'=':4,'!=':5};
     const AMAP = {'ZABIJ':1,'MIGRUJ':2,'RESPAWN':3,'TELEPORT':4,'USTAW':5,'DODAJ':6,'MNÓŻ':7,'MNOZ':7,'GŁOSUJ':8,'GLOSUJ':8};
     const VMAP = {'NIE':0,'TAK':1,'ZMIEŃ':2,'ZMIEN':2,'LOSUJ':3};
-    if(t[1] !== 'GAZ' && t[1] !== 'GAS'){ termPush('✗ REGUŁA GAZ <g> <r> ...', 'err'); _termDone(); return; }
-    const gi = parseInt(t[2]);  // 0-based
-    const ri = parseInt(t[3]);  // 0-based
-    const g = simState.gases[gi];
-    if(!g || gi<0 || gi>=MAX_LAYERS){ termPush(`✗ REGUŁA — brak gazu ${t[2]}`, 'err'); _termDone(); return; }
-    if(ri<0 || ri>=RULES_PER_GAS){ termPush(`✗ REGUŁA — reguła 0..${RULES_PER_GAS - 1}`, 'err'); _termDone(); return; }
-    ensureGasRules(g);
-    const r = g.rules[ri];
-    let i = 4;
-    if(t[i] === 'ON'){ r.on = true; writeRuleData(); termPush(`✓ REGUŁA G${gi} R${ri} ON`, 'ok'); _termDone(); return; }
-    if(t[i] === 'OFF'){ r.on = false; writeRuleData(); termPush(`✓ REGUŁA G${gi} R${ri} OFF`, 'ok'); _termDone(); return; }
+    // GLOBALNE reguły (iter058): REGUŁA <r> [ON|OFF | GAZ <g> [ON|OFF] | JEŻELI ... TO ...]
+    ensureRules();
+    const ri = parseInt(t[1]);  // 0-based indeks reguły
+    if(!(ri>=0 && ri<RULES_PER_GAS)){ termPush(`✗ REGUŁA <r> — reguła 0..${RULES_PER_GAS - 1}`, 'err'); _termDone(); return; }
+    const r = simState.rules[ri];
+    let i = 2;
+    if(t[i] === 'ON'){ r.on = true; writeRuleData(); renderUI(); termPush(`✓ REGUŁA R${ri} ON`, 'ok'); _termDone(); return; }
+    if(t[i] === 'OFF'){ r.on = false; writeRuleData(); renderUI(); termPush(`✓ REGUŁA R${ri} OFF`, 'ok'); _termDone(); return; }
+    if(t[i] === 'GAZ' || t[i] === 'GAS' || t[i] === 'GAZY'){
+      i++;
+      const gi = parseInt(t[i]); i++;
+      if(!(gi>=0 && gi<MAX_LAYERS)){ termPush(`✗ REGUŁA — gaz 0..${MAX_LAYERS - 1}`, 'err'); _termDone(); return; }
+      let on;
+      if(t[i]==='ON') on = true; else if(t[i]==='OFF') on = false; else on = !((r.gases & (1<<gi)) !== 0); // brak = toggle
+      if(on) r.gases |= (1<<gi); else r.gases &= ~(1<<gi);
+      writeRuleData(); renderUI();
+      termPush(`✓ REGUŁA R${ri} GAZ ${gi} ${on?'ON':'OFF'}`, 'ok'); _termDone(); return;
+    }
     if(t[i] === 'JEŻELI' || t[i] === 'JEZELI' || t[i] === 'IF'){
       i++;
       const param = PMAP[t[i]]; if(param===undefined){ termPush('✗ nieznany parametr: '+t[i], 'err'); _termDone(); return; } i++;
@@ -13196,12 +13233,12 @@ function termExecute(rawLine) {
         actParam = PMAP[t[i]]??0; i++;
         actVal = parseFloat(t[i]); if(!Number.isFinite(actVal)) actVal=0; i++;
       }
-      Object.assign(r, {on:true, param, op, rhsMode, rhsVal, rhsParam, action, actParam, actVal, actTarget});
-      writeRuleData();
-      termPush(`✓ REGUŁA G${gi} R${ri} ustawiona`, 'ok');
+      Object.assign(r, {on:true, param, op, rhsMode, rhsVal, rhsParam, action, actParam, actVal, actTarget}); // maska `gases` zachowana
+      writeRuleData(); renderUI();
+      termPush(`✓ REGUŁA R${ri} ustawiona`, 'ok');
       _termDone(); return;
     }
-    termPush('✗ REGUŁA GAZ g r [ON|OFF|JEŻELI ...]', 'err');
+    termPush('✗ REGUŁA <r> [ON|OFF | GAZ <g> [ON|OFF] | JEŻELI ...]', 'err');
     _termDone(); return;
   }
 
@@ -13676,8 +13713,8 @@ qcInput.addEventListener('keydown', (e)=>{
             const activeN = simState.layerCount|0;
             const activeGoals = (simState.goals?.length)||0;
             rows = dump.filter(p=>{
-              const mr = p.id.match(/^gaz(\d+)\.regula(\d+)\./);
-              if(mr){ const gi=+mr[1],ri=+mr[2]; return gi<activeN && !!simState.gases[gi]?.rules?.[ri]?.on; }
+              const mr = p.id.match(/^regula(\d+)\./);   // GLOBALNE reguły (iter058)
+              if(mr){ const ri=+mr[1]; return !!simState.rules?.[ri]?.on; }
               const mg = p.id.match(/^gaz(\d+)\./); if(mg) return +mg[1]<activeN;
               const mc = p.id.match(/^cel(\d+)\./); if(mc) return +mc[1]<activeGoals;
               return true;
@@ -13689,7 +13726,7 @@ qcInput.addEventListener('keydown', (e)=>{
           } else {
             const seen = new Map();
             for(const p of dump){
-              const canon = p.id.replace(/^gaz\d+\./,'gaz*.').replace(/^cel\d+\./,'cel*.').replace(/\.regula\d+\./,'.regula*.').replace(/\.gazN\d+$/,'.gazN*');
+              const canon = p.id.replace(/^gaz\d+\./,'gaz*.').replace(/^cel\d+\./,'cel*.').replace(/^regula\d+\./,'regula*.').replace(/\.gazN\d+$/,'.gazN*');
               if(!seen.has(canon)) seen.set(canon, {...p, id:canon});
             }
             rows = Array.from(seen.values());
@@ -13812,14 +13849,13 @@ qcInput.addEventListener('keydown', (e)=>{
         const activeGoals = (simState.goals?.length) || 0;
         const gasRe2 = /^gaz(\d+)\./;
         const celRe  = /^cel(\d+)\./;
-        const ruleRe = /^gaz(\d+)\.regula(\d+)\./;
+        const ruleRe = /^regula(\d+)\./;   // GLOBALNE reguły (iter058)
         const filtered = dump.filter(p => {
-          // Reguła: pokaż tylko jeśli gaz aktywny ORAZ ta reguła jest włączona (on).
+          // Reguła: pokaż tylko jeśli ta (globalna) reguła jest włączona (on).
           const mr = p.id.match(ruleRe);
           if(mr){
-            const gi = parseInt(mr[1]), ri = parseInt(mr[2]);
-            if(gi >= activeN) return false;
-            return !!(simState.gases[gi]?.rules?.[ri]?.on);
+            const ri = parseInt(mr[1]);
+            return !!(simState.rules?.[ri]?.on);
           }
           const mg = p.id.match(gasRe2);
           if(mg) return parseInt(mg[1]) < activeN;
@@ -13854,7 +13890,7 @@ qcInput.addEventListener('keydown', (e)=>{
           const canon = p.id
             .replace(/^gaz\d+\./, 'gaz*.')
             .replace(/^cel\d+\./, 'cel*.')
-            .replace(/\.regula\d+\./, '.regula*.')
+            .replace(/^regula\d+\./, 'regula*.')   // 8 globalnych reguł = jeden szablon (iter058)
             .replace(/\.gazN\d+$/, '.gazN*');
           if(!seen.has(canon)) seen.set(canon, { ...p, id: canon });
         }
@@ -13873,6 +13909,7 @@ qcInput.addEventListener('keydown', (e)=>{
         const id = rawId
           .replace(/^gaz\*\./, 'gaz0.')
           .replace(/^cel\*\./, 'cel0.')
+          .replace(/^regula\*\./, 'regula0.')
           .replace(/\.regula\*\./, '.regula0.');
         const p = REG.params[id];
         if(p){
