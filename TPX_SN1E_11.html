@@ -11947,31 +11947,11 @@ function drawGoalsPanel(ui){
     return;
   }
 
-  // Zakładki celów: G1, G2, ...
+  // Lista celów — reuse komponentu listy (jak Gazy): wybór → grupy params niżej (iter056)
   const n = goals.length;
-  const ctx = ui.ctx;
-  const p = ui.p;
-  const perRow = Math.min(n, 8);
-  const tw = Math.floor((ui.W - p*2) / perRow);
-  const th = 20;
-  for(let i=0;i<n;i++){
-    const col = i % perRow;
-    const rowI = Math.floor(i / perRow);
-    const tx = p + col*tw;
-    const ty = ui.y + rowI*(th+2);
-    const active = i === selectedGoal;
-    const hov = ui.isHov(tx, ty, tw-2, th);
-    if(hov && Input.click && !ui.dropdown) selectedGoal = i;
-    const c = active ? ui.T.acc : (hov ? ui.T.line : ui.T.block);
-    ctx.fillStyle = c;
-    ctx.fillRect(tx, ty, tw-2, th);
-    ctx.fillStyle = active ? '#000' : ui.T.text;
-    ctx.font = (active?'bold ':'')+'10px "Inter",system-ui,sans-serif';
-    ctx.textAlign='center';
-    ctx.fillText('G'+i, tx+(tw-2)/2, ty+13);
-    ctx.textAlign='left';
-  }
-  ui.y += Math.ceil(n/perRow)*(th+2) + 6;
+  const goalRows = goals.map((gl,i)=>({ label:'CEL '+(i+1), value:`${(gl.x??0.5).toFixed(2)} · ${(gl.y??0.5).toFixed(2)}` }));
+  const _glRes = ui.list(goalRows, { selected: selectedGoal });
+  if(_glRes.sel != null) selectedGoal = _glRes.sel;
 
   if(selectedGoal >= n) selectedGoal = n-1;
   const gi = selectedGoal;
