@@ -5204,54 +5204,37 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32)->vec4f{
   let n = min(preset.count, ${MAX_SAMPLES}u);
   let brownMode = i32(lp.sizeInfo.z + 0.5);   // per-gaz (iter046)
 
-  // ── INDIVIDUAL: inline insertion sort by angle-from-heading ──────────
+  // ── INDYWIDUALNY (iter060): BEZ SORTU — inline tie-break po |kąt−heading|. ─────
+  // Sort O(n²) + 5 tablic ×${MAX_SAMPLES} rejestrów ZNIKAJĄ → occupancy uleczona (koniec "melodyjek GPU").
+  // Symetria drzewa niesie porządek; "Pierwsza noga" (sizeInfo.w) = chiralność remisu.
+  // Próg grawitacji (threshold) zostaje jako OPCJONALNY "dość mocny" early-out (perf), nie zmusza już do sortu.
+  // Równoważność z sortem przy threshold=0: remis metryki wygrywa najwyższy prox = najbliższy headingowi = first-in-sorted-order.
   if(brownMode == 2){
-    var lDist:  array<f32, ${MAX_SAMPLES}>;
-    var lAng:   array<f32, ${MAX_SAMPLES}>;
-    var lRel:   array<f32, ${MAX_SAMPLES}>;
-    var lKey:   array<f32, ${MAX_SAMPLES}>;   // signed angle from heading (for sort key)
-    var lDepth: array<f32, ${MAX_SAMPLES}>;   // nodeDepth czułka (D3 — ciało/umysł po głębokości drzewa)
-    // PRÓG GŁĘBOKOŚCI (lp.migrate.x, repurpose iter059): czuj tylko poziomy 0..cap-1 (poziom = nodeDepth-1); 0=off.
-    // Przycinamy TU, PRZED sortem → m≤n, więc insertion-sort O(m²) realnie się kurczy (to jest sedno dla Browna indyw).
-    let depthCap = lp.migrate.x;
-    var m:u32 = 0u;
+    let depthCap = lp.migrate.x;   // PRÓG GŁĘBOKOŚCI (iter059) — czuj tylko poziomy 0..cap-1
+    var bestBodyProx = -1e9;       // prox = −|kąt względem headingu| (+chiralny mikro-bias); większe = bliżej
+    var bestMindProx = -1e9;
     for(var k:u32=0u; k<n; k=k+1u){
       let ss = sensorSamples[preset.offset + k];
       if(depthCap > 0.5 && ss.nodeDepth > 0.5 && (ss.nodeDepth - 1.0) >= depthCap){ continue; }
-      lDist[m]=ss.dist; lAng[m]=ss.angle; lRel[m]=ss.relative; lDepth[m]=ss.nodeDepth;
       let ca=cos(ss.angle); let sa=sin(ss.angle);
-      let d = select(vec2f(ca,sa), vec2f(hd.x*ca-hd.y*sa, hd.x*sa+hd.y*ca), ss.relative>0.5);
-      lKey[m] = atan2(hd.x*d.y - hd.y*d.x, dot(hd,d));
-      m = m + 1u;
-    }
-    // insertion sort: smallest |key| first; brownFirst breaks sign ties — TYLKO po m przyciętych
-    for(var k:u32=1u; k<m; k=k+1u){
-      let kd=lDist[k]; let ka=lAng[k]; let kr=lRel[k]; let kk=lKey[k]; let kdep=lDepth[k];
-      var j:i32 = i32(k)-1;
-      var inserting = true;
-      for(; j>=0 && inserting; j=j-1){
-        let jk = lKey[u32(j)];
-        let absK=abs(kk); let absJ=abs(jk);
-        let tieBreak = select((kk < 0.0), (kk > 0.0), (lp.sizeInfo.w > 0.5));   // brownFirst per-gaz
-        let smaller = absK < absJ;
-        let equal   = absK == absJ;
-        let before  = smaller || (equal && tieBreak);
-        if(!before){ inserting=false; }
-        else {
-          lDist[u32(j+1)]=lDist[u32(j)]; lAng[u32(j+1)]=lAng[u32(j)];
-          lRel[u32(j+1)]=lRel[u32(j)];   lKey[u32(j+1)]=jk; lDepth[u32(j+1)]=lDepth[u32(j)];
-        }
-      }
-      lDist[u32(j+1)]=kd; lAng[u32(j+1)]=ka; lRel[u32(j+1)]=kr; lKey[u32(j+1)]=kk; lDepth[u32(j+1)]=kdep;
-    }
-    for(var k:u32=0u; k<m; k=k+1u){
-      let ca=cos(lAng[k]); let sa=sin(lAng[k]);
-      let dir=select(vec2f(ca,sa), vec2f(hd.x*ca-hd.y*sa,hd.x*sa+hd.y*ca), lRel[k]>0.5);
-      let rawDist = lDist[k]; let isBody = select(rawDist <= bodyRange, (lDepth[k]-1.0) <= bodyRange, lDepth[k] > 0.5);   // D3: po głębokości drzewa jak off/kolonia
+      let dir = select(vec2f(ca,sa), vec2f(hd.x*ca-hd.y*sa, hd.x*sa+hd.y*ca), ss.relative>0.5);
+      let signedAng = atan2(hd.x*dir.y - hd.y*dir.x, dot(hd,dir));      // kąt sensora względem headingu
+      let chir = select(-signedAng, signedAng, lp.sizeInfo.w > 0.5);    // brownFirst: która strona wygrywa przy lustrze
+      let prox = -abs(signedAng) + chir * 1e-7;                         // tie-break: bliżej headingu; chiralnie przy ±θ
+      let rawDist = ss.dist;
+      let isBody = select(rawDist <= bodyRange, (ss.nodeDepth - 1.0) <= bodyRange, ss.nodeDepth > 0.5);
       let ev = evalOneSensor(pos,hd,dir,rawDist*sensorScale,wDna,wTrail,rel,lp.color.rgb,beh,own,layerIndex,seed,trailMode);
       if(ev.w > 0.5){
-        if(isBody && ev.z > bestBodyMetric){ bestBodyMetric=ev.z; bestBodyPos=ev.xy; hasBody=true; if(threshold>0.0&&ev.z>=threshold){break;} }
-        else if(!isBody && ev.z > bestMindMetric){ bestMindMetric=ev.z; bestMindDir=dir; hasMind=true; }
+        if(isBody){
+          if(ev.z > bestBodyMetric || (ev.z == bestBodyMetric && prox > bestBodyProx)){
+            bestBodyMetric = ev.z; bestBodyPos = ev.xy; bestBodyProx = prox; hasBody = true;
+            if(threshold > 0.0 && ev.z >= threshold){ break; }           // OPCJONALNY "dość mocny" early-out
+          }
+        } else {
+          if(ev.z > bestMindMetric || (ev.z == bestMindMetric && prox > bestMindProx)){
+            bestMindMetric = ev.z; bestMindDir = dir; bestMindProx = prox; hasMind = true;
+          }
+        }
       }
     }
   // ── COLONY: use pre-sorted per-layer buffer (or OFF: natural order) ──
