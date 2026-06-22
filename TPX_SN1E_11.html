@@ -3691,7 +3691,7 @@ function updateBrownSensors(){
   let any = false;
   for(let gi=0; gi<simState.layerCount; gi++){
     const g = simState.gases[gi];
-    if((g.sampler.brownMode||'off') !== 'colony') continue;   // per-gaz: tylko kolonia wypełnia bufor (iter046)
+    if((g.sampler.brownMode||'off') === 'off') continue;   // kolonia I indywidualny wypełniają bufor (iter061; sort |kąt| heading-niezależny → wspólny)
     if(!gasUsesTree(g)) continue;
     any = true;
     const firstSign = (g.sampler.brownFirst === 'right') ? 1 : -1;   // per-gaz pierwsza noga
@@ -5204,52 +5204,26 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32)->vec4f{
   let n = min(preset.count, ${MAX_SAMPLES}u);
   let brownMode = i32(lp.sizeInfo.z + 0.5);   // per-gaz (iter046)
 
-  // ── INDYWIDUALNY (iter060): BEZ SORTU — inline tie-break po |kąt−heading|. ─────
-  // Sort O(n²) + 5 tablic ×${MAX_SAMPLES} rejestrów ZNIKAJĄ → occupancy uleczona (koniec "melodyjek GPU").
-  // Symetria drzewa niesie porządek; "Pierwsza noga" (sizeInfo.w) = chiralność remisu.
-  // Próg grawitacji (threshold) zostaje jako OPCJONALNY "dość mocny" early-out (perf), nie zmusza już do sortu.
-  // Równoważność z sortem przy threshold=0: remis metryki wygrywa najwyższy prox = najbliższy headingowi = first-in-sorted-order.
-  if(brownMode == 2){
-    let depthCap = lp.migrate.x;   // PRÓG GŁĘBOKOŚCI (iter059) — czuj tylko poziomy 0..cap-1
-    var bestBodyProx = -1e9;       // prox = −|kąt względem headingu| (+chiralny mikro-bias); większe = bliżej
-    var bestMindProx = -1e9;
-    for(var k:u32=0u; k<n; k=k+1u){
-      let ss = sensorSamples[preset.offset + k];
-      if(depthCap > 0.5 && ss.nodeDepth > 0.5 && (ss.nodeDepth - 1.0) >= depthCap){ continue; }
-      let ca=cos(ss.angle); let sa=sin(ss.angle);
-      let dir = select(vec2f(ca,sa), vec2f(hd.x*ca-hd.y*sa, hd.x*sa+hd.y*ca), ss.relative>0.5);
-      let signedAng = atan2(hd.x*dir.y - hd.y*dir.x, dot(hd,dir));      // kąt sensora względem headingu
-      let chir = select(-signedAng, signedAng, lp.sizeInfo.w > 0.5);    // brownFirst: która strona wygrywa przy lustrze
-      let prox = -abs(signedAng) + chir * 1e-7;                         // tie-break: bliżej headingu; chiralnie przy ±θ
-      let rawDist = ss.dist;
-      let isBody = select(rawDist <= bodyRange, (ss.nodeDepth - 1.0) <= bodyRange, ss.nodeDepth > 0.5);
-      let ev = evalOneSensor(pos,hd,dir,rawDist*sensorScale,wDna,wTrail,rel,lp.color.rgb,beh,own,layerIndex,seed,trailMode);
-      if(ev.w > 0.5){
-        if(isBody){
-          if(ev.z > bestBodyMetric || (ev.z == bestBodyMetric && prox > bestBodyProx)){
-            bestBodyMetric = ev.z; bestBodyPos = ev.xy; bestBodyProx = prox; hasBody = true;
-            if(threshold > 0.0 && ev.z >= threshold){ break; }           // OPCJONALNY "dość mocny" early-out
-          }
-        } else {
-          if(ev.z > bestMindMetric || (ev.z == bestMindMetric && prox > bestMindProx)){
-            bestMindMetric = ev.z; bestMindDir = dir; bestMindProx = prox; hasMind = true;
-          }
-        }
-      }
-    }
-  // ── COLONY: use pre-sorted per-layer buffer (or OFF: natural order) ──
-  } else {
-    let baseOffset = select(preset.offset, layerIndex * ${MAX_SAMPLES}u, brownMode == 1);
-    let depthCap = lp.migrate.x;   // PRÓG GŁĘBOKOŚCI (iter059) — patrz tryb individual; tu skip w pętli eval
+  // ── BROWN (iter061): JEDNA pętla, BEZ per-particle sortu. ────────────────────
+  // off (0)        = kolejność BFS drzewa (sensorSamples, surowy bufor).
+  // kolonia/indyw  = pre-sortowany |kąt| bufor (brownSensors, CPU updateBrownSensors raz/klatkę).
+  // ODKRYCIE: sensory drzewa są relative=1 → klucz sortu = sam kąt gałęzi, HEADING-NIEZALEŻNY.
+  //   Stąd: (a) per-particle sort O(n²)+5 tablic ×${MAX_SAMPLES} był ZBĘDNY (occupancy zabójca usunięty),
+  //         (b) kolonia≡indywidualny matematycznie dla drzew (oba = porządek |kąt|). UI rozdziela, silnik nie.
+  // Zachowanie (early-break w kolejności |kąt|) PRZYWRÓCONE — to ono różni od off przy progu grawitacji>0.
+  {
+    let depthCap = lp.migrate.x;                       // PRÓG GŁĘBOKOŚCI (iter059)
+    let useBrown = brownMode != 0;                     // kolonia LUB indywidualny → pre-sortowany bufor
+    let baseOffset = select(preset.offset, layerIndex * ${MAX_SAMPLES}u, useBrown);
     for(var k:u32=0u; k<n; k=k+1u){
       var ss = sensorSamples[preset.offset+k];
-      if (brownMode == 1) { ss = brownSensors[baseOffset+k]; }
+      if(useBrown){ ss = brownSensors[baseOffset+k]; }
       if(depthCap > 0.5 && ss.nodeDepth > 0.5 && (ss.nodeDepth - 1.0) >= depthCap){ continue; }
       let ang=ss.angle; let aa=abs(ang);
       if(aa>0.0001&&aa<fallbackAngle){ fallbackAngle=aa; }
       let ca=cos(ang); let sa=sin(ang);
       let dir=select(vec2f(ca,sa), vec2f(hd.x*ca-hd.y*sa,hd.x*sa+hd.y*ca), ss.relative>0.5);
-      let rawDist=ss.dist; 
+      let rawDist=ss.dist;
       let isBody = select(rawDist <= bodyRange, (ss.nodeDepth - 1.0) <= bodyRange, ss.nodeDepth > 0.5);
       let ev=evalOneSensor(pos,hd,dir,rawDist*sensorScale,wDna,wTrail,rel,lp.color.rgb,beh,own,layerIndex,seed,trailMode);
       if(ev.w > 0.5){
