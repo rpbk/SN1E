@@ -9138,6 +9138,16 @@ class LabUI {
       ctx.font = '11px "Inter",system-ui,sans-serif';
       ctx.textAlign = 'left';
       ctx.fillText(r.label || '', lx, ry+(rh-2)/2+4);
+      // kropki gazów (które gazy nieneutralne / stosują regułę) — reuse Cele/Reguły (iter057)
+      if(r.dots && r.dots.length){
+        let dx = lx + ctx.measureText(r.label || '').width + 8;
+        const dotY = ry + (rh-2)/2 - 3, dotMax = this.p + w - 72;   // nie wchodź na value/akcje
+        for(const dc of r.dots){
+          if(dx > dotMax){ ctx.fillStyle = this.T.dim; ctx.fillText('+', dx, ry+(rh-2)/2+4); break; }
+          ctx.fillStyle = dc; ctx.beginPath(); ctx.roundRect(dx, dotY, 6, 6, 1); ctx.fill();
+          dx += 9;
+        }
+      }
       let rx = this.p + w - 6;
       const acts = r.actions || [];
       for(let ai=acts.length-1; ai>=0; ai--){
@@ -11949,7 +11959,11 @@ function drawGoalsPanel(ui){
 
   // Lista celów — reuse komponentu listy (jak Gazy): wybór → grupy params niżej (iter056)
   const n = goals.length;
-  const goalRows = goals.map((gl,i)=>({ label:'CEL '+(i+1), value:`${(gl.x??0.5).toFixed(2)} · ${(gl.y??0.5).toFixed(2)}` }));
+  const goalRows = goals.map((gl,i)=>{
+    const dots = [];
+    for(let l=0; l<simState.layerCount; l++){ if((gl.w && gl.w[l]) ? gl.w[l] !== 0 : false) dots.push(simState.gases[l]?.color || '#888'); }
+    return { label:'CEL '+(i+1), dots, value: dots.length ? dots.length+' gaz' : 'neutralny' };
+  });
   const _glRes = ui.list(goalRows, { selected: selectedGoal });
   if(_glRes.sel != null) selectedGoal = _glRes.sel;
 
