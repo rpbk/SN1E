@@ -7206,14 +7206,32 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     limits:{ note:'kolor cząstek tego gazu (hex), wpływa na trail i identyfikację' },
     get:()=>g().color,
     set:v=>{g().color=v; layersDirty=true; writeLayerData(false); renderUI();}});
+  // Źródło/Porządek/Odczyt ZAREJESTROWANE (iter055) — były inline (poza rejestrem → kodek POLSKIHEX ich nie kodował).
+  // Rejestrowane PRZED pole.wzor, żeby dekod ustawił źródło zanim wzór warunkowo aplikuje funkcję.
+  regParam({id:`gaz${gi}.pole.source`,label:'Źródło',type:'list',opts:['OPMAP','Funkcja','Bitmapa'],
+    unit:'list', limits:{ note:'źródło pola DNA: 0=OPMAP(reguła) 1=Funkcja 2=Bitmapa' },
+    get:()=>g().field.source ?? 0,
+    set:v=>{ const src=v|0; const gg=g(); gg.field.source=src;
+      if(src===1){ const expr=gg.field.fnExpr || (FN_DNA_PRESETS[gg._fnPresetIdx ?? 0]?.expr); if(expr) applyFunctionDNA(expr, gi); }
+      else if(src===2){ if(dnaSlotBitmap[gi]) uploadDnaSlot(gi, dnaSlotBitmap[gi]); else loadDnaIconToGas(gi,'symulator','ŚN1E logo'); }
+      gg.field.source=src; layersDirty=true; writeLayerData(false); invalidateCommonGpuCache(); updateSensorViz(); renderUI(); }});
+  regParam({id:`gaz${gi}.pole.coordOrder`,label:'Porządek',type:'switch',opts:['Cartesian','Gray'],
+    unit:'switch', limits:{ note:'OŚ1 porządek współrzędnej (tylko OPMAP)' },
+    get:()=>g().coordOrder ?? 1,
+    set:v=>{ g().coordOrder=v; layersDirty=true; writeLayerData(false); updateSensorViz(); renderUI(); }});
+  regParam({id:`gaz${gi}.pole.readout`,label:'Odczyt',type:'switch',opts:['Napięcie','Parzystość'],
+    unit:'switch', limits:{ note:'OŚ2 odczyt wyniku (tylko OPMAP)' },
+    get:()=>g().readout ?? 0,
+    set:v=>{ g().readout=v; layersDirty=true; writeLayerData(false); updateSensorViz(); renderUI(); }});
   regParam({id:`gaz${gi}.pole.regula`,label:'Reguła DNA',type:'list',opts:DNA_OPTIONS.map(o=>o.lbl),
     unit:'list',
     limits:{ note:'reguła generująca pole DNA gazu: XOR-fraktal, OPMAP, Funkcja, Bitmap...' },
     get:()=>g().field.dna,set:v=>{g().field.dna=v; layersDirty=true; writeLayerData(false); invalidateCommonGpuCache(); updateSensorViz();}});
   regParam({id:`gaz${gi}.pole.wzor`,label:'Wzór',type:'list',opts:FN_DNA_PRESETS.map(p=>p.label),
     unit:'list',
-    limits:{ note:'preset funkcji generującej DNA dla tego gazu (gdy f.dna=Funkcja)' },
-    get:()=>g()._fnPresetIdx ?? 0,set:v=>{ g()._fnPresetIdx = v|0; const pre=FN_DNA_PRESETS[v|0]; if(pre) applyFunctionDNA(pre.expr, gi); }});
+    limits:{ note:'preset funkcji generującej DNA dla tego gazu (gdy źródło=Funkcja)' },
+    get:()=>g()._fnPresetIdx ?? 0,
+    set:v=>{ g()._fnPresetIdx = v|0; const pre=FN_DNA_PRESETS[v|0]; if(pre && g().field.source===1) applyFunctionDNA(pre.expr, gi); }});  // aplikuj TYLKO gdy źródło=Funkcja (fix kopiuj-wklej OPMAP→Funkcja)
   // gaz*.pole.czescWspolnej (partOfCommon) WYJEBANY (iter032) — commonmapa wycięta.
   regParam({id:`gaz${gi}.tozsamosc.czastki`,label:'Cząstki',type:'number',min:1,max:()=>getGasParticleBudget(gi),step:1000,
     unit:'logcount',
@@ -11666,39 +11684,12 @@ function drawGasPanel(ui){
   if(ui.section('g.field','Pole', gasColor)){
     {
       const _src = simState.gases[gi].field.source ?? 0;
-      // Źródło pola jako zwykły dropdown (zamiast buttongroup).
-      ui.row(`gas.${gi}.fieldSource`, {
-        label:'Źródło', type:'list', opts:['OPMAP','Funkcja','Bitmapa'],
-        get:()=> simState.gases[gi].field.source ?? 0,
-        set:v=>{
-          const src=v|0; const gg=simState.gases[gi];
-          gg.field.source = src;
-          // Slot DNA jest WSPÓLNY dla funkcji i bitmapy (jedna tekstura per gaz, sim czyta sampleDnaSlot
-          // identycznie dla src 1 i 2). Więc przy zmianie źródła trzeba PRZEPIEC slot zawartością tego
-          // źródła — inaczej zostaje stara (np. po Funkcji slot miał gradient, a Bitmapa go pokazywała).
-          if(src===1){
-            const expr = gg.field.fnExpr || (FN_DNA_PRESETS[gg._fnPresetIdx ?? 0]?.expr);
-            if(expr) applyFunctionDNA(expr, gi);          // przepiecz slot funkcją (zapamiętany/preset wzór)
-          } else if(src===2){
-            if(dnaSlotBitmap[gi]) uploadDnaSlot(gi, dnaSlotBitmap[gi]);  // przywróć zapamiętaną bitmapę gazu
-            else loadDnaIconToGas(gi, 'symulator', 'ŚN1E logo');         // brak żadnej → domyślne logo ŚN1E
-          }
-          gg.field.source = src;   // bakery mogły nadpisać source — utrwal wybór usera
-          layersDirty=true; writeLayerData(false); invalidateCommonGpuCache(); updateSensorViz(); renderUI();
-        }});
+      // Źródło/Porządek/Odczyt — teraz zarejestrowane (iter055), więc kodek POLSKIHEX je obejmuje.
+      ui.row(`gaz${gi}.pole.source`, REG.params[`gaz${gi}.pole.source`]);
 
       if(_src===0){
-        // Dwie osie OPMAP (tylko OPMAP — sampleFieldDNA). Pod switchem źródła, nad Regułą DNA.
-        // OŚ 1: porządek współrzędnej jako ciągu binarnego (Cartesian=naturalny, Gray=sąsiedzi 1 bit).
-        ui.row(`gas.${gi}.coordOrder`, {
-          label:'Porządek', type:'switch', opts:['Cartesian','Gray'],
-          get:()=>simState.gases[gi].coordOrder ?? 1,
-          set:v=>{ simState.gases[gi].coordOrder=v; layersDirty=true; writeLayerData(false); updateSensorViz(); renderUI(); }});
-        // OŚ 2: odczyt wyniku jako skalar (Napięcie=2·pc−bits, Parzystość=pc mod 2).
-        ui.row(`gas.${gi}.readout`, {
-          label:'Odczyt', type:'switch', opts:['Napięcie','Parzystość'],
-          get:()=>simState.gases[gi].readout ?? 0,
-          set:v=>{ simState.gases[gi].readout=v; layersDirty=true; writeLayerData(false); updateSensorViz(); renderUI(); }});
+        ui.row(`gaz${gi}.pole.coordOrder`, REG.params[`gaz${gi}.pole.coordOrder`]);
+        ui.row(`gaz${gi}.pole.readout`,    REG.params[`gaz${gi}.pole.readout`]);
         ui.row(`gaz${gi}.pole.regula`,  REG.params[`gaz${gi}.pole.regula`]);
         ui.row(`gaz${gi}.pole.bity`, REG.params[`gaz${gi}.pole.bity`]);
       } else if(_src===1){
