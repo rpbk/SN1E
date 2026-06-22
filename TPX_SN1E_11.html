@@ -318,7 +318,7 @@ function createDefaultGas(index){
     },
     dec: { behavior: index===1 ? 1 : 0 },
     motion: { speed: 100, lifespan: 0 },
-    body: { bodyRange: 0, threshold: 0, ageFade: 0, opacity: 1.0 },
+    body: { bodyRange: 0, threshold: 0, ageFade: 0, opacity: 1.0, senseDepthCap: 0 }, // senseDepthCap: próg głębokości czucia (iter059), 0=off
     lc: { mode:'chaos' },
     emitter: { x: 0.5, y: 0.5, vx: 0.001, vy: 0 },
     life: { mode:'eternal', onDeath:'vanish', birth:'emitter', spawnRate: 0.0 },
@@ -4433,8 +4433,8 @@ function writeLayerData(randomize=false){
     layerData[base+37] = clamp(g.ageSizeScale ?? 0.0, -1, 1);
     layerData[base+38] = ['off','colony','individual'].indexOf(g.sampler.brownMode||'off');  // sizeInfo.z = brownMode per-gaz (iter046; despawn-z-rozmiaru wycięty)
     layerData[base+39] = (g.sampler.brownFirst==='right') ? 1 : 0;                            // sizeInfo.w = brownFirst per-gaz
-    // migrate vec4f (40-43) RESERVED (była migracja → zastąpiona Regułami; deep-clean iter054)
-    layerData[base+40] = 0; layerData[base+41] = 0; layerData[base+42] = 0; layerData[base+43] = -1;
+    // migrate vec4f (40-43): .x repurpose = PRÓG GŁĘBOKOŚCI czucia (iter059); .yzw RESERVED (po migracji→Reguły)
+    layerData[base+40] = Math.max(0, g.body.senseDepthCap||0); layerData[base+41] = 0; layerData[base+42] = 0; layerData[base+43] = -1;
     layerData[base+44] = (g.coordOrder ?? 1);  // coord.x: OŚ 1 porządek 0=Cartesian 1=Gray
     layerData[base+45] = (gasUsesTree(g) && g.sampler.tree.spawnHeading === 'branch') ? 1.0 : 0.0; // coord.y: tree branch-heading flag
     layerData[base+46] = (g.field?.source ?? 0);        // coord.z
@@ -5211,15 +5211,21 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32)->vec4f{
     var lRel:   array<f32, ${MAX_SAMPLES}>;
     var lKey:   array<f32, ${MAX_SAMPLES}>;   // signed angle from heading (for sort key)
     var lDepth: array<f32, ${MAX_SAMPLES}>;   // nodeDepth czułka (D3 — ciało/umysł po głębokości drzewa)
+    // PRÓG GŁĘBOKOŚCI (lp.migrate.x, repurpose iter059): czuj tylko poziomy 0..cap-1 (poziom = nodeDepth-1); 0=off.
+    // Przycinamy TU, PRZED sortem → m≤n, więc insertion-sort O(m²) realnie się kurczy (to jest sedno dla Browna indyw).
+    let depthCap = lp.migrate.x;
+    var m:u32 = 0u;
     for(var k:u32=0u; k<n; k=k+1u){
       let ss = sensorSamples[preset.offset + k];
-      lDist[k]=ss.dist; lAng[k]=ss.angle; lRel[k]=ss.relative; lDepth[k]=ss.nodeDepth;
+      if(depthCap > 0.5 && ss.nodeDepth > 0.5 && (ss.nodeDepth - 1.0) >= depthCap){ continue; }
+      lDist[m]=ss.dist; lAng[m]=ss.angle; lRel[m]=ss.relative; lDepth[m]=ss.nodeDepth;
       let ca=cos(ss.angle); let sa=sin(ss.angle);
       let d = select(vec2f(ca,sa), vec2f(hd.x*ca-hd.y*sa, hd.x*sa+hd.y*ca), ss.relative>0.5);
-      lKey[k] = atan2(hd.x*d.y - hd.y*d.x, dot(hd,d));
+      lKey[m] = atan2(hd.x*d.y - hd.y*d.x, dot(hd,d));
+      m = m + 1u;
     }
-    // insertion sort: smallest |key| first; brownFirst breaks sign ties
-    for(var k:u32=1u; k<n; k=k+1u){
+    // insertion sort: smallest |key| first; brownFirst breaks sign ties — TYLKO po m przyciętych
+    for(var k:u32=1u; k<m; k=k+1u){
       let kd=lDist[k]; let ka=lAng[k]; let kr=lRel[k]; let kk=lKey[k]; let kdep=lDepth[k];
       var j:i32 = i32(k)-1;
       var inserting = true;
@@ -5238,7 +5244,7 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32)->vec4f{
       }
       lDist[u32(j+1)]=kd; lAng[u32(j+1)]=ka; lRel[u32(j+1)]=kr; lKey[u32(j+1)]=kk; lDepth[u32(j+1)]=kdep;
     }
-    for(var k:u32=0u; k<n; k=k+1u){
+    for(var k:u32=0u; k<m; k=k+1u){
       let ca=cos(lAng[k]); let sa=sin(lAng[k]);
       let dir=select(vec2f(ca,sa), vec2f(hd.x*ca-hd.y*sa,hd.x*sa+hd.y*ca), lRel[k]>0.5);
       let rawDist = lDist[k]; let isBody = select(rawDist <= bodyRange, (lDepth[k]-1.0) <= bodyRange, lDepth[k] > 0.5);   // D3: po głębokości drzewa jak off/kolonia
@@ -5251,9 +5257,11 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32)->vec4f{
   // ── COLONY: use pre-sorted per-layer buffer (or OFF: natural order) ──
   } else {
     let baseOffset = select(preset.offset, layerIndex * ${MAX_SAMPLES}u, brownMode == 1);
+    let depthCap = lp.migrate.x;   // PRÓG GŁĘBOKOŚCI (iter059) — patrz tryb individual; tu skip w pętli eval
     for(var k:u32=0u; k<n; k=k+1u){
       var ss = sensorSamples[preset.offset+k];
       if (brownMode == 1) { ss = brownSensors[baseOffset+k]; }
+      if(depthCap > 0.5 && ss.nodeDepth > 0.5 && (ss.nodeDepth - 1.0) >= depthCap){ continue; }
       let ang=ss.angle; let aa=abs(ang);
       if(aa>0.0001&&aa<fallbackAngle){ fallbackAngle=aa; }
       let ca=cos(ang); let sa=sin(ang);
@@ -5276,8 +5284,10 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32)->vec4f{
     let gdir = gv / gvl;
     var bestAlign = -2.0;
     var goalDir = hd;
+    let depthCapG = lp.migrate.x;   // PRÓG GŁĘBOKOŚCI (iter059) — spójnie z czuciem: odcięte czujniki nie konkurują o cel
     for(var k:u32=0u; k<n; k=k+1u){
       let ss = sensorSamples[preset.offset + k];
+      if(depthCapG > 0.5 && ss.nodeDepth > 0.5 && (ss.nodeDepth - 1.0) >= depthCapG){ continue; }
       let ca = cos(ss.angle); let sa = sin(ss.angle);
       let dir = select(vec2f(ca,sa), vec2f(hd.x*ca-hd.y*sa, hd.x*sa+hd.y*ca), ss.relative>0.5);
       let align = dot(dir, gdir);
@@ -7482,6 +7492,15 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
              note:'minimalny signal sensora żeby uznać że "coś tam jest"; 0=off (zawsze reaguj). Góra >100 i tak martwa (signal mały) — max ucięty do 150.' },
     fmt:v=>v===0?'OFF':String(v),
     get:()=>g().body.threshold||0, set:v=>{g().body.threshold=v; layersDirty=true; writeLayerData(false);}});
+
+  // PRÓG GŁĘBOKOŚCI (iter059) — czuj tylko górne N poziomów drzewa przy DECYZJI; forma renderuje się pełna.
+  // Optymalizacja: mniej czujników w pętli; dla Browna indywidualnego tnie też SORT (prune PRZED sortem).
+  regParam({id:`gaz${gi}.czucie.progGlebokosci`,label:'Próg głębokości',type:'number',min:0,max:6,step:1,
+    unit:'integer',
+    limits:{ logical:{min:0,max:6}, technical:{min:0,max:6},
+             note:'czuj tylko górne N poziomów drzewa przy decyzji (render pełny). 0=off. Tnie koszt — zwł. SORT Browna indywidualnego. Powyżej głębokości formy = bez efektu.' },
+    fmt:v=>v===0?'OFF':String(v),
+    get:()=>g().body.senseDepthCap||0, set:v=>{g().body.senseDepthCap=clamp(Math.round(v),0,6); layersDirty=true; writeLayerData(false);}});
 
   regParam({id:`gaz${gi}.decyzja.kierunekCzasu`,label:'Kierunek czasu',type:'list',
     unit:'list',
@@ -11777,6 +11796,7 @@ function drawGasPanel(ui){
     ui.row(`gaz${gi}.czucie.wagaSladu`,    REG.params[`gaz${gi}.czucie.wagaSladu`]);
     ui.row(`gaz${gi}.czucie.trybSladu`, REG.params[`gaz${gi}.czucie.trybSladu`]);
     ui.row(`gaz${gi}.czucie.czujnikZera`, REG.params[`gaz${gi}.czucie.czujnikZera`]);
+    ui.row(`gaz${gi}.czucie.progGlebokosci`, REG.params[`gaz${gi}.czucie.progGlebokosci`]); // próg głębokości (iter059) — tnie koszt, zwł. sort Browna
     // Brown per-gaz (iter046) — dyscyplina percepcji + próg, który ją uruchamia
     ui.row(`gaz${gi}.czucie.brownMode`,   REG.params[`gaz${gi}.czucie.brownMode`]);
     if((simState.gases[gi].sampler.brownMode||'off') !== 'off'){
