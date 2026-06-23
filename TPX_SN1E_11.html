@@ -9031,6 +9031,40 @@ class LabUI {
     this.y += this.rowH * 0.8 + this.gap;
   }
 
+  // ── NOTE — wieloliniowy readonly tekst (opisy grup, limity itp.) (iter076) ──
+  // opts: { color, mono, accent (kolor paska z lewej) }. Word-wrap do szerokości panelu, \n = twardy łam.
+  note(text, opts = {}){
+    const ctx = this.ctx, { p, gap } = this;
+    const w = this.W - p*2, padX = 8, padY = 6;
+    const fontPx = opts.mono ? 11 : 12;
+    const accW = opts.accent ? 3 : 0;
+    const innerW = w - padX*2 - accW;
+    const font = opts.mono ? `${fontPx}px "JetBrains Mono",monospace` : `${fontPx}px "Inter",system-ui,sans-serif`;
+    const lineH = fontPx + 5;
+    ctx.font = font;
+    // word-wrap
+    const lines = [];
+    for(const para of String(text).split('\n')){
+      if(para === ''){ lines.push(''); continue; }
+      let cur = '';
+      for(const word of para.split(' ')){
+        const test = cur ? cur + ' ' + word : word;
+        if(ctx.measureText(test).width > innerW && cur){ lines.push(cur); cur = word; }
+        else cur = test;
+      }
+      lines.push(cur);
+    }
+    const boxH = padY*2 + Math.max(1, lines.length)*lineH;
+    ctx.fillStyle = UI_COLORS.blockHover || 'rgba(127,127,127,0.06)';
+    ctx.beginPath(); ctx.roundRect(p, this.y, w, boxH, 4); ctx.fill();
+    if(opts.accent){ ctx.fillStyle = opts.accent; ctx.beginPath(); ctx.roundRect(p, this.y+2, accW, boxH-4, 1); ctx.fill(); }
+    ctx.fillStyle = opts.color || this.T.dim;
+    ctx.font = font; ctx.textAlign = 'left';
+    let ty = this.y + padY + fontPx;
+    for(const ln of lines){ ctx.fillText(ln, p + padX + accW, ty); ty += lineH; }
+    this.y += boxH + gap;
+  }
+
   section(id, label, color){
     const col = color || this.T.acc;
     const isOpen = this.sectionOpen[id] !== false;
@@ -14331,6 +14365,7 @@ function drawSimBar(ui){
 // Przegląd (iter073): puls całości na górze — globalnie + mini-lista WSZYSTKICH gazów (klik=wybór).
 function drawObservationOverview(ui){
   if(!ui.section('obs.przeglad', 'Przegląd', UI_COLORS.simulator)) return;
+  ui.note('Puls całości: wszystkie gazy naraz + tempo silnika. Klik gaz na liście = wybór do szczegółów niżej.', { accent: UI_COLORS.simulator });   // demo komponentu note (iter076)
   const L = simState.layerCount|0;
   const total = getTotalParticles();
   ui.display('Gazy · obsada', `${L}  ·  ${total.toLocaleString('pl-PL')} cząstek`);
