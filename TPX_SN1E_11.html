@@ -1751,7 +1751,7 @@ function applyFunctionDNA(expr, gasIdx=selectedLayer, size=DNA_RES){
 
 const amandaGPU = { readPending: false, lastOut: null, pending: null, copyScheduled: false, dnaChangedAt: new Array(MAX_LAYERS).fill(0), lastChangeStep: new Array(MAX_LAYERS).fill(0) };
 let trailSampler, trailTextures = [], trailViews = [];
-let computePipeline, pointPipeline, pointPipelineWhite, fadePipeline, displayPipeline;
+let computePipeline, pointPipeline, pointPipelineWhite, fadePipeline, displayPipeline, antybabaPipeline;
 let treeLinePipeline = null;   // ŚN1E TPX render linii (aktywny wariant blendu)
 let treePointPipeline = null;  // ŚN1E TPX render punktów
 let treeLinePipelines = null;  // [Alpha, Additive, Multiply] line variants
@@ -6181,15 +6181,18 @@ fn fsFade(in:FSOut) -> @location(0) vec4f {
   let f = sim.trailFade;
   // fade toward bgColor — works for any background
   // formula: bg + (c - bg) * f  →  when f=1 no change, f=0 → pure bg
-  var faded = bg + (c.rgb - bg) * f;
-  // ANTYBABAJAGA (iter066): gumka śladu pod kursorem — wygasza ślad do tła w kole o promieniu antybabaR.
-  // Bez śladu sensory czują 0/NIC → gaz wraca do czystego DNA. Efekt obserwatora à rebours.
-  if(sim.antybabaOn > 0.5){
-    let d = distance(in.uv, vec2f(sim.antybabaX, sim.antybabaY));
-    let kill = 1.0 - smoothstep(sim.antybabaR * 0.6, sim.antybabaR, d);   // 1 w środku, 0 na zewnątrz, miękka krawędź
-    faded = mix(faded, bg, kill);
-  }
+  let faded = bg + (c.rgb - bg) * f;
   return vec4f(clamp(faded, vec3f(0.0), vec3f(1.0)), 1.0);
+}
+// ANTYBABAJAGA (iter069): wlewa koło TŁA do trailu PO malowaniu cząstek (alpha=kill, blend).
+// Twarda dziura → ślad realnie znika (gaz czuje 0). Nie czyta tekstury → bez ping-pong.
+@fragment
+fn fsAntybaba(in:FSOut) -> @location(0) vec4f {
+  if(sim.antybabaOn < 0.5){ discard; }
+  let d = distance(in.uv, vec2f(sim.antybabaX, sim.antybabaY));
+  let kill = 1.0 - smoothstep(sim.antybabaR * 0.55, sim.antybabaR, d);
+  if(kill <= 0.003){ discard; }
+  return vec4f(sim.bgR, sim.bgG, sim.bgB, kill);
 }
 @fragment
 fn fsDisplay(in:FSOut) -> @location(0) vec4f {
@@ -15300,6 +15303,18 @@ async function init(){
     fragment:{module:fullscreenModule, entryPoint:'fsFade', targets:[{format:TRAIL_FORMAT}]},
     primitive:{topology:'triangle-list'}
   });
+  // Antybabajaga (iter069): wlewa koło tła do trailu PO cząstkach. Alpha-blend (kill=krycie). Reużywa fullscreenBGL → fadeBindGroups.
+  antybabaPipeline = device.createRenderPipeline({
+    layout: device.createPipelineLayout({bindGroupLayouts:[fullscreenBGL]}),
+    vertex:{module:fullscreenModule, entryPoint:'vsFullscreen'},
+    fragment:{module:fullscreenModule, entryPoint:'fsAntybaba', targets:[{format:TRAIL_FORMAT,
+      blend:{
+        color:{srcFactor:'src-alpha', dstFactor:'one-minus-src-alpha', operation:'add'},
+        alpha:{srcFactor:'zero',      dstFactor:'one',                 operation:'add'}
+      }
+    }]},
+    primitive:{topology:'triangle-list'}
+  });
   displayPipeline = device.createRenderPipeline({
     layout: device.createPipelineLayout({bindGroupLayouts:[fullscreenBGL]}),
     vertex:{module:fullscreenModule, entryPoint:'vsFullscreen'},
@@ -15570,6 +15585,15 @@ function frame(t){
         trailPass.draw(6, particleCount, 0, 0);
       }
       trailPass.end();
+      // Antybabajaga (iter069): wlej koło TŁA do świeżo namalowanego trailu (PO cząstkach) → twarda dziura,
+      // ślad realnie znika (następna klatka sensory czytają 0 → gaz pure-DNA). Self-gated też w shaderze (antybabaOn).
+      if(simState.antybaba && simState.antybaba.on && _abMouse && antybabaPipeline){
+        const abPass = encoder.beginRenderPass({colorAttachments:[{view:trailViews[writeTrailIndex], loadOp:'load', storeOp:'store'}]});
+        abPass.setPipeline(antybabaPipeline);
+        abPass.setBindGroup(0, fadeBindGroups[currentRead]);
+        abPass.draw(3,1,0,0);
+        abPass.end();
+      }
       currentRead = writeTrailIndex;
     }
     const view = context.getCurrentTexture().createView();
