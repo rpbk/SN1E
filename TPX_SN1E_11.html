@@ -9938,7 +9938,7 @@ class LabUI {
     const col = color || this.T.acc;
     const span = Math.max(1e-6, dmax - dmin);
     const now = stat.mean ?? stat.now ?? 0;
-    const labelW = 80, numW = 34;
+    const labelW = 80, numW = 38;
     const minX = p + labelW, nowX = minX + numW, maxX = nowX + numW;
     const sparkX = maxX + numW + gap;
     const sparkW = (p + W - p*2) - sparkX - 2;
@@ -9947,7 +9947,7 @@ class LabUI {
     ctx.textAlign = 'left';
     ctx.fillText(tx(String(label)).substring(0,11), p + 4, y + 16);
     const fmt = v => Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(2);
-    ctx.font = '9px "JetBrains Mono",monospace';
+    ctx.font = '11px "JetBrains Mono",monospace';   // normalny font (iter075, było 9px)
     ctx.textAlign = 'right';
     ctx.fillStyle = this.T.dim;  ctx.fillText(fmt(stat.min), minX + numW - 3, y + 16);
     ctx.fillStyle = col;         ctx.fillText(fmt(now),      nowX + numW - 3, y + 16);
@@ -11932,27 +11932,10 @@ function drawParticlesPanel(ui){
     return;
   }
 
-  const n = obs.length;
-  const ctx = ui.ctx;
-  const p = ui.p;
-  const tw = Math.floor((ui.W - p*2) / n);
-  const th = 22;
-  for(let i = 0; i < n; i++){
-    const txx = p + i*tw;
-    const col = obs[i].color || '#fff';
-    const active = i === selectedObserved;
-    const hov = ui.isHov(txx, ui.y, tw-2, th);
-    if(hov && Input.click && !ui.dropdown) selectedObserved = i;
-    ctx.fillStyle = active ? col : (hov ? col+'55' : col+'22');
-    ctx.fillRect(txx, ui.y, tw-2, th);
-    if(active){ ctx.strokeStyle=col; ctx.lineWidth=1; ctx.strokeRect(txx,ui.y,tw-2,th); }
-    ctx.fillStyle = active ? '#000' : col;
-    ctx.font=(active?'bold ':'')+'11px "Inter",system-ui,sans-serif';
-    ctx.textAlign='center';
-    ctx.fillText('C'+(i+1), txx+(tw-2)/2, ui.y+14);
-    ctx.textAlign='left';
-  }
-  ui.y += th + 6;
+  // Lista śledzonych cząstek (iter075) — reuse ui.list (jak Gazy/Cele): swatch + C{i} + indeks
+  const obsRows = obs.map((o,i)=>({ color: o.color || '#fff', label: 'C'+i, value: (o.idx!=null?'#'+o.idx:'') }));
+  const _obsRes = ui.list(obsRows, { selected: selectedObserved });
+  if(_obsRes.sel != null) selectedObserved = _obsRes.sel;
 
   if(selectedObserved >= obs.length) selectedObserved = Math.max(0, obs.length - 1);
   const op = obs[selectedObserved];
