@@ -14343,7 +14343,30 @@ function drawSimBar(ui){
 // Każdy z tych paneli to wrapper który po kolei woła starsze drawXyzPanel jako
 // sekcje. Infrastruktura WinManager/UI niezmieniona — tylko mniej okien.
 
+// Przegląd (iter073): puls całości na górze — globalnie + mini-lista WSZYSTKICH gazów (klik=wybór).
+function drawObservationOverview(ui){
+  if(!ui.section('obs.przeglad', 'Przegląd', UI_COLORS.simulator)) return;
+  const L = simState.layerCount|0;
+  const total = getTotalParticles();
+  ui.display('Gazy · obsada', `${L}  ·  ${total.toLocaleString('pl-PL')} cząstek`);
+  const tgt = debugStats.simTarget || 60;
+  const simOk = (debugStats.simFps||0) >= tgt*0.9;
+  ui.display('Tempo', simState.paused ? 'pauza' : `${Math.round(debugStats.fps||0)} fps  ${simOk?'✓ wyrabia':'⚠ nie wyrabia'}`);
+  // mini-lista gazów (reuse ui.list jak Lista gazów): kolor + GAS N + % obsady · głos TAK%
+  const rows = [];
+  for(let gi=0; gi<L; gi++){
+    const g = simState.gases[gi];
+    const cnt = getGasParticleCount(gi);
+    const pct = total>0 ? Math.round(cnt/total*100) : 0;
+    const vr = _voteRatios[gi];
+    const vote = vr ? `${Math.round(vr.ratio*100)}%` : '–';
+    rows.push({ color: g?.color, label: 'GAS '+gi, value: `${pct}% · gł ${vote}` });
+  }
+  const res = ui.list(rows, { selected: selectedLayer });
+  if(res.sel != null){ selectedLayer = res.sel; renderUI(); }
+}
 function drawObservationPanel(ui){
+  drawObservationOverview(ui); // sekcja 'Przegląd' (iter073)
   drawAnalyticsPanel(ui);   // sekcja 'Obserwacja gazu'
   drawParticlesPanel(ui);   // sekcja 'Obserwacja cząstki'
   drawDebugPanel(ui);       // sekcja 'Obserwacja symulacji' → System
