@@ -3904,6 +3904,7 @@ function getVoteRatio(gi){
 let anaSampleBuf = null, anaSamplePend = false, anaSampleTick = 0;
 const ANA_SAMPLE_N = 8192, ANA_SAMPLE_INTERVAL = 8;
 let _gasAnalytics = {};   // {gi: {count, params:{energia:{min,max,mean}, ...}}}
+let anaFilled = 0;        // ile wpisów realnie wypełniono w anaSampleBuf (per-gaz budżet, iter072)
 const ANA_FIELDS = [
   {key:'energia',   off:8,  norm:false},
   {key:'wiek',      off:9,  norm:false},
@@ -3924,12 +3925,24 @@ function anaSampleSchedule(encoder){
   if(!anaSampleBuf || anaSamplePend || anaSampleBuf.mapState !== 'unmapped') return;
   if((++anaSampleTick % ANA_SAMPLE_INTERVAL) !== 0) return;
   const stride = PARTICLE_FLOATS * 4;
-  const step = Math.max(1, Math.floor(particleCount / ANA_SAMPLE_N));
-  const n = Math.min(ANA_SAMPLE_N, particleCount);
-  for(let i = 0; i < n; i++){
-    const pIdx = Math.min((i * step) % particleCount, particleCount - 1);
-    encoder.copyBufferToBuffer(particleBuffer, pIdx * stride, anaSampleBuf, i * stride, stride);
+  // PER-GAZ (iter072): każdy aktywny gaz dostaje równy budżet próbek z WŁASNEGO zakresu indeksów
+  // (bufor = bloki per-gaz po kolei). Gwarantuje statystyki dla KAŻDEGO gazu, nie tylko dużego/gazu 0.
+  const L = Math.max(1, simState.layerCount|0);
+  const perGasBudget = Math.max(1, Math.floor(ANA_SAMPLE_N / L));
+  let dst = 0;        // pozycja w buforze próbek
+  let offset = 0;     // start bloku bieżącego gazu w buforze cząstek
+  for(let g = 0; g < L && dst < ANA_SAMPLE_N && offset < particleCount; g++){
+    const gc = Math.max(0, getGasParticleCount(g));
+    const take = Math.min(perGasBudget, gc, ANA_SAMPLE_N - dst);
+    const gStep = Math.max(1, Math.floor(gc / Math.max(1, take)));
+    for(let k = 0; k < take; k++){
+      const pIdx = Math.min(offset + k * gStep, offset + gc - 1, particleCount - 1);
+      encoder.copyBufferToBuffer(particleBuffer, pIdx * stride, anaSampleBuf, dst * stride, stride);
+      dst++;
+    }
+    offset += gc;
   }
+  anaFilled = dst;
   anaSamplePend = true;
 }
 function anaSampleMapAsync(){
@@ -3938,7 +3951,7 @@ function anaSampleMapAsync(){
   anaSampleBuf.mapAsync(GPUMapMode.READ).then(()=>{
     const raw = new Float32Array(anaSampleBuf.getMappedRange().slice(0));
     anaSampleBuf.unmap();
-    const n = Math.floor(raw.length / PARTICLE_FLOATS);
+    const n = Math.min(anaFilled || 0, Math.floor(raw.length / PARTICLE_FLOATS));   // tylko realnie wypełnione (iter072)
     const acc = {};
     for(let i = 0; i < n; i++){
       const base = i * PARTICLE_FLOATS;
@@ -12158,7 +12171,7 @@ function drawAnalyticsPanel(ui){
       ui.label('Panel liczy statystyki gdy otwarty');
       return;
     }
-    ui.display('Cząstek (próbka)', `~${Math.round(a.count/ANA_SAMPLE_N*particleCount).toLocaleString()}`);
+    ui.display('Cząstek', `${getGasParticleCount(gi).toLocaleString()}  ·  ${a.count} próbek`);
     const vr = _voteRatios[gi];
     if(vr) ui.display('Głos TAK', `${(vr.ratio*100).toFixed(0)}%`);
     for(const k of ['energia','wiek','charakter','niepokoj','predkosc','pamiec','glos']){
