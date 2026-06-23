@@ -14385,8 +14385,51 @@ function drawObservationOverview(ui){
   const res = ui.list(rows, { selected: selectedLayer });
   if(res.sel != null){ selectedLayer = res.sel; renderUI(); }
 }
+// Kalkulator kosztu (iter077) — szacowane ALU/cząstkę z PARAMETRÓW (nie instrumentuje simu).
+// Model: baza + czujniki×perSensor + cele×2 wołania + aktywne reguły. Brown wycięty (iter062) → bez sortu n².
+// Sufit cząstek = bufor GPU/API (twardy, z urządzenia); budżet ALU = moc GPU, ujawniana przez fps „wyrabia".
+function drawCostCalculator(ui){
+  if(!ui.section('obs.koszt', 'Kalkulator kosztu', UI_COLORS.negative)) return;
+  const L = simState.layerCount|0;
+  const total = getTotalParticles();
+  const goalsON = (simState.goals?.length) || 0;
+  const rulesON = (simState.rules||[]).filter(r=>r && r.on && (r.action|0) > 0).length;
+  let weightedALU = 0, maxSensors = 0;
+  for(let gi=0; gi<L; gi++){
+    const g = simState.gases[gi]; if(!g) continue;
+    const depth = (g.sampler?.tree?.depth) ?? 0;
+    const cap = g.body?.senseDepthCap || 0;                 // próg głębokości tnie czujniki
+    const effDepth = cap > 0 ? Math.min(depth, cap-1) : depth;
+    const sensors = Math.max(1, Math.pow(2, effDepth+1) - 1);
+    maxSensors = Math.max(maxSensors, sensors);
+    const perSensor = ((g.field?.source||0) >= 1) ? 28 : 18; // funkcja/bitmapa = textureLoad (drożej)
+    const gasALU = 50 + sensors*perSensor + goalsON*2*10 + rulesON*20;
+    weightedALU += gasALU * getGasParticleCount(gi);
+  }
+  const avgALU = total > 0 ? weightedALU/total : 0;
+  const totalALU = weightedALU;     // = avgALU × total
+  const fmtALU = v => v>=1e9 ? (v/1e9).toFixed(1)+' mld' : v>=1e6 ? (v/1e6).toFixed(1)+' mln' : v>=1e3 ? (v/1e3).toFixed(0)+' tys' : Math.round(v)+'';
+  const maxP = getMaxParticlesByApi();
+  const partPct = Math.round(total/Math.max(1,maxP)*100);
+  const simOk = !simState.paused && (debugStats.simFps||0) >= (debugStats.simTarget||60)*0.9;
+
+  ui.display('Koszt / cząstkę', `~${Math.round(avgALU)} ALU`);
+  ui.display('Koszt / klatkę', `~${fmtALU(totalALU)} ALU`);
+  ui.display('Sufit cząstek', `${total.toLocaleString('pl-PL')} / ${maxP.toLocaleString('pl-PL')}  (${partPct}%)`,
+             partPct>90 ? UI_COLORS.negative : UI_COLORS.text);
+  ui.display('Czujniki (max)', `${maxSensors}  ·  cele ${goalsON} · reguły ${rulesON}`);
+  ui.display('Budżet GPU', simState.paused ? 'pauza' : (simOk ? '✓ wyrabia (jest zapas)' : '⚠ nie wyrabia (przeciążony)'),
+             simState.paused ? UI_COLORS.text : (simOk ? UI_COLORS.positive : UI_COLORS.negative));
+  ui.note(
+    'Z czego wynikają limity:\n'+
+    '• Sufit cząstek — twardy, z bufora GPU / API urządzenia (max ' + maxP.toLocaleString('pl-PL') + ', WG ' + WORKGROUP + ').\n'+
+    '• ALU = elementarna operacja GPU. Koszt/klatkę = ALU/cząstkę × cząstki. Czy się mieści, mówi fps (jeśli „nie wyrabia" — przekraczasz moc GPU).\n'+
+    '• Sterowniki kosztu: głębokość drzewa (czujniki = 2^(głęb+1)−1, dominują), liczba celów (×2 wołania), aktywne reguły, źródło pola (funkcja/bitmapa drożej). Próg głębokości tnie czujniki.',
+    { accent: UI_COLORS.negative });
+}
 function drawObservationPanel(ui){
   drawObservationOverview(ui); // sekcja 'Przegląd' (iter073)
+  drawCostCalculator(ui);      // sekcja 'Kalkulator kosztu' (iter077)
   drawAnalyticsPanel(ui);   // sekcja 'Obserwacja gazu'
   drawParticlesPanel(ui);   // sekcja 'Obserwacja cząstki'
   drawDebugPanel(ui);       // sekcja 'Obserwacja symulacji' → System
