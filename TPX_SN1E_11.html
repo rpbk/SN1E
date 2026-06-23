@@ -298,7 +298,7 @@ function createDefaultGas(index){
       selfBias: 0.5,      // UI: +0.50
       otherBias: -0.2,    // UI: -0.20
       emptyBias: 0.0,
-      normalizeDna: false,
+      normalizeDna: true,   // DOMYŚLNIE ON (iter064): pole → [−1,+1], sygnał przewidywalny (nie pływa z głębokością/bitami); przester z Skali napięć
       forwardBias: 0,       // „trzymaj przód" (iter062, zastąpił brownMode/brownFirst): 0=najsilniejszy sygnał gdziekolwiek; >0=wol gałęzie przed nosem
       tree: {
         depth: 3,            // czujemy 15 węzłów (głębiej niż widzimy — to się opłaca)
@@ -7229,7 +7229,7 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     set:v=>{g().sampler.wDna=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
   regParam({id:`gaz${gi}.czucie.normalizujDna`,label:'Normalizuj DNA',type:'list',opts:['OFF · surowy','ON · [-1,+1]'],
     unit:'switch',
-    limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'OFF: signal raw, ON: znormalizowany do [-1,+1]' },
+    limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'DOMYŚLNIE ON (iter064): pole [-1,+1] → sygnał przewidywalny. OFF=surowy (skaluje się z bitami pola). Przester rób Skalą napięć, nie tu.' },
     get:()=>(g().sampler.normalizeDna) ? 1 : 0,
     set:v=>{ g().sampler.normalizeDna=!!v; layersDirty=true; writeLayerData(false); }});
   // wTrail jak wDna: gain×100, GPU=wTrail/100. Suwak 1:1.
@@ -7249,10 +7249,10 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'jak reagować gdy signal sensora = 0' },
     get:()=>g().sampler.zeroSense==='inertia'?1:0,set:v=>{g().sampler.zeroSense=v?'inertia':'raw'; layersDirty=true; writeLayerData(false); renderUI();}});
   // ── TRZYMAJ PRZÓD (iter062) — zastąpił Browna (relikt po dowolnych czułkach; drzewo robi to kształtem) ──
-  regParam({id:`gaz${gi}.czucie.trzymajPrzodu`,label:'Trzymaj przód',type:'number',min:0,max:30,step:0.5,
+  regParam({id:`gaz${gi}.czucie.trzymajPrzodu`,label:'Trzymaj przód',type:'number',min:0,max:3,step:0.1,
     unit:'bias',
-    limits:{ logical:{min:0,max:20}, technical:{min:0,max:30},
-             note:'premia za gałęzie przed nosem: 0=idź gdzie sygnał najsilniejszy (obojętnie kąt); >0=wol kierunek ruchu, im wyżej tym uparciej przed siebie. Kara = wartość·|kąt od headingu|.' },
+    limits:{ logical:{min:0,max:2}, technical:{min:0,max:3},
+             note:'premia za gałęzie przed nosem: 0=idź gdzie sygnał najsilniejszy (obojętnie kąt); >0=wol kierunek ruchu, im wyżej tym uparciej przed siebie. Kara = wartość·|kąt od headingu|. Skala dopasowana do pola znormalizowanego [−1,1] (iter064).' },
     fmt:v=>v===0?'OFF':v.toFixed(1),
     get:()=>g().sampler.forwardBias||0,
     set:v=>{ g().sampler.forwardBias=Math.max(0,v); layersDirty=true; writeLayerData(false); renderUI(); }});
@@ -15310,7 +15310,8 @@ function _randomizeGasCore(i){
     applyLifePreset(g, LIFE_PRESETS[(_rng()*LIFE_PRESETS.length)|0].id);
     g.life.spawnRate = Math.round(g.life.spawnRate * 1000) / 1000;
     g.body.bodyRange = Math.floor(_rng() * 121);
-    g.sampler.forwardBias = _rng() > 0.5 ? 0 : Math.round(_rng() * 40) / 2;   // „trzymaj przód" (iter062): 50% off, reszta 0-20
+    g.sampler.forwardBias = _rng() > 0.5 ? 0 : Math.round(_rng() * 25) / 10;   // „trzymaj przód" (iter064): 50% off, reszta 0-2.5
+    g.sampler.normalizeDna = true;   // domyślnie znormalizowane (iter064)
     g.motion.speed = Math.round(20 + _rng() * 280);
     g.body.ageFade = _rng() > 0.6 ? 0 : Math.round((_rng()*2-1) * 80) / 100;
     // Nowe parametry cząstki
