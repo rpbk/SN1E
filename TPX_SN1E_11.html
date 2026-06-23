@@ -168,7 +168,7 @@ canvas#uiCanvas{
       font-family:inherit;
       font-size:14px;
       caret-color:#22c55e;
-    " placeholder="USTAW GAZ 1 JA +0.55 · ? aktywne · ?? wszystkie · ??? manual · EKSPORT zapis · CZYŚĆ">
+    " placeholder="USTAW GAZ 0 JA +0.55 · ? aktywne · ?? wszystkie · ??? manual · EKSPORT zapis · CZYŚĆ">
     <div id="qcSuggest" style="
       position:absolute;
       bottom:42px;
@@ -1550,7 +1550,7 @@ function loadDnaBitmapToGas(gasIdx){
       const g = simState.gases[gasIdx];
       if(g){ g.field.source = 2; }
       layersDirty = true; writeLayerData(false);
-      setStatus(`Bitmapa DNA · gaz ${gasIdx+1}`);
+      setStatus(`Bitmapa DNA · gaz ${gasIdx}`);
       URL.revokeObjectURL(url); renderUI();
     };
     img.src = url;
@@ -1570,7 +1570,7 @@ function loadDnaIconToGas(gasIdx, iconKey, name){
   const g = simState.gases[gasIdx];
   if(g){ g.field.source = 2; }
   layersDirty = true; writeLayerData(false);
-  setStatus(`Bitmapa DNA · gaz ${gasIdx+1}`); renderUI();
+  setStatus(`Bitmapa DNA · gaz ${gasIdx}`); renderUI();
 }
 
 function clearBitmap(){
@@ -1745,7 +1745,7 @@ function applyFunctionDNA(expr, gasIdx=selectedLayer, size=DNA_RES){
   if(g){ g.field.source = 1; g.field.fnExpr = expr; }
   layersDirty = true; writeLayerData(false);
   if(typeof updateSensorViz === 'function') updateSensorViz();
-  setStatus(`Funkcja DNA · gaz ${gasIdx+1} · ${expr.slice(0,32)}`);
+  setStatus(`Funkcja DNA · gaz ${gasIdx} · ${expr.slice(0,32)}`);
   return true;
 }
 
@@ -8293,7 +8293,7 @@ function _paramCommandPath(paramId){
   const gMatch = paramId.match(/^gaz(\d+)\.(.+)$/);
   const alias = _paramHumanAlias(paramId);
   if(gMatch && alias !== paramId){
-    return `GAZ ${(+gMatch[1])+1} ${alias}`;
+    return `GAZ ${+gMatch[1]} ${alias}`;   // 0-based jak silnik (iter074)
   }
   return alias;
 }
@@ -11728,7 +11728,7 @@ function drawGasListPanel(ui){
       _logBibliaEvent({ raw: 'DODAJ', source: 'INTERFACE' });
     } else if (action === 1) {
       duplicateSelectedGas();
-      _logBibliaEvent({ raw: `DUPLIKUJ GAZ ${selectedLayer + 1}`, source: 'INTERFACE' });
+      _logBibliaEvent({ raw: `DUPLIKUJ GAZ ${selectedLayer}`, source: 'INTERFACE' });
     } else if (action === 2) {
       const _gi = selectedLayer;
       removeSelectedGas();
@@ -11772,7 +11772,7 @@ function drawGasPanel(ui){
       document.body.removeChild(ta);
     } else if(_phAct===1){
       const _t = window.prompt('Wklej kod POLSKIHEX (cały gaz):', '');
-      if(_t && _t.trim()){ polskiToGaz(_t.trim(), gi); renderUI(); updateSensorViz(); setStatus('POLSKIHEX wklejony → gaz '+(gi+1)); }
+      if(_t && _t.trim()){ polskiToGaz(_t.trim(), gi); renderUI(); updateSensorViz(); setStatus('POLSKIHEX wklejony → gaz '+gi); }
     }
   }
   // ── POLE — źródło DNA, koord (tylko OPMAP), reguła/bity ────────────────
@@ -12043,7 +12043,7 @@ function drawGoalsPanel(ui){
   const goalRows = goals.map((gl,i)=>{
     const dots = [];
     for(let l=0; l<simState.layerCount; l++){ if((gl.w && gl.w[l]) ? gl.w[l] !== 0 : false) dots.push(simState.gases[l]?.color || '#888'); }
-    return { label:'CEL '+(i+1), dots, value: dots.length ? dots.length+' gaz' : 'neutralny' };
+    return { label:'CEL '+i, dots, value: dots.length ? dots.length+' gaz' : 'neutralny' };
   });
   const _glRes = ui.list(goalRows, { selected: selectedGoal });
   if(_glRes.sel != null) selectedGoal = _glRes.sel;
@@ -12107,7 +12107,7 @@ function drawRulesPanel(ui){
     const live = r.on && r.action > 0;
     const dots = [];
     for(let l=0; l<simState.layerCount; l++){ if(r.gases & (1<<l)) dots.push(simState.gases[l]?.color || '#888'); }
-    return { label:'R'+(i+1), dots, value: live && act ? act.label : (r.on ? 'pusta' : 'wył.') };
+    return { label:'R'+i, dots, value: live && act ? act.label : (r.on ? 'pusta' : 'wył.') };
   });
   const _rRes = ui.list(ruleRows, { selected: selectedRule, rowH: 28 });
   if(_rRes.sel != null) selectedRule = _rRes.sel;
@@ -12167,8 +12167,10 @@ function drawAnalyticsPanel(ui){
   if(ui.section('ana.gaz', 'Obserwacja gazu', gasColor)){
     ui.display('Gaz', `Gaz ${gi}`, gasColor);
     if(!a || a.count === 0){
-      ui.display('Status', winManager.get('analytics')?.visible ? 'próbkuję…' : '—');
-      ui.label('Panel liczy statystyki gdy otwarty');
+      const visible = winManager.get('analytics')?.visible;
+      const hasParticles = getGasParticleCount(gi) > 0;
+      ui.display('Status', !visible ? 'okno zamknięte' : (hasParticles ? 'czekam na próbki…' : 'gaz pusty (0 cząstek)'));
+      ui.label(visible ? 'Statystyki pojawią się za chwilę' : 'Otwórz okno → panel liczy statystyki');
       return;
     }
     ui.display('Cząstek', `${getGasParticleCount(gi).toLocaleString()}  ·  ${a.count} próbek`);
@@ -12185,7 +12187,7 @@ function drawAnalyticsPanel(ui){
 
 // ── Panel Debug — live stats ─────────────────────────────────────────
 function drawDebugPanel(ui){
-  if(ui.section('dbg.sys', 'Obserwacja symulacji', ui.T.acc)){
+  if(ui.section('dbg.sys', 'System', ui.T.acc)){
     ui.display('Stan', simState.paused ? 'Pauza' : 'Gra', simState.paused ? UI_COLORS.negative : UI_COLORS.positive);
     ui.display('Cząstki',   debugStats.particles);
     ui.display('FPS · ms',  debugStats.fps + ' fps · ' + debugStats.ms + ' ms');
@@ -13235,16 +13237,16 @@ function termExecute(rawLine) {
   // POLSKIHEX <kod> [GAZ n]      → wczytaj kod do gazu
   if (tokens[0] === 'POLSKIHEX' || tokens[0] === 'PHEX') {
     const gIdx = tokens.indexOf('GAZ');
-    const gi = gIdx >= 0 ? clamp((parseInt(tokens[gIdx+1],10)||1) - 1, 0, simState.layerCount-1) : selectedLayer;
+    const gi = gIdx >= 0 ? clamp((parseInt(tokens[gIdx+1],10)||0), 0, simState.layerCount-1) : selectedLayer;  // 0-based (iter074)
     const codeTok = tokens.slice(1).find(t => t !== 'GAZ' && t.length > 4 && [...t].every(c => POLSKIHEX_IDX[c] != null));
     if (codeTok) {
       polskiToGaz(codeTok, gi);
       renderUI(); updateSensorViz();
-      termPush(`✓ POLSKIHEX → gaz ${gi+1} (${codeTok.length} liter wczytane)`, 'ok');
+      termPush(`✓ POLSKIHEX → gaz ${gi} (${codeTok.length} liter wczytane)`, 'ok');
     } else {
       const ids = gasParamIds(gi);
       const code = regDumpToPolski(ids);
-      termPush(`gaz ${gi+1} = ${code}`, 'ok');
+      termPush(`gaz ${gi} = ${code}`, 'ok');
       termPush(`  ${ids.length} params · ${regDumpBitLen(ids)} bitów · ${code.length} liter`, 'ok');
     }
     _termDone(); return;
@@ -13321,7 +13323,7 @@ function termExecute(rawLine) {
       simState.goals.push(createDefaultGoal(Number.isFinite(x)?x:0.5, Number.isFinite(y)?y:0.5));
       selectedGoal = simState.goals.length - 1;
       writeGoalData(); renderOverlay();
-      termPush(`✓ CEL dodany → G${simState.goals.length}`, 'ok');
+      termPush(`✓ CEL dodany → G${simState.goals.length - 1}`, 'ok');
       _termDone(); return;
     }
     if (t[1] === 'SIŁA' || t[1] === 'SILA' || t[1] === 'STRENGTH') {
@@ -13408,11 +13410,11 @@ function termExecute(rawLine) {
       const _srcGi = tokens[2] ? parseInt(tokens[2]) : selectedLayer;
       addGasFromMenu(_srcGi);
       rebuildDebounced(0);
-      termPush(`✓ Duplikuj G${_srcGi+1} → G${simState.layerCount}`, 'ok');
+      termPush(`✓ Duplikuj G${_srcGi} → G${simState.layerCount - 1}`, 'ok');
     } else if(t === 'USUŃ' || t === 'USUN'){
       const _tgtGi = tokens[2] ? parseInt(tokens[2]) : selectedLayer;
       if(simState.layerCount <= 1){ termPush('✗ Nie można usunąć ostatniego gazu', 'err'); }
-      else { selectedLayer = _tgtGi; removeSelectedGas(); rebuildDebounced(0); termPush(`✓ Usuń G${_tgtGi+1}`, 'ok'); }
+      else { selectedLayer = _tgtGi; removeSelectedGas(); rebuildDebounced(0); termPush(`✓ Usuń G${_tgtGi}`, 'ok'); }
     } else if(t === 'OKNO'){
       // OKNO <id> POKAŻ | SCHOWAJ | PRZEŁĄCZ
       const winId  = tokens[1]?.toLowerCase();
@@ -14775,7 +14777,7 @@ function drawGoalsGizmo(env){
     ctx.fillStyle = hasW ? 'rgba(120,230,160,0.95)' : 'rgba(150,150,150,0.6)';
     ctx.font = `${10*dpr}px "Inter",system-ui,sans-serif`;
     ctx.textAlign = 'center';
-    ctx.fillText('G'+(gi+1), gp.x, gp.y - r - 4*dpr);
+    ctx.fillText('G'+gi, gp.x, gp.y - r - 4*dpr);
     ctx.textAlign = 'left';
   }
 }
