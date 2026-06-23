@@ -14372,6 +14372,7 @@ function drawUiPanel(ui){
     ui.row('ui.gizmo.drzewo', REG.params['ui.gizmo.drzewo']);
     ui.row('ui.gizmo.granica', REG.params['ui.gizmo.granica']);
     ui.row('ui.gizmo.cel', REG.params['ui.gizmo.cel']);
+    ui.row('ui.gizmo.antybaba', REG.params['ui.gizmo.antybaba']);
     ui.row('ui.gizmo.obserwowane', REG.params['ui.gizmo.obserwowane']);
   }
 }
@@ -14648,14 +14649,15 @@ regGizmo({ id:'emiter', label:'Emitery', perGas:true, vis:'all', z:10,
     drawEmiterGizmo(env.ctx, ep.x, ep.y, {color:g.color, isPoint:g.lc.mode==='point', active:gi===selectedLayer, dpr:env.dpr}); } });
 regGizmo({ id:'drzewo', label:'Drzewo sensora', perGas:true, vis:'selected', z:20,
   draw:(gi,env)=>drawSensorTreeGizmo(gi, env.ctx, env.dpr) });
-regParam({id:'ui.gizmo.emiter', label:'Gizmo emitera', type:'list', opts:GIZMO_VIS_LABELS, unit:'list',
-  limits:{ note:'widoczność gizm emiterów na płótnie: WSZYSTKIE / WYBRANY / ŻADEN' },
-  get:()=>Math.max(0, GIZMO_VIS.indexOf(GIZMOS.emiter?.vis||'all')),
-  set:v=>{ if(GIZMOS.emiter){ GIZMOS.emiter.vis = GIZMO_VIS[v]||'all'; } renderOverlay(); }});
-regParam({id:'ui.gizmo.drzewo', label:'Gizmo drzewa', type:'list', opts:GIZMO_VIS_LABELS, unit:'list',
-  limits:{ note:'widoczność drzewa sensora wokół emitera: WSZYSTKIE / WYBRANY / ŻADEN' },
-  get:()=>Math.max(0, GIZMO_VIS.indexOf(GIZMOS.drzewo?.vis||'selected')),
-  set:v=>{ if(GIZMOS.drzewo){ GIZMOS.drzewo.vis = GIZMO_VIS[v]||'selected'; } renderOverlay(); }});
+// iter071: uproszczone do UKRYJ/POKAŻ. POKAŻ używa naturalnego trybu (emiter=wszystkie, drzewo=wybrany).
+regParam({id:'ui.gizmo.emiter', label:'Emitery', type:'list', opts:['UKRYJ','POKAŻ'], unit:'list',
+  limits:{ note:'pokaż/ukryj gizma emiterów (POKAŻ = wszystkie gazy)' },
+  get:()=>(GIZMOS.emiter?.vis==='none')?0:1,
+  set:v=>{ if(GIZMOS.emiter){ GIZMOS.emiter.vis = (v===1)?'all':'none'; } renderOverlay(); }});
+regParam({id:'ui.gizmo.drzewo', label:'Drzewo sensora', type:'list', opts:['UKRYJ','POKAŻ'], unit:'list',
+  limits:{ note:'pokaż/ukryj drzewo sensora (POKAŻ = wybrany gaz)' },
+  get:()=>(GIZMOS.drzewo?.vis==='none')?0:1,
+  set:v=>{ if(GIZMOS.drzewo){ GIZMOS.drzewo.vis = (v===1)?'selected':'none'; } renderOverlay(); }});
 regParam({id:'ui.gizmo.granica', label:'Granice świata', type:'list', opts:['UKRYJ','POKAŻ'], unit:'list',
   limits:{ note:'pokaż/ukryj gizmo granic świata' },
   get:()=>GIZMOS.granica?.visible===false?0:1, set:v=>{ if(GIZMOS.granica){ GIZMOS.granica.visible=(v===1); } renderOverlay(); }});
@@ -14665,6 +14667,9 @@ regParam({id:'ui.gizmo.cel', label:'Cele', type:'list', opts:['UKRYJ','POKAŻ'],
 regParam({id:'ui.gizmo.obserwowane', label:'Ślady obserw.', type:'list', opts:['UKRYJ','POKAŻ'], unit:'list',
   limits:{ note:'pokaż/ukryj ślady obserwowanych cząstek' },
   get:()=>GIZMOS.obserwowane?.visible===false?0:1, set:v=>{ if(GIZMOS.obserwowane){ GIZMOS.obserwowane.visible=(v===1); } renderOverlay(); }});
+regParam({id:'ui.gizmo.antybaba', label:'Antybabajaga', type:'list', opts:['UKRYJ','POKAŻ'], unit:'list',
+  limits:{ note:'pokaż/ukryj kontur+uchwyt gumki Antybabajagi (chwyt do drag znika przy UKRYJ)' },
+  get:()=>GIZMOS.antybaba?.visible===false?0:1, set:v=>{ if(GIZMOS.antybaba){ GIZMOS.antybaba.visible=(v===1); } renderOverlay(); }});
 
 // Granice świata — global gizmo.
 function drawBoundariesGizmo(env){
@@ -14767,8 +14772,31 @@ function drawObservedGizmo(env){
     ctx.restore();
   }
 }
+// Antybabajaga (iter071): kontur gumki + uchwyt centralny (do drag). Tylko gdy gumka ON.
+function drawAntybabaGizmo(env){
+  const ab = simState.antybaba;
+  if(!ab || !ab.on) return;
+  const ctx = env.ctx, dpr = env.dpr, canvas = env.canvas;
+  const c = env.worldToScreen(ab.x, ab.y * _worldAspectY());
+  const rw = (ab.radius||0.12)*canvas.width, rh = (ab.radius||0.12)*canvas.height;
+  const shp = ab.shape|0;
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255,80,130,0.9)';
+  ctx.lineWidth = Math.max(1, dpr*1.4);
+  ctx.setLineDash([dpr*6, dpr*5]);
+  ctx.beginPath();
+  if(shp===1){ ctx.rect(c.x-rw, c.y-rh, rw*2, rh*2); }
+  else if(shp===2){ ctx.moveTo(c.x,c.y-rh); ctx.lineTo(c.x+rw,c.y); ctx.lineTo(c.x,c.y+rh); ctx.lineTo(c.x-rw,c.y); ctx.closePath(); }
+  else { ctx.ellipse(c.x, c.y, rw, rh, 0, 0, Math.PI*2); }
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.beginPath(); ctx.arc(c.x, c.y, Math.max(3, dpr*3), 0, Math.PI*2);
+  ctx.fillStyle = 'rgba(255,80,130,0.95)'; ctx.fill();   // uchwyt do drag
+  ctx.restore();
+}
 regGizmo({ id:'granica',     label:'Granice świata',      perGas:false, z:0,  draw:drawBoundariesGizmo });
 regGizmo({ id:'cel',         label:'Cele',                perGas:false, z:30, draw:drawGoalsGizmo });
+regGizmo({ id:'antybaba',    label:'Antybabajaga',        perGas:false, z:35, draw:drawAntybabaGizmo });
 regGizmo({ id:'obserwowane', label:'Ślady obserwowanych', perGas:false, z:40, draw:drawObservedGizmo });
 
 function renderOverlay(){
@@ -14796,30 +14824,7 @@ function renderOverlay(){
 
   // (cele rysowane teraz przez rejestr gizm — drawGoalsGizmo)
 
-  // (ślady obserwowanych rysowane teraz przez rejestr gizm — drawObservedGizmo)
-
-  // Antybabajaga (iter070): kontur gumki w (x,y), kształt wg ab.shape (matchuje fsAntybaba)
-  if(simState.antybaba && simState.antybaba.on){
-    const ab = simState.antybaba;
-    const c = worldToScreen(ab.x, ab.y * _worldAspectY());
-    const rw = (ab.radius||0.12)*overlayCanvas.width, rh = (ab.radius||0.12)*overlayCanvas.height;
-    const shp = ab.shape|0;
-    overlayCtx.save();
-    overlayCtx.strokeStyle = 'rgba(255,80,130,0.9)';
-    overlayCtx.lineWidth = Math.max(1, dpr*1.4);
-    overlayCtx.setLineDash([dpr*6, dpr*5]);
-    overlayCtx.beginPath();
-    if(shp===1){          // kwadrat
-      overlayCtx.rect(c.x-rw, c.y-rh, rw*2, rh*2);
-    } else if(shp===2){   // romb
-      overlayCtx.moveTo(c.x, c.y-rh); overlayCtx.lineTo(c.x+rw, c.y);
-      overlayCtx.lineTo(c.x, c.y+rh); overlayCtx.lineTo(c.x-rw, c.y); overlayCtx.closePath();
-    } else {              // koło
-      overlayCtx.ellipse(c.x, c.y, rw, rh, 0, 0, Math.PI*2);
-    }
-    overlayCtx.stroke();
-    overlayCtx.restore();
-  }
+  // (antybaba + ślady obserwowanych rysowane teraz przez rejestr gizm — drawAntybabaGizmo/drawObservedGizmo)
 
   drawCanvasUI();
 }
@@ -14850,19 +14855,26 @@ function clearCvDrag(){
 window.addEventListener('pointercancel', e=>{
   if(activeUiTouchPointers.has(e.pointerId)) activeUiTouchPointers.delete(e.pointerId);
 },{passive:true});
-// Antybabajaga (iter070): hover nad canvasem PRZECIĄGA gumkę (ustawia antybaba.x/y w UV).
-// Gumka działa zawsze przy ON w (x,y); kursor tylko ją przesuwa. Suwaki X/Y = pozycja explicit.
-function updateAntybabaMouse(){
+// Antybabajaga (iter071): DRAG jak emiter/cel — chwyt za uchwyt centralny, przeciąganie ustawia x/y.
+// findAntybaba: trafienie w środek gumki (gdy ON i gizmo widoczny). moveAntybaba: pozycja = kursor (UV).
+function findAntybaba(ex,ey){
   const ab = simState.antybaba;
-  if(ab && ab.on && winManager && uiCanvas
-     && !winManager.hitAny(Input.x, Input.y, uiCanvas.height)){
-    const p = s2w(Input.x, Input.y);          // s2w zwraca {x,y} → DWA skalary do screenToWorld
-    const w = screenToWorld(p.x, p.y);
-    if(Number.isFinite(w.x) && Number.isFinite(w.y)){
-      const A = Math.max(0.0001, _worldAspectY());
-      ab.x = clamp(w.x, 0, 1);
-      ab.y = clamp(w.y / A, 0, 1);            // UV
-    }
+  if(!ab || !ab.on) return false;
+  if(GIZMOS.antybaba && GIZMOS.antybaba.visible===false) return false;
+  const rect = cvWrap.getBoundingClientRect();
+  const pp = worldToProjectionCss(ab.x, ab.y * _worldAspectY());
+  const cp = projectionCssToClient(pp.x, pp.y);
+  return Math.hypot(ex-rect.left-(cp.x-rect.left), ey-rect.top-(cp.y-rect.top)) < 18;
+}
+function moveAntybaba(e){
+  const ab = simState.antybaba;
+  const proj = clientToProjectionCss(e.clientX, e.clientY);
+  const ww = projectionCssToWorld(proj.x, proj.y);
+  if(Number.isFinite(ww.x) && Number.isFinite(ww.y)){
+    const A = Math.max(0.0001, _worldAspectY());
+    ab.x = clamp(ww.x, 0, 1);
+    ab.y = clamp(ww.y / A, 0, 1);   // UV
+    renderOverlay();
   }
 }
 cvWrap.addEventListener('dblclick', e=>{
@@ -14906,7 +14918,15 @@ cvWrap.addEventListener('pointerdown', e=>{
     dragEmitGi=hit;
     cvWrap.classList.add('dragging-emitter');
     moveEmitter(e);
-  } else if(e.button===1 || e.pointerType==='touch'){
+    return;
+  }
+  if(findAntybaba(e.clientX, e.clientY)){      // chwyt gumki (iter071)
+    dragMode='antybaba';
+    cvWrap.classList.add('dragging-emitter');
+    moveAntybaba(e);
+    return;
+  }
+  if(e.button===1 || e.pointerType==='touch'){
     // Middle mouse or touch = pan
     if(e.button===1) e.preventDefault();
     dragMode='pan';
@@ -14964,11 +14984,14 @@ window.addEventListener('pointermove', e=>{
   } else if(dragMode==='goal'){
     moveGoal(e);
     if(e.pointerType==='touch') e.preventDefault();
+  } else if(dragMode==='antybaba'){
+    moveAntybaba(e);
+    if(e.pointerType==='touch') e.preventDefault();
   } else if(dragMode==='none' && !winManager.hitAny(e.clientX, e.clientY, uiCanvas.height)){
-    // Hover cursor — pokaż wskaźnik gdy mysz nad emiterem (tryb punktowy)
+    // Hover cursor — pokaż wskaźnik gdy mysz nad emiterem/celem/gumką
     const hovEmit = findEmitter(e.clientX, e.clientY);
     const hovGoal = findGoal(e.clientX, e.clientY);
-    cvWrap.style.cursor = (hovEmit >= 0 || hovGoal >= 0) ? 'crosshair' : 'default';
+    cvWrap.style.cursor = (hovEmit >= 0 || hovGoal >= 0 || findAntybaba(e.clientX, e.clientY)) ? 'crosshair' : 'default';
   }
 },{passive:false});
 cvWrap.addEventListener('auxclick', e=>{ if(e.button===1) e.preventDefault(); });
@@ -15507,7 +15530,6 @@ function frame(t){
   _gpuFrameCount++;
   const dt = Math.min(0.05, lastTime ? (t-lastTime)/1000 : 1/60); lastTime = t;
   fpsSmooth = fpsSmooth ? fpsSmooth*0.9 + (1/dt)*0.1 : 1/dt;
-  updateAntybabaMouse();   // Antybabajaga: świeża pozycja kursora przed pakowaniem (writeSimData) i gizmem (renderOverlay)
 
   // ── JEDNA DŹWIGNIA PRĘDKOŚCI ─────────────────────────────────────────
   // simFps = klatki sim na sekundę (czas ludzki). Klatka = STAŁA jednostka czasu sim (SIM_DT).
