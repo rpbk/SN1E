@@ -14763,16 +14763,22 @@ function renderOverlay(){
 
   // (ślady obserwowanych rysowane teraz przez rejestr gizm — drawObservedGizmo)
 
-  // Antybabajaga (iter066): pierścień gumki przy kursorze (matchuje koło UV w fsFade)
-  if(simState.antybaba && simState.antybaba.on && _abMouse){
-    const c = worldToScreen(_abMouse.x, _abMouse.y);
+  // Antybabajaga (iter067 DEBUG): pierścień przy kursorze; gdy ON ale brak _abMouse → fallback na środek (żółty).
+  if(simState.antybaba && simState.antybaba.on){
     const r = Math.max(0.005, simState.antybaba.radius || 0.12);
+    let cx, cy, col;
+    if(_abMouse){
+      const c = worldToScreen(_abMouse.x, _abMouse.y);
+      cx = c.x; cy = c.y; col = 'rgba(255,80,130,0.95)';     // różowy = kursor (tracking OK)
+    } else {
+      cx = overlayCanvas.width*0.5; cy = overlayCanvas.height*0.5; col = 'rgba(255,220,0,0.95)'; // żółty środek = ON ale _abMouse null
+    }
     overlayCtx.save();
-    overlayCtx.strokeStyle = 'rgba(255,80,130,0.9)';
-    overlayCtx.lineWidth = Math.max(1, dpr*1.3);
+    overlayCtx.strokeStyle = col;
+    overlayCtx.lineWidth = Math.max(2, dpr*2);
     overlayCtx.setLineDash([dpr*6, dpr*5]);
     overlayCtx.beginPath();
-    overlayCtx.ellipse(c.x, c.y, r*overlayCanvas.width, r*overlayCanvas.height, 0, 0, Math.PI*2);
+    overlayCtx.ellipse(cx, cy, r*overlayCanvas.width, r*overlayCanvas.height, 0, 0, Math.PI*2);
     overlayCtx.stroke();
     overlayCtx.restore();
   }
@@ -14809,13 +14815,20 @@ window.addEventListener('pointercancel', e=>{
 // Antybabajaga (iter066): pozycja kursora w świecie. Liczona co klatkę w frame() z globalnego Input.x/y
 // (bez zależności od własnego eventu — Input jest zawsze świeży). Patrz updateAntybabaMouse().
 let _abMouse = null;
+let _abDbg = 0;
 function updateAntybabaMouse(){
-  if(simState.antybaba && simState.antybaba.on && winManager && uiCanvas
-     && !winManager.hitAny(Input.x, Input.y, uiCanvas.height)){
-    const w = screenToWorld(s2w(Input.x, Input.y));
-    _abMouse = (Number.isFinite(w.x) && Number.isFinite(w.y)) ? { x: w.x, y: w.y } : null;
-  } else {
-    _abMouse = null;
+  const on = !!(simState.antybaba && simState.antybaba.on);
+  let hit = false, w = {x:NaN,y:NaN};
+  if(on && winManager && uiCanvas){
+    hit = !!winManager.hitAny(Input.x, Input.y, uiCanvas.height);
+    if(!hit){
+      w = screenToWorld(s2w(Input.x, Input.y));
+      _abMouse = (Number.isFinite(w.x) && Number.isFinite(w.y)) ? { x: w.x, y: w.y } : null;
+    } else { _abMouse = null; }
+  } else { _abMouse = null; }
+  // DEBUG iter067 — log co ~1s gdy ON; pokaże który warunek pada
+  if(on && (++_abDbg % 60 === 0)){
+    console.log('[antybaba] on=',on,' Input=',Input.x,Input.y,' hitUI=',hit,' world=',w.x,w.y,' _abMouse=',_abMouse);
   }
 }
 cvWrap.addEventListener('dblclick', e=>{
