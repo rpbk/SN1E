@@ -326,8 +326,7 @@ function createDefaultGas(index){
     readout: 0,         // OŚ 2 odczyt wyniku: 0=Napięcie (2·pc−bits), 1=Parzystość (pc mod 2)
     particleSize:   1.0,   // SDF render (b — potrzebne przy SDF)
     particleShape:  0,     // SDF
-    energySizeScale: 0.0,  // SDF
-    ageSizeScale:    0.0,   // SDF
+    // energySizeScale/ageSizeScale WYCIĘTE iter063 (SDF = goły fallback, modulacja zbędna)
     // deep-clean iter054: wycięte martwe pola — partOfCommon, sampler.preset/sensorScale, tree.enabled/pulsar/rekat,
     // body.stepFraction, life.preset, wspolnota, sizeDeathMin/Max, migration (zastąpione Regułami).
     // Reguły NIE per-gaz od iter058 — globalne w simState.rules (gaz objęty maską reguły).
@@ -4428,8 +4427,8 @@ function writeLayerData(randomize=false){
     layerData[base+33] = 0;   // perGas.y RESERVED (był wspolnota — commonmapa wycięta iter032)
     layerData[base+34] = Math.max(0.5, g.particleSize  ?? 1.0);
     layerData[base+35] = Math.max(0, g.particleShape ?? 0);
-    layerData[base+36] = clamp(g.energySizeScale ?? 0.0, -1, 1);
-    layerData[base+37] = clamp(g.ageSizeScale ?? 0.0, -1, 1);
+    layerData[base+36] = 0;   // sizeInfo.x WOLNE (był energySizeScale, wycięty iter063)
+    layerData[base+37] = 0;   // sizeInfo.y WOLNE (był ageSizeScale, wycięty iter063)
     layerData[base+38] = Math.max(0, g.sampler.forwardBias||0);  // sizeInfo.z = „trzymaj przód" (iter062; był brownMode)
     layerData[base+39] = 0;                                       // sizeInfo.w wolne (był brownFirst)
     // migrate vec4f (40-43): .x repurpose = PRÓG GŁĘBOKOŚCI czucia (iter059); .yzw RESERVED (po migracji→Reguły)
@@ -5109,7 +5108,7 @@ struct LayerParams {
   zeroSense  : f32,    // 0=raw 1=inertia
   extra      : vec4f,  // x=baseSpeed y=ageFade z=normalizeDna w=sensorsMode
   perGas     : vec4f,  // x=reversed(0/1) y=wspolnota(0/1) z=particleSize w=particleShape
-  sizeInfo   : vec4f,  // x=energySizeScale y=ageSizeScale z=forwardBias(„trzymaj przód", iter062) w=wolne — per-gaz
+  sizeInfo   : vec4f,  // x=wolne y=wolne z=forwardBias(„trzymaj przód", iter062) w=wolne — per-gaz (energy/ageSize wycięte iter063)
   migrate    : vec4f,  // x=param(0=energia 1=wiek 2=charakter) y=próg z=op(0=< 1=>) w=targetGas(-1=off)
   coord      : vec4f,  // x=porzadek (0=Cartesian 1=Gray) y=treeSpawnHeading (0=emitter 1=branch) z=source w=odczyt (0=napiecie 1=parzystosc)
   treeForm   : vec4f,  // TPX: x=renderDepth y=spread(rad) z=lenMult w=flags(twist|pulsar<<1|rekat<<2)
@@ -5665,7 +5664,7 @@ struct LayerParams {
   zeroSense  : f32,    // 0=raw 1=inertia
   extra      : vec4f,  // x=baseSpeed y=ageFade z=normalizeDna w=_
   perGas     : vec4f,  // x=reversed y=wspolnota z=particleSize w=particleShape
-  sizeInfo   : vec4f,  // x=energySizeScale y=ageSizeScale z=forwardBias(„trzymaj przód", iter062) w=wolne — per-gaz
+  sizeInfo   : vec4f,  // x=wolne y=wolne z=forwardBias(„trzymaj przód", iter062) w=wolne — per-gaz (energy/ageSize wycięte iter063)
   migrate    : vec4f,  // x=param(0=energia 1=wiek 2=charakter) y=próg z=op(0=< 1=>) w=targetGas(-1=off)
   coord      : vec4f,  // x=porzadek (0=Cartesian 1=Gray) y=treeSpawnHeading (0=emitter 1=branch) z=source w=odczyt (0=napiecie 1=parzystosc)
   treeForm   : vec4f,  // TPX: x=renderDepth y=spread(rad) z=lenMult w=flags(twist|pulsar<<1|rekat<<2)
@@ -5756,7 +5755,7 @@ struct LayerParams {
   zeroSense  : f32,    // 0=raw 1=inertia
   extra      : vec4f,  // x=baseSpeed y=ageFade z=normalizeDna w=_
   perGas     : vec4f,  // x=reversed y=wspolnota z=particleSize w=particleShape
-  sizeInfo   : vec4f,  // x=energySizeScale y=ageSizeScale z=forwardBias(„trzymaj przód", iter062) w=wolne — per-gaz
+  sizeInfo   : vec4f,  // x=wolne y=wolne z=forwardBias(„trzymaj przód", iter062) w=wolne — per-gaz (energy/ageSize wycięte iter063)
   migrate    : vec4f,  // x=param(0=energia 1=wiek 2=charakter) y=próg z=op(0=< 1=>) w=targetGas(-1=off)
   coord      : vec4f,  // x=porzadek (0=Cartesian 1=Gray) y=treeSpawnHeading (0=emitter 1=branch) z=source w=odczyt (0=napiecie 1=parzystosc)
   treeForm   : vec4f,  // TPX: x=renderDepth y=spread(rad) z=lenMult w=flags(twist|pulsar<<1|rekat<<2)
@@ -5853,7 +5852,7 @@ struct LayerParams {
   zeroSense  : f32,    // 0=raw 1=inertia
   extra      : vec4f,  // x=baseSpeed y=ageFade z=normalizeDna w=_
   perGas     : vec4f,  // x=reversed y=wspolnota z=particleSize w=particleShape
-  sizeInfo   : vec4f,  // x=energySizeScale y=ageSizeScale z=forwardBias(„trzymaj przód", iter062) w=wolne — per-gaz
+  sizeInfo   : vec4f,  // x=wolne y=wolne z=forwardBias(„trzymaj przód", iter062) w=wolne — per-gaz (energy/ageSize wycięte iter063)
   migrate    : vec4f,  // x=param(0=energia 1=wiek 2=charakter) y=próg z=op(0=< 1=>) w=targetGas(-1=off)
   coord      : vec4f,  // x=porzadek (0=Cartesian 1=Gray) y=treeSpawnHeading (0=emitter 1=branch) z=source w=odczyt (0=napiecie 1=parzystosc)
   treeForm   : vec4f,  // TPX: x=renderDepth y=spread(rad) z=lenMult w=flags(twist|pulsar<<1|rekat<<2)
@@ -6050,14 +6049,8 @@ fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) 
   let dense = sim.particleCount > 300000.0;
   let huge  = sim.particleCount > 900000.0;
   let autoBase = select(select(3.5, 2.4, dense), 1.5, huge);
-  // Modulacja rozmiaru przez energię i wiek
-  let eScale = lp.sizeInfo.x;  // energySizeScale −1…1
-  let aScale = lp.sizeInfo.y;  // ageSizeScale −1…1
-  let lifespan2 = max(1.0, lp.motionInfo.z);
-  let ageNorm2  = clamp(p.age * (60.0 / lifespan2), 0.0, 1.0);
-  let energyMod = 1.0 + eScale * (p.energy - 0.5) * 2.0;
-  let ageMod    = 1.0 + aScale * (ageNorm2 - 0.5) * 2.0;
-  let size = autoBase * userSize * max(0.05, energyMod) * max(0.05, ageMod)
+  // SDF = goły fallback: rozmiar = autoBase × userSize (modulacja energią/wiekiem wycięta iter063)
+  let size = autoBase * userSize
            + select(0.0, 1.2, layerIndex == u32(sim.selectedLayer));
   let px = vec2f(size / sim.canvasSize.x, size / sim.canvasSize.y);
   var out:VSOut;
@@ -7441,7 +7434,7 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
   regParam({id:`gaz${gi}.czucie.progGlebokosci`,label:'Próg głębokości',type:'number',min:0,max:6,step:1,
     unit:'integer',
     limits:{ logical:{min:0,max:6}, technical:{min:0,max:6},
-             note:'czuj tylko górne N poziomów drzewa przy decyzji (render pełny). 0=off. Tnie koszt — zwł. SORT Browna indywidualnego. Powyżej głębokości formy = bez efektu.' },
+             note:'czuj tylko górne N poziomów drzewa przy decyzji (render pełny). 0=off. Tnie koszt (mniej czujników w pętli). Powyżej głębokości formy = bez efektu.' },
     fmt:v=>v===0?'OFF':String(v),
     get:()=>g().body.senseDepthCap||0, set:v=>{g().body.senseDepthCap=clamp(Math.round(v),0,6); layersDirty=true; writeLayerData(false);}});
 
@@ -11705,22 +11698,23 @@ function drawGasPanel(ui){
       }
     }
   }
-  // ── RENDER SDF — tylko gdy aktywny tryb SDF (Sprite/Quad) ──────────────
-  if(!simState.treeRender){
-    if(ui.section('g.render_sdf','Render · SDF', UI_COLORS.particle)){
-      ui.row(`gaz${gi}.ksztalt.rozmiar`,      REG.params[`gaz${gi}.ksztalt.rozmiar`]);
-      ui.row(`gaz${gi}.ksztalt.ksztalt`,     REG.params[`gaz${gi}.ksztalt.ksztalt`]);
-    }
-  }
-  // ── Sensory preset legacy — USUNIĘTE (drzewo zastępuje całkowicie) ────
-  // ── DRZEWO — jedno źródło: forma = czucie = render (tylko Tempolux) ────
-  if(simState.treeRender && ui.section('g.tree','Drzewo',UI_COLORS.simulator)){
-    // GŁĘBOKOŚCI — najważniejsze, na górze
+  // ── DRZEWO — forma=czucie liczona ZAWSZE (też w SDF: drzewo jest sensorem). ──
+  // Render zależny od trybu: tylko głębokość renderu + Rysuj są tempoluksowe; w SDF
+  // w ich miejsce kształt cząstki (rozmiar + kształt). Reszta (czucie/ciało/geometria) = zawsze. (iter063)
+  if(ui.section('g.tree','Drzewo',UI_COLORS.simulator)){
+    // GŁĘBOKOŚĆ czucia — sensing, zawsze
     ui.row(`gaz${gi}.forma.glebokoscCzucia`,        REG.params[`gaz${gi}.forma.glebokoscCzucia`]);
-    ui.row(`gaz${gi}.forma.glebokoscRenderu`,  REG.params[`gaz${gi}.forma.glebokoscRenderu`]);
+    // RENDER — Tempolux: drzewo (głęb. renderu + Rysuj). SDF: kształt cząstki (rozmiar + kształt).
+    if(simState.treeRender){
+      ui.row(`gaz${gi}.forma.glebokoscRenderu`,  REG.params[`gaz${gi}.forma.glebokoscRenderu`]);
+      ui.row(`gaz${gi}.forma.render`,            REG.params[`gaz${gi}.forma.render`]);
+    } else {
+      ui.row(`gaz${gi}.ksztalt.rozmiar`,         REG.params[`gaz${gi}.ksztalt.rozmiar`]);
+      ui.row(`gaz${gi}.ksztalt.ksztalt`,         REG.params[`gaz${gi}.ksztalt.ksztalt`]);
+    }
+    // GŁĘBOKOŚĆ ciała — sensing (linia ciało/umysł), zawsze
     ui.row(`gaz${gi}.forma.glebokoscCiala`,         REG.params[`gaz${gi}.forma.glebokoscCiala`]);
-    ui.row(`gaz${gi}.forma.render`,     REG.params[`gaz${gi}.forma.render`]);
-    // GEOMETRIA
+    // GEOMETRIA — kształt czucia, zawsze (kąt/długość/skala drzewa-sensora)
     ui.row(`gaz${gi}.forma.kat`,       REG.params[`gaz${gi}.forma.kat`]);
     ui.row(`gaz${gi}.forma.dlugosc`,       REG.params[`gaz${gi}.forma.dlugosc`]);
     ui.row(`gaz${gi}.forma.skala`,        REG.params[`gaz${gi}.forma.skala`]);
@@ -11739,7 +11733,7 @@ function drawGasPanel(ui){
     ui.row(`gaz${gi}.czucie.wagaSladu`,    REG.params[`gaz${gi}.czucie.wagaSladu`]);
     ui.row(`gaz${gi}.czucie.trybSladu`, REG.params[`gaz${gi}.czucie.trybSladu`]);
     ui.row(`gaz${gi}.czucie.czujnikZera`, REG.params[`gaz${gi}.czucie.czujnikZera`]);
-    ui.row(`gaz${gi}.czucie.progGlebokosci`, REG.params[`gaz${gi}.czucie.progGlebokosci`]); // próg głębokości (iter059) — tnie koszt, zwł. sort Browna
+    ui.row(`gaz${gi}.czucie.progGlebokosci`, REG.params[`gaz${gi}.czucie.progGlebokosci`]); // próg głębokości (iter059) — czuj tylko górne poziomy, tnie koszt
     // Trzymaj przód (iter062) — zastąpił Browna/Pierwszą nogę/Próg grawitacji
     ui.row(`gaz${gi}.czucie.trzymajPrzodu`, REG.params[`gaz${gi}.czucie.trzymajPrzodu`]);
   }
@@ -15322,8 +15316,6 @@ function _randomizeGasCore(i){
     // Nowe parametry cząstki
     g.particleShape = (_rng() > 0.6) ? Math.floor(_rng() * 10) + 3 : 0;  // 60% koło, 40% ngon 3-12
     g.particleSize  = 0.5 + _rng() * 2.5;  // 0.5–3× (subtelnie, nie za duże)
-    g.energySizeScale = (_rng() > 0.5) ? Math.round((_rng()*2-1) * 100) / 100 : 0;
-    g.ageSizeScale    = (_rng() > 0.5) ? Math.round((_rng()*2-1) * 100) / 100 : 0;
     // ── Drzewo sensora — losuj z biasem na NIŻSZE (długość/skala/kopie/render); kopie max ×3 ──
     if(!g.sampler.tree) g.sampler.tree = {spread:90, length:1, scale:1, subAngle:1, rotation:0, mask:'', spawnHeading:'branch', drawMode:0};
     const _t = g.sampler.tree;
