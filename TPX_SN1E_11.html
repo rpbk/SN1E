@@ -1085,7 +1085,7 @@ const simState = {
   emitterTopology: 0,    // 0=toroid, 1=circle, 2=circle+wormhole (JS only)
   circleRadius: 0.45,    // promień świata
   circleSensorMode: 0,   // co czułek widzi za kołową krawędzią: 0=antypoda(sfera) 1=clamp(wyspa) 2=odbicie(zwierciadło)
-  antybaba: { on: false, radius: 0.12 },   // Antybabajaga (iter066): gumka śladu pod kursorem — efekt obserwatora à rebours
+  antybaba: { on:false, radius:0.12, x:0.5, y:0.5, softness:0.5, opacity:1.0, shape:0 },  // Antybabajaga (iter070): gumka śladu w (x,y), miękkość/krycie/kształt
   treeRender: true,      // ŚN1E TPX: render cząstek przez linie drzewa (DEFAULT)
   blendMode: 0,          // 0=Alpha 1=Additive 2=Multiply (dla pipeline drzewa)
   wormholeR: 0.04,       // promień wormhole
@@ -1797,7 +1797,7 @@ function syncBigSensorWindow(){
 let activeUiTouchPointers = new Set();
 let lastUiTouchTs = -1;
 
-const simData = new Float32Array(40);   // 36→40 (iter066: Antybabajaga sloty 36-39)
+const simData = new Float32Array(44);   // iter070: Antybabajaga sloty 36-43 (on,x,y,r,soft,opacity,shape,pad) = 176B (11×16)
 const LAYER_FLOATS = 56;  // +treeForm2 vec4f (52-55): pełny zestaw param drzewa (jedno źródło)
 const layerData = new Float32Array(MAX_LAYERS * LAYER_FLOATS);
 const presetsData = new Uint32Array(MAX_PRESETS * 4);
@@ -4555,13 +4555,15 @@ function writeSimData(dt=1/60){
   simData[33] = clamp(simState.goalStrength ?? 1.0, 0, 8);
   simData[34] = Math.min(MAX_GOALS, (simState.goals?.length || 0));
   simData[35] = simState.circleSensorMode ?? 0;
-  // Antybabajaga (iter066): gumka śladu pod kursorem — aktywna tylko gdy on ORAZ kursor nad canvasem
+  // Antybabajaga (iter070): gumka śladu w pozycji (x,y) UV — aktywna gdy ON (nie wymaga kursora)
   const _ab = simState.antybaba;
-  const _abActive = !!(_ab && _ab.on && _abMouse);
-  simData[36] = _abActive ? 1 : 0;
-  simData[37] = _abActive ? _abMouse.x : -1;
-  simData[38] = _abActive ? (_abMouse.y / Math.max(0.0001, _worldAspectY())) : -1;
-  simData[39] = Math.max(0.005, (_ab?.radius ?? 0.1));
+  simData[36] = (_ab && _ab.on) ? 1 : 0;
+  simData[37] = _ab?.x ?? 0.5;
+  simData[38] = _ab?.y ?? 0.5;
+  simData[39] = Math.max(0.005, (_ab?.radius ?? 0.12));
+  simData[40] = clamp(_ab?.softness ?? 0.5, 0, 1);
+  simData[41] = clamp(_ab?.opacity  ?? 1.0, 0, 1);
+  simData[42] = (_ab?.shape ?? 0) | 0;
   // update canvas bg
   const a = simState.bgAlpha ?? 1.0;
   cvWrap.style.background = a < 0.01 ? 'transparent'
@@ -4609,10 +4611,14 @@ struct SimParams {
   goalStrength : f32,     // slot 33 — globalny mnożnik wpływu celów
   goalCount    : f32,     // slot 34 — liczba aktywnych celów
   circleSensorMode : f32, // slot 35 — co czułek widzi za kołową krawędzią: 0=antypoda 1=clamp 2=odbicie
-  antybabaOn : f32,       // slot 36 — Antybabajaga: 1=gumka śladu pod kursorem aktywna (iter066)
-  antybabaX  : f32,       // slot 37 — kursor w UV trailu (x = world.x)
-  antybabaY  : f32,       // slot 38 — kursor w UV trailu (y = world.y / A)
+  antybabaOn : f32,       // slot 36 — Antybabajaga aktywna (iter066)
+  antybabaX  : f32,       // slot 37 — pozycja gumki w UV (x = world.x)
+  antybabaY  : f32,       // slot 38 — pozycja gumki w UV (y = world.y / A)
   antybabaR  : f32,       // slot 39 — promień gumki w UV
+  antybabaSoft : f32,     // slot 40 — miękkość krawędzi 0..1 (iter070)
+  antybabaOp   : f32,     // slot 41 — krycie wypełnienia 0..1 (iter070)
+  antybabaShape: f32,     // slot 42 — kształt: 0=koło 1=kwadrat 2=romb (iter070)
+  antybabaPad  : f32,     // slot 43 — pad do 44 (176B align)
 };`;
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -6184,13 +6190,19 @@ fn fsFade(in:FSOut) -> @location(0) vec4f {
   let faded = bg + (c.rgb - bg) * f;
   return vec4f(clamp(faded, vec3f(0.0), vec3f(1.0)), 1.0);
 }
-// ANTYBABAJAGA (iter069): wlewa koło TŁA do trailu PO malowaniu cząstek (alpha=kill, blend).
-// Twarda dziura → ślad realnie znika (gaz czuje 0). Nie czyta tekstury → bez ping-pong.
+// ANTYBABAJAGA (iter070): wlewa TŁO do trailu PO cząstkach. Kształt (koło/kwadrat/romb),
+// miękkość krawędzi i krycie wypełnienia sterowalne. Nie czyta tekstury → bez ping-pong.
 @fragment
 fn fsAntybaba(in:FSOut) -> @location(0) vec4f {
   if(sim.antybabaOn < 0.5){ discard; }
-  let d = distance(in.uv, vec2f(sim.antybabaX, sim.antybabaY));
-  let kill = 1.0 - smoothstep(sim.antybabaR * 0.55, sim.antybabaR, d);
+  let dxy = abs(in.uv - vec2f(sim.antybabaX, sim.antybabaY));
+  let shape = i32(sim.antybabaShape + 0.5);
+  var dist: f32;
+  if(shape == 1){ dist = max(dxy.x, dxy.y); }        // kwadrat (Chebyshev)
+  else if(shape == 2){ dist = dxy.x + dxy.y; }       // romb (Manhattan)
+  else { dist = length(dxy); }                       // koło
+  let inner = min(sim.antybabaR * (1.0 - sim.antybabaSoft), sim.antybabaR - 0.001);
+  let kill = (1.0 - smoothstep(inner, sim.antybabaR, dist)) * sim.antybabaOp;
   if(kill <= 0.003){ discard; }
   return vec4f(sim.bgR, sim.bgG, sim.bgB, kill);
 }
@@ -6911,7 +6923,22 @@ regParam({id:'swiat.antybaba.dziala',label:'Antybabajaga',type:'list',opts:['OFF
 regParam({id:'swiat.antybaba.promien',label:'Promień',type:'number',min:0.01,max:0.6,step:0.01,unit:'frac',
   limits:{ logical:{min:0.02,max:0.4}, technical:{min:0.01,max:0.6}, note:'promień gumki w ułamku świata' },
   fmt:v=>v.toFixed(2),
-  get:()=>simState.antybaba?.radius??0.12, set:v=>{ if(!simState.antybaba) simState.antybaba={on:false,radius:0.12}; simState.antybaba.radius=clamp(v,0.01,0.6); }});
+  get:()=>simState.antybaba?.radius??0.12, set:v=>{ simState.antybaba.radius=clamp(v,0.01,0.6); }});
+regParam({id:'swiat.antybaba.x',label:'Pozycja X',type:'number',min:0,max:1,step:0.01,unit:'frac',
+  limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'pozycja gumki X (0-1); hover nad canvasem ją przeciąga' },
+  fmt:v=>v.toFixed(2), get:()=>simState.antybaba?.x??0.5, set:v=>{ simState.antybaba.x=clamp(v,0,1); }});
+regParam({id:'swiat.antybaba.y',label:'Pozycja Y',type:'number',min:0,max:1,step:0.01,unit:'frac',
+  limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'pozycja gumki Y (0-1)' },
+  fmt:v=>v.toFixed(2), get:()=>simState.antybaba?.y??0.5, set:v=>{ simState.antybaba.y=clamp(v,0,1); }});
+regParam({id:'swiat.antybaba.miekkosc',label:'Miękkość',type:'number',min:0,max:1,step:0.05,unit:'frac',
+  limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'miękkość krawędzi: 0=twarda, 1=gradient od środka' },
+  fmt:v=>v.toFixed(2), get:()=>simState.antybaba?.softness??0.5, set:v=>{ simState.antybaba.softness=clamp(v,0,1); }});
+regParam({id:'swiat.antybaba.krycie',label:'Krycie',type:'number',min:0,max:1,step:0.05,unit:'frac',
+  limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'krycie wypełnienia: 1=pełne tło (twarda dziura), <1=przygaszenie' },
+  fmt:v=>v.toFixed(2), get:()=>simState.antybaba?.opacity??1.0, set:v=>{ simState.antybaba.opacity=clamp(v,0,1); }});
+regParam({id:'swiat.antybaba.ksztalt',label:'Kształt',type:'list',opts:['Koło','Kwadrat','Romb'],unit:'list',
+  limits:{ logical:{min:0,max:2}, technical:{min:0,max:2}, note:'kształt gumki' },
+  get:()=>simState.antybaba?.shape??0, set:v=>{ simState.antybaba.shape=v|0; renderUI(); }});
 regParam({id:'swiat.dna.bitmapWlacz',label:'Bitmap',type:'switch',
   unit:'switch',
   limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'czy używać bitmap'+'y jako źródła DNA gazu' },
@@ -11648,7 +11675,12 @@ function drawSimPanel(ui){
   // Antybabajaga (iter066) — gumka śladu pod kursorem; promień widoczny też przy OFF
   if(ui.section('antybaba','Antybabajaga',UI_COLORS.negative)){
     ui.row('swiat.antybaba.dziala',  REG.params['swiat.antybaba.dziala']);
+    ui.row('swiat.antybaba.ksztalt', REG.params['swiat.antybaba.ksztalt']);
     ui.row('swiat.antybaba.promien', REG.params['swiat.antybaba.promien']);
+    ui.row('swiat.antybaba.x',       REG.params['swiat.antybaba.x']);
+    ui.row('swiat.antybaba.y',       REG.params['swiat.antybaba.y']);
+    ui.row('swiat.antybaba.miekkosc',REG.params['swiat.antybaba.miekkosc']);
+    ui.row('swiat.antybaba.krycie',  REG.params['swiat.antybaba.krycie']);
   }
   if(ui.section('render','Rendering',UI_COLORS.amanda)){
     ui.row('swiat.tryby.render',  REG.params['swiat.tryby.render']);
@@ -14766,16 +14798,25 @@ function renderOverlay(){
 
   // (ślady obserwowanych rysowane teraz przez rejestr gizm — drawObservedGizmo)
 
-  // Antybabajaga (iter068): pierścień gumki przy kursorze (matchuje koło UV w fsFade)
-  if(simState.antybaba && simState.antybaba.on && _abMouse){
-    const c = worldToScreen(_abMouse.x, _abMouse.y);
-    const r = Math.max(0.005, simState.antybaba.radius || 0.12);
+  // Antybabajaga (iter070): kontur gumki w (x,y), kształt wg ab.shape (matchuje fsAntybaba)
+  if(simState.antybaba && simState.antybaba.on){
+    const ab = simState.antybaba;
+    const c = worldToScreen(ab.x, ab.y * _worldAspectY());
+    const rw = (ab.radius||0.12)*overlayCanvas.width, rh = (ab.radius||0.12)*overlayCanvas.height;
+    const shp = ab.shape|0;
     overlayCtx.save();
     overlayCtx.strokeStyle = 'rgba(255,80,130,0.9)';
     overlayCtx.lineWidth = Math.max(1, dpr*1.4);
     overlayCtx.setLineDash([dpr*6, dpr*5]);
     overlayCtx.beginPath();
-    overlayCtx.ellipse(c.x, c.y, r*overlayCanvas.width, r*overlayCanvas.height, 0, 0, Math.PI*2);
+    if(shp===1){          // kwadrat
+      overlayCtx.rect(c.x-rw, c.y-rh, rw*2, rh*2);
+    } else if(shp===2){   // romb
+      overlayCtx.moveTo(c.x, c.y-rh); overlayCtx.lineTo(c.x+rw, c.y);
+      overlayCtx.lineTo(c.x, c.y+rh); overlayCtx.lineTo(c.x-rw, c.y); overlayCtx.closePath();
+    } else {              // koło
+      overlayCtx.ellipse(c.x, c.y, rw, rh, 0, 0, Math.PI*2);
+    }
     overlayCtx.stroke();
     overlayCtx.restore();
   }
@@ -14809,17 +14850,19 @@ function clearCvDrag(){
 window.addEventListener('pointercancel', e=>{
   if(activeUiTouchPointers.has(e.pointerId)) activeUiTouchPointers.delete(e.pointerId);
 },{passive:true});
-// Antybabajaga (iter066): pozycja kursora w świecie. Liczona co klatkę w frame() z globalnego Input.x/y
-// (bez zależności od własnego eventu — Input jest zawsze świeży). Patrz updateAntybabaMouse().
-let _abMouse = null;
+// Antybabajaga (iter070): hover nad canvasem PRZECIĄGA gumkę (ustawia antybaba.x/y w UV).
+// Gumka działa zawsze przy ON w (x,y); kursor tylko ją przesuwa. Suwaki X/Y = pozycja explicit.
 function updateAntybabaMouse(){
-  if(simState.antybaba && simState.antybaba.on && winManager && uiCanvas
+  const ab = simState.antybaba;
+  if(ab && ab.on && winManager && uiCanvas
      && !winManager.hitAny(Input.x, Input.y, uiCanvas.height)){
-    const p = s2w(Input.x, Input.y);          // FIX iter068: s2w zwraca {x,y} → przekaż DWA skalary, nie obiekt
+    const p = s2w(Input.x, Input.y);          // s2w zwraca {x,y} → DWA skalary do screenToWorld
     const w = screenToWorld(p.x, p.y);
-    _abMouse = (Number.isFinite(w.x) && Number.isFinite(w.y)) ? { x: w.x, y: w.y } : null;
-  } else {
-    _abMouse = null;
+    if(Number.isFinite(w.x) && Number.isFinite(w.y)){
+      const A = Math.max(0.0001, _worldAspectY());
+      ab.x = clamp(w.x, 0, 1);
+      ab.y = clamp(w.y / A, 0, 1);            // UV
+    }
   }
 }
 cvWrap.addEventListener('dblclick', e=>{
@@ -15587,7 +15630,7 @@ function frame(t){
       trailPass.end();
       // Antybabajaga (iter069): wlej koło TŁA do świeżo namalowanego trailu (PO cząstkach) → twarda dziura,
       // ślad realnie znika (następna klatka sensory czytają 0 → gaz pure-DNA). Self-gated też w shaderze (antybabaOn).
-      if(simState.antybaba && simState.antybaba.on && _abMouse && antybabaPipeline){
+      if(simState.antybaba && simState.antybaba.on && antybabaPipeline){
         const abPass = encoder.beginRenderPass({colorAttachments:[{view:trailViews[writeTrailIndex], loadOp:'load', storeOp:'store'}]});
         abPass.setPipeline(antybabaPipeline);
         abPass.setBindGroup(0, fadeBindGroups[currentRead]);
