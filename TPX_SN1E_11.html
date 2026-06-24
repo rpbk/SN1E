@@ -8240,6 +8240,9 @@ function inputTick(){
   // overlayem dropdownu) nie widziałby rect w tej samej klatce → click-leak.
   _dropdownActiveRect = _dropdownNextRect;
   _dropdownNextRect = null;
+  // Bud 2b: buduj ŻYWE drzewo Stage co klatkę (świat+okna+dropdown). Routing canvasu
+  // i (docelowo) cała władza hit() czytają z niego. Debug overlay nadkłada widżety.
+  buildStageWorld();
 }
 
 // Globalny rect aktualnie otwartego dropdownu (w canvas-space).
@@ -11125,7 +11128,7 @@ const Stage = {
   },
   // Topmost-first: dziecko bije rodzica; wyższe z bije; przy równym z wygrywa
   // później dodane (paint order). clip przycina widoczność dzieci.
-  hit(px, py){ return this._hitNode(this.root, px, py); },
+  hit(px, py){ return this.root ? this._hitNode(this.root, px, py) : null; },
   _hitNode(r, px, py){
     if(r.clip && !this.contains(r, px, py)) return null;
     const kids = r.children.map((c,i)=>({c,i})).sort((a,b)=> (a.c.z - b.c.z) || (a.i - b.i));
@@ -11140,7 +11143,18 @@ const Stage = {
 };
 
 // Buduje drzewo-lustro z AKTUALNEGO stanu (read-only) — "co rdzeń BY widział".
-function buildStageMirror(){
+// Czy region należy do UI (okno/dok/dropdown/pasek/widżet) — vs świat/canvas.
+// Zastąpi rozsiane `winManager.hitAny` w handlerach canvasu (bud 2b).
+function _isUIRegion(reg){
+  if(!reg) return false;
+  const k = reg.data && reg.data.kind;
+  return k==='okno' || k==='pasek-dok' || k==='pasek' || k==='collapse' || k==='close' || k==='dropdown' || k==='kontrolka' || k==='rząd';
+}
+
+// buildStageWorld — drzewo ŻYWE (co klatkę, niezależnie od debug): świat + okna +
+// dropdown. BEZ widżetów/rzędów (te tylko dla debug overlay). To jest tree którego
+// używa routing canvasu (bud 2b+) i jedyna władza hit (bud 3).
+function buildStageWorld(){
   const root = Stage.begin();
   // ── Warstwa świata (canvas) — najniżej; world-handle jako dzieci ──
   const world = Stage.add(root, { id:'__world__', z:0, x:0, y:0, w:uiCanvas.width, h:uiCanvas.height, data:{kind:'canvas'} });
@@ -11163,17 +11177,13 @@ function buildStageMirror(){
       Stage.add(world, { id:'gumka', z:5, shape:'circle', x:cp.x-R, y:cp.y-R, w:R*2, h:R*2, data:{kind:'gumka'} });
     }
   } catch(_){}
-  // ── Okna — z rośnie z kolejnością _wins (last=topmost). DECYZJA Rafała:
-  //    okna NAD bary → doki dostają niskie z (8): nad canvas/world, pod oknami.
-  //    (mirror pokazuje docelowy porządek; live-flip ląduje gdy Stage przejmie hit.) ──
+  // ── Okna — z rośnie z kolejnością _wins (last=topmost); okna NAD bary (doki z=8) ──
   let zi = 10;
-  const regById = {};
   for(const win of winManager._wins){
     if(!win.visible) continue;
     const isBar = win.id==='__sidebar__' || win.id==='__simbar__';
     const wz = isBar ? 8 : (zi += 10);
     const wReg = Stage.add(root, { id:win.id, z:wz, clip:true, x:win.x, y:win.y, w:win.totalW, h:win.visibleH, data:{kind:isBar?'pasek-dok':'okno',win} });
-    regById[win.id] = { reg:wReg, win };
     if(win.headerVisible){
       const tb = Stage.add(wReg, { id:win.id+':pasek', z:1, x:win.x, y:win.y, w:win.totalW, h:win.titleH, data:{kind:'pasek',win} });
       const canClose = !String(win.id||'').startsWith('__');
@@ -11184,9 +11194,21 @@ function buildStageMirror(){
       if(canClose) Stage.add(tb, { id:win.id+':close', z:2, x:closeX, y:win.y, w:closeW, h:win.titleH, data:{kind:'close',win} });
     }
   }
-  // ── Widżety/kontrolki → region SWOJEGO okna (po id). Arbitraż czysto przez
-  //    z-order hit(): kontrolka z2 > rząd z1 > okno z10+ > bar z8. Koniec
-  //    zależności od buggy winManager.hitTest (priorytet barów). ──
+  // ── Dropdown otwarty → overlay na wysokim z (rect z poprzedniej klatki) ──
+  if(_dropdownActiveRect){
+    const d = _dropdownActiveRect;
+    Stage.add(root, { id:'__dropdown__', z:8000, clip:true, x:d.x, y:d.y, w:d.w, h:d.h, data:{kind:'dropdown'} });
+  }
+  return root;
+}
+
+// buildStageMirror — pełne drzewo dla DEBUG overlay: world + rzędy/kontrolki topmost.
+// Dokleja zarejestrowane widżety (isHov/_recWidget) do regionu ich okna; arbitraż
+// czysto przez z-order hit(): kontrolka z2 > rząd z1 > okno z10+ > bar z8.
+function buildStageMirror(){
+  const root = buildStageWorld();
+  const regById = {};
+  for(const c of root.children){ if(c.data && c.data.win) regById[c.data.win.id] = { reg:c, win:c.data.win }; }
   let wi = 0;
   for(const r of _uiWidgetRects){
     const ent = regById[r.win];
@@ -11195,11 +11217,6 @@ function buildStageMirror(){
     const cBot = ent.win.y + ent.win.visibleH;
     if(r.y + r.h <= cTop || r.y >= cBot) continue;   // poza obszarem treści (scroll)
     Stage.add(ent.reg, { id: ent.reg.id+':'+(r.ctrl?'k':'w')+(wi++), z:(r.ctrl?2:1), x:r.x, y:r.y, w:r.w, h:r.h, data:{kind:(r.ctrl?'kontrolka':'rząd')} });
-  }
-  // ── Dropdown otwarty → overlay na wysokim z (rect z poprzedniej klatki) ──
-  if(_dropdownActiveRect){
-    const d = _dropdownActiveRect;
-    Stage.add(root, { id:'__dropdown__', z:8000, clip:true, x:d.x, y:d.y, w:d.w, h:d.h, data:{kind:'dropdown'} });
   }
   return root;
 }
