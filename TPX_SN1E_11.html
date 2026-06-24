@@ -11185,9 +11185,9 @@ function drawFocusRing(ctx){
   const r = Stage.find(_focusId);
   if(!r) return;
   ctx.save();
-  ctx.strokeStyle = 'rgba(60,130,255,0.30)'; ctx.lineWidth = 4;
+  ctx.strokeStyle = 'rgba(0,0,0,0.22)'; ctx.lineWidth = 4;     // focus = czarny (życzenie Rafała)
   ctx.beginPath(); ctx.roundRect(r.x-2, r.y-2, r.w+4, r.h+4, 5); ctx.stroke();
-  ctx.strokeStyle = 'rgba(60,130,255,0.95)'; ctx.lineWidth = 1.5;
+  ctx.strokeStyle = 'rgba(0,0,0,0.95)'; ctx.lineWidth = 1.5;
   ctx.beginPath(); ctx.roundRect(r.x-0.5, r.y-0.5, r.w+1, r.h+1, 4); ctx.stroke();
   ctx.restore();
 }
