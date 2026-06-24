@@ -11032,14 +11032,17 @@ const winManager = {
   },
 
   hitTest(cx, cy){
-    // Paski (sidebar/simbar) mają priorytet — zawsze na wierzchu dla kliknięć
-    for(const w of this._wins){
-      if(w.id === '__sidebar__' || w.id === '__simbar__'){
-        if(w.visible && w.containsPoint(cx, cy)) return w;
-      }
+    // DECYZJA Rafała (iter079): OKNA NAD BARY. Najpierw zwykłe okna topmost-first
+    // (wg _wins, last=wierzch), bary (sidebar/simbar) DOPIERO gdy żadne okno nie
+    // trafione (najniżej). Koniec bugu „bar liczy hover/klik gdy okno na nim leży".
+    for(let i = this._wins.length - 1; i >= 0; i--){
+      const w = this._wins[i];
+      if(w.id === '__sidebar__' || w.id === '__simbar__') continue;
+      if(w.containsPoint(cx, cy)) return w;
     }
-    for(let i = this._wins.length - 1; i >= 0; i--)
-      if(this._wins[i].containsPoint(cx, cy)) return this._wins[i];
+    for(const w of this._wins){
+      if((w.id === '__sidebar__' || w.id === '__simbar__') && w.containsPoint(cx, cy)) return w;
+    }
     return null;
   },
 
@@ -11054,7 +11057,8 @@ const winManager = {
     this._lastHitAction = false;
     const win = this.hitTest(cx, cy);
     if(!win) return false;
-    this.bringToFront(win.id);
+    // Bary zostają na dole z-orderu (okna nad bary) — nie wynosimy ich na wierzch.
+    if(win.id !== '__sidebar__' && win.id !== '__simbar__') this.bringToFront(win.id);
     // Klik w pasek tytułu? (obejmuje action cells min/close oraz pole drag)
     if(win.titleBarHit(cx, cy)){
       this._lastHitTitle = true;
