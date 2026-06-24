@@ -11151,6 +11151,16 @@ function _isUIRegion(reg){
   return k==='okno' || k==='pasek-dok' || k==='pasek' || k==='collapse' || k==='close' || k==='dropdown' || k==='kontrolka' || k==='rząd';
 }
 
+// Routing canvasu (bud 2b): JEDNO pytanie do Stage zamiast hitAny + find*×3.
+// → {ui:true} (nad oknem/dokiem/dropdownem) | {handle:'emiter'|'cel'|'gumka', gi} | {world:true}
+function _stageRoute(x, y){
+  const reg = Stage.hit(x, y);
+  if(_isUIRegion(reg)) return { ui:true };
+  const k = reg && reg.data && reg.data.kind;
+  if(k==='emiter' || k==='cel' || k==='gumka') return { handle:k, gi:(reg.data.gi ?? -1) };
+  return { world:true };
+}
+
 // buildStageWorld — drzewo ŻYWE (co klatkę, niezależnie od debug): świat + okna +
 // dropdown. BEZ widżetów/rzędów (te tylko dla debug overlay). To jest tree którego
 // używa routing canvasu (bud 2b+) i jedyna władza hit (bud 3).
@@ -11162,12 +11172,12 @@ function buildStageWorld(){
     const rect = cvWrap.getBoundingClientRect();
     for(let gi=0; gi<simState.layerCount; gi++){
       const p = emitterScreenPos(gi), R=16;
-      Stage.add(world, { id:'emiter'+gi, z:5, shape:'circle', x:rect.left+p.x-R, y:rect.top+p.y-R, w:R*2, h:R*2, data:{kind:'emiter',gi} });
+      Stage.add(world, { id:'emiter'+gi, z:6, shape:'circle', x:rect.left+p.x-R, y:rect.top+p.y-R, w:R*2, h:R*2, data:{kind:'emiter',gi} });
     }
     if(winManager.get('goals')?.visible){
       for(let gi=0; gi<(simState.goals?.length||0); gi++){
         const p = goalScreenPos(gi), R=16;
-        Stage.add(world, { id:'cel'+gi, z:5, shape:'circle', x:rect.left+p.x-R, y:rect.top+p.y-R, w:R*2, h:R*2, data:{kind:'cel',gi} });
+        Stage.add(world, { id:'cel'+gi, z:7, shape:'circle', x:rect.left+p.x-R, y:rect.top+p.y-R, w:R*2, h:R*2, data:{kind:'cel',gi} });
       }
     }
     const ab = simState.antybaba;
@@ -15170,14 +15180,15 @@ function moveAntybaba(e){
   }
 }
 cvWrap.addEventListener('dblclick', e=>{
-  if(winManager.hitAny(e.clientX, e.clientY, uiCanvas.height)) return;
-  const hit = findEmitter(e.clientX, e.clientY);
-  if(hit >= 0) return; // don't pick when clicking emitter
+  const route = _stageRoute(e.clientX, e.clientY);
+  if(route.ui) return;          // nad UI
+  if(route.handle) return;      // nie pickuj gdy klik w world-handle (emiter/cel/gumka)
   pickParticle(e.clientX, e.clientY);
 });
 
 cvWrap.addEventListener('pointerdown', e=>{
-  if(winManager.hitAny(e.clientX, e.clientY, uiCanvas.height)) return; // block canvas + dock
+  const route = _stageRoute(e.clientX, e.clientY);
+  if(route.ui) return; // nad UI (okno/dok/dropdown) — Stage rozstrzyga okluzję
   if(e.pointerType==='touch'){
     const now = performance.now();
     if(activeUiTouchPointers.size>0 || (lastUiTouchTs>=0 && (now-lastUiTouchTs)<220)) return;
@@ -15194,25 +15205,23 @@ cvWrap.addEventListener('pointerdown', e=>{
     return;
   }
   if(activeCvPointers.size>1) return;
-  const goalHit=findGoal(e.clientX,e.clientY);
-  if(goalHit>=0){
-    selectedGoal=goalHit;
+  if(route.handle==='cel'){
+    selectedGoal=route.gi;
     dragMode='goal';
-    dragGoalGi=goalHit;
+    dragGoalGi=route.gi;
     cvWrap.classList.add('dragging-emitter');
     moveGoal(e);
     return;
   }
-  const hit=findEmitter(e.clientX,e.clientY);
-  if(hit>=0){
-    selectedLayer=hit;
+  if(route.handle==='emiter'){
+    selectedLayer=route.gi;
     dragMode='emitter';
-    dragEmitGi=hit;
+    dragEmitGi=route.gi;
     cvWrap.classList.add('dragging-emitter');
     moveEmitter(e);
     return;
   }
-  if(findAntybaba(e.clientX, e.clientY)){      // chwyt gumki (iter071)
+  if(route.handle==='gumka'){      // chwyt gumki (iter071)
     dragMode='antybaba';
     cvWrap.classList.add('dragging-emitter');
     moveAntybaba(e);
@@ -15279,16 +15288,15 @@ window.addEventListener('pointermove', e=>{
   } else if(dragMode==='antybaba'){
     moveAntybaba(e);
     if(e.pointerType==='touch') e.preventDefault();
-  } else if(dragMode==='none' && !winManager.hitAny(e.clientX, e.clientY, uiCanvas.height)){
-    // Hover cursor — pokaż wskaźnik gdy mysz nad emiterem/celem/gumką
-    const hovEmit = findEmitter(e.clientX, e.clientY);
-    const hovGoal = findGoal(e.clientX, e.clientY);
-    cvWrap.style.cursor = (hovEmit >= 0 || hovGoal >= 0 || findAntybaba(e.clientX, e.clientY)) ? 'crosshair' : 'default';
+  } else if(dragMode==='none'){
+    // Hover cursor — crosshair gdy mysz nad world-handle (Stage rozstrzyga okluzję UI)
+    const route = _stageRoute(e.clientX, e.clientY);
+    cvWrap.style.cursor = route.handle ? 'crosshair' : 'default';
   }
 },{passive:false});
 cvWrap.addEventListener('auxclick', e=>{ if(e.button===1) e.preventDefault(); });
 cvWrap.addEventListener('wheel', e=>{
-  if(winManager.hitAny(e.clientX, e.clientY, uiCanvas.height)) return;
+  if(_isUIRegion(Stage.hit(e.clientX, e.clientY))) return;   // nad UI → scroll okna, nie zoom
   // Otwarty dropdown (drzewo/flat) wychodzi poza okno — scroll listy, nie zoom.
   if(typeof _cursorInDropdown === 'function' && _cursorInDropdown(e.clientX, e.clientY)) return;
   e.preventDefault(); zoomAtClient(e.clientX, e.clientY, e.deltaY<0?1.12:1/1.12);
