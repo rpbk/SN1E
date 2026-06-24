@@ -8037,6 +8037,7 @@ window.addEventListener('keydown', e=>{
     return;
   }
   if(k==='h' || k==='H'){ simState.hideHud=!simState.hideHud; applyHudVisibility(); return; }
+  if(k==='i' || k==='I'){ e.preventDefault(); _inputDebug=!_inputDebug; return; }  // Bud 1: debug overlay rdzenia interakcji
   if(k===' '){ e.preventDefault(); simState.paused = !simState.paused; return; }
   if(k==='.'){ e.preventDefault(); if(simState.paused){ simState._stepOnce = true; } return; }
   if(k==='c' || k==='C'){ e.preventDefault(); clearTrailNow(); return; }
@@ -8372,6 +8373,7 @@ const Components = {
   // returns: { hov, click, rightClick }
   button(ctx, spec){
     const { x, y, w, h, label, icon, active, danger, disabled, palette, cursorX, cursorY, globalX, globalY } = spec;
+    _recWidget(ctx, x, y, w, h);
     const pal = palette || {};
     const cX = cursorX ?? Input.x;
     const cY = cursorY ?? Input.y;
@@ -8434,6 +8436,7 @@ const Components = {
     const knobR  = h * 0.42;                              // okrągła gałka
     const inset  = knobR;                                 // wcięcie zakresu ruchu (gałka nie wyjeżdża za krawędź)
     const usableW = Math.max(1, w - inset*2);
+    _recWidget(ctx, x, y, w, h);
     const cursorClaimed = (globalX != null && globalY != null) && _cursorInDropdown(globalX, globalY);
     const hov = !cursorClaimed && Components.inside(cursorX, cursorY, x, y, w, h);
     const rightClick = hov && Input.rightClick;
@@ -8544,6 +8547,7 @@ const Components = {
   // returns: { hov, click, rightClick }
   toggleSegment(ctx, spec){
     const { x, y, w, h, cursorX, cursorY, globalX, globalY, active, label, position, palette } = spec;
+    _recWidget(ctx, x, y, w, h);
     const pal = palette || {};
     const cursorClaimed = (globalX != null && globalY != null) && _cursorInDropdown(globalX, globalY);
     const hov = !cursorClaimed && Components.inside(cursorX, cursorY, x, y, w, h);
@@ -8586,6 +8590,7 @@ const Components = {
   // returns: { hov, click, rightClick }
   dropdownButton(ctx, spec){
     const { x, y, w, h, cursorX, cursorY, globalX, globalY, label, palette, isOpen } = spec;
+    _recWidget(ctx, x, y, w, h);
     const pal = palette || {};
     const cursorClaimed = (globalX != null && globalY != null) && _cursorInDropdown(globalX, globalY);
     const hov = !cursorClaimed && Components.inside(cursorX, cursorY, x, y, w, h);
@@ -8637,6 +8642,7 @@ const Components = {
           : (pal.text || '#111')));
 
       const this_w = i < n - 1 ? bw : (x + w - bx);
+      _recWidget(ctx, bx, y, this_w, h);
       const hov = !isDisabled && !cursorClaimed && Components.inside(cursorX, cursorY, bx, y, this_w, h);
 
       if(isDisabled) ctx.globalAlpha = 0.38;
@@ -8702,6 +8708,7 @@ const Components = {
   // returns: { click, hov, rightClick }  — caller obsługuje toggle isOpen
   sectionHeader(ctx, spec){
     const { x, y, w, h, cursorX, cursorY, globalX, globalY, label, color, isOpen, palette } = spec;
+    _recWidget(ctx, x, y, w, h);
     const pal = palette || {};
     const cursorClaimed = (globalX != null && globalY != null) && _cursorInDropdown(globalX, globalY);
     const hov = !cursorClaimed && Components.inside(cursorX, cursorY, x, y, w, h);
@@ -8957,14 +8964,16 @@ class LabUI {
     const contentY = this._winY + this._titleH;
     ctx.clearRect(this._winX, contentY, this.W, panelH + 2);
 
-    ctx.save(); 
+    ctx.save();
     ctx.translate(this._winX, contentY);
+    _recWinId = this._ownerId;   // Bud 1: tag rejestru widżetów = id tego okna (arbitraż zostawiamy z-orderowi hit())
 
     ctx.fillStyle = this.T.panelBg;
     ctx.fillRect(0, 0, this.W, panelH);
   }
 
   endFrame(){
+    _recWinId = null;   // Bud 1: koniec strefy rejestracji widżetów tego okna
     this._panelH = Math.max(0, this.y - this.scrollY);
     this.maxScroll = Math.max(0, this._panelH - this.H + 40);
     this.ctx.restore();
@@ -8987,6 +8996,7 @@ class LabUI {
   }
 
   isHov(x, y, w, h){
+    if(_inputDebug) _uiWidgetRects.push({ x:this._winX+x, y:this._winY+this._titleH+y, w, h, ctrl:false, win:this._ownerId });  // Bud 1: rejestr rzędu (wszystkie okna; arbitraż przez z-order)
     if(!this._isTopmost) return false; // MUST BE TOPMOST
     if(this.dropdown && this._inDD()) return false;
     const lx = Input.x - this._winX;
@@ -10822,8 +10832,9 @@ class FloatWin {
     this.totalW    = w ?? LAYOUT.winW;  
     this.maxH      = maxH;
     this.content   = content;           
-    this._ui       = new LabUI(uiCtx);  
+    this._ui       = new LabUI(uiCtx);
     this._ui.totalW = this.totalW;
+    this._ui._ownerId = id;   // Bud 1: tag okna dla rejestru widżetów (Stage)
     this._isTopmost = false;
   }
 
@@ -11070,6 +11081,164 @@ const winManager = {
     for(const win of this._wins) win.render(ctx);
   },
 };
+// ══════════════════════════════════════════════════════════════════════
+// RDZEŃ INTERAKCJI — Bud 1 (iter078): Stage = drzewo regionów + hit()
+// topmost-first. NA SUCHO: buduje drzewo-lustro z istniejących okien/świata
+// co klatkę, NIC nie przejmuje. Debug overlay (klawisz `i`) podświetla
+// topmost-hit pod kursorem → walidacja resolucji bez zmiany zachowania.
+// Współrzędne = px uiCanvas (== clientX/Y, bo uiCanvas bez dpr).
+// Docelowo zastąpi: winManager.hitTest, find*/hitAny, kooperatywny protokół
+// konsumpcji klika. Pełny plan + następne budy: INPUT_RDZEN.md.
+// ══════════════════════════════════════════════════════════════════════
+let _inputDebug = false;
+let _uiWidgetRects = [];   // Bud 1: rejestr rzędów/widżetów topmost okna (debug), absolutne px, czyszczony co klatkę
+let _recWinId = null;      // Bud 1: id okna którego treść aktualnie się rysuje (tag rejestru; null poza renderem treści)
+// Rejestruje rect kontrolki w absolutnych px z transformu ctx (origin treści okna), tagowany id okna.
+function _recWidget(ctx, x, y, w, h){
+  if(!_inputDebug || _recWinId==null) return;
+  const t = ctx.getTransform();
+  _uiWidgetRects.push({ x: t.e + x, y: t.f + y, w, h, ctrl:true, win:_recWinId });
+}
+function mkRegion(spec){
+  return Object.assign({
+    id:'', z:0, x:0, y:0, w:0, h:0, shape:'rect',
+    clip:false, scrollY:0, children:[], parent:null, data:null,
+    onTap:null, onDragStart:null, onDrag:null, onDragEnd:null,
+    onWheel:null, onLongPress:null, onHover:null, capture:null,
+  }, spec);
+}
+const Stage = {
+  root: null,
+  begin(){
+    this.root = mkRegion({ id:'__root__', z:-1, x:0, y:0, w:uiCanvas.width, h:uiCanvas.height });
+    return this.root;
+  },
+  add(parent, spec){ const r = mkRegion(spec); r.parent = parent; parent.children.push(r); return r; },
+  contains(r, px, py){
+    if(r.shape === 'circle'){ const cx=r.x+r.w/2, cy=r.y+r.h/2; return Math.hypot(px-cx, py-cy) <= r.w/2; }
+    if(typeof r.shape === 'function') return r.shape(px, py);
+    return px >= r.x && px < r.x + r.w && py >= r.y && py < r.y + r.h;
+  },
+  // Topmost-first: dziecko bije rodzica; wyższe z bije; przy równym z wygrywa
+  // później dodane (paint order). clip przycina widoczność dzieci.
+  hit(px, py){ return this._hitNode(this.root, px, py); },
+  _hitNode(r, px, py){
+    if(r.clip && !this.contains(r, px, py)) return null;
+    const kids = r.children.map((c,i)=>({c,i})).sort((a,b)=> (a.c.z - b.c.z) || (a.i - b.i));
+    for(let j = kids.length - 1; j >= 0; j--){
+      const h = this._hitNode(kids[j].c, px, py);
+      if(h) return h;
+    }
+    if(r !== this.root && this.contains(r, px, py)) return r;
+    return null;
+  },
+  _flat(out=[], r=this.root){ if(!r) return out; for(const c of r.children){ out.push(c); this._flat(out, c); } return out; },
+};
+
+// Buduje drzewo-lustro z AKTUALNEGO stanu (read-only) — "co rdzeń BY widział".
+function buildStageMirror(){
+  const root = Stage.begin();
+  // ── Warstwa świata (canvas) — najniżej; world-handle jako dzieci ──
+  const world = Stage.add(root, { id:'__world__', z:0, x:0, y:0, w:uiCanvas.width, h:uiCanvas.height, data:{kind:'canvas'} });
+  try {
+    const rect = cvWrap.getBoundingClientRect();
+    for(let gi=0; gi<simState.layerCount; gi++){
+      const p = emitterScreenPos(gi), R=16;
+      Stage.add(world, { id:'emiter'+gi, z:5, shape:'circle', x:rect.left+p.x-R, y:rect.top+p.y-R, w:R*2, h:R*2, data:{kind:'emiter',gi} });
+    }
+    if(winManager.get('goals')?.visible){
+      for(let gi=0; gi<(simState.goals?.length||0); gi++){
+        const p = goalScreenPos(gi), R=16;
+        Stage.add(world, { id:'cel'+gi, z:5, shape:'circle', x:rect.left+p.x-R, y:rect.top+p.y-R, w:R*2, h:R*2, data:{kind:'cel',gi} });
+      }
+    }
+    const ab = simState.antybaba;
+    if(ab && ab.on && !(GIZMOS.antybaba && GIZMOS.antybaba.visible===false)){
+      const pp = worldToProjectionCss(ab.x, ab.y*_worldAspectY());
+      const cp = projectionCssToClient(pp.x, pp.y), R=18;
+      Stage.add(world, { id:'gumka', z:5, shape:'circle', x:cp.x-R, y:cp.y-R, w:R*2, h:R*2, data:{kind:'gumka'} });
+    }
+  } catch(_){}
+  // ── Okna — z rośnie z kolejnością _wins (last=topmost). DECYZJA Rafała:
+  //    okna NAD bary → doki dostają niskie z (8): nad canvas/world, pod oknami.
+  //    (mirror pokazuje docelowy porządek; live-flip ląduje gdy Stage przejmie hit.) ──
+  let zi = 10;
+  const regById = {};
+  for(const win of winManager._wins){
+    if(!win.visible) continue;
+    const isBar = win.id==='__sidebar__' || win.id==='__simbar__';
+    const wz = isBar ? 8 : (zi += 10);
+    const wReg = Stage.add(root, { id:win.id, z:wz, clip:true, x:win.x, y:win.y, w:win.totalW, h:win.visibleH, data:{kind:isBar?'pasek-dok':'okno',win} });
+    regById[win.id] = { reg:wReg, win };
+    if(win.headerVisible){
+      const tb = Stage.add(wReg, { id:win.id+':pasek', z:1, x:win.x, y:win.y, w:win.totalW, h:win.titleH, data:{kind:'pasek',win} });
+      const canClose = !String(win.id||'').startsWith('__');
+      const closeW=LAYOUT.closeW||32, collapseW=LAYOUT.collapseW||32;
+      const closeX = win.x + win.totalW - (canClose ? closeW : 0);
+      const collapseX = win.x + win.totalW - (canClose ? (closeW+collapseW) : collapseW);
+      Stage.add(tb, { id:win.id+':collapse', z:2, x:collapseX, y:win.y, w:collapseW, h:win.titleH, data:{kind:'collapse',win} });
+      if(canClose) Stage.add(tb, { id:win.id+':close', z:2, x:closeX, y:win.y, w:closeW, h:win.titleH, data:{kind:'close',win} });
+    }
+  }
+  // ── Widżety/kontrolki → region SWOJEGO okna (po id). Arbitraż czysto przez
+  //    z-order hit(): kontrolka z2 > rząd z1 > okno z10+ > bar z8. Koniec
+  //    zależności od buggy winManager.hitTest (priorytet barów). ──
+  let wi = 0;
+  for(const r of _uiWidgetRects){
+    const ent = regById[r.win];
+    if(!ent) continue;
+    const cTop = ent.win.y + (ent.win.titleH||0);
+    const cBot = ent.win.y + ent.win.visibleH;
+    if(r.y + r.h <= cTop || r.y >= cBot) continue;   // poza obszarem treści (scroll)
+    Stage.add(ent.reg, { id: ent.reg.id+':'+(r.ctrl?'k':'w')+(wi++), z:(r.ctrl?2:1), x:r.x, y:r.y, w:r.w, h:r.h, data:{kind:(r.ctrl?'kontrolka':'rząd')} });
+  }
+  // ── Dropdown otwarty → overlay na wysokim z (rect z poprzedniej klatki) ──
+  if(_dropdownActiveRect){
+    const d = _dropdownActiveRect;
+    Stage.add(root, { id:'__dropdown__', z:8000, clip:true, x:d.x, y:d.y, w:d.w, h:d.h, data:{kind:'dropdown'} });
+  }
+  return root;
+}
+
+// Debug overlay (klawisz `i`): kontury wszystkich regionów + topmost-hit.
+function drawInputDebugOverlay(ctx){
+  buildStageMirror();
+  const all = Stage._flat();
+  ctx.save();
+  ctx.lineWidth = 1;
+  for(const r of all){
+    const kind = r.data?.kind;
+    ctx.strokeStyle = (r.shape==='circle') ? 'rgba(80,180,255,0.45)'
+      : kind==='kontrolka' ? 'rgba(60,210,140,0.70)'   // kontrolka = zielony
+      : kind==='rząd'      ? 'rgba(255,140,0,0.22)'    // rząd = bardzo blady pomarańcz
+      : 'rgba(255,140,0,0.35)';
+    if(r.shape==='circle'){ ctx.beginPath(); ctx.arc(r.x+r.w/2, r.y+r.h/2, r.w/2, 0, Math.PI*2); ctx.stroke(); }
+    else ctx.strokeRect(r.x+0.5, r.y+0.5, r.w-1, r.h-1);
+  }
+  const top = Stage.hit(Input.x, Input.y);
+  if(top){
+    ctx.fillStyle = 'rgba(255,60,120,0.18)';
+    ctx.strokeStyle = 'rgba(255,60,120,0.95)';
+    ctx.lineWidth = 2;
+    if(top.shape==='circle'){ ctx.beginPath(); ctx.arc(top.x+top.w/2, top.y+top.h/2, top.w/2, 0, Math.PI*2); ctx.fill(); ctx.stroke(); }
+    else { ctx.fillRect(top.x, top.y, top.w, top.h); ctx.strokeRect(top.x+1, top.y+1, top.w-2, top.h-2); }
+    const label = `${top.data?.kind || '?'} · ${top.id} · z${top.z}`;
+    ctx.font = 'bold 12px "Inter",system-ui,sans-serif';
+    const tw = ctx.measureText(label).width;
+    let lx = Input.x + 14, ly = Input.y + 14;
+    if(lx+tw+12 > uiCanvas.width) lx = uiCanvas.width - tw - 12;
+    if(ly+22 > uiCanvas.height) ly = Input.y - 28;
+    ctx.fillStyle = 'rgba(20,20,30,0.92)';
+    ctx.beginPath(); ctx.roundRect(lx, ly, tw+12, 20, 4); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.textAlign='left'; ctx.textBaseline='middle';
+    ctx.fillText(label, lx+6, ly+11);
+  }
+  ctx.font = 'bold 11px "Inter",system-ui,sans-serif';
+  ctx.fillStyle = 'rgba(255,60,120,0.95)'; ctx.textAlign='left'; ctx.textBaseline='top';
+  ctx.fillText('RDZEŃ DEBUG (i) — '+all.length+' regionów', 10, 10);
+  ctx.restore();
+}
+
 // ── Window instances (created in drawCanvasUI on first call) ──────────
 let _winsReady = false;
 
@@ -14638,7 +14807,10 @@ function drawCanvasUI(){
     const gasWin = winManager.get('gas');
     if(gasWin) gasWin.color = simState.gases[selectedLayer].color || UI_COLORS.gas;
     syncBigSensorWindow();
+    if(_inputDebug) _uiWidgetRects.length = 0;       // Bud 1: bufor widżetów — czyść przed renderem
     winManager.render(uiCtx);
+
+    if(_inputDebug) drawInputDebugOverlay(uiCtx);   // Bud 1: rdzeń na sucho
 
     // PPM w pustym obszarze symulatora (poza wszystkimi oknami) → menu ogólne.
     if(Input.rightClick && !Input._rightConsumed && !Input._rightOverWin){
