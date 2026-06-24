@@ -8018,7 +8018,8 @@ window.addEventListener('keydown', e=>{
   if(k==='ArrowDown'){ e.preventDefault(); moveCursor(1); return; }
   if(k==='ArrowLeft'){ e.preventDefault(); adjustRow(-1); return; }
   if(k==='ArrowRight'){ e.preventDefault(); adjustRow(1); return; }
-  if(k==='Enter'){ e.preventDefault(); activateCurrent(); return; }
+  if(k==='Tab'){ e.preventDefault(); _moveFocus(e.shiftKey ? -1 : 1); return; }
+  if(k==='Enter'){ e.preventDefault(); if(_focusId){ _activateFocus(); } else { activateCurrent(); } return; }
   if(k==='Escape'){ e.preventDefault(); if(uiStack.length>1){ uiStack.pop(); uiCursor=0; renderUI(); } return; }
   if(k==='['){ selectedLayer=(selectedLayer-1+simState.layerCount)%simState.layerCount; renderUI(); return; }
   if(k===']'){ selectedLayer=(selectedLayer+1)%simState.layerCount; renderUI(); return; }
@@ -11107,6 +11108,8 @@ const winManager = {
 // ══════════════════════════════════════════════════════════════════════
 let _inputDebug = false;
 let _focusId = null;       // Bud 6: id zafokusowanego regionu interaktywnego (stabilne winId:wN)
+let _synthClickAt = null;  // Bud 6: {x,y} — żądanie syntetycznego kliku (Enter na focusie), aplikowane 1 klatkę
+let _synthSave = null;     // zapis Input.x/y na czas syntetycznego kliku
 let _uiWidgetRects = [];   // rejestr rzędów/widżetów okien (ZAWSZE on — żywe drzewo+focus, nie tylko debug)
 let _recWinId = null;      // id okna którego treść aktualnie się rysuje (tag rejestru; null poza renderem treści)
 // Rejestruje rect kontrolki w absolutnych px z transformu ctx (origin treści okna), tagowany id okna.
@@ -11187,6 +11190,28 @@ function drawFocusRing(ctx){
   ctx.strokeStyle = 'rgba(60,130,255,0.95)'; ctx.lineWidth = 1.5;
   ctx.beginPath(); ctx.roundRect(r.x-0.5, r.y-0.5, r.w+1, r.h+1, 4); ctx.stroke();
   ctx.restore();
+}
+// Lista regionów do cyklowania Tab-em: KONTROLKI (slider/przycisk/toggle/dropdown) +
+// collapse/close. Rzędy pomijamy (każdy ma swoją kontrolkę → brak dubli). Kolejność
+// _flat = kolejność rysowania ≈ góra-dół.
+function _focusables(){
+  return Stage._flat().filter(r => { const k=r.data&&r.data.kind; return k==='kontrolka'||k==='collapse'||k==='close'; });
+}
+function _moveFocus(dir){
+  const list = _focusables();
+  if(!list.length) return;
+  let i = list.findIndex(r => r.id === _focusId);
+  i = (i < 0) ? (dir>0 ? 0 : list.length-1) : (i + dir + list.length) % list.length;
+  _focusId = list[i].id;
+}
+// Aktywacja focusu z klawiatury = syntetyczny klik (Input.click) na środku regionu,
+// na 1 klatkę. Bezpieczne: slider tylko się ZAZNACZA (commit wymaga Input.isDown).
+function _activateFocus(){
+  const r = Stage.find(_focusId);
+  if(!r) return;
+  const wid = String(r.id).split(':')[0];
+  if(wid && !wid.startsWith('__') && winManager.get(wid)) winManager.bringToFront(wid); // topmost → component zareaguje
+  _synthClickAt = { x: r.x + r.w/2, y: r.y + r.h/2 };
 }
 
 // buildStageWorld — drzewo ŻYWE (co klatkę, niezależnie od debug): świat + okna +
@@ -14865,6 +14890,11 @@ function drawCanvasUI(){
     if(gasWin) gasWin.color = simState.gases[selectedLayer].color || UI_COLORS.gas;
     syncBigSensorWindow();
     _uiWidgetRects.length = 0;       // bufor widżetów — czyść przed renderem (recording zawsze on)
+    if(_synthClickAt){               // Bud 6: klawiaturowa aktywacja focusu = syntetyczny klik na 1 klatkę
+      _synthSave = { x: Input.x, y: Input.y };
+      Input.x = _synthClickAt.x; Input.y = _synthClickAt.y;
+      Input.clicked = true; Input._downButton = 0; Input._clickConsumed = false; Input._titleBarConsumed = false;
+    }
     winManager.render(uiCtx);
 
     drawFocusRing(uiCtx);                            // Bud 6: ring na zafokusowanym
@@ -14876,9 +14906,11 @@ function drawCanvasUI(){
       _openSimContextMenu(Input.rightX, Input.rightY);
     }
 
-  } finally { 
-    _drawingUI = false; 
+  } finally {
+    _drawingUI = false;
     Input.wheelDelta = 0;
+    if(_synthSave){ Input.x = _synthSave.x; Input.y = _synthSave.y; Input.clicked = false; _synthSave = null; }  // Bud 6: przywróć po syntetycznym kliku
+    _synthClickAt = null;
   }
 }
 
