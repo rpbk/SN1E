@@ -8190,8 +8190,12 @@ window.addEventListener('pointerdown', e => {
     Input._titleBarConsumed = true;
   }
   // Bud 6: focus — klik w element interaktywny ustawia focus; klik gdzie indziej czyści.
+  // Wyjątek: klik w otwartą listę dropdownu NIE zmienia focusu — zostaje na przycisku
+  // który ją otworzył, więc po wyborze opcji focus wraca na dropdown (iter084).
   const _fr = Stage.hit(e.clientX, e.clientY);
-  _focusId = _isFocusable(_fr) ? _fr.id : null;
+  if(!(_fr && _fr.data && _fr.data.kind === 'dropdown')){
+    _focusId = _isFocusable(_fr) ? _fr.id : null;
+  }
 });
 window.addEventListener('pointerup',   e => { Input.isDown = false; Input._titleBarConsumed = false; winManager.onPointerUp(); });
 window.addEventListener('pointercancel',e=>{ Input.isDown = false; winManager.onPointerUp(); });
