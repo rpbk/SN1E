@@ -8014,10 +8014,10 @@ function moveCursor(dir){
 window.addEventListener('keydown', e=>{
   if(e.target && ['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName)) return;
   const k=e.key;
-  if(k==='ArrowUp'){ e.preventDefault(); moveCursor(-1); return; }
-  if(k==='ArrowDown'){ e.preventDefault(); moveCursor(1); return; }
-  if(k==='ArrowLeft'){ e.preventDefault(); adjustRow(-1); return; }
-  if(k==='ArrowRight'){ e.preventDefault(); adjustRow(1); return; }
+  if(k==='ArrowUp'){ e.preventDefault(); if(_focusId) _moveFocus(-1); else moveCursor(-1); return; }
+  if(k==='ArrowDown'){ e.preventDefault(); if(_focusId) _moveFocus(1); else moveCursor(1); return; }
+  if(k==='ArrowLeft'){ e.preventDefault(); if(_focusId){ _adjustFocus(-1); } else adjustRow(-1); return; }
+  if(k==='ArrowRight'){ e.preventDefault(); if(_focusId){ _adjustFocus(1); } else adjustRow(1); return; }
   if(k==='Tab'){ e.preventDefault(); _moveFocus(e.shiftKey ? -1 : 1); return; }
   if(k==='Enter'){ e.preventDefault(); if(_focusId){ _activateFocus(); } else { activateCurrent(); } return; }
   if(k==='Escape'){ e.preventDefault(); if(uiStack.length>1){ uiStack.pop(); uiCursor=0; renderUI(); } return; }
@@ -8447,7 +8447,7 @@ const Components = {
     const knobR  = h * 0.42;                              // okrągła gałka
     const inset  = knobR;                                 // wcięcie zakresu ruchu (gałka nie wyjeżdża za krawędź)
     const usableW = Math.max(1, w - inset*2);
-    _recWidget(ctx, x, y, w, h);
+    _recWidget(ctx, x, y, w, h, id);   // pid = id slidera (=param id) → strzałki regulują właściwy param
     const cursorClaimed = (globalX != null && globalY != null) && _cursorInDropdown(globalX, globalY);
     const hov = !cursorClaimed && Components.inside(cursorX, cursorY, x, y, w, h);
     const rightClick = hov && Input.rightClick;
@@ -11113,10 +11113,10 @@ let _synthSave = null;     // zapis Input.x/y na czas syntetycznego kliku
 let _uiWidgetRects = [];   // rejestr rzędów/widżetów okien (ZAWSZE on — żywe drzewo+focus, nie tylko debug)
 let _recWinId = null;      // id okna którego treść aktualnie się rysuje (tag rejestru; null poza renderem treści)
 // Rejestruje rect kontrolki w absolutnych px z transformu ctx (origin treści okna), tagowany id okna.
-function _recWidget(ctx, x, y, w, h){
+function _recWidget(ctx, x, y, w, h, pid){
   if(_recWinId==null) return;   // recording zawsze on (bud 3/6); gate tylko: jesteśmy w treści okna
   const t = ctx.getTransform();
-  _uiWidgetRects.push({ x: t.e + x, y: t.f + y, w, h, ctrl:true, win:_recWinId });
+  _uiWidgetRects.push({ x: t.e + x, y: t.f + y, w, h, ctrl:true, win:_recWinId, pid: pid||null });
 }
 function mkRegion(spec){
   return Object.assign({
@@ -11177,7 +11177,7 @@ function _stageRoute(x, y){
 // Bud 6 — FOCUS. Element interaktywny, który może dostać focus (klik/Tab).
 function _isFocusable(reg){
   const k = reg && reg.data && reg.data.kind;
-  return k==='kontrolka' || k==='rząd' || k==='collapse' || k==='close';
+  return k==='kontrolka' || k==='collapse' || k==='close';   // tylko kontrolki (nie 'rząd' — Tab by dublował, klik skakał)
 }
 // Ring na zafokusowanym regionie (znajdowany po stabilnym id w żywym drzewie).
 function drawFocusRing(ctx){
@@ -11194,8 +11194,20 @@ function drawFocusRing(ctx){
 // Lista regionów do cyklowania Tab-em: KONTROLKI (slider/przycisk/toggle/dropdown) +
 // collapse/close. Rzędy pomijamy (każdy ma swoją kontrolkę → brak dubli). Kolejność
 // _flat = kolejność rysowania ≈ góra-dół.
+// Okno do którego ograniczamy Tab (zafokusowane okno, inaczej topmost) — żeby focus
+// nie skakał między rozrzuconymi oknami.
+function _focusWinId(){
+  if(_focusId) return String(_focusId).split(':')[0];
+  for(let i=winManager._wins.length-1;i>=0;i--){ const w=winManager._wins[i]; if(w.visible && !String(w.id).startsWith('__')) return w.id; }
+  return null;
+}
 function _focusables(){
-  return Stage._flat().filter(r => { const k=r.data&&r.data.kind; return k==='kontrolka'||k==='collapse'||k==='close'; });
+  const wid = _focusWinId();
+  return Stage._flat().filter(r => {
+    const k = r.data && r.data.kind;
+    if(!(k==='kontrolka'||k==='collapse'||k==='close')) return false;
+    return wid ? String(r.id).startsWith(wid+':') : true;
+  });
 }
 function _moveFocus(dir){
   const list = _focusables();
@@ -11212,6 +11224,22 @@ function _activateFocus(){
   const wid = String(r.id).split(':')[0];
   if(wid && !wid.startsWith('__') && winManager.get(wid)) winManager.bringToFront(wid); // topmost → component zareaguje
   _synthClickAt = { x: r.x + r.w/2, y: r.y + r.h/2 };
+}
+// Strzałki ←/→ na zafokusowanym parametrze: reguluj WŁAŚCIWY param (region.data.pid),
+// nie wiersz starego uiCursora. Fix bugu „strzałka zmienia cząstki zamiast pozycji Y".
+function _adjustFocus(dir){
+  const r = Stage.find(_focusId);
+  const pid = r && r.data && r.data.pid;
+  const p = pid && REG.params[pid];
+  if(!p) return false;
+  if(p.type==='list'){ const c=p.get(), m=p.opts.length-1; let n=c+dir; if(n<0)n=m; if(n>m)n=0; p.set(n); renderUI(); return true; }
+  const mn = typeof p.min==='function'?p.min():(p.min??0);
+  const mx = typeof p.max==='function'?p.max():(p.max??1);
+  const st = typeof p.step==='function'?p.step():(p.step??1);
+  const cur = p.get();
+  const v = clamp(cur + dir*st, mn, mx);
+  if(v!==cur){ p.set(v); renderUI(); }
+  return true;
 }
 
 // buildStageWorld — drzewo ŻYWE (co klatkę, niezależnie od debug): świat + okna +
@@ -11269,7 +11297,7 @@ function buildStageWorld(){
     const cTop = ent.win.y + (ent.win.titleH||0);
     const cBot = ent.win.y + ent.win.visibleH;
     if(r.y + r.h <= cTop || r.y >= cBot) continue;   // scrollowany poza treść → pomiń (id już skonsumowane)
-    Stage.add(ent.reg, { id, z:(r.ctrl?2:1), x:r.x, y:r.y, w:r.w, h:r.h, data:{kind:(r.ctrl?'kontrolka':'rząd')} });
+    Stage.add(ent.reg, { id, z:(r.ctrl?2:1), x:r.x, y:r.y, w:r.w, h:r.h, data:{kind:(r.ctrl?'kontrolka':'rząd'), pid:r.pid} });
   }
   // ── Dropdown otwarty → overlay na wysokim z (rect z poprzedniej klatki) ──
   if(_dropdownActiveRect){
