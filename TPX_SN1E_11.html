@@ -9827,6 +9827,7 @@ class LabUI {
     const inDD = lx >= clX && lx <= clX + d.w && ly >= clY && ly <= clY + h;
     if(inDD){
       _dropdownNextRect = { x: clX + this._winX, y: clY + this._winY + this._titleH, w: d.w, h };
+      this._scrollLock = true;   // iter082: kursor nad dropdownem → okno pod spodem NIE scrolluje (scroll idzie do listy)
       if(Input.wheelDelta){
         d._scroll = Math.max(0, Math.min(Math.max(0, total - visN), d._scroll + (Input.wheelDelta > 0 ? 1 : -1)));
       }
