@@ -8014,6 +8014,14 @@ function moveCursor(dir){
 window.addEventListener('keydown', e=>{
   if(e.target && ['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName)) return;
   const k=e.key;
+  // Dropdown otwarty → klawiatura steruje listą (priorytet nad focusem/menu).
+  if(_openDD()){
+    if(k==='ArrowDown'){ e.preventDefault(); _ddMove(1); return; }
+    if(k==='ArrowUp'){ e.preventDefault(); _ddMove(-1); return; }
+    if(k==='Tab'){ e.preventDefault(); _ddMove(e.shiftKey?-1:1); return; }
+    if(k==='Enter'){ e.preventDefault(); _ddSelect(); return; }
+    if(k==='Escape'){ e.preventDefault(); _ddClose(); return; }
+  }
   if(k==='ArrowUp'){ e.preventDefault(); if(_focusId) _moveFocus(-1); else moveCursor(-1); return; }
   if(k==='ArrowDown'){ e.preventDefault(); if(_focusId) _moveFocus(1); else moveCursor(1); return; }
   if(k==='ArrowLeft'){ e.preventDefault(); if(_focusId){ _adjustFocus(-1); } else adjustRow(-1); return; }
@@ -8248,6 +8256,7 @@ function inputTick(){
   // overlayem dropdownu) nie widziałby rect w tej samej klatce → click-leak.
   _dropdownActiveRect = _dropdownNextRect;
   _dropdownNextRect = null;
+  if(!_openDD()) _ddFocusIdx = -1;   // iter088: brak otwartego dropdownu → reset nawigacji listy
   // Bud 2b: buduj ŻYWE drzewo Stage co klatkę (świat+okna+dropdown). Routing canvasu
   // i (docelowo) cała władza hit() czytają z niego. Debug overlay nadkłada widżety.
   buildStageWorld();
@@ -9804,8 +9813,9 @@ class LabUI {
         ctx.fillStyle=UI_COLORS.blockHover; 
         ctx.beginPath(); ctx.roundRect(clX, iy, d.w, this.rowH, i===0?[LAYOUT.btnR,LAYOUT.btnR,0,0] : i===d.opts.length-1?[0,0,LAYOUT.btnR,LAYOUT.btnR] : 0); ctx.fill();
         // Klik na opcji — body wcześniej mogło już skonsumować click, ale używamy raw Input.clicked
-        if(Input.clicked){ d.param.set(i); this.dropdown=null; Input._clickConsumed = true; break; } 
+        if(Input.clicked){ d.param.set(i); this.dropdown=null; Input._clickConsumed = true; break; }
       }
+      if(i === _ddFocusIdx){ ctx.strokeStyle='rgba(0,0,0,0.95)'; ctx.lineWidth=1.5; ctx.beginPath(); ctx.roundRect(clX+1, iy+1, d.w-2, this.rowH-2, 3); ctx.stroke(); }
       ctx.fillStyle = d.param.get()===i ? this.T.acc : this.T.text;
       ctx.font = '11px "Inter",system-ui,sans-serif';
       ctx.fillText(tx(d.opts[i]).substring(0,26), clX + 8, iy + 16);
@@ -9873,6 +9883,7 @@ class LabUI {
           return;
         }
       }
+      if(idx === _ddFocusIdx){ ctx.strokeStyle='rgba(0,0,0,0.95)'; ctx.lineWidth=1.5; ctx.beginPath(); ctx.roundRect(clX+1, iy+1, d.w-2, this.rowH-2, 3); ctx.stroke(); }
       const indent = 8 + depth * 12;
       ctx.font = '11px "Inter",system-ui,sans-serif';
       if(node.type === 'group'){
@@ -11110,6 +11121,7 @@ let _inputDebug = false;
 let _focusId = null;       // Bud 6: id zafokusowanego regionu interaktywnego (stabilne winId:wN)
 let _synthClickAt = null;  // Bud 6: {x,y} — żądanie syntetycznego kliku (Enter na focusie), aplikowane 1 klatkę
 let _synthSave = null;     // zapis Input.x/y na czas syntetycznego kliku
+let _ddFocusIdx = -1;      // iter088: indeks zaznaczonej pozycji w OTWARTYM dropdownie (nawigacja klawiaturą)
 let _uiWidgetRects = [];   // rejestr rzędów/widżetów okien (ZAWSZE on — żywe drzewo+focus, nie tylko debug)
 let _recWinId = null;      // id okna którego treść aktualnie się rysuje (tag rejestru; null poza renderem treści)
 // Rejestruje rect kontrolki w absolutnych px z transformu ctx (origin treści okna), tagowany id okna.
@@ -11181,6 +11193,7 @@ function _isFocusable(reg){
 }
 // Ring na zafokusowanym regionie (znajdowany po stabilnym id w żywym drzewie).
 function drawFocusRing(ctx){
+  if(_openDD()) return;   // dropdown otwarty → ring rysuje sama lista (na pozycji)
   if(!_focusId) return;
   const r = Stage.find(_focusId);
   if(!r) return;
@@ -11241,6 +11254,38 @@ function _adjustFocus(dir){
   if(v!==cur){ p.set(v); renderUI(); }
   return true;
 }
+// ── DROPDOWN: nawigacja klawiaturą (iter088) — lista płaska i drzewo ──────────
+function _openDD(){
+  for(const w of winManager._wins){ if(w.visible && w._ui && w._ui.dropdown) return { ui:w._ui, d:w._ui.dropdown }; }
+  return null;
+}
+function _ddCount(a){ const d=a.d; return d._tree ? a.ui._treeVisibleRows(d._tree, d._expanded).length : d.opts.length; }
+function _ddSelectedIdx(a){
+  const d=a.d;
+  if(d._tree){ const rows=a.ui._treeVisibleRows(d._tree,d._expanded); const k=rows.findIndex(r=>r.node.id===d._selectedId); return k<0?0:k; }
+  return d.param.get()||0;
+}
+function _ddMove(dir){
+  const a=_openDD(); if(!a) return;
+  const n=_ddCount(a); if(!n) return;
+  let i = _ddFocusIdx<0 ? _ddSelectedIdx(a) : _ddFocusIdx;
+  i = (i+dir+n)%n;
+  _ddFocusIdx = i;
+  const d=a.d;
+  if(d._tree){ const visN=Math.min(12,n); if(i<d._scroll) d._scroll=i; else if(i>=d._scroll+visN) d._scroll=i-visN+1; }
+  renderUI();
+}
+function _ddSelect(){
+  const a=_openDD(); if(!a) return;
+  const d=a.d; const i = _ddFocusIdx<0 ? _ddSelectedIdx(a) : _ddFocusIdx;
+  if(d._tree){
+    const rows=a.ui._treeVisibleRows(d._tree,d._expanded); const node=rows[i]&&rows[i].node; if(!node) return;
+    if(node.type==='group'){ if(d._expanded.has(node.key)) d._expanded.delete(node.key); else d._expanded.add(node.key); }
+    else { d._onSelect && d._onSelect(node.id); a.ui.dropdown=null; _ddFocusIdx=-1; }
+  } else { d.param.set(i); a.ui.dropdown=null; _ddFocusIdx=-1; }
+  renderUI();
+}
+function _ddClose(){ const a=_openDD(); if(a){ a.ui.dropdown=null; _ddFocusIdx=-1; renderUI(); } }
 
 // buildStageWorld — drzewo ŻYWE (co klatkę, niezależnie od debug): świat + okna +
 // dropdown. BEZ widżetów/rzędów (te tylko dla debug overlay). To jest tree którego
