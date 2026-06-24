@@ -8133,22 +8133,12 @@ function emitterScreenPos(gi){
   const cp = projectionCssToClient(pp.x, pp.y);
   return {x: cp.x - rect.left, y: cp.y - rect.top};
 }
-function findEmitter(ex,ey){ const rect=cvWrap.getBoundingClientRect(); for(let gi=simState.layerCount-1; gi>=0; gi--){ const pt=emitterScreenPos(gi); if(Math.hypot(ex-rect.left-pt.x, ey-rect.top-pt.y) < 16) return gi; } return -1; }
 function goalScreenPos(gi){
   const goal = simState.goals[gi];
   const pp = worldToProjectionCss(goal.x, goal.y);
   const rect = cvWrap.getBoundingClientRect();
   const cp = projectionCssToClient(pp.x, pp.y);
   return {x: cp.x - rect.left, y: cp.y - rect.top};
-}
-function findGoal(ex,ey){
-  if(!winManager.get('goals')?.visible) return -1;  // tylko gdy panel Cele otwarty
-  const rect = cvWrap.getBoundingClientRect();
-  for(let gi=(simState.goals?.length||0)-1; gi>=0; gi--){
-    const pt = goalScreenPos(gi);
-    if(Math.hypot(ex-rect.left-pt.x, ey-rect.top-pt.y) < 16) return gi;
-  }
-  return -1;
 }
 function moveGoal(e){
   const gi = dragGoalGi >= 0 ? dragGoalGi : selectedGoal;
@@ -11067,12 +11057,6 @@ const winManager = {
       if((w.id === '__sidebar__' || w.id === '__simbar__') && w.containsPoint(cx, cy)) return w;
     }
     return null;
-  },
-
-  // True if any window covers this point. topBar i bottomBar są teraz
-  // FloatWin'ami bez headera, więc hitTest je łapie naturalnie.
-  hitAny(cx, cy, canvasH){
-    return !!this.hitTest(cx, cy);
   },
 
   onPointerDown(cx, cy){
@@ -15289,17 +15273,8 @@ function clearCvDrag(){
 window.addEventListener('pointercancel', e=>{
   if(activeUiTouchPointers.has(e.pointerId)) activeUiTouchPointers.delete(e.pointerId);
 },{passive:true});
-// Antybabajaga (iter071): DRAG jak emiter/cel — chwyt za uchwyt centralny, przeciąganie ustawia x/y.
-// findAntybaba: trafienie w środek gumki (gdy ON i gizmo widoczny). moveAntybaba: pozycja = kursor (UV).
-function findAntybaba(ex,ey){
-  const ab = simState.antybaba;
-  if(!ab || !ab.on) return false;
-  if(GIZMOS.antybaba && GIZMOS.antybaba.visible===false) return false;
-  const rect = cvWrap.getBoundingClientRect();
-  const pp = worldToProjectionCss(ab.x, ab.y * _worldAspectY());
-  const cp = projectionCssToClient(pp.x, pp.y);
-  return Math.hypot(ex-rect.left-(cp.x-rect.left), ey-rect.top-(cp.y-rect.top)) < 18;
-}
+// Antybabajaga (iter071): DRAG jak emiter/cel — chwyt przez Stage (world-handle 'gumka'),
+// moveAntybaba ustawia pozycję = kursor (UV).
 function moveAntybaba(e){
   const ab = simState.antybaba;
   const proj = clientToProjectionCss(e.clientX, e.clientY);
