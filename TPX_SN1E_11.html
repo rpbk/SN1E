@@ -263,6 +263,7 @@ const RULE_VOTE_OPTS = ['Głosuj NIE', 'Głosuj TAK', 'Zmień głos', 'Losuj gł
 const TARGET_WORKGROUP = 1024;
 let WORKGROUP = TARGET_WORKGROUP;
 let adapterLimits = null;
+let adapterInfo = null;   // GPUAdapterInfo (vendor/architektura/model) — iter124
 let maxParticlesByApi = 1048576;
 
 // Dynamic palette: evenly spaced hues, alternating saturation/lightness for visual separation
@@ -14970,31 +14971,35 @@ function drawCostCalculator(ui){
     '• Sterowniki kosztu: głębokość drzewa (czujniki = 2^(głęb+1)−1, dominują), liczba celów (×2 wołania), aktywne reguły, źródło pola (funkcja/bitmapa drożej). Próg głębokości tnie czujniki; renderDepth tnie render (osobno od czucia).',
     { accent: UI_COLORS.negative });
 }
-// Limity karty (iter123) — najważniejsze sprzętowe sufity + co z czego wynika dla usera.
+// Limity karty (iter123; uproszczone + GPU iter124) — co realnie ogranicza liczbę cząstek, po ludzku.
+function gpuLabel(){
+  const a = adapterInfo; if(!a) return 'ukryta przez przeglądarkę';
+  const desc = (a.description||'').trim(); if(desc) return desc;
+  const dev  = (a.device||'').trim();      if(dev)  return dev;
+  const va = [(a.vendor||'').trim(), (a.architecture||'').trim()].filter(Boolean).join(' ');
+  return va || 'ukryta przez przeglądarkę';
+}
 function drawDeviceLimits(ui){
-  if(!ui.section('obs.limity', 'Limity karty (sprzęt)', UI_COLORS.camera)) return;
+  if(!ui.section('obs.limity', 'Limity karty', UI_COLORS.camera)) return;
   const A = adapterLimits || {};
   const stride = PARTICLE_FLOATS * 4;
   const fmtB = b => !b ? '—' : b>=1e9 ? (b/1e9).toFixed(2)+' GB' : b>=1e6 ? Math.round(b/1e6)+' MB' : b+' B';
   const fmtN = v => v>=1e9 ? (v/1e9).toFixed(1)+' mld' : v>=1e6 ? (v/1e6).toFixed(0)+' mln' : v>=1e3 ? (v/1e3).toFixed(0)+' tys' : Math.round(v)+'';
-  const bind = A.maxStorageBufferBindingSize || 0;
-  const buf  = A.maxBufferSize || 0;
-  const wgDim = A.maxComputeWorkgroupsPerDimension || 65535;
-  const perBuffer  = Math.floor(bind / stride);
-  const dispatch2D = wgDim * wgDim * WORKGROUP;
-  const liveMax    = getMaxParticlesByApi();
-  const limitedBy  = perBuffer <= dispatch2D ? 'bufor' : 'dispatch';
-  ui.display('1 bufor (binding)', fmtB(bind));
-  ui.display('  → cząstek / bufor', '~'+fmtN(perBuffer), UI_COLORS.positive);
-  ui.display('Max bufor', fmtB(buf));
-  ui.display('Workgroup', WORKGROUP+' wątków');
-  ui.display('Dispatch 2D', '~'+fmtN(dispatch2D)+' (∞)');
-  ui.display('SUFIT live (total)', '~'+fmtN(liveMax)+'  ['+limitedBy+']');
+  const oneBuffer = Math.min(A.maxStorageBufferBindingSize||0, A.maxBufferSize||0);
+  const perBuffer = Math.floor(oneBuffer / stride);
+  const liveMax   = getMaxParticlesByApi();
+  const wallMem   = perBuffer <= liveMax + 1;   // pamięć trzyma sufit (vs wątki)
+  ui.display('Karta', gpuLabel());
+  ui.display('Pamięć na 1 raz', fmtB(oneBuffer));
+  ui.display('Zmieści cząstek', '~'+fmtN(perBuffer), UI_COLORS.positive);
+  ui.display('Wątki naraz', `${WORKGROUP}`);
+  ui.display('Sufit cząstek', '~'+fmtN(liveMax)+(wallMem ? ' (trzyma pamięć)' : ' (trzymają wątki)'));
   ui.note(
-    'Co z czego wynika (przy '+stride+' B/cząstkę):\n'+
-    '• SUFIT cząstek = min(cząstek/bufor, dispatch). Po 2D dispatch (iter123) dispatch praktycznie znika → realnym sufitem jest JEDEN bufor (binding).\n'+
-    '• cząstek/bufor = maxStorageBufferBindingSize ÷ '+stride+' B. To Twój twardy sufit — gruba karta z małym bindingiem i tak utknie tutaj.\n'+
-    '• Wyżej niż 1 bufor → chunking (kilka buforów) = 1.2.',
+    'Po ludzku:\n'+
+    '• Sufit cząstek = ile zmieści pamięć karty, licząc '+stride+' B na jedną cząstkę.\n'+
+    '• Od iter123 liczba wątków już nie dusi — liczy się tylko pamięć.\n'+
+    '• Gruba karta, ale mało „pamięci na 1 raz"? I tak utkniesz tu. Więcej = rozbić cząstki na kilka kawałków (1.2).\n'+
+    '• „Karta: ukryta"? Przeglądarka chowa model GPU dla prywatności — normalne.',
     { accent: UI_COLORS.camera });
 }
 function drawObservationPanel(ui){
@@ -15892,6 +15897,7 @@ async function init(){
   const adapter = await navigator.gpu.requestAdapter();
   if(!adapter){ setStatus('No WebGPU adapter'); splashFail('Brak adaptera WebGPU (GPU?)'); return; }
   adapterLimits = adapter.limits;
+  try { if(adapter.info) adapterInfo = adapter.info; else if(adapter.requestAdapterInfo) adapterInfo = await adapter.requestAdapterInfo(); } catch(e){ adapterInfo = null; }
   WORKGROUP = Math.max(1, Math.min(TARGET_WORKGROUP, adapterLimits.maxComputeInvocationsPerWorkgroup || TARGET_WORKGROUP));
   maxParticlesByApi = getMaxParticlesByApi();
   const requiredLimits = {
