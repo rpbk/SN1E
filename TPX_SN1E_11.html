@@ -14830,6 +14830,13 @@ function drawGasBalls(ui){
   // GASBAR_W=52, D=40 → PAD=6. Ręczny rysunek/hover/klik WYCIĘTY → komponent KULKI (iter127).
   const L = simState.layerCount | 0;
   const items = [];
+  // Kulka „lista gazów" na samej GÓRZE kolumny (iter129) — toggluje okno gaslist; selected gdy otwarte.
+  const _gl = winManager.get('gaslist');
+  items.push({
+    icon: ICONS.gazy,
+    selected: !!(_gl && _gl.visible),
+    onTap: () => { if(!_gl) return; if(!_gl.visible) _anchorWin('gaslist'); else _gl.visible = false; },
+  });
   for(let gi = 0; gi < L; gi++){
     const color = (simState.gases[gi] && simState.gases[gi].color) || '#888';
     items.push({
