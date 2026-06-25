@@ -15090,11 +15090,7 @@ function drawUiPanel(ui){
 }
 
 function drawSidebarContent(ui){
-  const ctx = ui.ctx;
-  const SIDEBAR_W = 48;
-  const ITEM_H    = 44;
-  const ICON_SIZE = 20;
-  const PAD_X     = (SIDEBAR_W - ICON_SIZE) / 2;
+  const SIDEBAR_W = 48;   // iter128: rysunek kulek w ui.kulki; ITEM_H/ICON_SIZE/PAD_X zbędne
 
   const wins = [
     {id:'sim',       icon: ICONS.symulator},      // Środowisko (Sim + Amanda)
@@ -15113,45 +15109,22 @@ function drawSidebarContent(ui){
     {id:'ui',        icon: ICONS.light},          // UI (meta-interfejs)
   ];
 
-  let cy = 8;
+  // Sidebar-nav → komponent KULKI (iter128). Ręczny rysunek/hover/klik WYCIĘTY.
+  // Aktywny panel = kulka wypełniona kolorem okna (to JEST „aktywne menu" highlight). Separator (null) = pomijany.
+  const items = [];
   for(const w of wins){
-    if(!w){ continue; } // iter099: separator bez dodatkowego odstępu (kafelki = jednolity rytm)
+    if(!w) continue;
     const win = winManager.get(w.id);
     if(!win) continue;
-    const active = win.visible;
-    const hov = ui._isTopmost
-             && Input.x >= ui._winX && Input.x <= ui._winX + SIDEBAR_W
-             && Input.y >= ui._winY + cy && Input.y <= ui._winY + cy + ITEM_H;
-    // iter100: KÓŁKA-glass — nieaktywne 45%, hover pełne krycie, aktywne full color
-    _recWidget(ctx, 4, cy, SIDEBAR_W - 8, ITEM_H, null, 'circle');   // focusowalny, region kolisty
-    const ccx = 4 + (SIDEBAR_W - 8)/2, ccy = cy + ITEM_H/2, R = (SIDEBAR_W - 8)/2;
-    ctx.save();
-    ctx.shadowColor = 'rgba(0,0,0,0.12)'; ctx.shadowBlur = 6; ctx.shadowOffsetY = 2;
-    if(active){
-      ctx.fillStyle = win.color || UI_COLORS.lineStrong;
-    } else {
-      ctx.globalAlpha = hov ? 1.0 : 0.45;            // glass: nieaktywne 45%, hover pełne krycie
-      ctx.fillStyle = UI_COLORS.paperSolid;
-    }
-    ctx.beginPath(); ctx.arc(ccx, ccy, R, 0, Math.PI*2); ctx.fill();
-    ctx.restore();
-    _circleGloss(ctx, ccx, ccy, R, hov);
-    if(!active){                                     // glass-edge: jasny obrys przybliża frost (backdrop-blur w canvas-2D się nie da)
-      ctx.save(); ctx.globalAlpha = hov ? 0.45 : 0.22;
-      ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.arc(ccx, ccy, R - 0.5, 0, Math.PI*2); ctx.stroke();
-      ctx.restore();
-    }
-    const col = active ? readableTextOn(win.color || UI_COLORS.lineStrong) : ui.T.text;
-    drawIcon(ctx, w.icon, PAD_X, cy + (ITEM_H - ICON_SIZE) / 2, ICON_SIZE, col);
-    if(hov && Input.click){
-      if(!win.visible) _anchorWin(w.id);
-      else win.visible = false;
-    }
-    cy += ITEM_H + 6;
+    const on = win.visible, col = win.color || UI_COLORS.lineStrong;
+    items.push({
+      icon: w.icon,
+      bg: on ? col : undefined,                  // aktywne = wypełnione kolorem; nieaktywne = glass (default kulki)
+      fg: on ? readableTextOn(col) : undefined,  // undefined → default kulki = ui.T.text
+      onTap: () => { if(!win.visible) _anchorWin(w.id); else win.visible = false; },
+    });
   }
-
-  ui.y = cy + 8;
+  ui.kulki({ id:'__sidebar__', layout:'col', size:SIDEBAR_W - 8, gap:10, area:{ x:4, y:8 }, items });
 }
 
 function drawBottomBarContent(ui){
