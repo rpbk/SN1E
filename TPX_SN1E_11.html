@@ -14028,7 +14028,17 @@ function qcRenderLog(){
     const c = colors[e.type] || pal.body;
     return `<div style="color:${c};opacity:0.92;">${esc(e.text)}</div>`;
   }).join('');
-  qcLog.innerHTML = html;
+  // iter111: blok instruktażu na górze logu — co się robi w konsoli (dimmed, theme-aware, bez kropek)
+  const help =
+    `<div style="color:${pal.dim};opacity:0.8;line-height:1.7;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid ${pal.dim}33;">`
+    + `<span style="color:${pal.accent};font-weight:600;opacity:0.95;">ŚN1E KONSOLA</span> — sterowanie skryptem (ten sam kanał co suwaki UI)<br>`
+    + `<span style="color:${pal.ok}">USTAW</span> GAZ 0 KOLOR #ff0000 &nbsp;&nbsp;ustaw parametr &nbsp;&nbsp;&nbsp; <span style="color:${pal.ok}">USTAW</span> GAZ 0 DNA +1 &nbsp;&nbsp;wartość względna (+ - * / %)<br>`
+    + `<span style="color:${pal.ok}">CZYTAJ</span> GAZ 0 KOLOR &nbsp;&nbsp;odczyt &nbsp;&nbsp;&nbsp; <span style="color:${pal.ok}">DODAJ</span> &nbsp; <span style="color:${pal.ok}">DUPLIKUJ</span> &nbsp; <span style="color:${pal.ok}">USUŃ GAZ</span> 0 &nbsp;&nbsp;gazy<br>`
+    + `<span style="color:${pal.ok}">LOSUJ</span> &nbsp; <span style="color:${pal.ok}">PAUZA</span> &nbsp; <span style="color:${pal.ok}">GRAJ</span> &nbsp; <span style="color:${pal.ok}">PRZEBUDUJ</span> &nbsp;&nbsp;akcje<br>`
+    + `<span style="color:${pal.accent}">?</span> GAZ 0 &nbsp;info parametru &nbsp;&nbsp; <span style="color:${pal.accent}">??</span> wszystkie &nbsp;&nbsp; <span style="color:${pal.accent}">???</span> manual &nbsp;&nbsp; <span style="color:${pal.ok}">WYWOŁAJ BIBLIA</span> 12.3 &nbsp;replay<br>`
+    + `<span style="opacity:0.6;">~ zamyka konsolę &nbsp; ↑↓ historia &nbsp; Tab podpowiedź</span>`
+    + `</div>`;
+  qcLog.innerHTML = help + html;
   qcLog.scrollTop = qcLog.scrollHeight;
 }
 
