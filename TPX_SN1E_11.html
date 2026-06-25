@@ -586,7 +586,7 @@ function particleName(idx){
 // Pierwsza instancja: gazy. Potem ten sam kodek na cały symulator.
 // ═══════════════════════════════════════════════════════════════════════
 function _phResolve(x){ return typeof x === 'function' ? x() : x; }
-const POLSKIHEX_MAX_CZASTKI = 2097152;   // 2^21 — stały sufit dla logcount, by kod był deterministyczny (niezależny od budżetu GPU/innych gazów)
+const POLSKIHEX_MAX_CZASTKI = 2 ** 34;   // 17 179 869 184 = 2^34 (iter122: było 2^21). Sufit ZAPISU POLSKIHEX/gaz = 1 TiB cząstek przy 64 B (cel 1.1 „~1000 GB"). Stały → deterministyczny, niezależny od karty. Długość stringa rośnie ~+3 litery (nieistotne — „jaka jest taka ma być"). NIE clampuje liczby cząstek na żywo (to robi getMaxParticlesByApi). Krok pola = step paramu (1000/gaz) → index ~25 bitów, bezpiecznie pod 32-bit.
 function _phCardinality(p){
   if(p.type === 'tozsamosc.kolor') return 1 << 24;            // RGB888
   if(p.opts) return Math.max(1, p.opts.length);
