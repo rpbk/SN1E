@@ -9433,6 +9433,58 @@ class LabUI {
     return res.clickedIdx;
   }
 
+  // KULKI (iter126) — generalny komponent listy okrągłych przycisków (kulek).
+  // Jedna definicja; tło+ikona per kulka; stany hover/selected/active/dim/focus (motyw-aware).
+  // Layout pluggable (KULKI_LAYOUTS — dodanie typu = dopisanie funkcji) + per-kulka size (it.size → mikroanimacje).
+  // Współrzędne jak paski (bare): od _winX/_winY, content-local. spec: {id,items,layout,cols,wrap,size,gap,align,justify,area,pad}.
+  kulki(spec){
+    const ctx = this.ctx;
+    const items = spec.items || [];
+    const G = spec.gap ?? 8, baseSize = spec.size ?? 44, PAD = spec.pad ?? 6;
+    const x0 = (spec.area && spec.area.x != null) ? spec.area.x : PAD;
+    const y0 = (spec.area && spec.area.y != null) ? spec.area.y : PAD;
+    const availW = ((spec.area && spec.area.w != null) ? spec.area.w : (this.W || 9999));
+    const sizeOf = it => it.size ?? baseSize;            // per-kulka rozmiar → przyszłe mikroanimacje
+    const wrap = spec.wrap && (!spec.layout || spec.layout === 'row');
+    const layoutFn = KULKI_LAYOUTS[wrap ? 'grid' : (spec.layout || 'row')] || KULKI_LAYOUTS.row;
+    const lay = layoutFn(items, { x0, y0, gap:G, availW, size:baseSize, sizeOf, cols:spec.cols, align:spec.align, justify:spec.justify });
+    const fcDark = !!(themeState && themeState.dark);
+    const res = { tap:null };
+    for(let i=0;i<items.length;i++){
+      const it = items[i], cell = lay.cells[i];
+      const x = cell.x, y = cell.y, D = cell.d, R = D/2, ccx = x + D/2, ccy = y + D/2;
+      const hov = this._isTopmost
+        && Input.x >= this._winX + x && Input.x <= this._winX + x + D
+        && Input.y >= this._winY + y && Input.y <= this._winY + y + D;
+      _recWidget(ctx, x, y, D, D, it.pid || null, 'circle');
+      ctx.save();
+      ctx.shadowColor = 'rgba(0,0,0,0.12)'; ctx.shadowBlur = 6; ctx.shadowOffsetY = 2;
+      if(it.active){ ctx.fillStyle = it.activeBg || '#ef4444'; }
+      else if(it.bg){ ctx.fillStyle = it.bg; }
+      else { ctx.globalAlpha = hov ? 1.0 : 0.45; ctx.fillStyle = UI_COLORS.paperSolid; }
+      ctx.beginPath(); ctx.arc(ccx, ccy, R, 0, Math.PI*2); ctx.fill();
+      ctx.restore();
+      if(typeof _circleGloss === 'function') _circleGloss(ctx, ccx, ccy, R, hov);
+      if(!it.active && !it.bg){
+        ctx.save(); ctx.globalAlpha = hov ? 0.45 : 0.22;
+        ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.arc(ccx, ccy, R - 0.5, 0, Math.PI*2); ctx.stroke(); ctx.restore();
+      }
+      if(it.selected){   // highlight „aktywnego" — motyw-aware ring (ten brakujący w menu/master)
+        ctx.save(); ctx.strokeStyle = fcDark ? 'rgba(255,255,255,0.95)' : 'rgba(0,0,0,0.85)'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(ccx, ccy, R + 2, 0, Math.PI*2); ctx.stroke(); ctx.restore();
+      }
+      const fg = it.fg || ((it.active || it.bg) ? '#fff' : (it.dim ? this.T.dim : this.T.text));
+      if(it.icon){ const is = Math.round(D*0.45); drawIcon(ctx, it.icon, ccx - is/2, ccy - is/2, is, fg); }
+      else if(it.num != null){ ctx.fillStyle = fg; ctx.font = 'bold '+Math.round(D*0.3)+'px '+UI_FONT; ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillText(String(it.num), ccx, ccy+0.5); ctx.textAlign='left'; ctx.textBaseline='alphabetic'; }
+      else if(it.label){ ctx.fillStyle = fg; ctx.font = '600 11px '+UI_FONT; ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillText(it.label, ccx, ccy); ctx.textAlign='left'; ctx.textBaseline='alphabetic'; }
+      if(hov && Input.click && it.onTap){ it.onTap(); res.tap = i; }
+      if(hov && Input.rightClick && it.onRight){ Input._rightConsumed = true; it.onRight(); }
+    }
+    this.y = lay.bottom + PAD;
+    return res;
+  }
+
   btn(label, x, y, w, h, icon=null){
     const ctx = this.ctx;
     const ax  = this._winX + x;
@@ -14811,9 +14863,39 @@ function drawGasBalls(ui){
   ui.y = cy + TOP;
 }
 
+// KULKI — layouty pluggable (iter126). Każdy: (items, opts) → {cells:[{x,y,d}], bottom}.
+// Dodanie nowego typu layoutu = dopisanie funkcji tutaj. opts: x0,y0,gap,availW,size,sizeOf,cols,align,justify.
+const KULKI_LAYOUTS = {
+  row(items, o){
+    const total = items.reduce((s,it)=> s + o.sizeOf(it), 0) + o.gap*Math.max(0, items.length-1);
+    let x = o.x0;
+    if(o.justify === 'center') x = o.x0 + Math.max(0, (o.availW - total)/2);
+    else if(o.justify === 'end') x = o.x0 + Math.max(0, (o.availW - total));
+    const gap = (o.justify === 'between' && items.length > 1)
+      ? Math.max(o.gap, (o.availW - (total - o.gap*(items.length-1))) / (items.length-1)) : o.gap;
+    const cells = []; let bottom = o.y0;
+    for(const it of items){ const d = o.sizeOf(it); cells.push({ x, y:o.y0, d }); x += d + gap; bottom = Math.max(bottom, o.y0 + d); }
+    return { cells, bottom };
+  },
+  col(items, o){
+    const cells = []; let y = o.y0;
+    for(const it of items){ const d = o.sizeOf(it); cells.push({ x:o.x0 + (o.size - d)/2, y, d }); y += d + o.gap; }
+    return { cells, bottom: y - o.gap };
+  },
+  grid(items, o){
+    const unit = o.size + o.gap;
+    const cols = (o.cols && o.cols !== 'auto') ? o.cols : Math.max(1, Math.floor((o.availW + o.gap) / unit));
+    const cells = []; let bottom = o.y0;
+    for(let i=0;i<items.length;i++){ const r = Math.floor(i/cols), c = i%cols, d = o.sizeOf(items[i]);
+      cells.push({ x: o.x0 + c*unit + (o.size-d)/2, y: o.y0 + r*unit + (o.size-d)/2, d });
+      bottom = Math.max(bottom, o.y0 + r*unit + d); }
+    return { cells, bottom };
+  },
+};
+
 function drawSimBar(ui){
   const ctx = ui.ctx;
-  const D = 44, GAP = 8, ICON_SIZE = 20, LOGO_W = 100, TOP = 6;   // iter101: poziomy master track
+  const LOGO_W = 100, TOP = 6;   // iter126: rysunek kulek przeniesiony do ui.kulki
   const paused = simState.paused;
 
   const items = [
@@ -14863,35 +14945,10 @@ function drawSimBar(ui){
   const fc = String(_frameCount > 9999 ? (_frameCount/1000).toFixed(1)+'k' : _frameCount);
   ctx.fillText('K ' + fc, 8, TOP + 34);
 
-  // Kółka master tracku — poziomo, po miejscu na logo
-  let cx = LOGO_W;
-  for(const item of items){
-    const ccx = cx + D/2, ccy = TOP + D/2, R = D/2;
-    const hov = ui._isTopmost
-             && Input.x >= ui._winX + cx && Input.x <= ui._winX + cx + D
-             && Input.y >= ui._winY + TOP && Input.y <= ui._winY + TOP + D;
-    _recWidget(ctx, cx, TOP, D, D, null, 'circle');   // focusowalny, kolisty
-    ctx.save();
-    ctx.shadowColor = 'rgba(0,0,0,0.12)'; ctx.shadowBlur = 6; ctx.shadowOffsetY = 2;
-    if(item.active){ ctx.fillStyle = '#ef4444'; }
-    else if(item.color){ ctx.fillStyle = item.color; }   // special-colored (play/pause)
-    else { ctx.globalAlpha = hov ? 1.0 : 0.45; ctx.fillStyle = UI_COLORS.paperSolid; }
-    ctx.beginPath(); ctx.arc(ccx, ccy, R, 0, Math.PI*2); ctx.fill();
-    ctx.restore();
-    _circleGloss(ctx, ccx, ccy, R, hov);
-    if(!item.active && !item.color){
-      ctx.save(); ctx.globalAlpha = hov ? 0.45 : 0.22;
-      ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.arc(ccx, ccy, R - 0.5, 0, Math.PI*2); ctx.stroke();
-      ctx.restore();
-    }
-    const col = (item.active || item.color) ? '#fff' : item.dim ? ui.T.dim : ui.T.text;
-    drawIcon(ctx, item.icon, ccx - ICON_SIZE/2, ccy - ICON_SIZE/2, ICON_SIZE, col);
-    if(hov && Input.click) item.act();
-    if(hov && Input.rightClick && item.actR){ Input._rightConsumed = true; item.actR(); }
-    cx += D + GAP;
-  }
-  ui.y = TOP + D + TOP;   // wysokość zawartości (~56)
+  // Master track → komponent KULKI (iter126). Stary ręczny rysunek/hover/klik WYCIĘTY.
+  // Mapowanie kluczy: color→bg, act→onTap, actR→onRight (reszta 1:1).
+  ui.kulki({ id:'__simbar__', layout:'row', size:44, gap:8, area:{ x:LOGO_W, y:TOP },
+    items: items.map(it => ({ icon:it.icon, bg:it.color, active:it.active, dim:it.dim, onTap:it.act, onRight:it.actR })) });
 }
 
 // ── PANELE SCALONE (refactor menusów) ──────────────────────────────────────
