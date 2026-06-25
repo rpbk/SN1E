@@ -14827,40 +14827,18 @@ function _circleGloss(ctx, ccx, ccy, R){
 
 // Gazy jako kolorowe kulki z numerkami (iter106) — pionowo, prawy bok. Klik = wybór gazu.
 function drawGasBalls(ui){
-  const ctx = ui.ctx;
-  const GASBAR_W = 52, D = 40, PAD = (GASBAR_W - D)/2, GAP = 8, TOP = 6;
+  // GASBAR_W=52, D=40 → PAD=6. Ręczny rysunek/hover/klik WYCIĘTY → komponent KULKI (iter127).
   const L = simState.layerCount | 0;
-  let cy = TOP;
+  const items = [];
   for(let gi = 0; gi < L; gi++){
-    const g = simState.gases[gi];
-    const color = (g && g.color) || '#888';
-    const sel = (selectedLayer === gi);
-    const ccx = PAD + D/2, ccy = cy + D/2, R = D/2;
-    const hov = ui._isTopmost
-             && Input.x >= ui._winX + PAD && Input.x <= ui._winX + PAD + D
-             && Input.y >= ui._winY + cy && Input.y <= ui._winY + cy + D;
-    _recWidget(ctx, PAD, cy, D, D, null, 'circle');   // focusowalna kulka
-    ctx.save();
-    ctx.shadowColor = 'rgba(0,0,0,0.14)'; ctx.shadowBlur = 6; ctx.shadowOffsetY = 2;
-    ctx.globalAlpha = (sel || hov) ? 1.0 : 0.9;       // gazy = kolory, więc dość widoczne
-    ctx.fillStyle = color;
-    ctx.beginPath(); ctx.arc(ccx, ccy, R, 0, Math.PI*2); ctx.fill();
-    ctx.restore();
-    _circleGloss(ctx, ccx, ccy, R);
-    if(sel){   // ring na wybranym gazie
-      ctx.save(); ctx.strokeStyle = 'rgba(255,255,255,0.95)'; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(ccx, ccy, R + 2, 0, Math.PI*2); ctx.stroke(); ctx.restore();
-    }
-    // numerek (0-based jak silnik)
-    ctx.fillStyle = readableTextOn(color);
-    ctx.font = 'bold 13px ' + UI_FONT;
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(String(gi), ccx, ccy + 0.5);
-    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
-    if(hov && Input.click){ selectedLayer = gi; renderUI(); }
-    cy += D + GAP;
+    const color = (simState.gases[gi] && simState.gases[gi].color) || '#888';
+    items.push({
+      num: gi, bg: color, fg: readableTextOn(color),
+      selected: selectedLayer === gi,            // ← selected-highlight (ring motyw-aware) spójny z resztą
+      onTap: () => { selectedLayer = gi; renderUI(); },
+    });
   }
-  ui.y = cy + TOP;
+  ui.kulki({ id:'gas', layout:'col', size:40, gap:8, area:{ x:6, y:6 }, items });
 }
 
 // KULKI — layouty pluggable (iter126). Każdy: (items, opts) → {cells:[{x,y,d}], bottom}.
