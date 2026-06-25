@@ -134,7 +134,7 @@ canvas#uiCanvas{
   display:none;
   position:fixed;
   left:0; right:0; top:0;
-  height:45vh;
+  height:35vh;
   background:rgba(8,10,16,0.92);
   border-bottom:2px solid rgba(120,180,255,0.35);
   box-shadow:0 8px 32px rgba(0,0,0,0.6), inset 0 -1px 0 rgba(120,180,255,0.2);
@@ -168,7 +168,7 @@ canvas#uiCanvas{
       font-family:inherit;
       font-size:14px;
       caret-color:#22c55e;
-    " placeholder="USTAW GAZ 0 JA +0.55 · ? aktywne · ?? wszystkie · ??? manual · EKSPORT zapis · CZYŚĆ">
+    " placeholder="USTAW GAZ 0 JA +0.55      ? aktywne      ?? wszystkie      ??? manual      EKSPORT zapis      CZYŚĆ">
     <div id="qcSuggest" style="
       position:absolute;
       bottom:42px;
@@ -14474,7 +14474,7 @@ function termGetSuggestions(input) {
   } else if (!hasGaz && !hasGazIdx) {
     candidates = ['GAZ', ...termCanonical(TERM_GLOBAL)];
   } else if (hasGaz && !hasGazIdx) {
-    candidates = Array.from({length: simState.layerCount}, (_, i) => String(i + 1));
+    candidates = Array.from({length: simState.layerCount}, (_, i) => String(i));   // iter109: 0-based (gaz 0 to gaz 0, nie 1)
   } else if (hasGazIdx) {
     candidates = termCanonical(TERM_GAS);
   }
@@ -16055,7 +16055,7 @@ function frame(t){
       bibliaGenesis();
       // Jawność w konsoli — tak jak przy imporcie biblii informujemy o starcie.
       const _n = bibliaLog._entries().length;
-      termPush(`Biblia · start domyślny · ${_n} wpisów · SEED #${sessionSeedHex()}`, 'ok');
+      termPush(`Biblia   start domyślny   ${_n} wpisów   SEED #${sessionSeedHex()}`, 'ok');
     }
     _simReady = true;
     // Pierwsza realna klatka jest na ekranie → zdejmij splash (fade przez CSS).
