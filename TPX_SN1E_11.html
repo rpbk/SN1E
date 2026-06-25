@@ -14610,27 +14610,14 @@ function _anchorWin(id){
   setTimeout(() => { winManager.bringToFront(id); _constrainWins(); }, 0);
 }
 
-// iter104: glossy kółko — blik większy/jaśniejszy ale SKUPIONY (radialny), cień u dołu.
-// Przy hover blik ŚLEDZI MYSZ (gradient w oparciu o pozycję kursora w kółku).
-function _circleGloss(ctx, ccx, ccy, R, hov){
+// iter105: glossy kółko — LEKKI wąski blik od topu (bez śledzenia myszy).
+function _circleGloss(ctx, ccx, ccy, R){
+  const hy = ccy - R*0.55;                               // u topu
+  const rg = ctx.createRadialGradient(ccx, hy, 0, ccx, hy, R*0.45);   // wąski
+  rg.addColorStop(0,   'rgba(255,255,255,0.30)');        // lekki
+  rg.addColorStop(0.7, 'rgba(255,255,255,0.0)');
   ctx.save();
-  ctx.beginPath(); ctx.arc(ccx, ccy, R, 0, Math.PI*2); ctx.clip();   // wszystko w obrębie kółka
-  // cień u dołu — głębia
-  const lg = ctx.createLinearGradient(ccx, ccy, ccx, ccy + R);
-  lg.addColorStop(0, 'rgba(0,0,0,0)'); lg.addColorStop(1, 'rgba(0,0,0,0.18)');
-  ctx.fillStyle = lg; ctx.fillRect(ccx - R, ccy - R, R*2, R*2);
-  // blik — domyślnie u góry; na hover śledzi mysz (clamp do wnętrza)
-  let hx = ccx, hy = ccy - R*0.4;
-  if(hov){
-    const t = ctx.getTransform();
-    const mx = Input.x - t.e, my = Input.y - t.f;     // mysz w local space (ctx po translate)
-    const dx = mx - ccx, dy = my - ccy, d = Math.hypot(dx, dy), lim = R*0.7;
-    if(d > lim && d > 0){ hx = ccx + dx/d*lim; hy = ccy + dy/d*lim; } else { hx = mx; hy = my; }
-  }
-  const rg = ctx.createRadialGradient(hx, hy, 0, hx, hy, R*0.55);   // mniejszy zasięg
-  rg.addColorStop(0,    'rgba(255,255,255,0.55)');                  // większy/jaśniejszy blik
-  rg.addColorStop(0.45, 'rgba(255,255,255,0.20)');
-  rg.addColorStop(1,    'rgba(255,255,255,0)');
+  ctx.beginPath(); ctx.arc(ccx, ccy, R, 0, Math.PI*2); ctx.clip();
   ctx.fillStyle = rg; ctx.fillRect(ccx - R, ccy - R, R*2, R*2);
   ctx.restore();
 }
