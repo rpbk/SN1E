@@ -14610,14 +14610,28 @@ function _anchorWin(id){
   setTimeout(() => { winManager.bringToFront(id); _constrainWins(); }, 0);
 }
 
-// iter103: glossy nakładka na kółko — sheen u góry, cień u dołu (3D, nie płaski kolor)
-function _circleGloss(ctx, ccx, ccy, R){
-  const g = ctx.createLinearGradient(ccx, ccy - R, ccx, ccy + R);
-  g.addColorStop(0,    'rgba(255,255,255,0.22)');
-  g.addColorStop(0.45, 'rgba(255,255,255,0.0)');
-  g.addColorStop(1,    'rgba(0,0,0,0.16)');
-  ctx.save(); ctx.fillStyle = g;
-  ctx.beginPath(); ctx.arc(ccx, ccy, R, 0, Math.PI*2); ctx.fill();
+// iter104: glossy kółko — blik większy/jaśniejszy ale SKUPIONY (radialny), cień u dołu.
+// Przy hover blik ŚLEDZI MYSZ (gradient w oparciu o pozycję kursora w kółku).
+function _circleGloss(ctx, ccx, ccy, R, hov){
+  ctx.save();
+  ctx.beginPath(); ctx.arc(ccx, ccy, R, 0, Math.PI*2); ctx.clip();   // wszystko w obrębie kółka
+  // cień u dołu — głębia
+  const lg = ctx.createLinearGradient(ccx, ccy, ccx, ccy + R);
+  lg.addColorStop(0, 'rgba(0,0,0,0)'); lg.addColorStop(1, 'rgba(0,0,0,0.18)');
+  ctx.fillStyle = lg; ctx.fillRect(ccx - R, ccy - R, R*2, R*2);
+  // blik — domyślnie u góry; na hover śledzi mysz (clamp do wnętrza)
+  let hx = ccx, hy = ccy - R*0.4;
+  if(hov){
+    const t = ctx.getTransform();
+    const mx = Input.x - t.e, my = Input.y - t.f;     // mysz w local space (ctx po translate)
+    const dx = mx - ccx, dy = my - ccy, d = Math.hypot(dx, dy), lim = R*0.7;
+    if(d > lim && d > 0){ hx = ccx + dx/d*lim; hy = ccy + dy/d*lim; } else { hx = mx; hy = my; }
+  }
+  const rg = ctx.createRadialGradient(hx, hy, 0, hx, hy, R*0.55);   // mniejszy zasięg
+  rg.addColorStop(0,    'rgba(255,255,255,0.55)');                  // większy/jaśniejszy blik
+  rg.addColorStop(0.45, 'rgba(255,255,255,0.20)');
+  rg.addColorStop(1,    'rgba(255,255,255,0)');
+  ctx.fillStyle = rg; ctx.fillRect(ccx - R, ccy - R, R*2, R*2);
   ctx.restore();
 }
 
@@ -14688,7 +14702,7 @@ function drawSimBar(ui){
     else { ctx.globalAlpha = hov ? 1.0 : 0.45; ctx.fillStyle = UI_COLORS.paperSolid; }
     ctx.beginPath(); ctx.arc(ccx, ccy, R, 0, Math.PI*2); ctx.fill();
     ctx.restore();
-    _circleGloss(ctx, ccx, ccy, R);
+    _circleGloss(ctx, ccx, ccy, R, hov);
     if(!item.active && !item.color){
       ctx.save(); ctx.globalAlpha = hov ? 0.45 : 0.22;
       ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 1;
@@ -14868,7 +14882,7 @@ function drawSidebarContent(ui){
     }
     ctx.beginPath(); ctx.arc(ccx, ccy, R, 0, Math.PI*2); ctx.fill();
     ctx.restore();
-    _circleGloss(ctx, ccx, ccy, R);
+    _circleGloss(ctx, ccx, ccy, R, hov);
     if(!active){                                     // glass-edge: jasny obrys przybliża frost (backdrop-blur w canvas-2D się nie da)
       ctx.save(); ctx.globalAlpha = hov ? 0.45 : 0.22;
       ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 1;
