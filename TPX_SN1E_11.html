@@ -14902,7 +14902,7 @@ function drawCostCalculator(ui){
   const total = getTotalParticles();
   const goalsON = (simState.goals?.length) || 0;
   const rulesON = (simState.rules||[]).filter(r=>r && r.on && (r.action|0) > 0).length;
-  let weightedALU = 0, maxSensors = 0;
+  let weightedALU = 0, maxSensors = 0, renderNodes = 0, maxRenderDepth = 0;
   for(let gi=0; gi<L; gi++){
     const g = simState.gases[gi]; if(!g) continue;
     const depth = (g.sampler?.tree?.depth) ?? 0;
@@ -14912,7 +14912,14 @@ function drawCostCalculator(ui){
     maxSensors = Math.max(maxSensors, sensors);
     const perSensor = ((g.field?.source||0) >= 1) ? 28 : 18; // funkcja/bitmapa = textureLoad (drożej)
     const gasALU = 50 + sensors*perSensor + goalsON*2*10 + rulesON*20;
-    weightedALU += gasALU * getGasParticleCount(gi);
+    const pc = getGasParticleCount(gi);
+    weightedALU += gasALU * pc;
+    // RENDER-BUDŻET (iter117): ślad-drzewo rysuje 2^(rDepth+1)−1 węzłów × kopie NA CZĄSTKĘ.
+    // Ukryty mnożnik — osobny od compute (decyzji). render ≤ forma, więc rDepth przycięty do depth.
+    const rDepth  = Math.max(0, Math.min(6, Math.min((g.sampler?.tree?.renderDepth ?? 2), depth)));
+    const copies  = Math.max(1, (g.sampler?.tree?.copies ?? 1));
+    renderNodes  += (Math.pow(2, rDepth+1) - 1) * copies * pc;
+    maxRenderDepth = Math.max(maxRenderDepth, rDepth);
   }
   const avgALU = total > 0 ? weightedALU/total : 0;
   const totalALU = weightedALU;     // = avgALU × total
@@ -14923,16 +14930,18 @@ function drawCostCalculator(ui){
 
   ui.display('Koszt / cząstkę', `~${Math.round(avgALU)} ALU`);
   ui.display('Koszt / klatkę', `~${fmtALU(totalALU)} ALU`);
+  ui.display('Render / klatkę', `~${fmtALU(renderNodes)} węzłów`);
   ui.display('Sufit cząstek', `${total.toLocaleString('pl-PL')} / ${maxP.toLocaleString('pl-PL')}  (${partPct}%)`,
              partPct>90 ? UI_COLORS.negative : UI_COLORS.text);
-  ui.display('Czujniki (max)', `${maxSensors}  ·  cele ${goalsON} · reguły ${rulesON}`);
+  ui.display('Czujniki (max)', `${maxSensors}  ·  render d${maxRenderDepth} · cele ${goalsON} · reguły ${rulesON}`);
   ui.display('Budżet GPU', simState.paused ? 'pauza' : (simOk ? '✓ wyrabia (jest zapas)' : '⚠ nie wyrabia (przeciążony)'),
              simState.paused ? UI_COLORS.text : (simOk ? UI_COLORS.positive : UI_COLORS.negative));
   ui.note(
     'Z czego wynikają limity:\n'+
     '• Sufit cząstek — twardy, z bufora GPU / API urządzenia (max ' + maxP.toLocaleString('pl-PL') + ', WG ' + WORKGROUP + ').\n'+
     '• ALU = elementarna operacja GPU. Koszt/klatkę = ALU/cząstkę × cząstki. Czy się mieści, mówi fps (jeśli „nie wyrabia" — przekraczasz moc GPU).\n'+
-    '• Sterowniki kosztu: głębokość drzewa (czujniki = 2^(głęb+1)−1, dominują), liczba celów (×2 wołania), aktywne reguły, źródło pola (funkcja/bitmapa drożej). Próg głębokości tnie czujniki.',
+    '• Render/klatkę = węzły śladu-drzewa = cząstki × (2^(renderDepth+1)−1) × kopie. UKRYTY mnożnik OSOBNY od ALU (geometria, nie decyzja). Głębokie drzewo + mało cząstek = tanio; dużo cząstek + głęboki render = drogo.\n'+
+    '• Sterowniki kosztu: głębokość drzewa (czujniki = 2^(głęb+1)−1, dominują), liczba celów (×2 wołania), aktywne reguły, źródło pola (funkcja/bitmapa drożej). Próg głębokości tnie czujniki; renderDepth tnie render (osobno od czucia).',
     { accent: UI_COLORS.negative });
 }
 function drawObservationPanel(ui){
