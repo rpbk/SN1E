@@ -14060,16 +14060,25 @@ function qcRenderLog(){
   qcLog.scrollTop = qcLog.scrollHeight;
 }
 
+// iter114: kolor semantyczny podpowiedzi — JAKI rodzaj info (verb/param/wartość/gaz/keyword)
+function _qcSuggestColor(s, pal){
+  if(TERM_VERBS[s]) return pal.ok;                       // verb — zielony (USTAW, CZYTAJ…)
+  if(/^\d+$/.test(s)) return pal.accent;                 // indeks gazu
+  if(s === 'GAZ' || s === 'GAZY') return pal.accent;     // słowo-klucz kontekstu
+  if(TERM_VALUES[s] !== undefined) return pal.err;       // wartość (XOR, ON, POKAŻ…)
+  return pal.out;                                        // param (KOLOR, DNA…) — info
+}
 function qcRenderSuggest(){
   if(!qcSuggest) return;
   if(!_qcSugList.length){ qcSuggest.style.display = 'none'; return; }
   qcSuggest.style.display = 'block';
+  const pal = _qcPalettes[qcConsoleTheme] || _qcPalettes.dark;
   qcSuggest.innerHTML = _qcSugList.map((s, i) => {
     const sel = i === _qcSugIdx;
     const bg = sel ? UI_COLORS.blockHover : 'transparent';
-    const col = sel ? UI_COLORS.text : UI_COLORS.dim;
-    // klik myszą = wybór (onmousedown+preventDefault, żeby nie zgubić focusu inputu)
-    return `<div onmousedown="event.preventDefault(); qcApplySuggest(${i});" style="padding:4px 12px; cursor:pointer; background:${bg}; color:${col};">${s}</div>`;
+    const col = _qcSuggestColor(s, pal);                 // semantyczny kolor
+    // klik = delegacja (data-idx) — inline onmousedown nie działa w <script type=module>
+    return `<div data-idx="${i}" style="padding:4px 12px; cursor:pointer; background:${bg}; color:${col};${sel?'font-weight:600;':'opacity:0.85;'}">${s}</div>`;
   }).join('');
 }
 
@@ -14468,6 +14477,14 @@ qcInput.addEventListener('keydown', (e)=>{
 });
 
 qcInput.addEventListener('input', qcUpdateSuggest);
+// iter114: klik w podpowiedź przez DELEGACJĘ (moduł — inline handlery nie widzą funkcji).
+// mousedown + preventDefault = nie gubimy focusu inputu przed wstawieniem.
+qcSuggest.addEventListener('mousedown', (e)=>{
+  const item = e.target.closest('[data-idx]');
+  if(!item) return;
+  e.preventDefault();
+  qcApplySuggest(+item.dataset.idx);
+});
 
 // Reaguj na każdy termPush — odśwież log konsoli jeśli otwarta
 const _qcOrigPush = termPush;
