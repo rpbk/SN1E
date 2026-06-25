@@ -6803,7 +6803,7 @@ function _prettyParamName(id){
   if(id.startsWith('gaz*.')){
     const rest = id.slice(5);
     const a = (typeof _reverseLookup === 'function') ? _reverseLookup(TERM_GAS, rest) : null;
-    return 'Gazy · ' + (a || rest.split('.').pop());
+    return 'Gazy ' + (a || rest.split('.').pop());
   }
   const parts = id.split('.');
   const grp = _groupLabel(parts[0]);
@@ -6813,7 +6813,7 @@ function _prettyParamName(id){
   if(gm && typeof _reverseLookup === 'function') leaf = _reverseLookup(TERM_GAS, gm[1]);
   if(!leaf && typeof _reverseLookup === 'function') leaf = _reverseLookup(TERM_GLOBAL, id);
   if(!leaf) leaf = reg?.label || parts[parts.length - 1];
-  return grp + ' · ' + leaf;
+  return grp + ' ' + leaf;
 }
 
 function buildParamTree(mode = 'all', extraFilter = null){
@@ -9621,15 +9621,16 @@ class LabUI {
 
   // Pozycjonowany rdzeń tree-dropdownu (x, w, y jawne) — do składania w wierszach (wiezRow).
   // Nie przesuwa this.y. Zwraca wysokość przycisku (rowH).
-  _treeDropdownAt(label, selectedId, tree, onSelect, x, w, y){
+  _treeDropdownAt(label, selectedId, tree, onSelect, x, w, y, displayPrefix){
     const ctx = this.ctx;
     const h = this.rowH;
+    const pfx = (displayPrefix !== undefined) ? displayPrefix : label;   // label = id (_owner); prefix wyświetlany osobno (wiezRow daje '')
     const isOpen = !!(this.dropdown && this.dropdown._tree && this.dropdown._owner === label);
     const res = Components.dropdownButton(ctx, {
       x, y, w, h,
       cursorX: Input.x - this._winX, cursorY: Input.y - (this._winY + this._titleH),
       globalX: Input.x, globalY: Input.y,
-      label: label + ': ' + (selectedId ? _prettyParamName(selectedId) : '—'),
+      label: (pfx ? pfx + ': ' : '') + (selectedId ? _prettyParamName(selectedId) : '—'),
       palette: { text:this.T.text, bg:this.T.noBg, hoverBg:this.T.blockHover, border:this.T.border, radius:LAYOUT.btnR },
       isOpen,
     });
@@ -9675,10 +9676,10 @@ class LabUI {
     const inW = Math.floor((topRest - ddGap) / 2);
     const outW = topRest - inW - ddGap;
     const inTree = _cachedTree(opts.mode || 'active', 'in:'+(opts.filterInKey||opts.key||''), opts.filterIn);
-    this._treeDropdownAt('in#'+(opts.key||''), wiez.src, inTree, (id)=>{ wiez.src = id; opts.onChange && opts.onChange(); }, cx, inW, y);
+    this._treeDropdownAt('in#'+(opts.key||''), wiez.src, inTree, (id)=>{ wiez.src = id; opts.onChange && opts.onChange(); }, cx, inW, y, '');
     cx += inW + ddGap;
     const outTree = _cachedTree(opts.mode || 'active', 'out:'+(opts.filterOutKey||opts.key||''), opts.filterOut);
-    this._treeDropdownAt('out#'+(opts.key||''), wiez.dst, outTree, (id)=>{ wiez.dst = id; opts.onChange && opts.onChange(); }, cx, outW, y);
+    this._treeDropdownAt('out#'+(opts.key||''), wiez.dst, outTree, (id)=>{ wiez.dst = id; opts.onChange && opts.onChange(); }, cx, outW, y, '');
 
     // ── DOLNY WIERSZ: sparkline źródła + gain slider ──
     this.y += rowH + 2;
