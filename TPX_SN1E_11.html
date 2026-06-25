@@ -226,7 +226,7 @@ const STATIC_PRESET_COUNT = 16;          // sloty 0..15 = statyczne presety (SEN
 const TREE_PRESET_OFFSET  = STATIC_PRESET_COUNT;   // sloty 16..(16+MAX_LAYERS-1) = per-gaz drzewa
 const MAX_PRESETS = STATIC_PRESET_COUNT + MAX_LAYERS;
 const TREE_MAX_DEPTH = 5;                // 2^(5+1)-1 = 63 ≤ MAX_SAMPLES (64)
-const PARTICLE_FLOATS = 14;   // pos(2) vel(2) life seed layer anxiety energy age character memory vote _pad
+const PARTICLE_FLOATS = 16;   // pos(2) vel(2) life seed layer anxiety energy age character memory vote znacznik parent _pad (iter121: 14→16, rodzic; 15 i tak dopchane do 16 przez align 8B)
 const MAX_GOALS = 32;                    // cele — XY w world space [0,1]² + waga per gaz
 const RULES_PER_GAS = 8;                  // reguły cząstki — stała pula per gaz
 
@@ -3819,6 +3819,8 @@ function observeStartMapAsync(){
         character: raw[base+10],
         memory:    raw[base+11],
         vote:      raw[base+12],
+        // base+13 = znacznik (pomijamy)
+        parent:    raw[base+14],
       };
       p.trail.push({x: p.latest.x, y: p.latest.y});
       if(p.trail.length > MAX_TRAIL) p.trail.shift();
@@ -4382,6 +4384,8 @@ function buildParticles(count, layers) {
       out[base+11] = 0;                          // memory — ostatnia wartość sensora
       out[base+12] = 0;                          // vote — domyślnie NIE (0)
       out[base+13] = 0;                          // znacznik — WOLNY rejestr (rule idx 10, iter118; był _pad2)
+      out[base+14] = -1;                         // parent — zasiew = Adam (-1); dzieci dostają emiter przy spawnie GPU (iter121)
+      out[base+15] = 0;                          // _pad (zapas)
     }
   }
   
@@ -5156,6 +5160,8 @@ const PARTICLE_STRUCT_WGSL = /* wgsl */`struct Particle {
   memory    : f32,   // ostatnia wartość sensora
   vote      : f32,   // binarny stan {0,1} — spin polityczny cząstki
   znacznik  : f32,   // WOLNY rejestr (rule idx 10; był _pad2). iter119 uspójnienie
+  parent    : f32,   // iter121: indeks emitera-rodzica w chwili narodzin; -1 = Adam (zasiew)
+  _pad      : f32,   // zapas (align 8B i tak dopchałby 15→16 → slot gratis)
 };`;
 
 function makeComputeShader(WORKGROUP_SIZE){ return /* wgsl */`
@@ -5626,6 +5632,7 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
       p.age       = 0.0;
       p.character = hash11(p.seed + 37.0 + sim.time) * 2.0 - 1.0;
       p.memory    = 0.0;
+      p.parent    = f32(emitterIndex);
       isDead = false;
     }
   }
@@ -5692,6 +5699,7 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
       p.age       = 0.0;
       p.character = hash11(p.seed + 37.0 + sim.time) * 2.0 - 1.0;
       p.memory    = 0.0;
+      p.parent    = f32(emitterIndex);
       isDead = false;
     }
   }
@@ -12392,6 +12400,7 @@ function drawParticlesPanel(ui){
     ui.display('Imię',     particleName(op.idx));
     ui.display('Indeks',   '#'+op.idx);
     ui.display('Warstwa',  gasName);
+    ui.display('Rodzic',   (L && L.parent>=0) ? particleName(L.parent) : 'Adam (zasiew)');
     ui.display('Pozycja',  L ? `${L.x.toFixed(3)}, ${L.y.toFixed(3)}` : '—');
     const speed = L ? Math.hypot(L.vx, L.vy) : 0;
     ui.display('Prędkość', L ? speed.toFixed(5) : '—');
