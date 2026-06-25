@@ -11123,10 +11123,10 @@ let _ddFocusIdx = -1;      // iter088: indeks zaznaczonej pozycji w OTWARTYM dro
 let _uiWidgetRects = [];   // rejestr rzędów/widżetów okien (ZAWSZE on — żywe drzewo+focus, nie tylko debug)
 let _recWinId = null;      // id okna którego treść aktualnie się rysuje (tag rejestru; null poza renderem treści)
 // Rejestruje rect kontrolki w absolutnych px z transformu ctx (origin treści okna), tagowany id okna.
-function _recWidget(ctx, x, y, w, h, pid){
+function _recWidget(ctx, x, y, w, h, pid, shape){
   if(_recWinId==null) return;   // recording zawsze on (bud 3/6); gate tylko: jesteśmy w treści okna
   const t = ctx.getTransform();
-  _uiWidgetRects.push({ x: t.e + x, y: t.f + y, w, h, ctrl:true, win:_recWinId, pid: pid||null });
+  _uiWidgetRects.push({ x: t.e + x, y: t.f + y, w, h, ctrl:true, win:_recWinId, pid: pid||null, shape: shape||'rect' });
 }
 function mkRegion(spec){
   return Object.assign({
@@ -11196,10 +11196,18 @@ function drawFocusRing(ctx){
   const r = Stage.find(_focusId);
   if(!r) return;
   ctx.save();
-  ctx.strokeStyle = 'rgba(0,0,0,0.22)'; ctx.lineWidth = 4;     // focus = czarny (życzenie Rafała)
-  ctx.beginPath(); ctx.roundRect(r.x-2, r.y-2, r.w+4, r.h+4, 5); ctx.stroke();
-  ctx.strokeStyle = 'rgba(0,0,0,0.95)'; ctx.lineWidth = 1.5;
-  ctx.beginPath(); ctx.roundRect(r.x-0.5, r.y-0.5, r.w+1, r.h+1, 4); ctx.stroke();
+  if(r.shape === 'circle'){          // kółka → kolisty ring
+    const cx=r.x+r.w/2, cy=r.y+r.h/2, R=r.w/2;
+    ctx.strokeStyle = 'rgba(0,0,0,0.22)'; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.arc(cx, cy, R+2, 0, Math.PI*2); ctx.stroke();
+    ctx.strokeStyle = 'rgba(0,0,0,0.95)'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(cx, cy, R+0.5, 0, Math.PI*2); ctx.stroke();
+  } else {
+    ctx.strokeStyle = 'rgba(0,0,0,0.22)'; ctx.lineWidth = 4;     // focus = czarny (życzenie Rafała)
+    ctx.beginPath(); ctx.roundRect(r.x-2, r.y-2, r.w+4, r.h+4, 5); ctx.stroke();
+    ctx.strokeStyle = 'rgba(0,0,0,0.95)'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.roundRect(r.x-0.5, r.y-0.5, r.w+1, r.h+1, 4); ctx.stroke();
+  }
   ctx.restore();
 }
 // Lista regionów do cyklowania Tab-em: KONTROLKI (slider/przycisk/toggle/dropdown) +
@@ -11340,7 +11348,7 @@ function buildStageWorld(){
     const cTop = ent.win.y + (ent.win.titleH||0);
     const cBot = ent.win.y + ent.win.visibleH;
     if(r.y + r.h <= cTop || r.y >= cBot) continue;   // scrollowany poza treść → pomiń (id już skonsumowane)
-    Stage.add(ent.reg, { id, z:(r.ctrl?2:1), x:r.x, y:r.y, w:r.w, h:r.h, data:{kind:(r.ctrl?'kontrolka':'rząd'), pid:r.pid} });
+    Stage.add(ent.reg, { id, z:(r.ctrl?2:1), x:r.x, y:r.y, w:r.w, h:r.h, shape:(r.shape||'rect'), data:{kind:(r.ctrl?'kontrolka':'rząd'), pid:r.pid} });
   }
   // ── Dropdown otwarty → overlay na wysokim z (rect z poprzedniej klatki) ──
   if(_dropdownActiveRect){
@@ -14832,18 +14840,25 @@ function drawSidebarContent(ui){
     const hov = ui._isTopmost
              && Input.x >= ui._winX && Input.x <= ui._winX + SIDEBAR_W
              && Input.y >= ui._winY + cy && Input.y <= ui._winY + cy + ITEM_H;
-    // iter099: kafelek-glass — nieaktywne półprzezroczyste, hover pełne krycie, aktywne full color
-    _recWidget(ctx, 4, cy, SIDEBAR_W - 8, ITEM_H);   // focusowalny (Stage)
+    // iter100: KÓŁKA-glass — nieaktywne 45%, hover pełne krycie, aktywne full color
+    _recWidget(ctx, 4, cy, SIDEBAR_W - 8, ITEM_H, null, 'circle');   // focusowalny, region kolisty
+    const ccx = 4 + (SIDEBAR_W - 8)/2, ccy = cy + ITEM_H/2, R = (SIDEBAR_W - 8)/2;
     ctx.save();
-    ctx.shadowColor = 'rgba(0,0,0,0.10)'; ctx.shadowBlur = 6; ctx.shadowOffsetY = 2;
+    ctx.shadowColor = 'rgba(0,0,0,0.12)'; ctx.shadowBlur = 6; ctx.shadowOffsetY = 2;
     if(active){
       ctx.fillStyle = win.color || UI_COLORS.lineStrong;
     } else {
-      ctx.globalAlpha = hov ? 1.0 : 0.28;            // glass: nieaktywne 28%, hover pełne krycie
+      ctx.globalAlpha = hov ? 1.0 : 0.45;            // glass: nieaktywne 45%, hover pełne krycie
       ctx.fillStyle = UI_COLORS.paperSolid;
     }
-    ctx.beginPath(); ctx.roundRect(4, cy, SIDEBAR_W - 8, ITEM_H, LAYOUT.btnR); ctx.fill();
+    ctx.beginPath(); ctx.arc(ccx, ccy, R, 0, Math.PI*2); ctx.fill();
     ctx.restore();
+    if(!active){                                     // glass-edge: jasny obrys przybliża frost (backdrop-blur w canvas-2D się nie da)
+      ctx.save(); ctx.globalAlpha = hov ? 0.45 : 0.22;
+      ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(ccx, ccy, R - 0.5, 0, Math.PI*2); ctx.stroke();
+      ctx.restore();
+    }
     const col = active ? readableTextOn(win.color || UI_COLORS.lineStrong) : ui.T.text;
     drawIcon(ctx, w.icon, PAD_X, cy + (ITEM_H - ICON_SIZE) / 2, ICON_SIZE, col);
     if(hov && Input.click){
