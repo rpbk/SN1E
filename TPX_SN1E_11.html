@@ -6899,6 +6899,46 @@ function _regDump(){
 }
 
 const REG = {params:{}, dump: _regDump, fmt: _unitFmt};
+
+// iter116: DOK — markdown z param-registra (pod nazwy/opisy + Amandę). Komenda `DOK` w konsoli.
+// Łączy: id kanoniczne (gaz0.→gaz*.), nazwa, alias-komenda (TERM_*), typ, zakres, jednostka, opcje, opis (limits.note).
+function generateParamDocMd(){
+  const dump = REG.dump();
+  const seen = new Map();
+  for(const p of dump){
+    const canon = p.id.replace(/^gaz\d+\./,'gaz*.').replace(/^cel\d+\./,'cel*.').replace(/^regula\d+\./,'regula*.').replace(/\.gazN\d+$/,'.gazN*');
+    if(!seen.has(canon)) seen.set(canon, {...p, id:canon, _orig:p.id});
+  }
+  const rows = Array.from(seen.values());
+  const revG = {}, revGas = {};
+  for(const [k,v] of Object.entries(TERM_GLOBAL)) if(!(v in revG)) revG[v]=k;
+  for(const [k,v] of Object.entries(TERM_GAS))   if(!(v in revGas)) revGas[v]=k;
+  const aliasOf = id => { const gm = id.match(/^gaz\*\.(.+)$/); return gm ? (revGas[gm[1]]||'') : (revG[id]||''); };
+  const groups = {};
+  for(const p of rows){ const b = p.id.split('.')[0]; (groups[b]=groups[b]||[]).push(p); }
+  const esc = s => String(s ?? '').replace(/\|/g,'\\|');
+  const md = [];
+  md.push(`# ŚN1E — Dokumentacja parametrów (auto z REG.params)`);
+  md.push(``);
+  md.push(`*${new Date().toISOString()} · ${rows.length} unikalnych params · seed #${sessionSeedHex()}*`);
+  md.push(`Generowane komendą \`DOK\` w konsoli. Pusta kolumna **opis** = param bez noty (do opisania).`);
+  md.push(``);
+  for(const b of Object.keys(groups).sort()){
+    md.push(`## ${b}  *(${groups[b].length})*`);
+    md.push(``);
+    md.push(`| id | nazwa | komenda | typ | zakres | jedn. | opcje | opis |`);
+    md.push(`|----|-------|---------|-----|--------|-------|-------|------|`);
+    for(const p of groups[b]){
+      const rp = REG.params[p._orig] || {};
+      const range = (p.limits && p.limits.logical) ? `${p.limits.logical.min}..${p.limits.logical.max}` : '';
+      const opts = Array.isArray(rp.opts) ? rp.opts.join(' / ') : '';
+      const note = p.limits && p.limits.note ? p.limits.note : '';
+      md.push(`| \`${p.id}\` | ${esc(p.label)} | ${esc(aliasOf(p.id))} | ${esc(rp.type)} | ${esc(range)} | ${esc(p.unit)} | ${esc(opts)} | ${esc(note)} |`);
+    }
+    md.push(``);
+  }
+  return md.join('\n');
+}
 function regParam(def){
   // Auto-wrap setter to log every param change into session log
   if(def.set){
@@ -14240,6 +14280,19 @@ qcInput.addEventListener('keydown', (e)=>{
           qcInput.value = ''; _qcHistoryIdx = -1;
           return;
         }
+      }
+
+      // ── DOK — dokumentacja parametrów (markdown z REG.params) ──────────
+      if(cmdU === 'DOK' || cmdU === 'DOC'){
+        _qcCmdHistory.push(cmd);
+        try {
+          const md = generateParamDocMd();
+          const fname = `snie-params-dok-${exportSeedFrag()}-${exportStamp()}.md`;
+          exportFile(md, fname, 'text/markdown;charset=utf-8');
+          _qcPushDirect(`✓ Dok parametrów (markdown): ${fname}`, 'header');
+        } catch(err){ _qcPushDirect(`Błąd DOK: ${err.message||err}`, 'err'); }
+        qcInput.value = ''; _qcHistoryIdx = -1;
+        return;
       }
 
       // ── EKSPORT / SAVE LOG — pobierz log konsoli jako .txt ───────────
