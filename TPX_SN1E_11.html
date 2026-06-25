@@ -13378,7 +13378,7 @@ const TERM_GLOBAL = {
   'CZAS':'swiat.tryby.kierunekCzasu','HUD':'swiat.symulacja.hud',
   'IZOMETRIA':'swiat.swiat.plaskorzezba','ISO':'swiat.swiat.plaskorzezba','ISO Z':'swiat.swiat.plaskorzezba',
   'SKALA WYSOKOŚCI':'swiat.swiat.wysokoscSkala','SKALA WYSOKOSCI':'swiat.swiat.wysokoscSkala','ISO SKALA':'swiat.swiat.wysokoscSkala',
-  'WYSOKOŚĆ':'swiat.swiat.wysokoscZrodlo','WYSOKOSC':'swiat.swiat.wysokoscZrodlo','ISO WYSOKOŚĆ':'swiat.swiat.wysokoscZrodlo',
+  'ISO WYSOKOŚĆ':'swiat.swiat.wysokoscZrodlo','ISO WYSOKOSC':'swiat.swiat.wysokoscZrodlo',   // iter108: bare WYSOKOŚĆ usunięte stąd — przesłaniało projekcja.wysokosc (główna wysokość świata)
   'GRANICA':'swiat.swiat.granicaZewn',
   'GRANICA CZĄSTKI':'swiat.swiat.granicaZewn','GRANICA SENSORY':'swiat.swiat.granicaZewn',
   'TOPOLOGIA':'swiat.swiat.granicaZewn',
@@ -13738,7 +13738,7 @@ function termExecute(rawLine) {
     _termDone(); return;
   }
 
-  const verb = TERM_VERBS[tokens[0]];
+  const verb = (tokens[1] && TERM_VERBS[tokens[0] + ' ' + tokens[1]]) || TERM_VERBS[tokens[0]];   // iter108: 2-słowne verby (USUŃ GAZ) — najpierw dwa tokeny, potem jeden
   if (!verb) {
     termPush(`✗ "${tokens[0]}"`, 'err');
     _termDone(); return;
@@ -13798,6 +13798,7 @@ function termExecute(rawLine) {
         }
       }
     }
+    _termDone(); return;   // iter108: action zakończone — nie spadaj w gas-context (był podwójny komunikat przy USUŃ GAZ N)
   }
   if (verb === 'call') {
     // WYWOŁAJ BIBLIA N.M — replay wpisu z Biblii po adresie
