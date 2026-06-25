@@ -11276,16 +11276,17 @@ function drawFocusRing(ctx){
   const r = Stage.find(_focusId);
   if(!r) return;
   ctx.save();
+  const fc = (themeState && themeState.dark) ? '255,255,255' : '0,0,0';   // iter125: focus kontrastuje z motywem (jasny w dark, ciemny w light)
   if(r.shape === 'circle'){          // kółka → kolisty ring
     const cx=r.x+r.w/2, cy=r.y+r.h/2, R=r.w/2;
-    ctx.strokeStyle = 'rgba(0,0,0,0.22)'; ctx.lineWidth = 4;
+    ctx.strokeStyle = `rgba(${fc},0.28)`; ctx.lineWidth = 4;
     ctx.beginPath(); ctx.arc(cx, cy, R+2, 0, Math.PI*2); ctx.stroke();
-    ctx.strokeStyle = 'rgba(0,0,0,0.95)'; ctx.lineWidth = 1.5;
+    ctx.strokeStyle = `rgba(${fc},0.95)`; ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.arc(cx, cy, R+0.5, 0, Math.PI*2); ctx.stroke();
   } else {
-    ctx.strokeStyle = 'rgba(0,0,0,0.22)'; ctx.lineWidth = 4;     // focus = czarny (życzenie Rafała)
+    ctx.strokeStyle = `rgba(${fc},0.28)`; ctx.lineWidth = 4;
     ctx.beginPath(); ctx.roundRect(r.x-2, r.y-2, r.w+4, r.h+4, 5); ctx.stroke();
-    ctx.strokeStyle = 'rgba(0,0,0,0.95)'; ctx.lineWidth = 1.5;
+    ctx.strokeStyle = `rgba(${fc},0.95)`; ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.roundRect(r.x-0.5, r.y-0.5, r.w+1, r.h+1, 4); ctx.stroke();
   }
   ctx.restore();
