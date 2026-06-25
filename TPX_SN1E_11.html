@@ -14610,6 +14610,17 @@ function _anchorWin(id){
   setTimeout(() => { winManager.bringToFront(id); _constrainWins(); }, 0);
 }
 
+// iter103: glossy nakładka na kółko — sheen u góry, cień u dołu (3D, nie płaski kolor)
+function _circleGloss(ctx, ccx, ccy, R){
+  const g = ctx.createLinearGradient(ccx, ccy - R, ccx, ccy + R);
+  g.addColorStop(0,    'rgba(255,255,255,0.22)');
+  g.addColorStop(0.45, 'rgba(255,255,255,0.0)');
+  g.addColorStop(1,    'rgba(0,0,0,0.16)');
+  ctx.save(); ctx.fillStyle = g;
+  ctx.beginPath(); ctx.arc(ccx, ccy, R, 0, Math.PI*2); ctx.fill();
+  ctx.restore();
+}
+
 function drawSimBar(ui){
   const ctx = ui.ctx;
   const D = 44, GAP = 8, ICON_SIZE = 20, LOGO_W = 100, TOP = 6;   // iter101: poziomy master track
@@ -14677,6 +14688,7 @@ function drawSimBar(ui){
     else { ctx.globalAlpha = hov ? 1.0 : 0.45; ctx.fillStyle = UI_COLORS.paperSolid; }
     ctx.beginPath(); ctx.arc(ccx, ccy, R, 0, Math.PI*2); ctx.fill();
     ctx.restore();
+    _circleGloss(ctx, ccx, ccy, R);
     if(!item.active && !item.color){
       ctx.save(); ctx.globalAlpha = hov ? 0.45 : 0.22;
       ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 1;
@@ -14856,6 +14868,7 @@ function drawSidebarContent(ui){
     }
     ctx.beginPath(); ctx.arc(ccx, ccy, R, 0, Math.PI*2); ctx.fill();
     ctx.restore();
+    _circleGloss(ctx, ccx, ccy, R);
     if(!active){                                     // glass-edge: jasny obrys przybliża frost (backdrop-blur w canvas-2D się nie da)
       ctx.save(); ctx.globalAlpha = hov ? 0.45 : 0.22;
       ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 1;
