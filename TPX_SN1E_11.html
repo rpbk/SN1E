@@ -4117,6 +4117,16 @@ function getMaxParticlesByApi(){
 }
 function getMaxPerLayerByApi(layerCount=simState.layerCount){ return Math.max(1, Math.floor(getMaxParticlesByApi() / Math.max(1, layerCount))); }
 
+// 2D dispatch (iter123): siatka workgroupów X×Y. 1D capowało na 65535×WG (~67 mln cząstek);
+// 2D → 65535² × WG (praktycznie bez limitu). gy=1 dopóki totalWG ≤ 65535 → zachowanie 1:1 jak 1D.
+// strideX = gx*WORKGROUP zawsze wielokrotność WORKGROUP (potęga 2) → dokładne w f32 mimo dużych wartości.
+function particleDispatchDims(){
+  const totalWG = Math.max(1, Math.ceil(particleCount / WORKGROUP));
+  const gx = Math.min(65535, totalWG);
+  const gy = Math.ceil(totalWG / gx);
+  return { gx, gy, strideX: gx * WORKGROUP };
+}
+
 let gasParticleStarts = new Uint32Array(MAX_LAYERS);
 
 function getGasParticleCount(index){
@@ -4597,6 +4607,7 @@ function writeSimData(dt=1/60){
   simData[40] = clamp(_ab?.softness ?? 0.5, 0, 1);
   simData[41] = clamp(_ab?.opacity  ?? 1.0, 0, 1);
   simData[42] = (_ab?.shape ?? 0) | 0;
+  simData[43] = particleDispatchDims().strideX;   // 2D dispatch: i = gid.y*strideX + gid.x (iter123)
   // update canvas bg
   const a = simState.bgAlpha ?? 1.0;
   cvWrap.style.background = a < 0.01 ? 'transparent'
@@ -4651,7 +4662,7 @@ struct SimParams {
   antybabaSoft : f32,     // slot 40 — miękkość krawędzi 0..1 (iter070)
   antybabaOp   : f32,     // slot 41 — krycie wypełnienia 0..1 (iter070)
   antybabaShape: f32,     // slot 42 — kształt: 0=koło 1=kwadrat 2=romb (iter070)
-  antybabaPad  : f32,     // slot 43 — pad do 44 (176B align)
+  dispatchStrideX : f32,  // slot 43 — szerokość siatki dispatcha w X = gx*WORKGROUP (2D dispatch, iter123; był antybabaPad)
 };`;
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -5366,7 +5377,7 @@ fn ruleCompare(a: f32, op: i32, b: f32) -> bool {
 
 @compute @workgroup_size(${WORKGROUP_SIZE})
 fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
-  let i = gid.x;
+  let i = gid.y * u32(sim.dispatchStrideX + 0.5) + gid.x;   // 2D dispatch (iter123): strideX = gx*WORKGROUP; gy=0 poniżej 67 mln → i = gid.x
   if (f32(i) >= sim.particleCount) { return; }
   var p = particles[i];
   let layerIndex = u32(p.layer) % max(1u, u32(sim.layerCount));
@@ -14959,9 +14970,37 @@ function drawCostCalculator(ui){
     '• Sterowniki kosztu: głębokość drzewa (czujniki = 2^(głęb+1)−1, dominują), liczba celów (×2 wołania), aktywne reguły, źródło pola (funkcja/bitmapa drożej). Próg głębokości tnie czujniki; renderDepth tnie render (osobno od czucia).',
     { accent: UI_COLORS.negative });
 }
+// Limity karty (iter123) — najważniejsze sprzętowe sufity + co z czego wynika dla usera.
+function drawDeviceLimits(ui){
+  if(!ui.section('obs.limity', 'Limity karty (sprzęt)', UI_COLORS.camera)) return;
+  const A = adapterLimits || {};
+  const stride = PARTICLE_FLOATS * 4;
+  const fmtB = b => !b ? '—' : b>=1e9 ? (b/1e9).toFixed(2)+' GB' : b>=1e6 ? Math.round(b/1e6)+' MB' : b+' B';
+  const fmtN = v => v>=1e9 ? (v/1e9).toFixed(1)+' mld' : v>=1e6 ? (v/1e6).toFixed(0)+' mln' : v>=1e3 ? (v/1e3).toFixed(0)+' tys' : Math.round(v)+'';
+  const bind = A.maxStorageBufferBindingSize || 0;
+  const buf  = A.maxBufferSize || 0;
+  const wgDim = A.maxComputeWorkgroupsPerDimension || 65535;
+  const perBuffer  = Math.floor(bind / stride);
+  const dispatch2D = wgDim * wgDim * WORKGROUP;
+  const liveMax    = getMaxParticlesByApi();
+  const limitedBy  = perBuffer <= dispatch2D ? 'bufor' : 'dispatch';
+  ui.display('1 bufor (binding)', fmtB(bind));
+  ui.display('  → cząstek / bufor', '~'+fmtN(perBuffer), UI_COLORS.positive);
+  ui.display('Max bufor', fmtB(buf));
+  ui.display('Workgroup', WORKGROUP+' wątków');
+  ui.display('Dispatch 2D', '~'+fmtN(dispatch2D)+' (∞)');
+  ui.display('SUFIT live (total)', '~'+fmtN(liveMax)+'  ['+limitedBy+']');
+  ui.note(
+    'Co z czego wynika (przy '+stride+' B/cząstkę):\n'+
+    '• SUFIT cząstek = min(cząstek/bufor, dispatch). Po 2D dispatch (iter123) dispatch praktycznie znika → realnym sufitem jest JEDEN bufor (binding).\n'+
+    '• cząstek/bufor = maxStorageBufferBindingSize ÷ '+stride+' B. To Twój twardy sufit — gruba karta z małym bindingiem i tak utknie tutaj.\n'+
+    '• Wyżej niż 1 bufor → chunking (kilka buforów) = 1.2.',
+    { accent: UI_COLORS.camera });
+}
 function drawObservationPanel(ui){
   drawObservationOverview(ui); // sekcja 'Przegląd' (iter073)
   drawCostCalculator(ui);      // sekcja 'Kalkulator kosztu' (iter077)
+  drawDeviceLimits(ui);        // sekcja 'Limity karty' (iter123)
   drawAnalyticsPanel(ui);   // sekcja 'Obserwacja gazu'
   drawParticlesPanel(ui);   // sekcja 'Obserwacja cząstki'
   drawDebugPanel(ui);       // sekcja 'Obserwacja symulacji' → System
@@ -16232,7 +16271,7 @@ function frame(t){
       writeSimData(SIM_DT);
       const writeTrailIndex = 1 - currentRead;
       const cpass = encoder.beginComputePass();
-      cpass.setPipeline(computePipeline); cpass.setBindGroup(0, computeBindGroups[currentRead]); cpass.dispatchWorkgroups(Math.ceil(particleCount / WORKGROUP));
+      cpass.setPipeline(computePipeline); cpass.setBindGroup(0, computeBindGroups[currentRead]); const _pdd = particleDispatchDims(); cpass.dispatchWorkgroups(_pdd.gx, _pdd.gy);
       if(hasPointLayers && amandaBindGroups[currentRead]){
         cpass.setPipeline(amandaPipeline);
         cpass.setBindGroup(0, amandaBindGroups[currentRead]);
