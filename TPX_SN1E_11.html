@@ -1040,7 +1040,7 @@ function sanitizeGoals(){
   });
 }
 
-const themeState = { dark: false };
+const themeState = { dark: true };   // iter102: ciemny motyw domyślny
 // SYNTAX_COLORS inicjalizowane po definicji SYNTAX_THEMES (linia ~5200)
 
 const simState = {
@@ -10456,7 +10456,7 @@ const SYNTAX_THEMES = {
   },
 };
 // Aktualny zestaw — aktualizowany przez applyTheme() i przy starcie
-let SYNTAX_COLORS = SYNTAX_THEMES.light;  // default: light motyw (themeState.dark = false)
+let SYNTAX_COLORS = SYNTAX_THEMES.dark;  // iter102: ciemny motyw domyślny (themeState.dark = true)
 
 // TERM_VERBS_SET — używany przez syntax highlighter (musi być przed _bibliaSyntaxSegments)
 // Zsynchronizowany z TERM_VERBS (~linia 8467)
@@ -14617,6 +14617,7 @@ function drawSimBar(ui){
 
   const items = [
     { icon: paused ? ICONS.play : ICONS.pause,
+      color: paused ? '#22c55e' : '#f59e0b',   // iter102: special — zielony=graj, bursztyn=gra
       act: () => { simState.paused = !simState.paused; } },
     { icon: ICONS.step || ICONS.chRight,
       act: () => { if(simState.paused) simState._stepOnce = true; },
@@ -14672,16 +14673,17 @@ function drawSimBar(ui){
     ctx.save();
     ctx.shadowColor = 'rgba(0,0,0,0.12)'; ctx.shadowBlur = 6; ctx.shadowOffsetY = 2;
     if(item.active){ ctx.fillStyle = '#ef4444'; }
+    else if(item.color){ ctx.fillStyle = item.color; }   // special-colored (play/pause)
     else { ctx.globalAlpha = hov ? 1.0 : 0.45; ctx.fillStyle = UI_COLORS.paperSolid; }
     ctx.beginPath(); ctx.arc(ccx, ccy, R, 0, Math.PI*2); ctx.fill();
     ctx.restore();
-    if(!item.active){
+    if(!item.active && !item.color){
       ctx.save(); ctx.globalAlpha = hov ? 0.45 : 0.22;
       ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.arc(ccx, ccy, R - 0.5, 0, Math.PI*2); ctx.stroke();
       ctx.restore();
     }
-    const col = item.active ? '#fff' : item.dim ? ui.T.dim : ui.T.text;
+    const col = (item.active || item.color) ? '#fff' : item.dim ? ui.T.dim : ui.T.text;
     drawIcon(ctx, item.icon, ccx - ICON_SIZE/2, ccy - ICON_SIZE/2, ICON_SIZE, col);
     if(hov && Input.click) item.act();
     if(hov && Input.rightClick && item.actR){ Input._rightConsumed = true; item.actR(); }
@@ -15825,7 +15827,7 @@ async function init(){
   createCommonMapTarget();
   createDnaArrayTarget();
   rebuild();
-  applyTheme('light');  // inicjalizuj kolory na domyślny motyw
+  applyTheme(themeState.dark ? 'dark' : 'light');  // iter102: domyślny motyw wg themeState (ciemny)
   setStatus(`Running. Trail RGB sense live · max particles API ${maxParticlesByApi.toLocaleString()} · WG ${WORKGROUP}`);
   renderUI();
   updateSensorViz();
