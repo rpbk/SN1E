@@ -1766,6 +1766,7 @@ let _simReady = false;  // true po klatce 1 — blokuje logowanie przed inicjali
 let _gpuFrameCount = 0;   // zawsze rośnie — niezależny od pauzy i simFps
 let _simAccum = 0;        // akumulator dt dla simFps throttle
 let scale=1, panX=0, panY=0, rotation=0, dragMode='none', dragSX=0, dragSY=0, dragEmitGi=-1, dragGoalGi=-1;
+let _dragStartX=0, _dragStartY=0, _dragMoved=false; const DRAG_THRESHOLD=4;   // iter090: próg klik-vs-drag dla uchwytów (klik tylko zaznacza, nie przyciąga)
 let cameraInited=false;
 let showBigSensor=false;
 const WINDOW_TOGGLE_ORDER = ['sim','gas','rules','goals','analytics','audio','terminal','controls','export','ui'];
@@ -15312,26 +15313,12 @@ cvWrap.addEventListener('pointerdown', e=>{
     return;
   }
   if(activeCvPointers.size>1) return;
-  if(route.handle==='cel'){
-    selectedGoal=route.gi;
-    dragMode='goal';
-    dragGoalGi=route.gi;
+  if(route.handle==='cel' || route.handle==='emiter' || route.handle==='gumka'){
+    if(route.handle==='cel'){ selectedGoal=route.gi; dragMode='goal'; dragGoalGi=route.gi; }
+    else if(route.handle==='emiter'){ selectedLayer=route.gi; dragMode='emitter'; dragEmitGi=route.gi; }
+    else { dragMode='antybaba'; }   // gumka
+    _dragStartX=e.clientX; _dragStartY=e.clientY; _dragMoved=false;   // próg: ruch dopiero po DRAG_THRESHOLD (klik = tylko zaznacz)
     cvWrap.classList.add('dragging-emitter');
-    moveGoal(e);
-    return;
-  }
-  if(route.handle==='emiter'){
-    selectedLayer=route.gi;
-    dragMode='emitter';
-    dragEmitGi=route.gi;
-    cvWrap.classList.add('dragging-emitter');
-    moveEmitter(e);
-    return;
-  }
-  if(route.handle==='gumka'){      // chwyt gumki (iter071)
-    dragMode='antybaba';
-    cvWrap.classList.add('dragging-emitter');
-    moveAntybaba(e);
     return;
   }
   if(e.button===1 || e.pointerType==='touch'){
@@ -15386,14 +15373,14 @@ window.addEventListener('pointermove', e=>{
     panY=e.clientY-dragSY;
     applyTransform();
     if(e.pointerType==='touch') e.preventDefault();
-  } else if(dragMode==='emitter'){
-    moveEmitter(e);
-    if(e.pointerType==='touch') e.preventDefault();
-  } else if(dragMode==='goal'){
-    moveGoal(e);
-    if(e.pointerType==='touch') e.preventDefault();
-  } else if(dragMode==='antybaba'){
-    moveAntybaba(e);
+  } else if(dragMode==='emitter' || dragMode==='goal' || dragMode==='antybaba'){
+    // Próg: ruszamy uchwyt dopiero gdy mysz odjechała > DRAG_THRESHOLD od chwytu.
+    if(!_dragMoved && Math.hypot(e.clientX-_dragStartX, e.clientY-_dragStartY) >= DRAG_THRESHOLD) _dragMoved=true;
+    if(_dragMoved){
+      if(dragMode==='emitter') moveEmitter(e);
+      else if(dragMode==='goal') moveGoal(e);
+      else moveAntybaba(e);
+    }
     if(e.pointerType==='touch') e.preventDefault();
   } else if(dragMode==='none'){
     // Hover cursor — crosshair gdy mysz nad world-handle (Stage rozstrzyga okluzję UI)
