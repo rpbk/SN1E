@@ -9663,6 +9663,7 @@ class LabUI {
     let y = this.y;
     let cx = p;
     // toggle WIĘŹ/NIEWIĘŹ — sama ikona, bez tła (akcent=związane, czerń=nie)
+    _recWidget(ctx, cx, y, tbW, rowH);   // iter096: focusowalny (Tab/Enter) — spójnie z resztą rzędu
     const tHov = this.isHov(cx, y, tbW, rowH);
     if(tHov){
       ctx.fillStyle = this.T.blockHover || 'rgba(0,0,0,0.06)';
