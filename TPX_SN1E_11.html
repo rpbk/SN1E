@@ -10834,7 +10834,7 @@ function drawBibliaPanel(ui){
 // Content is defined as a callback:  fn(ui: LabUI) => void
 // ══════════════════════════════════════════════════════════════════════
 class FloatWin {
-  constructor({ id, x, y, title, icon, color=UI_COLORS.black, w, maxH=null, collapsed=false, content, headerVisible=true, autoWidth=false, autoCenterX=false, visible=true }){
+  constructor({ id, x, y, title, icon, color=UI_COLORS.black, w, maxH=null, collapsed=false, content, headerVisible=true, autoWidth=false, autoCenterX=false, visible=true, bare=false }){
     this.id        = id;
     this.x         = x;
     this.y         = y;
@@ -10843,8 +10843,9 @@ class FloatWin {
     this.color     = color;
     this.collapsed = collapsed;
     this.visible   = visible;    // Obsługa domyślnej widoczności  
-    this.headerVisible = headerVisible; 
-    this.autoWidth = autoWidth;  
+    this.headerVisible = headerVisible;
+    this.bare      = bare;       // iter097: bar bez tła/cienia body (same kafelki)
+    this.autoWidth = autoWidth;
     this.autoCenterX = autoCenterX; 
     this.totalW    = w ?? LAYOUT.winW;  
     this.maxH      = maxH;
@@ -10991,13 +10992,15 @@ class FloatWin {
       }
     }
 
-    // 1. Rysujemy Cień i bazowy podkład (cień na całe okno)
-    ctx.save();
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.08)';
-    ctx.shadowBlur  = 24; ctx.shadowOffsetY = 8;
-    ctx.fillStyle = UI_COLORS.paperSolid; 
-    ctx.beginPath(); ctx.roundRect(this.x, this.y, this.totalW, this.visibleH, LAYOUT.borderR); ctx.fill();
-    ctx.restore();
+    // 1. Rysujemy Cień i bazowy podkład (cień na całe okno) — pomijany dla barów (bare)
+    if(!this.bare){
+      ctx.save();
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.08)';
+      ctx.shadowBlur  = 24; ctx.shadowOffsetY = 8;
+      ctx.fillStyle = UI_COLORS.paperSolid;
+      ctx.beginPath(); ctx.roundRect(this.x, this.y, this.totalW, this.visibleH, LAYOUT.borderR); ctx.fill();
+      ctx.restore();
+    }
 
     // 2. Maska CLIPPINGOWA i Rysowanie zawartości
     if(!this.collapsed){
@@ -12601,6 +12604,7 @@ function ensureWins(){
     title: '',
     color: UI_COLORS.paperSolid,
     headerVisible: false,
+    bare: true,                  // iter097: bez tła baru — same kafelki
     w: SIDEBAR_W,
     maxH: H,
     content: drawSidebarContent,
@@ -14825,10 +14829,13 @@ function drawSidebarContent(ui){
     const hov = ui._isTopmost
              && Input.x >= ui._winX && Input.x <= ui._winX + SIDEBAR_W
              && Input.y >= ui._winY + cy && Input.y <= ui._winY + cy + ITEM_H;
-    if(active){
-      ctx.fillStyle = win.color || UI_COLORS.lineStrong;
-      ctx.beginPath(); ctx.roundRect(4, cy, SIDEBAR_W - 8, ITEM_H, LAYOUT.btnR); ctx.fill();
-    } else if(hov){
+    // iter097: każdy przycisk = kafelek z subtelnym cieniem (bar bez tła → pływają)
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.10)'; ctx.shadowBlur = 6; ctx.shadowOffsetY = 2;
+    ctx.fillStyle = active ? (win.color || UI_COLORS.lineStrong) : UI_COLORS.paperSolid;
+    ctx.beginPath(); ctx.roundRect(4, cy, SIDEBAR_W - 8, ITEM_H, LAYOUT.btnR); ctx.fill();
+    ctx.restore();
+    if(hov && !active){
       ctx.fillStyle = UI_COLORS.blockHover;
       ctx.beginPath(); ctx.roundRect(4, cy, SIDEBAR_W - 8, ITEM_H, LAYOUT.btnR); ctx.fill();
     }
@@ -14838,7 +14845,7 @@ function drawSidebarContent(ui){
       if(!win.visible) _anchorWin(w.id);
       else win.visible = false;
     }
-    cy += ITEM_H + 2;
+    cy += ITEM_H + 6;
   }
 
   ui.y = cy + 8;
