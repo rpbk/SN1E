@@ -5146,6 +5146,26 @@ fn evalOneSensor(pos:vec2f, hd:vec2f, dir:vec2f, scaledDist:f32,
 }
 `;
 
+// ── PARTICLE — JEDNA PRAWDA (iter119) ───────────────────────────────────────
+// Struct cząstki był pisany 3× (compute/amanda/render) i DRYFOWAŁ: wersja Amandy
+// miała 12 pól zamiast 14 → stride 48B vs realne 56B (PARTICLE_FLOATS=14) → przy
+// emiterze idx>0 czytała złe dane (latentny bug, gated amandaMode). Teraz JEDNA
+// definicja wstrzykiwana wszędzie — układ MUSI się zgadzać z buildParticles (sloty 0-13).
+const PARTICLE_STRUCT_WGSL = /* wgsl */`struct Particle {
+  pos       : vec2f,
+  vel       : vec2f,
+  life      : f32,
+  seed      : f32,
+  layer     : f32,
+  anxiety   : f32,   // [0,1] EMA niezgodności ruchu z celem; 0=do celu, 1=ucieka
+  energy    : f32,   // nasycenie [0,1] — głód/sytość
+  age       : f32,   // czas życia od narodzin
+  character : f32,   // biegunowość [-1,+1] kybalion gender
+  memory    : f32,   // ostatnia wartość sensora
+  vote      : f32,   // binarny stan {0,1} — spin polityczny cząstki
+  znacznik  : f32,   // WOLNY rejestr (rule idx 10; był _pad2). iter119 uspójnienie
+};`;
+
 function makeComputeShader(WORKGROUP_SIZE){ return /* wgsl */`
 ${SIM_PARAMS_WGSL}
 struct LayerParams {
@@ -5169,20 +5189,7 @@ struct LayerParams {
   treeForm   : vec4f,  // TPX: x=renderDepth y=spread(rad) z=lenMult w=flags(twist|pulsar<<1|rekat<<2)
   treeForm2  : vec4f,  // x=baseLen y=subAngle z=rotation(rad) w=zapas
 };
-struct Particle {
-  pos       : vec2f,
-  vel       : vec2f,
-  life      : f32,
-  seed      : f32,
-  layer     : f32,
-  anxiety   : f32,   // [0,1] EMA niezgodności ruchu z celem; 0=do celu, 1=ucieka
-  energy    : f32,   // nasycenie [0,1] — głód/sytość
-  age       : f32,   // czas życia od narodzin
-  character : f32,   // biegunowość [-1,+1] kybalion gender
-  memory    : f32,   // ostatnia wartość sensora
-  vote      : f32,   // binarny stan {0,1} — spin polityczny cząstki
-  _pad2     : f32,
-};
+${PARTICLE_STRUCT_WGSL}
 struct PresetMeta { offset:u32, count:u32, _a:u32, _b:u32, };
 struct SensorSample { dist:f32, angle:f32, relative:f32, nodeDepth:f32, };  // nodeDepth: 0=brak(dystans), N=poziom+1
 @group(0) @binding(0) var<storage, read_write> particles : array<Particle>;
@@ -5326,7 +5333,7 @@ fn ruleGetParam(p: ptr<function, Particle>, idx: i32) -> f32 {
     case 7: { return (*p).pos.x; }
     case 8: { return (*p).pos.y; }
     case 9: { return (*p).life; }
-    case 10: { return (*p)._pad2; }   // znacznik (wolny rejestr, iter118)
+    case 10: { return (*p).znacznik; }   // znacznik (wolny rejestr, iter118)
     default: { return 0.0; }
   }
 }
@@ -5343,7 +5350,7 @@ fn ruleSetParam(p: ptr<function, Particle>, idx: i32, v: f32) {
     case 7: { (*p).pos.x = v; }
     case 8: { (*p).pos.y = v; }
     case 9: { (*p).life = v; }
-    case 10: { (*p)._pad2 = clamp(v, -1.0, 1.0); }   // znacznik (wolny rejestr, iter118)
+    case 10: { (*p).znacznik = clamp(v, -1.0, 1.0); }   // znacznik (wolny rejestr, iter118)
     default: {}
   }
 }
@@ -5820,7 +5827,7 @@ struct LayerParams {
 };
 struct PresetMeta { offset:u32, count:u32, _a:u32, _b:u32, };
 struct SensorSample { dist:f32, angle:f32, relative:f32, nodeDepth:f32, };  // nodeDepth: 0=brak(dystans), N=poziom+1
-struct Particle { pos:vec2f, vel:vec2f, life:f32, seed:f32, layer:f32, _pad:f32, energy:f32, age:f32, character:f32, memory:f32, };
+${PARTICLE_STRUCT_WGSL}
 
 @group(0) @binding(0) var<uniform>           sim          : SimParams;
 @group(0) @binding(1) var<storage, read>     layers       : array<LayerParams>;
@@ -5915,20 +5922,7 @@ struct LayerParams {
   treeForm   : vec4f,  // TPX: x=renderDepth y=spread(rad) z=lenMult w=flags(twist|pulsar<<1|rekat<<2)
   treeForm2  : vec4f,  // x=baseLen y=subAngle z=rotation(rad) w=zapas
 };
-struct Particle {
-  pos       : vec2f,
-  vel       : vec2f,
-  life      : f32,
-  seed      : f32,
-  layer     : f32,
-  anxiety   : f32,   // [0,1] EMA niezgodności ruchu z celem; 0=do celu, 1=ucieka
-  energy    : f32,   // nasycenie [0,1] — głód/sytość
-  age       : f32,   // czas życia od narodzin
-  character : f32,   // biegunowość [-1,+1] kybalion gender
-  memory    : f32,   // ostatnia wartość sensora
-  vote      : f32,   // binarny stan {0,1} — spin polityczny cząstki
-  _pad2     : f32,
-};
+${PARTICLE_STRUCT_WGSL}
 @group(0) @binding(0) var<storage, read> particles : array<Particle>;
 @group(0) @binding(1) var<uniform> sim : SimParams;
 @group(0) @binding(2) var<storage, read> layers : array<LayerParams>;
