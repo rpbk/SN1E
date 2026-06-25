@@ -12621,17 +12621,17 @@ function ensureWins(){
     content: drawSidebarContent,
   }));
 
-  // Pasek kontroli symulacji — prawy bok, na dole
-  const SIMBAR_W = 48;
+  // Master track — POZIOMY pasek na dole-środku (iter101). +100px na logo na początku.
+  const SIMBAR_W = 480;
   winManager.add(new FloatWin({
     id: '__simbar__',
-    x: W - SIMBAR_W,
-    y: 0,
+    x: Math.floor((W - SIMBAR_W)/2),
+    y: H - 64,
     title: '',
     color: UI_COLORS.paperSolid,
     headerVisible: false,
+    bare: true,                  // bez tła — same kółka jak sidebar
     w: SIMBAR_W,
-    maxH: H,
     content: drawSimBar,
   }));
 
@@ -14612,10 +14612,7 @@ function _anchorWin(id){
 
 function drawSimBar(ui){
   const ctx = ui.ctx;
-  const W = 48;
-  const ITEM_H = 44;
-  const ICON_SIZE = 20;
-  const PAD_X = (W - ICON_SIZE) / 2;
+  const D = 44, GAP = 8, ICON_SIZE = 20, LOGO_W = 100, TOP = 6;   // iter101: poziomy master track
   const paused = simState.paused;
 
   const items = [
@@ -14656,37 +14653,41 @@ function drawSimBar(ui){
       ], Input.rightX, Input.rightY) },
   ];
 
-  let cy = 4;
-  // Licznik klatek — 2 linie
-  ctx.fillStyle = ui.T.dim;
-  ctx.font = '9px "Inter",system-ui,sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText('K', W/2, cy + 10);
-  ctx.font = 'bold 10px "Inter",system-ui,sans-serif';
-  ctx.fillStyle = ui.T.text;
-  const fc = String(_frameCount > 9999 ? (_frameCount/1000).toFixed(1)+'k' : _frameCount);
-  ctx.fillText(fc, W/2, cy + 22);
+  // Logo space (pierwsze 100px) — placeholder: ŚN1E + licznik klatek (na razie)
   ctx.textAlign = 'left';
-  cy += 28;
+  ctx.fillStyle = ui.T.text; ctx.font = 'bold 12px "Inter",system-ui,sans-serif';
+  ctx.fillText('ŚN1E', 8, TOP + 18);
+  ctx.fillStyle = ui.T.dim; ctx.font = '10px "Inter",system-ui,sans-serif';
+  const fc = String(_frameCount > 9999 ? (_frameCount/1000).toFixed(1)+'k' : _frameCount);
+  ctx.fillText('K ' + fc, 8, TOP + 34);
 
+  // Kółka master tracku — poziomo, po miejscu na logo
+  let cx = LOGO_W;
   for(const item of items){
+    const ccx = cx + D/2, ccy = TOP + D/2, R = D/2;
     const hov = ui._isTopmost
-             && Input.x >= ui._winX && Input.x <= ui._winX + W
-             && Input.y >= ui._winY + cy && Input.y <= ui._winY + cy + ITEM_H;
-    if(item.active){
-      ctx.fillStyle = '#ef4444';
-      ctx.beginPath(); ctx.roundRect(4, cy, W-8, ITEM_H, LAYOUT.btnR); ctx.fill();
-    } else if(hov){
-      ctx.fillStyle = UI_COLORS.blockHover;
-      ctx.beginPath(); ctx.roundRect(4, cy, W-8, ITEM_H, LAYOUT.btnR); ctx.fill();
+             && Input.x >= ui._winX + cx && Input.x <= ui._winX + cx + D
+             && Input.y >= ui._winY + TOP && Input.y <= ui._winY + TOP + D;
+    _recWidget(ctx, cx, TOP, D, D, null, 'circle');   // focusowalny, kolisty
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.12)'; ctx.shadowBlur = 6; ctx.shadowOffsetY = 2;
+    if(item.active){ ctx.fillStyle = '#ef4444'; }
+    else { ctx.globalAlpha = hov ? 1.0 : 0.45; ctx.fillStyle = UI_COLORS.paperSolid; }
+    ctx.beginPath(); ctx.arc(ccx, ccy, R, 0, Math.PI*2); ctx.fill();
+    ctx.restore();
+    if(!item.active){
+      ctx.save(); ctx.globalAlpha = hov ? 0.45 : 0.22;
+      ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(ccx, ccy, R - 0.5, 0, Math.PI*2); ctx.stroke();
+      ctx.restore();
     }
     const col = item.active ? '#fff' : item.dim ? ui.T.dim : ui.T.text;
-    drawIcon(ctx, item.icon, PAD_X, cy + (ITEM_H - ICON_SIZE)/2, ICON_SIZE, col);
+    drawIcon(ctx, item.icon, ccx - ICON_SIZE/2, ccy - ICON_SIZE/2, ICON_SIZE, col);
     if(hov && Input.click) item.act();
     if(hov && Input.rightClick && item.actR){ Input._rightConsumed = true; item.actR(); }
-    cy += ITEM_H + 2;
+    cx += D + GAP;
   }
-  ui.y = cy + 4;
+  ui.y = TOP + D + TOP;   // wysokość zawartości (~56)
 }
 
 // ── PANELE SCALONE (refactor menusów) ──────────────────────────────────────
@@ -15450,7 +15451,7 @@ function _constrainWins(){
   const sidebarWin = winManager.get('__sidebar__');
   if(sidebarWin){ sidebarWin.x = sa.left; sidebarWin.y = sa.top; }
   const simbarWin = winManager.get('__simbar__');
-  if(simbarWin){ simbarWin.x = W - 48 - sa.right; simbarWin.y = sa.top; }
+  if(simbarWin){ simbarWin.x = Math.floor((W - simbarWin.totalW)/2); simbarWin.y = H - simbarWin.visibleH - 12; }  // master track: dół-środek
 }
 
 function onViewportResize(){
