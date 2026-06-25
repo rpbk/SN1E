@@ -1826,6 +1826,12 @@ function subHexColor(base, delta){
 }
 function clamp(v,a,b){return Math.min(b,Math.max(a,v));}
 
+// iter115: rodzina fontu UI w JEDNYM miejscu — switch „Font mono" przebija TYLKO ją (ctx.font = '<rozmiar> ' + UI_FONT).
+const _UI_FONT_SANS = '"Inter",system-ui,sans-serif';
+const _UI_FONT_MONO = 'ui-monospace,"Cascadia Code","SF Mono",Menlo,Consolas,monospace';
+let _uiMono = false;
+let UI_FONT = _UI_FONT_SANS;
+
 const UI_COLORS = {
   ink: '#111111',                       // Główny tekst - mocny, ciemny grafit
   paper: 'rgba(255, 255, 255, 0.90)',   // Czyste, białe tło paneli
@@ -7778,6 +7784,11 @@ regParam({id:'ui.tryb.jezyk', label:'Język', type:'list', opts:['PL','EN'],
   limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'język interfejsu; PL=natywny, EN=tłumaczenie przez tx()' },
   get:()=>langState.lang==='en'?1:0,
   set:v=>{ langState.lang=v?'en':'pl'; renderUI(); }});
+regParam({id:'ui.tryb.fontMono', label:'Font mono', type:'list', opts:['Wył','Mono'],
+  unit:'list',
+  limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'przebija TYLKO rodzinę fontu UI na monospace (ui-monospace); nic więcej' },
+  get:()=>_uiMono?1:0,
+  set:v=>{ _uiMono=!!v; UI_FONT = _uiMono ? _UI_FONT_MONO : _UI_FONT_SANS; renderUI(); }});
 // Paleta — wartości per mode (light vs dark mają osobne ustawienia)
 function _curPalette(){ return PALETTE_STATE[themeState.dark?'dark':'light']; }
 regParam({id:'ui.paleta.hue', label:'Hue', type:'number', min:0, max:359, step:1,
@@ -8422,7 +8433,7 @@ const Components = {
     }
     if(label){
       ctx.fillStyle = fg;
-      ctx.font = (active ? 'bold ' : '') + '11px "Inter",system-ui,sans-serif';
+      ctx.font = (active ? 'bold ' : '') + '11px ' + UI_FONT;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(label, x + w/2, y + h/2 + 1);
@@ -8589,7 +8600,7 @@ const Components = {
 
     // Tekst
     ctx.fillStyle = active ? (pal.text || '#111') : (pal.textDim || 'rgba(0,0,0,0.5)');
-    ctx.font = (active ? 'bold ' : '') + '11px "Inter",system-ui,sans-serif';
+    ctx.font = (active ? 'bold ' : '') + '11px ' + UI_FONT;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(label || '', x + w/2, y + h/2 + 1);
@@ -8622,7 +8633,7 @@ const Components = {
 
     // Label
     ctx.fillStyle = pal.text || '#111';
-    ctx.font = '11px "Inter",system-ui,sans-serif';
+    ctx.font = '11px ' + UI_FONT;
     ctx.textBaseline = 'alphabetic';
     ctx.fillText(String(label || '').substring(0, 22), x + 6, y + 17);
     // Strzałka
@@ -8674,7 +8685,7 @@ const Components = {
       // Tekst + ikona
       const label = btn.label || '';
       ctx.fillStyle = contentCol;
-      ctx.font = '500 11px "Inter",system-ui,sans-serif';
+      ctx.font = '500 11px ' + UI_FONT;
       ctx.textBaseline = 'middle';
       if(btn.icon && label){
         const textW = ctx.measureText(label).width;
@@ -8708,7 +8719,7 @@ const Components = {
     const { x, y, text, palette, font, align, baseline } = spec;
     const pal = palette || {};
     ctx.fillStyle = pal.text || '#111';
-    ctx.font = font || '11px "Inter",system-ui,sans-serif';
+    ctx.font = font || '11px ' + UI_FONT;
     ctx.textAlign = align || 'left';
     ctx.textBaseline = baseline || 'alphabetic';
     ctx.fillText(String(text || ''), x, y);
@@ -8742,7 +8753,7 @@ const Components = {
 
     // Etykieta
     ctx.fillStyle = pal.text || '#111';
-    ctx.font = '500 11px "Inter",system-ui,sans-serif';
+    ctx.font = '500 11px ' + UI_FONT;
     ctx.textBaseline = 'alphabetic';
     ctx.fillText(String(label || ''), x + 8, y + 16);
 
@@ -8752,7 +8763,7 @@ const Components = {
       drawIcon(ctx, isOpen ? pal.iconOpen : pal.iconClosed, chevX, y + 4, 16, pal.dim || pal.text);
     } else {
       ctx.fillStyle = pal.dim || '#666';
-      ctx.font = '10px "Inter",system-ui,sans-serif';
+      ctx.font = '10px ' + UI_FONT;
       ctx.fillText(isOpen ? '▾' : '▸', chevX, y + 16);
     }
     return { click, hov, rightClick };
@@ -8766,11 +8777,11 @@ const Components = {
     const pal = palette || {};
     const splitX = x + Math.floor(w * (splitRatio ?? 0.42));
     ctx.fillStyle = pal.dim || 'rgba(0,0,0,0.5)';
-    ctx.font = '11px "Inter",system-ui,sans-serif';
+    ctx.font = '11px ' + UI_FONT;
     ctx.textBaseline = 'alphabetic';
     ctx.fillText(String(label || '').substring(0, 22), x + 4, y + 17);
     ctx.fillStyle = pal.valueColor || pal.text || '#111';
-    ctx.font = '600 11px "Inter",system-ui,sans-serif';
+    ctx.font = '600 11px ' + UI_FONT;
     ctx.save();
     ctx.beginPath(); ctx.rect(splitX, y, x + w - splitX, h); ctx.clip();
     ctx.fillText(String(value), splitX, y + 17);
@@ -9028,7 +9039,7 @@ class LabUI {
     ctx.fillStyle = UI_COLORS.block;
     ctx.fillRect(0, this.y, this.W, 24);
     ctx.fillStyle = this.T.acc;
-    ctx.font = 'bold 11px "Inter",system-ui,sans-serif';
+    ctx.font = 'bold 11px ' + UI_FONT;
     ctx.fillText(title, this.p, this.y + 16);
     this.y += 28;
   }
@@ -9042,7 +9053,7 @@ class LabUI {
     ctx.fillStyle = withAlpha(col, 0.05);
     ctx.fillRect(0, this.y, this.W, h);
     ctx.fillStyle = col;
-    ctx.font = '11px "Inter",system-ui,sans-serif';
+    ctx.font = '11px ' + UI_FONT;
     ctx.textAlign = 'left';
     ctx.fillText(tx(String(title)), this.p, this.y + 16);
     this.y += h + 2;
@@ -9052,7 +9063,7 @@ class LabUI {
   label(text, color){
     const ctx = this.ctx;
     ctx.fillStyle = color || this.T.dim;
-    ctx.font = '11px "Inter",system-ui,sans-serif';
+    ctx.font = '11px ' + UI_FONT;
     ctx.textAlign = 'left';
     ctx.fillText(tx(String(text)), this.p + 4, this.y + 15);
     this.y += this.rowH * 0.8 + this.gap;
@@ -9132,14 +9143,14 @@ class LabUI {
     if(hov || isExpanded){ ctx.beginPath(); ctx.roundRect(p, y, w, h, LAYOUT.btnR); ctx.fill(); }
     // tag R{n}
     ctx.fillStyle = accent || this.T.text;
-    ctx.font = '600 11px "Inter",system-ui,sans-serif'; ctx.textAlign = 'left';
+    ctx.font = '600 11px ' + UI_FONT; ctx.textAlign = 'left';
     ctx.fillText(tag, p + 8, y + 15);
     // kropka on/off
     ctx.beginPath(); ctx.arc(p + 34, y + h/2, 3.5, 0, Math.PI*2);
     ctx.fillStyle = isOn ? (accent || UI_COLORS.gas) : this.T.dim; ctx.fill();
     // podsumowanie
     ctx.fillStyle = isOn ? this.T.text : this.T.dim;
-    ctx.font = '11px "Inter",system-ui,sans-serif';
+    ctx.font = '11px ' + UI_FONT;
     const maxChars = Math.floor((w - 80) / 6);
     ctx.fillText((summary||'').substring(0, maxChars), p + 46, y + 15);
     // chevron
@@ -9177,7 +9188,7 @@ class LabUI {
     ctx.beginPath(); ctx.roundRect(x, yTop, w, boxH, this.T.btnR ?? 4); ctx.fill();
 
     if(total === 0 && opts.empty){
-      ctx.fillStyle = this.T.dim; ctx.font = '11px "Inter",system-ui,sans-serif';
+      ctx.fillStyle = this.T.dim; ctx.font = '11px ' + UI_FONT;
       ctx.fillText(opts.empty, x + 6, yTop + 18);
       this.y += boxH + 6; return;
     }
@@ -9238,7 +9249,7 @@ class LabUI {
       ctx.stroke();
 
       ctx.fillStyle = active ? readableTextOn(col) : col;
-      ctx.font = (active ? 'bold ' : '') + '11px "Inter",system-ui,sans-serif';
+      ctx.font = (active ? 'bold ' : '') + '11px ' + UI_FONT;
       ctx.textAlign = 'center';
       ctx.fillText('G' + i, tx + (tw - 2) / 2, this.y + 15);
       ctx.textAlign = 'left';
@@ -9271,7 +9282,7 @@ class LabUI {
         lx += 18;
       }
       ctx.fillStyle = UI_COLORS.text;
-      ctx.font = '11px "Inter",system-ui,sans-serif';
+      ctx.font = '11px ' + UI_FONT;
       ctx.textAlign = 'left';
       ctx.fillText(r.label || '', lx, ry+(rh-2)/2+4);
       // kropki gazów (które gazy nieneutralne / stosują regułę) — reuse Cele/Reguły (iter057)
@@ -9365,7 +9376,7 @@ class LabUI {
     ctx.fillStyle = hov ? this.T.accHov : this.T.acc;
     ctx.beginPath(); ctx.roundRect(ax, ay, w, h, LAYOUT.btnR); ctx.fill();
     ctx.fillStyle = this.T.btnText;
-    ctx.font = '500 11px "Inter",system-ui,sans-serif';
+    ctx.font = '500 11px ' + UI_FONT;
     if(icon){
       drawIcon(ctx, icon, ax + w/2 - 8, ay + h/2 - 8, 16, this.T.btnText);
     } else {
@@ -9381,7 +9392,7 @@ class LabUI {
     const iw = 76, ih = 76;
     const ctx = this.ctx;
     ctx.fillStyle = this.T.dim;
-    ctx.font = '11px "Inter",system-ui,sans-serif';
+    ctx.font = '11px ' + UI_FONT;
     ctx.fillText(label, this.p, this.y + 13);
     ctx.drawImage(cvEl, this.p + 86, this.y, iw, ih);
     this.y += ih + 5;
@@ -9408,7 +9419,7 @@ class LabUI {
         ctx.restore();
       }
       ctx.fillStyle = this.T.dim;
-      ctx.font = '10px "Inter",system-ui,sans-serif';
+      ctx.font = '10px ' + UI_FONT;
       ctx.textAlign = 'center';
       ctx.fillText(tx(label), x + iw/2, this.y + ih + 11);
       ctx.textAlign = 'left';
@@ -9440,7 +9451,7 @@ class LabUI {
       Input.rightClick = false;
     }
     this.ctx.fillStyle = this.T.dim;
-    this.ctx.font = '11px "Inter",system-ui,sans-serif';
+    this.ctx.font = '11px ' + UI_FONT;
     this.ctx.fillText(tx(param.label).substring(0, 21), p + 4, this.y + 17);
     if(param.type === 'number') this._slider(id, param, x2, x3);
     else if(param.type === 'switch') this._switch(id, param, x2, x3);
@@ -9482,7 +9493,7 @@ class LabUI {
     const ctx = this.ctx;
     
     ctx.fillStyle = this.T.text;
-    ctx.font = '11px "Inter",system-ui,sans-serif';
+    ctx.font = '11px ' + UI_FONT;
     ctx.fillText(display.substring(0,10), x2, this.y + 16);
     
     const barH = 14;
@@ -9563,7 +9574,7 @@ class LabUI {
   _list(id, param, x2, x3){
     const vi = param.get(); const vs = (param.opts||[])[vi] || '?';
     const ctx = this.ctx;
-    ctx.fillStyle = this.T.text; ctx.font = '11px "Inter",system-ui,sans-serif';
+    ctx.fillStyle = this.T.text; ctx.font = '11px ' + UI_FONT;
     ctx.fillText(`[${vi}]`, x2, this.y + 17);
 
     const lx = this._isTopmost ? (Input.x - this._winX) : -9999;
@@ -9602,7 +9613,7 @@ class LabUI {
   _color(id, param, x2, x3){
     const hex = param.get();
     const ctx = this.ctx;
-    ctx.fillStyle = this.T.dim; ctx.font = '11px "Inter",system-ui,sans-serif';
+    ctx.fillStyle = this.T.dim; ctx.font = '11px ' + UI_FONT;
     ctx.fillText(hex, x2, this.y + 17);
     const hov = this.isHov(x3, this.y, this.wCtrl, this.rowH);
     if(hov && Input.click && !this.dropdown) this.expanded[id] = !this.expanded[id];
@@ -9610,7 +9621,7 @@ class LabUI {
     ctx.beginPath(); ctx.roundRect(x3, this.y, this.wCtrl, this.rowH, LAYOUT.btnR); ctx.fill();
     ctx.strokeStyle = this.T.border; ctx.stroke();
     if(this.expanded[id]){
-      ctx.fillStyle = this.T.text; ctx.font = '11px "Inter",system-ui,sans-serif';
+      ctx.fillStyle = this.T.text; ctx.font = '11px ' + UI_FONT;
       ctx.fillText('▲', x3 + this.wCtrl - 14, this.y + 17);
     }
   }
@@ -9817,7 +9828,7 @@ class LabUI {
       }
       if(i === _ddFocusIdx){ ctx.strokeStyle='rgba(0,0,0,0.95)'; ctx.lineWidth=1.5; ctx.beginPath(); ctx.roundRect(clX+1, iy+1, d.w-2, this.rowH-2, 3); ctx.stroke(); }
       ctx.fillStyle = d.param.get()===i ? this.T.acc : this.T.text;
-      ctx.font = '11px "Inter",system-ui,sans-serif';
+      ctx.font = '11px ' + UI_FONT;
       ctx.fillText(tx(d.opts[i]).substring(0,26), clX + 8, iy + 16);
     }
     ctx.restore();
@@ -9885,7 +9896,7 @@ class LabUI {
       }
       if(idx === _ddFocusIdx){ ctx.strokeStyle='rgba(0,0,0,0.95)'; ctx.lineWidth=1.5; ctx.beginPath(); ctx.roundRect(clX+1, iy+1, d.w-2, this.rowH-2, 3); ctx.stroke(); }
       const indent = 8 + depth * 12;
-      ctx.font = '11px "Inter",system-ui,sans-serif';
+      ctx.font = '11px ' + UI_FONT;
       if(node.type === 'group'){
         ctx.fillStyle = this.T.dim;
         ctx.fillText(d._expanded.has(node.key) ? '▾' : '▸', clX + indent - 2, iy + 16);
@@ -9930,12 +9941,12 @@ class LabUI {
     const x3 = x2 + wVal + gap;           // kolumna kontrolki (== slider)
     // label
     ctx.fillStyle = this.T.dim;
-    ctx.font = '11px "Inter",system-ui,sans-serif';
+    ctx.font = '11px ' + UI_FONT;
     ctx.textAlign = 'left';
     ctx.fillText(tx(String(label)).substring(0,16), p + 4, y + 17);
     // wartość bieżąca — mała, szara (kontekst; trend czytasz z wykresu)
     ctx.fillStyle = this.T.text;
-    ctx.font = '11px "Inter",system-ui,sans-serif';
+    ctx.font = '11px ' + UI_FONT;
     ctx.fillText(opts.display != null ? String(opts.display) : (typeof value === 'number' ? value.toFixed(2) : '—'), x2, y + 17);
     // sparkline DOKŁADNIE w kolumnie i szerokości slidera
     this._sparkAt(opts.key != null ? 'k:'+opts.key : 'lbl:'+label, value, x3, wCtrl, y, rowH, opts.color);
@@ -9948,10 +9959,10 @@ class LabUI {
     const x3 = x2 + wVal + gap;
     const ctx = this.ctx;
     ctx.fillStyle = this.T.dim;
-    ctx.font = '11px "Inter",system-ui,sans-serif';
+    ctx.font = '11px ' + UI_FONT;
     ctx.fillText(tx(String(label)).substring(0,22), p + 4, this.y+17);
     ctx.fillStyle = this.T.text;
-    ctx.font = '11px "Inter",system-ui,sans-serif';
+    ctx.font = '11px ' + UI_FONT;
     ctx.fillText(typeof value==='number' ? value.toFixed(3) : value, x2, this.y+17);
     const t = Math.max(0, Math.min(1, (value-min)/Math.max(0.0001, max-min)));
     ctx.fillStyle=UI_COLORS.barBg; 
@@ -9974,7 +9985,7 @@ class LabUI {
     const barX = p + wLabel + gap + wVal + gap;
     const barW = wCtrl;
     ctx.fillStyle = this.T.dim;
-    ctx.font = '11px "Inter",system-ui,sans-serif';
+    ctx.font = '11px ' + UI_FONT;
     ctx.textAlign = 'left';
     ctx.fillText(tx(String(label)).substring(0,18), p+4, y+15);
     ctx.fillStyle = UI_COLORS.barBg;
@@ -10010,7 +10021,7 @@ class LabUI {
     const sparkX = maxX + numW + gap;
     const sparkW = (p + W - p*2) - sparkX - 2;
     ctx.fillStyle = this.T.dim;
-    ctx.font = '11px "Inter",system-ui,sans-serif';
+    ctx.font = '11px ' + UI_FONT;
     ctx.textAlign = 'left';
     ctx.fillText(tx(String(label)).substring(0,11), p + 4, y + 16);
     const fmt = v => Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(2);
@@ -10250,7 +10261,7 @@ function createLabLog({ maxLines = 512, lineH = 15, font = '11px "Courier New", 
       if(entries.length === 0 && opts.empty){
         const ctx = ui.ctx;
         ctx.fillStyle = UI_COLORS.dim;
-        ctx.font = '11px "Inter",system-ui,sans-serif';
+        ctx.font = '11px ' + UI_FONT;
         ctx.fillText(opts.empty, ui.p + 4, ui.y + 14);
         ui.y += lineH + 2;
         return;
@@ -10913,7 +10924,7 @@ class FloatWin {
     }
 
     ctx.fillStyle = contentColor;
-    ctx.font = LAYOUT.fontBold + LAYOUT.fontLg + ' "Inter",system-ui,sans-serif';
+    ctx.font = LAYOUT.fontBold + LAYOUT.fontLg + ' ' + UI_FONT;
     ctx.textAlign = 'left';
     ctx.fillText(title, textX, y + h * 0.65);
 
@@ -11388,7 +11399,7 @@ function drawInputDebugOverlay(ctx){
     if(top.shape==='circle'){ ctx.beginPath(); ctx.arc(top.x+top.w/2, top.y+top.h/2, top.w/2, 0, Math.PI*2); ctx.fill(); ctx.stroke(); }
     else { ctx.fillRect(top.x, top.y, top.w, top.h); ctx.strokeRect(top.x+1, top.y+1, top.w-2, top.h-2); }
     const label = `${top.data?.kind || '?'} · ${top.id} · z${top.z}`;
-    ctx.font = 'bold 12px "Inter",system-ui,sans-serif';
+    ctx.font = 'bold 12px ' + UI_FONT;
     const tw = ctx.measureText(label).width;
     let lx = Input.x + 14, ly = Input.y + 14;
     if(lx+tw+12 > uiCanvas.width) lx = uiCanvas.width - tw - 12;
@@ -11398,7 +11409,7 @@ function drawInputDebugOverlay(ctx){
     ctx.fillStyle = '#fff'; ctx.textAlign='left'; ctx.textBaseline='middle';
     ctx.fillText(label, lx+6, ly+11);
   }
-  ctx.font = 'bold 11px "Inter",system-ui,sans-serif';
+  ctx.font = 'bold 11px ' + UI_FONT;
   ctx.fillStyle = 'rgba(255,60,120,0.95)'; ctx.textAlign='left'; ctx.textBaseline='top';
   ctx.fillText('RDZEŃ DEBUG (i) — '+all.length+' regionów', 10, 10);
   ctx.restore();
@@ -11995,7 +12006,7 @@ function drawTransportBar(ctx, canvasW, canvasH){
   ctx.fillStyle = ppHov ? T.accHov : T.acc;
   ctx.fillRect(bx, BTN_Y, ppW, BTN_H);
   ctx.fillStyle = T.btnText;
-  ctx.font = '600 11px "Inter",system-ui,sans-serif';
+  ctx.font = '600 11px ' + UI_FONT;
   ctx.textAlign = 'center';
   ctx.fillText(paused ? '▶ Graj' : '⏸ Pauza', bx + ppW/2, BTN_Y + BTN_H*0.72);
   if(ppHov && Input.click){ simState.paused = !simState.paused; }
@@ -12017,7 +12028,7 @@ function drawTransportBar(ctx, canvasW, canvasH){
   ctx.fillStyle = paused ? '#e07040' : '#60c060';
   ctx.beginPath(); ctx.arc(bx + 5, y0 + BAR_H/2, 4, 0, Math.PI*2); ctx.fill();
   ctx.fillStyle = T.dim;
-  ctx.font = '10px "Inter",system-ui,sans-serif';
+  ctx.font = '10px ' + UI_FONT;
   ctx.fillText(paused ? 'Pauza' : 'Działa', bx + 14, y0 + BAR_H/2 + 4);
 
   // step count (right side)
@@ -12280,7 +12291,7 @@ function drawTransportPanel(ui){
   ctx2.fillStyle=paused?'#e07040':'#60c060';
   ctx2.beginPath(); ctx2.arc(dotX,dotY,4,0,Math.PI*2); ctx2.fill();
   ctx2.fillStyle=ui.T.dim;
-  ctx2.font='10px "Inter",system-ui,sans-serif';
+  ctx2.font='10px ' + UI_FONT;
   ctx2.fillText(paused?'Pauza':'Działa', p+16, ui.y+13);
   ctx2.textAlign='right';
   ctx2.fillText('step '+_simStep, ui.W-p, ui.y+13);
@@ -14591,7 +14602,7 @@ function _barPillHelper(ui){
       }
       
       ctx.fillStyle = contentColor;
-      ctx.font = (active ? LAYOUT.fontBold : '500 ') + LAYOUT.fontMd + ' "Inter",system-ui,sans-serif';
+      ctx.font = (active ? LAYOUT.fontBold : '500 ') + LAYOUT.fontMd + ' ' + UI_FONT;
       ctx.fillText(label, textX, BY + BAR_BTN_H * 0.68);
       ctx.textAlign = 'left';
     }
@@ -14624,7 +14635,7 @@ function _barPillHelper(ui){
     const o = opts || {};
     const cx = state.cx;
     if(!dry){
-      ctx.font = (o.bold ? LAYOUT.fontBold : '') + (o.small ? LAYOUT.fontSm : LAYOUT.fontMd) + ' "Inter",system-ui,sans-serif';
+      ctx.font = (o.bold ? LAYOUT.fontBold : '') + (o.small ? LAYOUT.fontSm : LAYOUT.fontMd) + ' ' + UI_FONT;
       ctx.fillStyle = o.dim ? T.dim : T.text;
       ctx.fillText(str, cx, BY + BAR_BTN_H * 0.68);
     }
@@ -14709,7 +14720,7 @@ function drawGasBalls(ui){
     }
     // numerek (0-based jak silnik)
     ctx.fillStyle = readableTextOn(color);
-    ctx.font = 'bold 13px "Inter",system-ui,sans-serif';
+    ctx.font = 'bold 13px ' + UI_FONT;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(String(gi), ccx, ccy + 0.5);
     ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
@@ -14765,9 +14776,9 @@ function drawSimBar(ui){
 
   // Logo space (pierwsze 100px) — placeholder: ŚN1E + licznik klatek (na razie)
   ctx.textAlign = 'left';
-  ctx.fillStyle = ui.T.text; ctx.font = 'bold 12px "Inter",system-ui,sans-serif';
+  ctx.fillStyle = ui.T.text; ctx.font = 'bold 12px ' + UI_FONT;
   ctx.fillText('ŚN1E', 8, TOP + 18);
-  ctx.fillStyle = ui.T.dim; ctx.font = '10px "Inter",system-ui,sans-serif';
+  ctx.fillStyle = ui.T.dim; ctx.font = '10px ' + UI_FONT;
   const fc = String(_frameCount > 9999 ? (_frameCount/1000).toFixed(1)+'k' : _frameCount);
   ctx.fillText('K ' + fc, 8, TOP + 34);
 
@@ -14902,6 +14913,7 @@ function drawUiPanel(ui){
   if(ui.section('mode', tx('Tryb'), UI_COLORS.controls)){
     ui.row('ui.tryb.motyw', REG.params['ui.tryb.motyw']);
     ui.row('ui.tryb.jezyk', REG.params['ui.tryb.jezyk']);
+    ui.row('ui.tryb.fontMono', REG.params['ui.tryb.fontMono']);
   }
   if(ui.section('palette', tx('Paleta'), UI_COLORS.controls)){
     ui.row('ui.paleta.hue',        REG.params['ui.paleta.hue']);
