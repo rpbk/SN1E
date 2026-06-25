@@ -14624,16 +14624,14 @@ function _anchorWin(id){
   setTimeout(() => { winManager.bringToFront(id); _constrainWins(); }, 0);
 }
 
-// iter105: glossy kółko — LEKKI wąski blik od topu (bez śledzenia myszy).
+// iter107: blik WYŁĄCZONY (życzenie Rafała — za ostry przy wielu kółkach). No-op,
+// żeby łatwo było wrócić: wystarczy odkomentować ciało (radialny blik od topu).
 function _circleGloss(ctx, ccx, ccy, R){
-  const hy = ccy - R*0.55;                               // u topu
-  const rg = ctx.createRadialGradient(ccx, hy, 0, ccx, hy, R*0.45);   // wąski
-  rg.addColorStop(0,   'rgba(255,255,255,0.30)');        // lekki
-  rg.addColorStop(0.7, 'rgba(255,255,255,0.0)');
-  ctx.save();
-  ctx.beginPath(); ctx.arc(ccx, ccy, R, 0, Math.PI*2); ctx.clip();
-  ctx.fillStyle = rg; ctx.fillRect(ccx - R, ccy - R, R*2, R*2);
-  ctx.restore();
+  // (wyłączone) const hy = ccy - R*0.55;
+  // const rg = ctx.createRadialGradient(ccx, hy, 0, ccx, hy, R*0.45);
+  // rg.addColorStop(0,'rgba(255,255,255,0.30)'); rg.addColorStop(0.7,'rgba(255,255,255,0)');
+  // ctx.save(); ctx.beginPath(); ctx.arc(ccx,ccy,R,0,Math.PI*2); ctx.clip();
+  // ctx.fillStyle=rg; ctx.fillRect(ccx-R,ccy-R,R*2,R*2); ctx.restore();
 }
 
 // Gazy jako kolorowe kulki z numerkami (iter106) — pionowo, prawy bok. Klik = wybór gazu.
