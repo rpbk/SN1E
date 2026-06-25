@@ -8979,8 +8979,10 @@ class LabUI {
     ctx.translate(this._winX, contentY);
     _recWinId = this._ownerId;   // Bud 1: tag rejestru widżetów = id tego okna (arbitraż zostawiamy z-orderowi hit())
 
-    ctx.fillStyle = this.T.panelBg;
-    ctx.fillRect(0, 0, this.W, panelH);
+    if(!this._bare){               // iter098: bare bar → treść na przezroczystości (sim prześwituje)
+      ctx.fillStyle = this.T.panelBg;
+      ctx.fillRect(0, 0, this.W, panelH);
+    }
   }
 
   endFrame(){
@@ -10853,6 +10855,7 @@ class FloatWin {
     this._ui       = new LabUI(uiCtx);
     this._ui.totalW = this.totalW;
     this._ui._ownerId = id;   // Bud 1: tag okna dla rejestru widżetów (Stage)
+    this._ui._bare = bare;    // iter098: LabUI też pomija panelBg (treść na przezroczystości)
     this._isTopmost = false;
   }
 
@@ -14822,7 +14825,7 @@ function drawSidebarContent(ui){
 
   let cy = 8;
   for(const w of wins){
-    if(!w){ cy += 8; continue; } // separator — mały gap
+    if(!w){ cy += 2; continue; } // separator — subtelny gap (po kafelkach 8px wystarczy)
     const win = winManager.get(w.id);
     if(!win) continue;
     const active = win.visible;
