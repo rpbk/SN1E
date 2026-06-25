@@ -14825,23 +14825,25 @@ function drawSidebarContent(ui){
 
   let cy = 8;
   for(const w of wins){
-    if(!w){ cy += 2; continue; } // separator — subtelny gap (po kafelkach 8px wystarczy)
+    if(!w){ continue; } // iter099: separator bez dodatkowego odstępu (kafelki = jednolity rytm)
     const win = winManager.get(w.id);
     if(!win) continue;
     const active = win.visible;
     const hov = ui._isTopmost
              && Input.x >= ui._winX && Input.x <= ui._winX + SIDEBAR_W
              && Input.y >= ui._winY + cy && Input.y <= ui._winY + cy + ITEM_H;
-    // iter097: każdy przycisk = kafelek z subtelnym cieniem (bar bez tła → pływają)
+    // iter099: kafelek-glass — nieaktywne półprzezroczyste, hover pełne krycie, aktywne full color
+    _recWidget(ctx, 4, cy, SIDEBAR_W - 8, ITEM_H);   // focusowalny (Stage)
     ctx.save();
     ctx.shadowColor = 'rgba(0,0,0,0.10)'; ctx.shadowBlur = 6; ctx.shadowOffsetY = 2;
-    ctx.fillStyle = active ? (win.color || UI_COLORS.lineStrong) : UI_COLORS.paperSolid;
+    if(active){
+      ctx.fillStyle = win.color || UI_COLORS.lineStrong;
+    } else {
+      ctx.globalAlpha = hov ? 1.0 : 0.28;            // glass: nieaktywne 28%, hover pełne krycie
+      ctx.fillStyle = UI_COLORS.paperSolid;
+    }
     ctx.beginPath(); ctx.roundRect(4, cy, SIDEBAR_W - 8, ITEM_H, LAYOUT.btnR); ctx.fill();
     ctx.restore();
-    if(hov && !active){
-      ctx.fillStyle = UI_COLORS.blockHover;
-      ctx.beginPath(); ctx.roundRect(4, cy, SIDEBAR_W - 8, ITEM_H, LAYOUT.btnR); ctx.fill();
-    }
     const col = active ? readableTextOn(win.color || UI_COLORS.lineStrong) : ui.T.text;
     drawIcon(ctx, w.icon, PAD_X, cy + (ITEM_H - ICON_SIZE) / 2, ICON_SIZE, col);
     if(hov && Input.click){
