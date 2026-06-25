@@ -11073,7 +11073,7 @@ const winManager = {
       if(win.actionCellsHit(cx, cy)){
         this._lastHitAction = true;   // X/min — klikalne przez Input.click, NIE drag, NIE consume
       } else {
-        this._drag = { win, offX: cx - win.x, offY: cy - win.y };  // drag tylko poza przyciskami
+        this._drag = { win, offX: cx - win.x, offY: cy - win.y, startX: cx, startY: cy, moved: false };  // drag tylko poza przyciskami
       }
     }
     return true; // consumed
@@ -11082,6 +11082,10 @@ const winManager = {
   onPointerMove(cx, cy){
     if(!this._drag) return;
     const {win, offX, offY} = this._drag;
+    if(!this._drag.moved){   // próg klik-vs-drag: klik w pasek (podnieś okno) nie szarpie pozycją
+      if(Math.hypot(cx - this._drag.startX, cy - this._drag.startY) < DRAG_THRESHOLD) return;
+      this._drag.moved = true;
+    }
     win.x = Math.max(0, Math.min(uiCanvas.width  - win.totalW,    cx - offX));
     win.y = Math.max(0, Math.min(uiCanvas.height - win.titleH - 4, cy - offY));
   },
