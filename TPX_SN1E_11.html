@@ -243,6 +243,7 @@ const RULE_PARAMS = [
   {id:'x',         wgsl:7, label:'Pozycja X', range:[0,1]},
   {id:'y',         wgsl:8, label:'Pozycja Y', range:[0,1]},
   {id:'zycie',     wgsl:9, label:'Życie',     range:[0,15]},
+  {id:'znacznik',  wgsl:10,label:'Znacznik',  range:[-1,1]},   // iter118: WOLNY rejestr (był _pad2). Bez wpisanego znaczenia — sens nadajesz regułami (adresować-nie-nazywać).
 ];
 const RULE_OPS = ['>', '<', '>=', '<=', '==', '!='];   // wgsl idx = pozycja
 const RULE_ACTIONS = [
@@ -566,6 +567,22 @@ function polskiToSeed(word){
 }
 
 function sessionSeedPolski(){ return seedToPolski(SESSION_SEED); }
+
+// IMIĘ CZĄSTKI (iter118) — z indeksu którym ją „wychwytujemy" (op.idx) przez ISTNIEJĄCY POLSKIHEX.
+// Zero osobnego generatora. Determinizm (li,k)=f(seed) → stabilne imię: ten sam Burek po wczytaniu
+// tej samej partytury. Przydomek = z żywych vitals (charakter/wiek/energia) → „Sędziwy Burek".
+function particleName(idx){
+  const w = String(seedToPolski((idx>>>0)) || '');
+  return w ? (w.charAt(0) + w.slice(1).toLowerCase()) : '—';
+}
+function particleEpithet(L){
+  if(!L) return '';
+  if(L.age > 4000)       return 'Sędziwy';
+  if(L.energy < 0.2)     return 'Głodny';
+  if(L.character > 0.5)  return 'Zadziorny';
+  if(L.character < -0.5) return 'Cichy';
+  return '';
+}
 
 // ═══════════════════════════════════════════════════════════════════════
 // REG-PARAM DUMP → POLSKIHEX — generyczny, dwustronny kodek (iter052)
@@ -4372,7 +4389,7 @@ function buildParticles(count, layers) {
       out[base+10] = (_rng()*2)-1;               // character [-1,+1]
       out[base+11] = 0;                          // memory — ostatnia wartość sensora
       out[base+12] = 0;                          // vote — domyślnie NIE (0)
-      out[base+13] = 0;                          // _pad2 (reserved)
+      out[base+13] = 0;                          // znacznik — WOLNY rejestr (rule idx 10, iter118; był _pad2)
     }
   }
   
@@ -5309,6 +5326,7 @@ fn ruleGetParam(p: ptr<function, Particle>, idx: i32) -> f32 {
     case 7: { return (*p).pos.x; }
     case 8: { return (*p).pos.y; }
     case 9: { return (*p).life; }
+    case 10: { return (*p)._pad2; }   // znacznik (wolny rejestr, iter118)
     default: { return 0.0; }
   }
 }
@@ -5325,6 +5343,7 @@ fn ruleSetParam(p: ptr<function, Particle>, idx: i32, v: f32) {
     case 7: { (*p).pos.x = v; }
     case 8: { (*p).pos.y = v; }
     case 9: { (*p).life = v; }
+    case 10: { (*p)._pad2 = clamp(v, -1.0, 1.0); }   // znacznik (wolny rejestr, iter118)
     default: {}
   }
 }
@@ -12384,6 +12403,8 @@ function drawParticlesPanel(ui){
   const gasName = 'Gaz '+(op.gasLayer+1);
 
   if(ui.section('cp.info','Tożsamość cząstki', opColor)){
+    const _ep = particleEpithet(L);
+    ui.display('Imię',     (_ep ? _ep+' ' : '') + particleName(op.idx));
     ui.display('Indeks',   '#'+op.idx);
     ui.display('Warstwa',  gasName);
     ui.display('Pozycja',  L ? `${L.x.toFixed(3)}, ${L.y.toFixed(3)}` : '—');
