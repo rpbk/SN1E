@@ -6803,7 +6803,7 @@ function _prettyParamName(id){
   if(id.startsWith('gaz*.')){
     const rest = id.slice(5);
     const a = (typeof _reverseLookup === 'function') ? _reverseLookup(TERM_GAS, rest) : null;
-    return 'Gazy ' + (a || rest.split('.').pop());
+    return ('Gazy ' + (a || rest.split('.').pop())).replace(/\s*·\s*/g, ' ');
   }
   const parts = id.split('.');
   const grp = _groupLabel(parts[0]);
@@ -6813,7 +6813,7 @@ function _prettyParamName(id){
   if(gm && typeof _reverseLookup === 'function') leaf = _reverseLookup(TERM_GAS, gm[1]);
   if(!leaf && typeof _reverseLookup === 'function') leaf = _reverseLookup(TERM_GLOBAL, id);
   if(!leaf) leaf = reg?.label || parts[parts.length - 1];
-  return grp + ' ' + leaf;
+  return (grp + ' ' + leaf).replace(/\s*·\s*/g, ' ');
 }
 
 function buildParamTree(mode = 'all', extraFilter = null){
