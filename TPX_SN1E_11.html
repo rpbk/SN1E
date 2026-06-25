@@ -8178,15 +8178,7 @@ const Input = { x:-100, y:-100, isDown:false, wasDown:false, clicked:false, whee
                 rightClick:false, rightX:-100, rightY:-100 };
 let _uiPending = { rebuild: false, randomize: false };  // deferred actions
 let _drawingUI = false;  // re-entrancy guard
-// iter092: UI przerysowuje się OD RAZU na zdarzeniu (ruch/scroll/klik), nie czeka na
-// klatkę symulacji → responsywne nawet gdy sim tnie. Throttle ~7ms; klik/release = force.
-let _lastUiDrawTs = 0;
-function _redrawUiNow(force){
-  const now = performance.now();
-  if(!force && now - _lastUiDrawTs < 7) return;
-  if(typeof drawCanvasUI === 'function') drawCanvasUI();
-}
-window.addEventListener('pointermove', e => { Input.x = e.clientX; Input.y = e.clientY; winManager.onPointerMove(e.clientX, e.clientY); _redrawUiNow(); });
+window.addEventListener('pointermove', e => { Input.x = e.clientX; Input.y = e.clientY; winManager.onPointerMove(e.clientX, e.clientY); });
 window.addEventListener('pointerdown', e => {
   Input.x = e.clientX; Input.y = e.clientY; Input.isDown = true;
   Input._downButton = e.button; // 0=lewy, 2=prawy — by clicked ignorował PPM
@@ -8204,11 +8196,10 @@ window.addEventListener('pointerdown', e => {
   if(!(_fr && _fr.data && _fr.data.kind === 'dropdown')){
     _focusId = _isFocusable(_fr) ? _fr.id : null;
   }
-  _redrawUiNow(true);
 });
-window.addEventListener('pointerup',   e => { Input.isDown = false; Input._titleBarConsumed = false; winManager.onPointerUp(); _redrawUiNow(true); });
+window.addEventListener('pointerup',   e => { Input.isDown = false; Input._titleBarConsumed = false; winManager.onPointerUp(); });
 window.addEventListener('pointercancel',e=>{ Input.isDown = false; winManager.onPointerUp(); });
-window.addEventListener('wheel', e => { Input.wheelDelta += e.deltaY; _redrawUiNow(); }, {passive:true});
+window.addEventListener('wheel', e => { Input.wheelDelta += e.deltaY; }, {passive:true});
 // Context menu — prawy klik. preventDefault tylko nad canvasem (nie psujemy systemowego menu w textarea/input)
 window.addEventListener('contextmenu', e => {
   const tag = (e.target?.tagName || '').toLowerCase();
@@ -9700,16 +9691,17 @@ class LabUI {
     const srcVal = srcP ? _paramNorm(srcP) : 0;
     this._sparkAt('wz'+(opts.key||''), srcVal, cx, spkW, y, rowH, wiez.on ? this.T.acc : this.T.dim);
     cx += spkW + ddGap;
-    // prawdziwy slider gain (Components.slider) — slidery to slidery
+    // gain slider — IDENTYCZNY jak param-slider (_slider): h=14, gating topmost, pełna paleta
     Components.slider(ctx, {
-      x: cx, y: y + (rowH-16)/2, w: gainW, h: 16,
-      cursorX: Input.x - this._winX, cursorY: Input.y - (this._winY + this._titleH),
+      x: cx, y: y + (rowH-14)/2, w: gainW, h: 14,
+      cursorX: this._isTopmost ? (Input.x - this._winX) : -9999,
+      cursorY: this._isTopmost ? (Input.y - (this._winY + this._titleH)) : -9999,
       globalX: Input.x, globalY: Input.y, originX: this._winX,
       value: clamp(wiez.gain ?? 1, 0, 1), min: 0, max: 1, step: 0.01, mode: 'linear',
       id: 'wzg'+(opts.key||''), activeId: this.activeId,
       setActive: (id)=>{ this.activeId = id; },
       onCommit: (v)=>{ wiez.gain = v; opts.onChange && opts.onChange(); },
-      palette: { bg: UI_COLORS.barBg, fill: UI_COLORS.sliderFill, fillHov: UI_COLORS.sliderFillHov, fillAct: UI_COLORS.sliderFillAct },
+      palette: { bg: UI_COLORS.barBg, fill: UI_COLORS.sliderFill, fillHov: UI_COLORS.sliderFillHov, fillAct: UI_COLORS.sliderFillAct, zero: UI_COLORS.dim, dim: UI_COLORS.dimSoft },
     });
     this.y += rowH + gap;
   }
@@ -14982,7 +14974,6 @@ function drawCanvasUI(){
     Input.wheelDelta = 0;
     if(_synthSave){ Input.x = _synthSave.x; Input.y = _synthSave.y; Input.clicked = false; _synthSave = null; }  // Bud 6: przywróć po syntetycznym kliku
     _synthClickAt = null;
-    _lastUiDrawTs = performance.now();   // iter092: znacznik dla event-driven redraw (throttle)
   }
 }
 
