@@ -9445,13 +9445,30 @@ class LabUI {
     const y0 = (spec.area && spec.area.y != null) ? spec.area.y : PAD;
     const availW = ((spec.area && spec.area.w != null) ? spec.area.w : (this.W || 9999));
     const sizeOf = it => it.size ?? baseSize;            // per-kulka rozmiar → przyszłe mikroanimacje
+    // PAGINACJA (iter130): layout='col' + maxH a kulki się nie mieszczą → strona + strzałki ↑↓.
+    // Stan strony per id w _kulkiPage; 2 sloty na strzałki. (Zamiast 2 kolumn — decyzja Rafała.)
+    let view = items;
+    if(spec.layout === 'col' && spec.maxH && items.length){
+      const pitch = baseSize + G;
+      const fit = Math.max(1, Math.floor((spec.maxH + G) / pitch));
+      if(items.length > fit){
+        const perPage = Math.max(1, fit - 2);
+        const pages = Math.ceil(items.length / perPage);
+        const pg = Math.max(0, Math.min(pages - 1, _kulkiPage[spec.id] || 0));
+        _kulkiPage[spec.id] = pg;
+        const slice = items.slice(pg*perPage, pg*perPage + perPage);
+        const up = { icon: ICONS.chUp,   dim: pg <= 0,         onTap: () => { _kulkiPage[spec.id] = Math.max(0, pg - 1); } };
+        const dn = { icon: ICONS.chDown, dim: pg >= pages - 1, onTap: () => { _kulkiPage[spec.id] = Math.min(pages - 1, pg + 1); } };
+        view = [up, ...slice, dn];
+      }
+    }
     const wrap = spec.wrap && (!spec.layout || spec.layout === 'row');
     const layoutFn = KULKI_LAYOUTS[wrap ? 'grid' : (spec.layout || 'row')] || KULKI_LAYOUTS.row;
-    const lay = layoutFn(items, { x0, y0, gap:G, availW, size:baseSize, sizeOf, cols:spec.cols, align:spec.align, justify:spec.justify });
+    const lay = layoutFn(view, { x0, y0, gap:G, availW, size:baseSize, sizeOf, cols:spec.cols, align:spec.align, justify:spec.justify });
     const fcDark = !!(themeState && themeState.dark);
     const res = { tap:null };
-    for(let i=0;i<items.length;i++){
-      const it = items[i], cell = lay.cells[i];
+    for(let i=0;i<view.length;i++){
+      const it = view[i], cell = lay.cells[i];
       const x = cell.x, y = cell.y, D = cell.d, R = D/2, ccx = x + D/2, ccy = y + D/2;
       const hov = this._isTopmost
         && Input.x >= this._winX + x && Input.x <= this._winX + x + D
@@ -14845,11 +14862,15 @@ function drawGasBalls(ui){
       onTap: () => { selectedLayer = gi; renderUI(); },
     });
   }
-  ui.kulki({ id:'gas', layout:'col', size:40, gap:8, area:{ x:6, y:6 }, items });
+  // SAFE-ZONE + OVERFLOW (iter130): wysokość kolumny ograniczona pozycją master baru → paginacja gdy nie mieści.
+  const _sb = winManager.get('__simbar__');
+  const maxH = _sb ? Math.max(120, _sb.y - ui._winY - 24) : 99999;
+  ui.kulki({ id:'gas', layout:'col', size:40, gap:8, area:{ x:6, y:6 }, maxH, items });
 }
 
 // KULKI — layouty pluggable (iter126). Każdy: (items, opts) → {cells:[{x,y,d}], bottom}.
 // Dodanie nowego typu layoutu = dopisanie funkcji tutaj. opts: x0,y0,gap,availW,size,sizeOf,cols,align,justify.
+const _kulkiPage = {};   // stan paginacji per id listy KULEK (iter130)
 const KULKI_LAYOUTS = {
   row(items, o){
     const total = items.reduce((s,it)=> s + o.sizeOf(it), 0) + o.gap*Math.max(0, items.length-1);
