@@ -8178,8 +8178,12 @@ const Input = { x:-100, y:-100, isDown:false, wasDown:false, clicked:false, whee
                 rightClick:false, rightX:-100, rightY:-100 };
 let _uiPending = { rebuild: false, randomize: false };  // deferred actions
 let _drawingUI = false;  // re-entrancy guard
-window.addEventListener('pointermove', e => { Input.x = e.clientX; Input.y = e.clientY; winManager.onPointerMove(e.clientX, e.clientY); });
+// iter110: konsola (DOM, z99999) musi być Z-TOP też dla INPUTU — window-level listenery
+// łapią zdarzenia nawet nad konsolą; gate przerywa przeciek do okien canvas pod spodem.
+function _overConsole(e){ return typeof quakeConsole !== 'undefined' && quakeConsole && quakeConsole.style.display !== 'none' && e && quakeConsole.contains(e.target); }
+window.addEventListener('pointermove', e => { if(_overConsole(e)) return; Input.x = e.clientX; Input.y = e.clientY; winManager.onPointerMove(e.clientX, e.clientY); });
 window.addEventListener('pointerdown', e => {
+  if(_overConsole(e)) return;   // Z-top: klik w konsolę nie dotyka okien pod spodem
   Input.x = e.clientX; Input.y = e.clientY; Input.isDown = true;
   Input._downButton = e.button; // 0=lewy, 2=prawy — by clicked ignorował PPM
   const consumedByWin = winManager.onPointerDown(e.clientX, e.clientY);
@@ -8199,7 +8203,7 @@ window.addEventListener('pointerdown', e => {
 });
 window.addEventListener('pointerup',   e => { Input.isDown = false; Input._titleBarConsumed = false; winManager.onPointerUp(); });
 window.addEventListener('pointercancel',e=>{ Input.isDown = false; winManager.onPointerUp(); });
-window.addEventListener('wheel', e => { Input.wheelDelta += e.deltaY; }, {passive:true});
+window.addEventListener('wheel', e => { if(_overConsole(e)) return; Input.wheelDelta += e.deltaY; }, {passive:true});
 // Context menu — prawy klik. preventDefault tylko nad canvasem (nie psujemy systemowego menu w textarea/input)
 window.addEventListener('contextmenu', e => {
   const tag = (e.target?.tagName || '').toLowerCase();
@@ -14080,22 +14084,19 @@ function qcToggle(){
 // Konsola używa BRAND (sztywna paleta diagnostyczna) — niezależna od hue UI.
 function qcApplyTheme(){
   const dark = (typeof themeState !== 'undefined' && themeState && themeState.dark);
+  // iter110: BASE bg+font TOŻSAME z motywem UI (paper + text). Syntax/akcenty zostają osobne (BRAND).
+  quakeConsole.style.background = UI_COLORS.paper;
+  quakeConsole.style.color = UI_COLORS.text;
+  qcInput.style.color = UI_COLORS.text;
+  qcInput.style.caretColor = BRAND.ok;
   if(dark){
-    quakeConsole.style.background = BRAND.bgDark + 'EE';   // 93% opacity
     quakeConsole.style.borderBottom = `2px solid ${BRAND.borderDark}`;
-    quakeConsole.style.color = BRAND.textDark;
-    qcInput.style.color = BRAND.textDark;
-    qcInput.style.caretColor = BRAND.ok;
     qcSuggest.style.background = BRAND.bgDark + 'F5';
     qcSuggest.style.border = `1px solid ${BRAND.borderDark}`;
     qcSuggest.style.color = BRAND.info;
     qcConsoleTheme = 'dark';
   } else {
-    quakeConsole.style.background = BRAND.bgLight + 'F5';
     quakeConsole.style.borderBottom = `2px solid ${BRAND.borderLight}`;
-    quakeConsole.style.color = BRAND.textLight;
-    qcInput.style.color = BRAND.textLight;
-    qcInput.style.caretColor = BRAND.ok;
     qcSuggest.style.background = BRAND.bgLight + 'FA';
     qcSuggest.style.border = `1px solid ${BRAND.borderLight}`;
     qcSuggest.style.color = BRAND.info;
