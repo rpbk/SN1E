@@ -9444,7 +9444,7 @@ class LabUI {
     const x0 = (spec.area && spec.area.x != null) ? spec.area.x : PAD;
     const y0 = (spec.area && spec.area.y != null) ? spec.area.y : PAD;
     const availW = ((spec.area && spec.area.w != null) ? spec.area.w : (this.W || 9999));
-    const sizeOf = it => it.size ?? baseSize;            // per-kulka rozmiar → przyszłe mikroanimacje
+    const sizeOf = it => (it && it.size) ?? baseSize;    // per-kulka rozmiar → mikroanimacje; null=spacer (pełny slot)
     // PAGINACJA (iter130): layout='col' + maxH a kulki się nie mieszczą → strona + strzałki ↑↓.
     // Stan strony per id w _kulkiPage; 2 sloty na strzałki. (Zamiast 2 kolumn — decyzja Rafała.)
     let view = items;
@@ -9469,6 +9469,7 @@ class LabUI {
     const res = { tap:null };
     for(let i=0;i<view.length;i++){
       const it = view[i], cell = lay.cells[i];
+      if(!it || it.spacer){ continue; }   // spacer (null) = pusty slot, miejsce zarezerwowane (odstęp)
       const x = cell.x, y = cell.y, D = cell.d, R = D/2, ccx = x + D/2, ccy = y + D/2;
       const hov = this._isTopmost
         && Input.x >= this._winX + x && Input.x <= this._winX + x + D
@@ -14819,8 +14820,15 @@ function _anchorWin(id){
   const win = winManager.get(id);
   if(!win) return;
   const sa = _safeArea();
-  win.x = 52 + sa.left;
-  win.y = Math.round(window.innerHeight * 0.32);
+  if(id === 'gas' || id === 'gaslist'){
+    // Gaz/Lista gazów startują PO PRAWEJ, przy kulkach gazów (iter131). Stagger żeby się nie nakładały.
+    const W = uiCanvas.width, GASBAR_W = 52;
+    win.x = Math.max(52 + sa.left, W - (win.totalW || 280) - GASBAR_W - 12 - sa.right);
+    win.y = sa.top + 8 + (id === 'gaslist' ? 48 : 0);
+  } else {
+    win.x = 52 + sa.left;
+    win.y = Math.round(window.innerHeight * 0.32);
+  }
   if(_isMobile()){
     for(const w of winManager._wins){
       if(!w || w.id === id) continue;
@@ -14859,7 +14867,7 @@ function drawGasBalls(ui){
     items.push({
       num: gi, bg: color, fg: readableTextOn(color),
       selected: selectedLayer === gi,            // ← selected-highlight (ring motyw-aware) spójny z resztą
-      onTap: () => { selectedLayer = gi; renderUI(); },
+      onTap: () => { selectedLayer = gi; const _gw = winManager.get('gas'); if(_gw && !_gw.visible) _anchorWin('gas'); renderUI(); },   // iter131: klik gazu otwiera edycję jeśli zamknięta
     });
   }
   // SAFE-ZONE + OVERFLOW (iter130): wysokość kolumny ograniczona pozycją master baru → paginacja gdy nie mieści.
@@ -15120,30 +15128,34 @@ function drawUiPanel(ui){
 function drawSidebarContent(ui){
   const SIDEBAR_W = 48;   // iter128: rysunek kulek w ui.kulki; ITEM_H/ICON_SIZE/PAD_X zbędne
 
+  // 3 GRUPY rozdzielone odstępem 1 kulki (null = spacer, iter131). Lista gazów wyleciała (jest po prawej).
   const wins = [
+    // ── GRUPA 1: core sim ──
     {id:'sim',       icon: ICONS.symulator},      // Środowisko (Sim + Amanda)
     {id:'gas',       icon: ICONS.gazy},           // Gazy (detal wybranego)
-    {id:'gaslist',   icon: ICONS.gazy},           // Lista gazów (osobne okno)
+    null,                                         // odstęp 1 kulki
+    // ── GRUPA 2: advanced sim (kod) + reguły/cele ──
     {id:'rules',     icon: ICONS.czasteczka},     // Reguły
     {id:'goals',     icon: ICONS.czasteczka},     // Cele
-    null, // separator
-    {id:'analytics', icon: ICONS.debog},          // Obserwacja
-    {id:'audio',     icon: ICONS.icoAudio},       // Audio
-    {id:'rac',       icon: ICONS.amanda},          // Amanda RAC (oscylator)
     {id:'terminal',  icon: ICONS.icoTerminal},    // Kod
-    {id:'controls',  icon: ICONS.sterowanie},     // Narzędzia
+    {id:'rac',       icon: ICONS.amanda},         // Amanda RAC (oscylator)
+    {id:'audio',     icon: ICONS.icoAudio},       // Audio
+    null,                                         // odstęp 1 kulki
+    // ── GRUPA 3: meta / UI / analiza / obserwacje / narzędzia ──
+    {id:'analytics', icon: ICONS.debog},          // Obserwacja
     {id:'maszyna',   icon: ICONS.czasteczka},     // Maszyna (inspektor params+więzi)
-    {id:'export',    icon: ICONS.zapisz},          // Eksporty
+    {id:'controls',  icon: ICONS.sterowanie},     // Narzędzia
+    {id:'export',    icon: ICONS.zapisz},         // Eksporty
     {id:'ui',        icon: ICONS.light},          // UI (meta-interfejs)
   ];
 
-  // Sidebar-nav → komponent KULKI (iter128). Ręczny rysunek/hover/klik WYCIĘTY.
-  // Aktywny panel = kulka wypełniona kolorem okna (to JEST „aktywne menu" highlight). Separator (null) = pomijany.
+  // Sidebar-nav → komponent KULKI. Aktywny panel = kulka wypełniona kolorem okna („aktywne menu").
+  // null = spacer (pusta kulka = odstęp 1 kulki między grupami, iter131).
   const items = [];
   for(const w of wins){
-    if(!w) continue;
+    if(!w){ items.push(null); continue; }        // separator grup → spacer
     const win = winManager.get(w.id);
-    if(!win) continue;
+    if(!win){ continue; }
     const on = win.visible, col = win.color || UI_COLORS.lineStrong;
     items.push({
       icon: w.icon,
@@ -15719,7 +15731,10 @@ function _constrainWins(){
   const W = uiCanvas.width, H = uiCanvas.height;
   const sa = _safeArea();
   const minX = sa.left, maxX = W - sa.right;
-  const minY = sa.top,  maxY = H - sa.bottom;
+  // Safe-zone całego UI (iter131): master bar rezerwuje dolny pasek = jego wysokość + paddingi (12+12).
+  const _sbW = winManager.get('__simbar__');
+  const masterZone = (_sbW ? _sbW.visibleH : 56) + 24;
+  const minY = sa.top,  maxY = H - sa.bottom - masterZone;
 
   for(const win of winManager._wins){
     if(!win.visible) continue;
