@@ -13473,6 +13473,24 @@ function termPush(text, type, source, apiColor, segments) {
 }
 let _termCurrentSource = null;   // override per-wykonanie żeby caller zaznaczył skąd
 
+// iter112: STANDARDOWA FORMATKA ODPOWIEDZI SILNIKA — kilka typów bazowych (pod przyszłe API).
+// kind:  'ok'    — zmieniono stan        → ✓ target → value   {ok:true}
+//        'value' — odczyt                → target = value     {ok:true}
+//        'error' — błąd                  → ✗ message           {ok:false, code}
+//        'info'  — informacja/komunikat  → message
+// Zwraca i zapamiętuje strukturalny obiekt (_lastTermResult) — API odczyta go po wykonaniu.
+let _lastTermResult = null;
+function termResult(kind, f = {}){
+  let text, type;
+  if(kind === 'ok'){        text = `✓ ${f.target} → ${f.value}`; type = 'ok'; }
+  else if(kind === 'value'){ text = `${f.target} = ${f.value}`;  type = 'out'; }
+  else if(kind === 'error'){ text = `✗ ${f.message}`;            type = 'err'; }
+  else {                     text = f.message || '';             type = 'out'; }
+  _lastTermResult = { ok: kind !== 'error', kind, target: f.target ?? null, value: f.value ?? null, message: f.message ?? text, code: f.code ?? null };
+  termPush(text, type);
+  return _lastTermResult;
+}
+
 // Znajdź alias w słowniku próbując od najdłuższego dopasowania
 function termLookupParam(tokens, lookup) {
   for (let len = tokens.length; len >= 1; len--) {
@@ -13879,7 +13897,7 @@ function termExecute(rawLine) {
   }
 
   if (!paramId) {
-    termPush(`✗ "${nameTokens.join(' ')}"`, 'err');
+    termResult('error', { message:`nieznany parametr: "${nameTokens.join(' ')}"`, code:'param_unknown' });
     _termDone(); return;
   }
 
@@ -13890,7 +13908,7 @@ function termExecute(rawLine) {
   }
 
   if (verb === 'get') {
-    termPush(`${paramId} = ${reg.get()}`, 'out');
+    termResult('value', { target:paramId, value:reg.get() });
     _termDone(); return;
   }
 
@@ -13936,7 +13954,7 @@ function termExecute(rawLine) {
   try {
     reg.set(val);
     renderUI();
-    termPush(`✓ ${paramId} → ${val}`, 'ok');
+    termResult('ok', { target:paramId, value:val });
   } catch(e) {
     termPush(`✗ błąd: ${e.message}`, 'err');
   }
