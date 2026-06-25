@@ -138,7 +138,7 @@ canvas#uiCanvas{
   background:rgba(8,10,16,0.92);
   border-bottom:2px solid rgba(120,180,255,0.35);
   box-shadow:0 8px 32px rgba(0,0,0,0.6), inset 0 -1px 0 rgba(120,180,255,0.2);
-  font-family:'JetBrains Mono','Courier New',ui-monospace,monospace;
+  font-family:'JetBrains Mono',ui-monospace,'Cascadia Code','SF Mono',Menlo,Consolas,monospace;
   font-size:13px;
   color:#cce6ff;
   z-index:99999;
@@ -14028,7 +14028,7 @@ function qcRenderLog(){
     }
     if(e.type === 'api'){
       // Odpowiedź API ŚN1E (?/??/???) — monospace, zachowane kolumny.
-      const monoStyle = "white-space:pre;font-family:'JetBrains Mono','Courier New',ui-monospace,monospace;";
+      const monoStyle = "white-space:pre;font-family:'JetBrains Mono',ui-monospace,'Cascadia Code','SF Mono',Menlo,Consolas,monospace;";
       // Segmenty per kolumna (kolory wg palety biblii) — jeśli wpis je niesie.
       if(Array.isArray(e.segments)){
         const inner = e.segments.map(sg =>
@@ -14065,9 +14065,11 @@ function qcRenderSuggest(){
   if(!_qcSugList.length){ qcSuggest.style.display = 'none'; return; }
   qcSuggest.style.display = 'block';
   qcSuggest.innerHTML = _qcSugList.map((s, i) => {
-    const bg = i === _qcSugIdx ? 'rgba(120,180,255,0.18)' : 'transparent';
-    const col = i === _qcSugIdx ? '#fff' : '#9bd1ff';
-    return `<div style="padding:3px 12px; background:${bg}; color:${col};">${s}</div>`;
+    const sel = i === _qcSugIdx;
+    const bg = sel ? UI_COLORS.blockHover : 'transparent';
+    const col = sel ? UI_COLORS.text : UI_COLORS.dim;
+    // klik myszą = wybór (onmousedown+preventDefault, żeby nie zgubić focusu inputu)
+    return `<div onmousedown="event.preventDefault(); qcApplySuggest(${i});" style="padding:4px 12px; cursor:pointer; background:${bg}; color:${col};">${s}</div>`;
   }).join('');
 }
 
@@ -14076,6 +14078,17 @@ function qcUpdateSuggest(){
     ? termGetSuggestions(qcInput.value).slice(0, 12) : [];
   _qcSugIdx = 0;
   qcRenderSuggest();
+}
+// iter113: wstaw podpowiedź (reużywane przez Tab i klik myszą). idx domyślnie = zaznaczona.
+function qcApplySuggest(idx){
+  if(idx == null) idx = _qcSugIdx;
+  if(!_qcSugList.length || idx < 0 || idx >= _qcSugList.length) return;
+  const tokens = qcInput.value.split(/\s+/);
+  tokens[tokens.length - 1] = _qcSugList[idx];
+  qcInput.value = tokens.join(' ') + ' ';
+  _qcSugList = []; qcRenderSuggest();
+  qcInput.focus();
+  qcUpdateSuggest();
 }
 
 function qcOpen(){
@@ -14117,19 +14130,14 @@ function qcApplyTheme(){
   quakeConsole.style.color = UI_COLORS.text;
   qcInput.style.color = UI_COLORS.text;
   qcInput.style.caretColor = BRAND.ok;
-  if(dark){
-    quakeConsole.style.borderBottom = `2px solid ${BRAND.borderDark}`;
-    qcSuggest.style.background = BRAND.bgDark + 'F5';
-    qcSuggest.style.border = `1px solid ${BRAND.borderDark}`;
-    qcSuggest.style.color = BRAND.info;
-    qcConsoleTheme = 'dark';
-  } else {
-    quakeConsole.style.borderBottom = `2px solid ${BRAND.borderLight}`;
-    qcSuggest.style.background = BRAND.bgLight + 'FA';
-    qcSuggest.style.border = `1px solid ${BRAND.borderLight}`;
-    qcSuggest.style.color = BRAND.info;
-    qcConsoleTheme = 'light';
-  }
+  // iter113: dropdown podpowiedzi = wygląd jak nasze UI (paper/line/text, zaokrąglenie, cień)
+  qcSuggest.style.background   = UI_COLORS.paperSolid;
+  qcSuggest.style.border       = `1px solid ${UI_COLORS.lineStrong}`;
+  qcSuggest.style.borderRadius = ((typeof LAYOUT !== 'undefined' && LAYOUT.btnR) || 4) + 'px';
+  qcSuggest.style.color        = UI_COLORS.text;
+  qcSuggest.style.boxShadow    = '0 6px 24px rgba(0,0,0,0.18)';
+  quakeConsole.style.borderBottom = `2px solid ${dark ? BRAND.borderDark : BRAND.borderLight}`;
+  qcConsoleTheme = dark ? 'dark' : 'light';
   qcRenderLog();
 }
 
@@ -14453,16 +14461,8 @@ qcInput.addEventListener('keydown', (e)=>{
   }
   if(e.key === 'Tab'){
     e.preventDefault();
-    if(_qcSugList.length){
-      // Wstaw wybraną sugestię na końcu (zamień ostatni token)
-      const tokens = qcInput.value.split(/\s+/);
-      tokens[tokens.length - 1] = _qcSugList[_qcSugIdx];
-      qcInput.value = tokens.join(' ') + ' ';
-      _qcSugList = []; qcRenderSuggest();
-      qcUpdateSuggest();
-    } else {
-      qcUpdateSuggest();
-    }
+    if(_qcSugList.length){ qcApplySuggest(); }   // iter113: wspólna logika z klikiem myszą
+    else { qcUpdateSuggest(); }
     return;
   }
 });
