@@ -570,18 +570,10 @@ function sessionSeedPolski(){ return seedToPolski(SESSION_SEED); }
 
 // IMIĘ CZĄSTKI (iter118) — z indeksu którym ją „wychwytujemy" (op.idx) przez ISTNIEJĄCY POLSKIHEX.
 // Zero osobnego generatora. Determinizm (li,k)=f(seed) → stabilne imię: ten sam Burek po wczytaniu
-// tej samej partytury. Przydomek = z żywych vitals (charakter/wiek/energia) → „Sędziwy Burek".
+// tej samej partytury. (Przydomek z warunku „JEŻELI" — nazwanie logiki — odłożony na 1.2.)
 function particleName(idx){
   const w = String(seedToPolski((idx>>>0)) || '');
   return w ? (w.charAt(0) + w.slice(1).toLowerCase()) : '—';
-}
-function particleEpithet(L){
-  if(!L) return '';
-  if(L.age > 4000)       return 'Sędziwy';
-  if(L.energy < 0.2)     return 'Głodny';
-  if(L.character > 0.5)  return 'Zadziorny';
-  if(L.character < -0.5) return 'Cichy';
-  return '';
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -12397,8 +12389,7 @@ function drawParticlesPanel(ui){
   const gasName = 'Gaz '+(op.gasLayer+1);
 
   if(ui.section('cp.info','Tożsamość cząstki', opColor)){
-    const _ep = particleEpithet(L);
-    ui.display('Imię',     (_ep ? _ep+' ' : '') + particleName(op.idx));
+    ui.display('Imię',     particleName(op.idx));
     ui.display('Indeks',   '#'+op.idx);
     ui.display('Warstwa',  gasName);
     ui.display('Pozycja',  L ? `${L.x.toFixed(3)}, ${L.y.toFixed(3)}` : '—');
