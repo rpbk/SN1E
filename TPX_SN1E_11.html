@@ -9492,10 +9492,14 @@ class LabUI {
         ctx.save(); ctx.strokeStyle = fcDark ? 'rgba(255,255,255,0.95)' : 'rgba(0,0,0,0.85)'; ctx.lineWidth = 2;
         ctx.beginPath(); ctx.arc(ccx, ccy, R + 2, 0, Math.PI*2); ctx.stroke(); ctx.restore();
       }
-      const fg = it.fg || ((it.active || it.bg) ? '#fff' : (it.dim ? this.T.dim : this.T.text));
+      const onColor = !!(it.active || it.bg);
+      const fg = it.fg || (onColor ? '#fff' : (it.dim ? this.T.dim : this.T.text));
+      ctx.save();
+      if(onColor){ ctx.shadowColor = 'rgba(0,0,0,0.5)'; ctx.shadowBlur = 2; ctx.shadowOffsetY = 0.5; }   // iter132: mini-cień ratuje czytelność ikony na trudnym kolorze palety
       if(it.icon){ const is = Math.round(D*0.45); drawIcon(ctx, it.icon, ccx - is/2, ccy - is/2, is, fg); }
       else if(it.num != null){ ctx.fillStyle = fg; ctx.font = 'bold '+Math.round(D*0.3)+'px '+UI_FONT; ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillText(String(it.num), ccx, ccy+0.5); ctx.textAlign='left'; ctx.textBaseline='alphabetic'; }
-      else if(it.label){ ctx.fillStyle = fg; ctx.font = '600 11px '+UI_FONT; ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillText(it.label, ccx, ccy); ctx.textAlign='left'; ctx.textBaseline='alphabetic'; }
+      else if(it.label){ ctx.fillStyle = fg; ctx.font = '600 '+Math.round(D*0.34)+'px '+UI_FONT; ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillText(it.label, ccx, ccy); ctx.textAlign='left'; ctx.textBaseline='alphabetic'; }
+      ctx.restore();
       if(hov && Input.click && it.onTap){ it.onTap(); res.tap = i; }
       if(hov && Input.rightClick && it.onRight){ Input._rightConsumed = true; it.onRight(); }
     }
@@ -11053,6 +11057,8 @@ class FloatWin {
 
     const contentColor = readableTextOn(color);
     let textX = x + LAYOUT.padding;
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.45)'; ctx.shadowBlur = 2; ctx.shadowOffsetY = 0.5;   // iter132: cień ratuje tytuł/ikonę na trudnym kolorze nagłówka
     if(this.icon){
       drawIcon(ctx, this.icon, textX, y + h/2 - 8, 16, contentColor);
       textX += 22;
@@ -11062,6 +11068,7 @@ class FloatWin {
     ctx.font = LAYOUT.fontBold + LAYOUT.fontLg + ' ' + UI_FONT;
     ctx.textAlign = 'left';
     ctx.fillText(title, textX, y + h * 0.65);
+    ctx.restore();
 
     const canClose = !String(this.id || '').startsWith('__');
     const closeW = LAYOUT.closeW || 32;
@@ -14852,28 +14859,29 @@ function _circleGloss(ctx, ccx, ccy, R){
 
 // Gazy jako kolorowe kulki z numerkami (iter106) — pionowo, prawy bok. Klik = wybór gazu.
 function drawGasBalls(ui){
-  // GASBAR_W=52, D=40 → PAD=6. Ręczny rysunek/hover/klik WYCIĘTY → komponent KULKI (iter127).
+  // GASBAR_W=52, D=40 → PAD=6. Ręczny rysunek WYCIĘTY → komponent KULKI.
   const L = simState.layerCount | 0;
-  const items = [];
-  // Kulka „lista gazów" na samej GÓRZE kolumny (iter129) — toggluje okno gaslist; selected gdy otwarte.
   const _gl = winManager.get('gaslist');
-  items.push({
+  // Kulka „lista gazów" — POZA paginacją (iter132), zawsze na górze, toggluje okno gaslist (po prawej).
+  ui.kulki({ id:'gashdr', layout:'col', size:40, gap:8, area:{ x:6, y:6 }, items:[{
     icon: ICONS.gazy,
     selected: !!(_gl && _gl.visible),
     onTap: () => { if(!_gl) return; if(!_gl.visible) _anchorWin('gaslist'); else _gl.visible = false; },
-  });
+  }]});
+  const _gasesY = ui.y;   // gazy zaczynają się POD nagłówkiem
+  // Gazy — paginowane, ograniczone master barem (safe-zone w jednym).
+  const items = [];
   for(let gi = 0; gi < L; gi++){
     const color = (simState.gases[gi] && simState.gases[gi].color) || '#888';
     items.push({
       num: gi, bg: color, fg: readableTextOn(color),
-      selected: selectedLayer === gi,            // ← selected-highlight (ring motyw-aware) spójny z resztą
-      onTap: () => { selectedLayer = gi; const _gw = winManager.get('gas'); if(_gw && !_gw.visible) _anchorWin('gas'); renderUI(); },   // iter131: klik gazu otwiera edycję jeśli zamknięta
+      selected: selectedLayer === gi,
+      onTap: () => { selectedLayer = gi; const _gw = winManager.get('gas'); if(_gw && !_gw.visible) _anchorWin('gas'); renderUI(); },   // klik gazu otwiera edycję (iter131)
     });
   }
-  // SAFE-ZONE + OVERFLOW (iter130): wysokość kolumny ograniczona pozycją master baru → paginacja gdy nie mieści.
   const _sb = winManager.get('__simbar__');
-  const maxH = _sb ? Math.max(120, _sb.y - ui._winY - 24) : 99999;
-  ui.kulki({ id:'gas', layout:'col', size:40, gap:8, area:{ x:6, y:6 }, maxH, items });
+  const maxH = _sb ? Math.max(80, _sb.y - ui._winY - _gasesY - 16) : 99999;
+  ui.kulki({ id:'gas', layout:'col', size:40, gap:8, area:{ x:6, y:_gasesY }, maxH, items });
 }
 
 // KULKI — layouty pluggable (iter126). Każdy: (items, opts) → {cells:[{x,y,d}], bottom}.
@@ -15128,32 +15136,36 @@ function drawUiPanel(ui){
 function drawSidebarContent(ui){
   const SIDEBAR_W = 48;   // iter128: rysunek kulek w ui.kulki; ITEM_H/ICON_SIZE/PAD_X zbędne
 
-  // 3 GRUPY rozdzielone odstępem 1 kulki (null = spacer, iter131). Lista gazów wyleciała (jest po prawej).
+  // 3 GRUPY (odstęp 1 kulki). Gazy + Lista gazów wyleciały (otwierane klikiem gazu / z prawej). iter132 — grupy wg Rafała.
   const wins = [
-    // ── GRUPA 1: core sim ──
-    {id:'sim',       icon: ICONS.symulator},      // Środowisko (Sim + Amanda)
-    {id:'gas',       icon: ICONS.gazy},           // Gazy (detal wybranego)
-    null,                                         // odstęp 1 kulki
-    // ── GRUPA 2: advanced sim (kod) + reguły/cele ──
-    {id:'rules',     icon: ICONS.czasteczka},     // Reguły
-    {id:'goals',     icon: ICONS.czasteczka},     // Cele
-    {id:'terminal',  icon: ICONS.icoTerminal},    // Kod
-    {id:'rac',       icon: ICONS.amanda},         // Amanda RAC (oscylator)
-    {id:'audio',     icon: ICONS.icoAudio},       // Audio
-    null,                                         // odstęp 1 kulki
-    // ── GRUPA 3: meta / UI / analiza / obserwacje / narzędzia ──
-    {id:'analytics', icon: ICONS.debog},          // Obserwacja
-    {id:'maszyna',   icon: ICONS.czasteczka},     // Maszyna (inspektor params+więzi)
-    {id:'controls',  icon: ICONS.sterowanie},     // Narzędzia
+    // ── GRUPA 1 ──
+    {id:'sim',       icon: ICONS.symulator},      // Środowisko
     {id:'export',    icon: ICONS.zapisz},         // Eksporty
+    {id:'audio',     icon: ICONS.icoAudio},       // Audio
+    {id:'goals',     icon: ICONS.czasteczka},     // Cele
+    {id:'rules',     icon: ICONS.czasteczka},     // Reguły
+    null,                                         // odstęp 1 kulki
+    // ── GRUPA 2 ──
+    {id:'terminal',  icon: ICONS.icoTerminal},    // Kod
+    {term:true, label:'T'},                       // Terminal (quake-console) — qcToggle, kulka z literą „T"
+    {id:'rac',       icon: ICONS.amanda},         // Amanda RAC (oscylator)
+    {id:'maszyna',   icon: ICONS.czasteczka},     // Maszyna (inspektor params+więzi)
+    {id:'analytics', icon: ICONS.debog},          // Obserwacja
+    null,                                         // odstęp 1 kulki
+    // ── GRUPA 3 ──
+    {id:'controls',  icon: ICONS.sterowanie},     // Narzędzia
     {id:'ui',        icon: ICONS.light},          // UI (meta-interfejs)
   ];
 
-  // Sidebar-nav → komponent KULKI. Aktywny panel = kulka wypełniona kolorem okna („aktywne menu").
-  // null = spacer (pusta kulka = odstęp 1 kulki między grupami, iter131).
+  // Aktywny panel = kulka wypełniona kolorem okna („aktywne menu"). null = spacer (odstęp 1 kulki).
   const items = [];
   for(const w of wins){
     if(!w){ items.push(null); continue; }        // separator grup → spacer
+    if(w.term){                                  // Terminal = DOM quake-console (nie okno winManagera)
+      const _open = (typeof quakeConsole !== 'undefined' && quakeConsole && quakeConsole.style.display === 'flex');
+      items.push({ label: w.label, selected: !!_open, onTap: () => qcToggle() });
+      continue;
+    }
     const win = winManager.get(w.id);
     if(!win){ continue; }
     const on = win.visible, col = win.color || UI_COLORS.lineStrong;
@@ -15399,24 +15411,24 @@ regGizmo({ id:'emiter', label:'Emitery', perGas:true, vis:'all', z:10,
 regGizmo({ id:'drzewo', label:'Drzewo sensora', perGas:true, vis:'selected', z:20,
   draw:(gi,env)=>drawSensorTreeGizmo(gi, env.ctx, env.dpr) });
 // iter071: uproszczone do UKRYJ/POKAŻ. POKAŻ używa naturalnego trybu (emiter=wszystkie, drzewo=wybrany).
-regParam({id:'ui.gizmo.emiter', label:'Emitery', type:'list', opts:['UKRYJ','POKAŻ'], unit:'list',
+regParam({id:'ui.gizmo.emiter', label:'Emitery', type:'list', opts:['Ukryj','Pokaż'], unit:'list',
   limits:{ note:'pokaż/ukryj gizma emiterów (POKAŻ = wszystkie gazy)' },
   get:()=>(GIZMOS.emiter?.vis==='none')?0:1,
   set:v=>{ if(GIZMOS.emiter){ GIZMOS.emiter.vis = (v===1)?'all':'none'; } renderOverlay(); }});
-regParam({id:'ui.gizmo.drzewo', label:'Drzewo sensora', type:'list', opts:['UKRYJ','POKAŻ'], unit:'list',
+regParam({id:'ui.gizmo.drzewo', label:'Drzewo sensora', type:'list', opts:['Ukryj','Pokaż'], unit:'list',
   limits:{ note:'pokaż/ukryj drzewo sensora (POKAŻ = wybrany gaz)' },
   get:()=>(GIZMOS.drzewo?.vis==='none')?0:1,
   set:v=>{ if(GIZMOS.drzewo){ GIZMOS.drzewo.vis = (v===1)?'selected':'none'; } renderOverlay(); }});
-regParam({id:'ui.gizmo.granica', label:'Granice świata', type:'list', opts:['UKRYJ','POKAŻ'], unit:'list',
+regParam({id:'ui.gizmo.granica', label:'Granice świata', type:'list', opts:['Ukryj','Pokaż'], unit:'list',
   limits:{ note:'pokaż/ukryj gizmo granic świata' },
   get:()=>GIZMOS.granica?.visible===false?0:1, set:v=>{ if(GIZMOS.granica){ GIZMOS.granica.visible=(v===1); } renderOverlay(); }});
-regParam({id:'ui.gizmo.cel', label:'Cele', type:'list', opts:['UKRYJ','POKAŻ'], unit:'list',
+regParam({id:'ui.gizmo.cel', label:'Cele', type:'list', opts:['Ukryj','Pokaż'], unit:'list',
   limits:{ note:'pokaż/ukryj gizma celów' },
   get:()=>GIZMOS.cel?.visible===false?0:1, set:v=>{ if(GIZMOS.cel){ GIZMOS.cel.visible=(v===1); } renderOverlay(); }});
-regParam({id:'ui.gizmo.obserwowane', label:'Ślady obserw.', type:'list', opts:['UKRYJ','POKAŻ'], unit:'list',
+regParam({id:'ui.gizmo.obserwowane', label:'Ślady obserw.', type:'list', opts:['Ukryj','Pokaż'], unit:'list',
   limits:{ note:'pokaż/ukryj ślady obserwowanych cząstek' },
   get:()=>GIZMOS.obserwowane?.visible===false?0:1, set:v=>{ if(GIZMOS.obserwowane){ GIZMOS.obserwowane.visible=(v===1); } renderOverlay(); }});
-regParam({id:'ui.gizmo.antybaba', label:'Antybabajaga', type:'list', opts:['UKRYJ','POKAŻ'], unit:'list',
+regParam({id:'ui.gizmo.antybaba', label:'Antybabajaga', type:'list', opts:['Ukryj','Pokaż'], unit:'list',
   limits:{ note:'pokaż/ukryj kontur+uchwyt gumki Antybabajagi (chwyt do drag znika przy UKRYJ)' },
   get:()=>GIZMOS.antybaba?.visible===false?0:1, set:v=>{ if(GIZMOS.antybaba){ GIZMOS.antybaba.visible=(v===1); } renderOverlay(); }});
 
