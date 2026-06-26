@@ -12788,7 +12788,7 @@ function ensureWins(){
   }));
 
   // Master track — POZIOMY pasek na dole-środku (iter101). +100px na logo na początku.
-  const SIMBAR_W = 480;
+  const SIMBAR_W = 360;   // iter135: bez logo → szerokość pod same przyciski (7×44 + 6×6 + paddingi), wycentrowane
   winManager.add(new FloatWin({
     id: '__simbar__',
     x: Math.floor((W - SIMBAR_W)/2),
@@ -14923,8 +14923,7 @@ const KULKI_LAYOUTS = {
 };
 
 function drawSimBar(ui){
-  const ctx = ui.ctx;
-  const LOGO_W = 100, TOP = 6;   // iter126: rysunek kulek przeniesiony do ui.kulki
+  const TOP = 6;   // iter135: logo ŚN1E usunięte → same przyciski, ciaśniej i wycentrowane
   const paused = simState.paused;
 
   const items = [
@@ -14966,17 +14965,8 @@ function drawSimBar(ui){
       ], Input.rightX, Input.rightY) },
   ];
 
-  // Logo space (pierwsze 100px) — placeholder: ŚN1E + licznik klatek (na razie)
-  ctx.textAlign = 'left';
-  ctx.fillStyle = ui.T.text; ctx.font = 'bold 12px ' + UI_FONT;
-  ctx.fillText('ŚN1E', 8, TOP + 18);
-  ctx.fillStyle = ui.T.dim; ctx.font = '10px ' + UI_FONT;
-  const fc = String(_frameCount > 9999 ? (_frameCount/1000).toFixed(1)+'k' : _frameCount);
-  ctx.fillText('K ' + fc, 8, TOP + 34);
-
-  // Master track → komponent KULKI (iter126). Stary ręczny rysunek/hover/klik WYCIĘTY.
-  // Mapowanie kluczy: color→bg, act→onTap, actR→onRight (reszta 1:1).
-  ui.kulki({ id:'__simbar__', layout:'row', size:44, gap:8, area:{ x:LOGO_W, y:TOP },
+  // Master track → komponent KULKI. Same przyciski (logo ŚN1E usunięte iter135), ciaśniejszy odstęp, od lewej.
+  ui.kulki({ id:'__simbar__', layout:'row', size:44, gap:6, area:{ x:8, y:TOP },
     items: items.map(it => ({ icon:it.icon, bg:it.color, active:it.active, dim:it.dim, onTap:it.act, onRight:it.actR })) });
 }
 
