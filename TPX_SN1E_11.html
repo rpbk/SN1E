@@ -9474,31 +9474,37 @@ class LabUI {
       const hov = this._isTopmost
         && Input.x >= this._winX + x && Input.x <= this._winX + x + D
         && Input.y >= this._winY + y && Input.y <= this._winY + y + D;
-      _recWidget(ctx, x, y, D, D, it.pid || null, 'circle');
+      _recWidget(ctx, x, y, D, D, it.pid || null, 'circle');   // hit-area = bazowe D (skala jest tylko wizualna)
+      // MIKROINTERAKCJA (iter133): kulka delikatnie rośnie na hover. Ease co klatkę (UI rysowane w pętli).
+      const _ak = (spec.id||'') + ':' + i;
+      let _a = _kulkiAnim[_ak]; if(_a == null) _a = 1;
+      _a += ((hov ? 1.12 : 1.0) - _a) * 0.28;
+      _kulkiAnim[_ak] = _a;
+      const Rs = R * _a;
       ctx.save();
       ctx.shadowColor = 'rgba(0,0,0,0.12)'; ctx.shadowBlur = 6; ctx.shadowOffsetY = 2;
       if(it.active){ ctx.fillStyle = it.activeBg || '#ef4444'; }
       else if(it.bg){ ctx.fillStyle = it.bg; }
       else { ctx.globalAlpha = hov ? 1.0 : 0.45; ctx.fillStyle = UI_COLORS.paperSolid; }
-      ctx.beginPath(); ctx.arc(ccx, ccy, R, 0, Math.PI*2); ctx.fill();
+      ctx.beginPath(); ctx.arc(ccx, ccy, Rs, 0, Math.PI*2); ctx.fill();
       ctx.restore();
-      if(typeof _circleGloss === 'function') _circleGloss(ctx, ccx, ccy, R, hov);
+      if(typeof _circleGloss === 'function') _circleGloss(ctx, ccx, ccy, Rs, hov);
       if(!it.active && !it.bg){
         ctx.save(); ctx.globalAlpha = hov ? 0.45 : 0.22;
         ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 1;
-        ctx.beginPath(); ctx.arc(ccx, ccy, R - 0.5, 0, Math.PI*2); ctx.stroke(); ctx.restore();
+        ctx.beginPath(); ctx.arc(ccx, ccy, Rs - 0.5, 0, Math.PI*2); ctx.stroke(); ctx.restore();
       }
       if(it.selected){   // highlight „aktywnego" — motyw-aware ring (ten brakujący w menu/master)
         ctx.save(); ctx.strokeStyle = fcDark ? 'rgba(255,255,255,0.95)' : 'rgba(0,0,0,0.85)'; ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.arc(ccx, ccy, R + 2, 0, Math.PI*2); ctx.stroke(); ctx.restore();
+        ctx.beginPath(); ctx.arc(ccx, ccy, Rs + 2, 0, Math.PI*2); ctx.stroke(); ctx.restore();
       }
       const onColor = !!(it.active || it.bg);
       const fg = it.fg || (onColor ? '#fff' : (it.dim ? this.T.dim : this.T.text));
       ctx.save();
       if(onColor){ ctx.shadowColor = 'rgba(0,0,0,0.5)'; ctx.shadowBlur = 2; ctx.shadowOffsetY = 0.5; }   // iter132: mini-cień ratuje czytelność ikony na trudnym kolorze palety
-      if(it.icon){ const is = Math.round(D*0.45); drawIcon(ctx, it.icon, ccx - is/2, ccy - is/2, is, fg); }
-      else if(it.num != null){ ctx.fillStyle = fg; ctx.font = 'bold '+Math.round(D*0.3)+'px '+UI_FONT; ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillText(String(it.num), ccx, ccy+0.5); ctx.textAlign='left'; ctx.textBaseline='alphabetic'; }
-      else if(it.label){ ctx.fillStyle = fg; ctx.font = '600 '+Math.round(D*0.34)+'px '+UI_FONT; ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillText(it.label, ccx, ccy); ctx.textAlign='left'; ctx.textBaseline='alphabetic'; }
+      if(it.icon){ const is = Math.round(D*0.45*_a); drawIcon(ctx, it.icon, ccx - is/2, ccy - is/2, is, fg); }
+      else if(it.num != null){ ctx.fillStyle = fg; ctx.font = 'bold '+Math.round(D*0.3*_a)+'px '+UI_FONT; ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillText(String(it.num), ccx, ccy+0.5); ctx.textAlign='left'; ctx.textBaseline='alphabetic'; }
+      else if(it.label){ ctx.fillStyle = fg; ctx.font = '600 '+Math.round(D*0.34*_a)+'px '+UI_FONT; ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillText(it.label, ccx, ccy); ctx.textAlign='left'; ctx.textBaseline='alphabetic'; }
       ctx.restore();
       if(hov && Input.click && it.onTap){ it.onTap(); res.tap = i; }
       if(hov && Input.rightClick && it.onRight){ Input._rightConsumed = true; it.onRight(); }
@@ -14887,6 +14893,7 @@ function drawGasBalls(ui){
 // KULKI — layouty pluggable (iter126). Każdy: (items, opts) → {cells:[{x,y,d}], bottom}.
 // Dodanie nowego typu layoutu = dopisanie funkcji tutaj. opts: x0,y0,gap,availW,size,sizeOf,cols,align,justify.
 const _kulkiPage = {};   // stan paginacji per id listy KULEK (iter130)
+const _kulkiAnim = {};   // stan mikroanimacji (skala hover) per kulka (iter133)
 const KULKI_LAYOUTS = {
   row(items, o){
     const total = items.reduce((s,it)=> s + o.sizeOf(it), 0) + o.gap*Math.max(0, items.length-1);
