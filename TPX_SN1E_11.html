@@ -1506,24 +1506,36 @@ function uploadBitmapFromCanvas(srcCanvas){
   setStatus(`Bitmap DNA · ${W}×${H}`);
 }
 
-function loadBitmapFromFile(){
+// MOBILE-SAFE wybór pliku obrazu (iter134). Input MUSI być wpięty w DOM — inaczej iOS i część
+// Androida NIE otwierają pickera (stąd „na kompie działa, na mobile nie"). + onerror raportuje porażkę.
+function _pickImageFile(onFile){
   const inp = document.createElement('input');
-  inp.type='file'; inp.accept='image/*';
+  inp.type = 'file'; inp.accept = 'image/*';
+  inp.style.position = 'fixed'; inp.style.left = '-9999px'; inp.style.opacity = '0';   // w DOM, ale niewidoczny
   inp.onchange = e => {
-    const file = e.target.files[0]; if(!file) return;
-    const img = new Image();
-    const url = URL.createObjectURL(file);
-    img.onload = () => {
-      const size = Math.min(512, Math.max(img.width, img.height));
-      const c = Object.assign(document.createElement('canvas'), {width:size, height:size});
-      const cx = c.getContext('2d');
-      cx.drawImage(img, 0, 0, size, size);
-      uploadBitmapFromCanvas(c);
-      URL.revokeObjectURL(url);
-    };
-    img.src = url;
+    const file = e.target.files && e.target.files[0];
+    try { if(file) onFile(file); } finally { setTimeout(() => { try { inp.remove(); } catch {} }, 0); }
   };
+  document.body.appendChild(inp);
   inp.click();
+}
+// File obrazu → kwadratowy canvas (size: liczba lub fn(img)). onerror = widoczny komunikat.
+function _imageFileToCanvas(file, size, cb){
+  const img = new Image();
+  const url = URL.createObjectURL(file);
+  img.onload = () => {
+    const sz = (typeof size === 'function') ? size(img) : size;
+    const c = Object.assign(document.createElement('canvas'), {width:sz, height:sz});
+    c.getContext('2d').drawImage(img, 0, 0, sz, sz);
+    URL.revokeObjectURL(url);
+    cb(c);
+  };
+  img.onerror = () => { URL.revokeObjectURL(url); setStatus('Nie udało się wczytać obrazu (format pliku?)'); };
+  img.src = url;
+}
+function loadBitmapFromFile(){
+  _pickImageFile(file => _imageFileToCanvas(file, img => Math.min(512, Math.max(img.width, img.height)),
+    c => uploadBitmapFromCanvas(c)));
 }
 
 function loadBitmapFromIcon(iconKey){
@@ -1545,27 +1557,15 @@ function loadBitmapFromIcon(iconKey){
 
 // Per-gaz bitmapa z pliku → slot tablicy DNA gazu
 function loadDnaBitmapToGas(gasIdx){
-  const inp = document.createElement('input');
-  inp.type='file'; inp.accept='image/*';
-  inp.onchange = e => {
-    const file = e.target.files[0]; if(!file) return;
-    const img = new Image();
-    const url = URL.createObjectURL(file);
-    img.onload = () => {
-      const c = Object.assign(document.createElement('canvas'), {width:DNA_RES, height:DNA_RES});
-      c.getContext('2d').drawImage(img, 0, 0, DNA_RES, DNA_RES);
-      uploadDnaSlot(gasIdx, c);
-      dnaSlotBitmap[gasIdx] = c;              // zapamiętaj źródło → przeżyje round-trip przez Funkcję
-      dnaSlotName[gasIdx] = file.name || 'plik';
-      const g = simState.gases[gasIdx];
-      if(g){ g.field.source = 2; }
-      layersDirty = true; writeLayerData(false);
-      setStatus(`Bitmapa DNA · gaz ${gasIdx}`);
-      URL.revokeObjectURL(url); renderUI();
-    };
-    img.src = url;
-  };
-  inp.click();
+  _pickImageFile(file => _imageFileToCanvas(file, DNA_RES, c => {
+    uploadDnaSlot(gasIdx, c);
+    dnaSlotBitmap[gasIdx] = c;              // zapamiętaj źródło → przeżyje round-trip przez Funkcję
+    dnaSlotName[gasIdx] = file.name || 'plik';
+    const g = simState.gases[gasIdx];
+    if(g){ g.field.source = 2; }
+    layersDirty = true; writeLayerData(false);
+    setStatus(`Bitmapa DNA · gaz ${gasIdx}`); renderUI();
+  }));
 }
 function loadDnaIconToGas(gasIdx, iconKey, name){
   const path = ICONS[iconKey]; if(!path) return;
