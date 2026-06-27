@@ -9467,20 +9467,13 @@ class LabUI {
     const layoutFn = KULKI_LAYOUTS[wrap ? 'grid' : (spec.layout || 'row')] || KULKI_LAYOUTS.row;
     const lay = layoutFn(view, { x0, y0, gap:G, availW, size:baseSize, sizeOf, cols:spec.cols, align:spec.align, justify:spec.justify });
     const fcDark = !!(themeState && themeState.dark);
-    // GLASS-FILL (iter136): wspólne szklane tło pod listą kulek — wiąże je w jeden obiekt (np. master control).
+    // GLASS-FILL: wspólne szkło pod listą kulek wiąże je w jeden obiekt (master control).
+    // iter139: PRAWDZIWE szkło (frosted backdrop) zamiast kryjącej płyty → nie maskuje UI pod spodem.
     if(spec.fill && view.length){
       let bx0=Infinity,by0=Infinity,bx1=-Infinity,by1=-Infinity;
       for(const c of lay.cells){ bx0=Math.min(bx0,c.x); by0=Math.min(by0,c.y); bx1=Math.max(bx1,c.x+c.d); by1=Math.max(by1,c.y+c.d); }
       const fp=8, px=bx0-fp, py=by0-fp, pw=(bx1-bx0)+fp*2, ph=(by1-by0)+fp*2, pr=Math.min(ph/2, 30);
-      ctx.save();
-      ctx.shadowColor='rgba(0,0,0,0.35)'; ctx.shadowBlur=18; ctx.shadowOffsetY=4;
-      ctx.fillStyle = fcDark ? 'rgba(26,26,28,0.66)' : 'rgba(250,250,248,0.74)';
-      ctx.beginPath(); ctx.roundRect(px,py,pw,ph,pr); ctx.fill();
-      ctx.restore();
-      ctx.save();
-      ctx.strokeStyle = fcDark ? 'rgba(255,255,255,0.10)' : 'rgba(0,0,0,0.08)'; ctx.lineWidth=1;
-      ctx.beginPath(); ctx.roundRect(px+0.5,py+0.5,pw-1,ph-1,pr); ctx.stroke();
-      ctx.restore();
+      drawGlass(ctx, px, py, pw, ph, pr);
     }
     const res = { tap:null };
     for(let i=0;i<view.length;i++){
@@ -14905,6 +14898,46 @@ function drawGasBalls(ui){
   const _sb = winManager.get('__simbar__');
   const maxH = _sb ? Math.max(80, _sb.y - ui._winY - _gasesY - 16) : 99999;
   ui.kulki({ id:'gas', layout:'col', size:40, gap:8, area:{ x:6, y:_gasesY }, maxH, items });
+}
+
+// ── SZKŁO (iter139) — reużywalny frosted-glass dla DOWOLNEGO regionu uiCanvas. ──
+// Prawdziwe szkło, nie kryjąca płyta: rozmywa TŁO pod regionem (sim + gizma + menu pod spodem)
+// i wlewa je w zaokrąglony kształt + lekki tint + górny błysk + obrys. Reużywalny: kulki, nagłówki,
+// kolorowe szkło. uiCanvas jest w css-px (1:1); gpuCanvas/overlay w device-px (×dpr) → źródło ×dpr.
+let _glassTmp = null;
+function drawGlass(ctx, x, y, w, h, r, opts={}){
+  const dark = !!(themeState && themeState.dark);
+  const blur = opts.blur ?? 14;
+  const dpr  = Math.min(devicePixelRatio||1, 2);
+  const tr = ctx.getTransform();           // ctx jest przesunięty o origin okna → policz ABSOLUTNĄ pozycję
+  const ax = tr.e + x, ay = tr.f + y;      // do próbkowania tła (canvasy mają globalne współrzędne)
+  const W = Math.max(1, Math.ceil(w)), H = Math.max(1, Math.ceil(h));
+  if(!_glassTmp) _glassTmp = document.createElement('canvas');
+  if(_glassTmp.width !== W || _glassTmp.height !== H){ _glassTmp.width = W; _glassTmp.height = H; }
+  const tc = _glassTmp.getContext('2d');
+  tc.clearRect(0, 0, W, H);
+  tc.filter = 'blur(' + blur + 'px)';
+  try {
+    tc.drawImage(canvas,        ax*dpr, ay*dpr, w*dpr, h*dpr, 0, 0, w, h);    // sim (device-px)
+    if(overlayCanvas) tc.drawImage(overlayCanvas, ax*dpr, ay*dpr, w*dpr, h*dpr, 0, 0, w, h);  // gizma
+    tc.drawImage(uiCanvas,      ax,     ay,     w,     h,     0, 0, w, h);    // menusy pod masterem (css-px)
+  } catch(e){}
+  tc.filter = 'none';
+  ctx.save();
+  ctx.beginPath(); ctx.roundRect(x, y, w, h, r); ctx.clip();
+  ctx.drawImage(_glassTmp, x, y);                                          // rozmyte tło
+  ctx.fillStyle = dark ? 'rgba(18,18,22,0.26)' : 'rgba(252,252,252,0.32)'; // lekki tint — szkło, nie płyta
+  ctx.fillRect(x, y, w, h);
+  const grd = ctx.createLinearGradient(0, y, 0, y + h);                    // głębia + górny błysk
+  grd.addColorStop(0,   dark ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.45)');
+  grd.addColorStop(0.5, 'rgba(255,255,255,0)');
+  ctx.fillStyle = grd; ctx.fillRect(x, y, w, h);
+  ctx.restore();
+  ctx.save();
+  ctx.strokeStyle = dark ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.55)';
+  ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.roundRect(x + 0.5, y + 0.5, w - 1, h - 1, r); ctx.stroke();
+  ctx.restore();
 }
 
 // KULKI — layouty pluggable (iter126). Każdy: (items, opts) → {cells:[{x,y,d}], bottom}.
