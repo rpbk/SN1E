@@ -12400,10 +12400,15 @@ function drawGasPanel(ui){
     if((simState.gases[gi].motion.lifespan||0) > 0){
       ui.row(`gaz${gi}.zycie.poSmierci`,   REG.params[`gaz${gi}.zycie.poSmierci`]);
     }
-    // AKCJE (dla wszystkich cząstek): zabij teraz / odrodź wszystkie
-    const _lifeAct = ui.buttonGroup([{label:'☠ Śmierć'},{label:'↺ Renarodziny'}]);
+    // AKCJE — populacja (globalne, wszystkie cząstki): Zabij teraz / Renarodziny (rebuild od zera)
+    const _lifeAct = ui.buttonGroup([{label:'☠ Zabij'},{label:'↺ Renarodziny'}]);
     if(_lifeAct===0) killAllParticles();
     else if(_lifeAct===1) resetParticles();
+    // AKCJE — KUREK (ten gaz): Napełnij = odkręć Wysiew na max (martwe wracają) / Zakręć = Wysiew 0 (gaz schnie)
+    const _gg = simState.gases[gi];
+    const _kurek = ui.buttonGroup([{label:'🚰 Napełnij'},{label:'🚱 Zakręć'}]);
+    if(_kurek===0){ if(!_gg.life) applyLifePreset(_gg,'rebirth'); _gg.life.spawnRate=1.0; layersDirty=true; writeLayerData(false); renderUI(); setStatus('Napełnij · kurek na max (wszystkie/kl)'); }
+    else if(_kurek===1){ if(_gg.life) _gg.life.spawnRate=0; layersDirty=true; writeLayerData(false); renderUI(); setStatus('Zakręć · Wysiew 0'); }
   }
 
 }
@@ -16208,12 +16213,14 @@ function resetParticles(){
   setStatus('Tasuj · nowe pozycje startowe');
 }
 
-// Śmierć dla wszystkich — zabija wszystkie cząstki (life=-1, pos offscreen). Layer/seed zachowane,
-// więc następne klatki odradzają je ścieżką cyklu gazu (vanish=zostają martwe, respawn/ciągły=wracają).
+// Śmierć dla wszystkich — zabija wszystkie cząstki (life=-1). Pozycje KANONICZNE z buildParticles
+// (emiter na g.emitter), NIE -2 — bo respawn czyta emiter pos i wrap01(-2)=0 wysyłał wszystko do (0,0).
+// (iter147 fix: pozycja=pozycja, po iter146). Layer/seed zachowane → cykl gazu odradza (vanish=zostają martwe,
+// respawn/ciągły wysiew=wracają z poprawnego emitera).
 function killAllParticles(){
   if(!device || !particleBuffer || particleCount===0) return;
   const arr = buildParticles(particleCount, simState.layerCount);
-  for(let i=0;i<particleCount;i++){ const b=i*PARTICLE_FLOATS; arr[b+0]=-2; arr[b+1]=-2; arr[b+4]=-1; }
+  for(let i=0;i<particleCount;i++){ arr[i*PARTICLE_FLOATS+4]=-1; }   // tylko life=-1; pozycje zostają kanoniczne
   device.queue.writeBuffer(particleBuffer, 0, arr);
   setStatus('Śmierć · wszystkie cząstki zabite');
 }
