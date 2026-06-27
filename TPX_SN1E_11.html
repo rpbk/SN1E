@@ -973,9 +973,10 @@ function getActiveSensorSamples(g){
 function getActiveSensorPresetIdx(g, gi){ return TREE_PRESET_OFFSET + gi; }
 
 const SPAWN_OPTIONS = [
-  {v:'chaos', lbl:'Wszędzie'},
+  {v:'chaos', lbl:'Gdziebądź'},          // iter158: rename Wszędzie→Gdziebądź (nazwa Rafała)
   {v:'point', lbl:'Emiter'},
   {v:'sensors', lbl:'Sensory'},
+  {v:'inplace', lbl:'W miejscu śmierci'}, // iter158: odradza się gdzie zmarła (kurek nie rusza pozycji)
 ];
 
 // ─── CELE ──────────────────────────────────────────────────────────────
@@ -4295,7 +4296,7 @@ function buildParticles(count, layers) {
       let a = _rng() * Math.PI * 2;
       
       // 1. CHAOS - wszędzie
-      if (g.lc.mode === 'chaos') {
+      if (g.lc.mode === 'chaos' || g.lc.mode === 'inplace') {   // iter158: inplace startuje losowo (potem odradza się w miejscu śmierci)
         // circular world: spawn w kole żeby uniknąć rogowych artefaktów
         if ((simState.worldShape||0) >= 1) {
           const cr = simState.circleRadius ?? 0.45;
@@ -4463,7 +4464,7 @@ function writeLayerData(randomize=false){
     layerData[base+31] = (g.lc.mode === 'sensors') ? 1.0 : 0.0;
     // perGas (slots 32-35)
     layerData[base+32] = (g.reversed ?? false) ? 1.0 : 0.0;
-    layerData[base+33] = 0;   // perGas.y RESERVED (był wspolnota — commonmapa wycięta iter032)
+    layerData[base+33] = (g.lc.mode === 'inplace') ? 1.0 : 0.0;   // perGas.y: flaga „W miejscu śmierci" — kurek nie rusza pozycji (iter158)
     layerData[base+34] = Math.max(0.5, g.particleSize  ?? 1.0);
     layerData[base+35] = Math.max(0, g.particleShape ?? 0);
     layerData[base+36] = 0;   // sizeInfo.x WOLNE (był energySizeScale, wycięty iter063)
@@ -5675,7 +5676,12 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
         }
         // GDZIEBĄDŹ (chaos = nie sensory i nie punkt): losowa pozycja po świecie — oś PUNKT SPAWNU (iter155).
         // Kurek honoruje miejsce narodzin tak jak buildParticles; deterministyczna z seeda (cząstka ma swój „dom").
-        if (lp.extra.w <= 0.5 && lp.senseInfo.y <= 0.5) {
+        // W MIEJSCU ŚMIERCI (inplace, flaga perGas.y): odradza się DOKŁADNIE tam gdzie zmarła — pozycji nie ruszamy (iter158).
+        if (lp.perGas.y > 0.5) {
+          ex = p.pos.x;
+          ey = p.pos.y;
+        }
+        else if (lp.extra.w <= 0.5 && lp.senseInfo.y <= 0.5) {
           let _rx = hash11(p.seed + 31.0);
           let _ry = hash11(p.seed + 53.0);
           if (i32(sim.worldShape + 0.5) == 1) {
@@ -7634,7 +7640,7 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
   // Miejsce narodzin (lc.mode) — GDZIE cząstki się pojawiają (start i renarodziny). Było „Tryb spawnu".
   regParam({id:`gaz${gi}.zycie.trybSpawnu`,label:'Miejsce narodzin',type:'list',opts:SPAWN_OPTIONS.map(o=>o.lbl),
     unit:'list',
-    limits:{ note:'gdzie rodzą się cząstki: Wszędzie (losowo), Emiter (punkt), Sensory (na czułkach). Renarodziny też tu.' },
+    limits:{ note:'gdzie rodzą się/odradzają cząstki: Gdziebądź (losowo), Emiter (punkt), Sensory (na czułkach), W miejscu śmierci (tam gdzie zmarła). Punkt spawnu = oś prostopadła do tempa (Wysiew).' },
     get:()=>SPAWN_OPTIONS.findIndex(o=>o.v===g().lc.mode),
     set:v=>{ g().lc.mode=SPAWN_OPTIONS[v].v;
       // jeśli gaz się odradza, pozycja renarodzin idzie za Miejscem
