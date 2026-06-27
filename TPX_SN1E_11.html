@@ -1337,19 +1337,7 @@ function applyBindings(){
   if(any) layersDirty = true;
 }
 
-// RAC steruje symulacją przez własne więzi (ten sam silnik applyWiez co audio/mic).
-function racApplyToSim(){
-  if(!racState.active || !racState.driveEnabled) return;
-  if(!Array.isArray(racState.wiezi)) return;
-  const sila = clamp(racState.strength / 100, 0, 10);
-  const tg = racState.targetGas, lc = simState.layerCount;
-  for(const w of bindings){
-    if(w.ctx !== 'rac') continue;
-    if(!w.on || w.mode === 'cycle') continue;
-    applyWiez(w, sila, tg, lc);
-  }
-  layersDirty = true;
-}
+// (racApplyToSim USUNIĘTY iter144 — martwy kod, nigdy wołany; RAC idzie przez applyBindings/BINDING_CTX.rac)
 
 let device, context, format;
 let simBuffer, layerBuffer, particleBuffer, sensorBuffer, presetBuffer, brownSensorBuffer;
