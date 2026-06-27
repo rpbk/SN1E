@@ -8255,6 +8255,40 @@ const Input = { x:-100, y:-100, isDown:false, wasDown:false, clicked:false, whee
                 rightClick:false, rightX:-100, rightY:-100 };
 let _uiPending = { rebuild: false, randomize: false };  // deferred actions
 let _drawingUI = false;  // re-entrancy guard
+
+// ── HINT na hover row (iter165): po 400ms hoveru pokazuje limits.note przy kursorze ──
+let _hintId = null, _hintT0 = 0, _hintBox = null, _hintSeen = false;
+function _drawHint(ctx){
+  if(!_hintBox) return;
+  const note = String(_hintBox.note || ''), label = _hintBox.label || '';
+  if(!note) return;
+  const PAD = 9, LH = 15, MAXW = 300;
+  ctx.save();
+  ctx.font = '11px ' + UI_FONT;
+  const words = note.split(/\s+/); const lines = []; let cur = '';
+  for(const w of words){ const t = cur ? cur+' '+w : w; if(ctx.measureText(t).width > MAXW - PAD*2 && cur){ lines.push(cur); cur = w; } else cur = t; }
+  if(cur) lines.push(cur);
+  const all = label ? [label, ...lines] : lines;
+  let bw = 0; for(const l of all) bw = Math.max(bw, ctx.measureText(l).width); bw = Math.min(MAXW, bw + PAD*2);
+  const bh = all.length*LH + PAD*2 - 2;
+  let bx = Input.x + 16, by = Input.y + 14;
+  if(bx + bw > uiCanvas.width - 4) bx = Input.x - bw - 8;
+  if(by + bh > uiCanvas.height - 4) by = Input.y - bh - 8;
+  const dark = !!(themeState && themeState.dark);
+  ctx.fillStyle = dark ? 'rgba(22,24,30,0.97)' : 'rgba(252,252,254,0.98)';
+  ctx.strokeStyle = dark ? 'rgba(255,255,255,0.16)' : 'rgba(0,0,0,0.16)';
+  ctx.lineWidth = 1; ctx.shadowColor = 'rgba(0,0,0,0.35)'; ctx.shadowBlur = 12; ctx.shadowOffsetY = 4;
+  ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, 7); ctx.fill();
+  ctx.shadowColor = 'transparent'; ctx.stroke();
+  ctx.textBaseline = 'top';
+  for(let i=0;i<all.length;i++){
+    const isLabel = label && i === 0;
+    ctx.fillStyle = isLabel ? (dark ? '#fff' : '#111') : (dark ? 'rgba(225,228,236,0.9)' : 'rgba(40,42,50,0.92)');
+    ctx.font = (isLabel ? '600 11px ' : '11px ') + UI_FONT;
+    ctx.fillText(all[i], bx+PAD, by+PAD + i*LH);
+  }
+  ctx.restore();
+}
 // iter110: konsola (DOM, z99999) musi być Z-TOP też dla INPUTU — window-level listenery
 // łapią zdarzenia nawet nad konsolą; gate przerywa przeciek do okien canvas pod spodem.
 function _overConsole(e){ return typeof quakeConsole !== 'undefined' && quakeConsole && quakeConsole.style.display !== 'none' && e && quakeConsole.contains(e.target); }
@@ -9601,9 +9635,15 @@ class LabUI {
     const x2 = p + wLabel + gap;
     const x3 = x2 + wVal + gap;
     const hov = this.isHov(p, this.y, this.W - p, rowH) && !this.dropdown;
-    if(hov){ 
-      this.ctx.fillStyle = this.T.rowHov; 
-      this.ctx.beginPath(); this.ctx.roundRect(p, this.y, this.W - p*2, rowH, LAYOUT.btnR); this.ctx.fill(); 
+    if(hov){
+      this.ctx.fillStyle = this.T.rowHov;
+      this.ctx.beginPath(); this.ctx.roundRect(p, this.y, this.W - p*2, rowH, LAYOUT.btnR); this.ctx.fill();
+    }
+    if(hov && param.limits && param.limits.note){   // iter165: hint po 400ms hoveru
+      _hintSeen = true;
+      const _hid = param._pid || id;
+      if(_hintId !== _hid){ _hintId = _hid; _hintT0 = performance.now(); }
+      else if(performance.now() - _hintT0 >= 400){ _hintBox = { note: param.limits.note, label: tx(param.label) }; }
     }
     // Right-click na row → context menu paramu (Kopiuj ID, Pokaż info w konsoli...)
     if(hov && Input.rightClick && !this.dropdown){
@@ -15286,6 +15326,7 @@ function _hideAllDomOverlays(){
 function drawCanvasUI(){
   if(_drawingUI) return;
   _drawingUI = true;
+  _hintBox = null; _hintSeen = false;   // iter165: reset hinta per klatka
   try {
     if(simState.hideHud){
       uiCtx.clearRect(0, 0, uiCanvas.width, uiCanvas.height);
@@ -15340,6 +15381,9 @@ function drawCanvasUI(){
       Input._rightConsumed = true;
       _openSimContextMenu(Input.rightX, Input.rightY);
     }
+
+    if(!_hintSeen) _hintId = null;   // iter165: nic nie hoverowane → reset zegara hinta
+    _drawHint(uiCtx);                // hint na samym wierzchu (po wszystkich oknach)
 
   } finally {
     _drawingUI = false;
