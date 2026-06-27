@@ -5669,6 +5669,21 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
                useBranchHeading = lp.coord.y > 0.5;
            }
         }
+        // GDZIEBĄDŹ (chaos = nie sensory i nie punkt): losowa pozycja po świecie — oś PUNKT SPAWNU (iter155).
+        // Kurek honoruje miejsce narodzin tak jak buildParticles; deterministyczna z seeda (cząstka ma swój „dom").
+        if (lp.extra.w <= 0.5 && lp.senseInfo.y <= 0.5) {
+          let _rx = hash11(p.seed + 31.0);
+          let _ry = hash11(p.seed + 53.0);
+          if (i32(sim.worldShape + 0.5) == 1) {
+            let _ang = _rx * 6.2831853;
+            let _rad = sqrt(_ry) * sim.circleRadius * 0.98;
+            ex = 0.5 + cos(_ang) * _rad;
+            ey = 0.5 + sin(_ang) * _rad;
+          } else {
+            ex = _rx * 0.9999;
+            ey = _ry * worldA() * 0.9999;
+          }
+        }
       let aRand = hash11(p.seed + sim.time * 1.7 + f32(i)) * 6.2831853;
       let aJit  = (hash11(p.seed + 29.0 + f32(i) * 0.31) - 0.5) * 0.15;
       let a = select(aRand, branchAng + aJit, useBranchHeading);
