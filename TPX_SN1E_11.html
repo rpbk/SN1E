@@ -4284,7 +4284,12 @@ function buildParticles(count, layers) {
     _rng = makeSeededRNG(SESSION_SEED ^ ((li + 1) * 0x9e3779b9));
     const g = simState.gases[li];
     const gasCount = getGasParticleCount(li);
-    
+    // iter152: gaz-KUREK (reborn + Wysiew>0) startuje z PUSTEGO — sloty=limbo (life=0), kurek napełnia
+    // w tempie Wysiew „od pustego do limitu". Jednorazowy (Wysiew=0) i vanish → wszystkie żywe na starcie.
+    // Emiter (k=0) zawsze żywy: jest źródłem pozycji spawnu i widocznym zalążkiem.
+    const _gl = gasLife(g);
+    const _faucet = (_gl.spawnRate > 0) && (_gl.onDeath !== 'vanish');
+
     for (let k = 0; k < gasCount && idx < count; k++, idx++) {
       const base = idx * PARTICLE_FLOATS;
       let a = _rng() * Math.PI * 2;
@@ -4374,7 +4379,7 @@ function buildParticles(count, layers) {
         g.emitter.vy = out[base+3]; 
       }
       
-      out[base+4]  = 1.0;                        // life
+      out[base+4]  = (_faucet && k > 0) ? 0.0 : 1.0;  // life — faucet-gaz: limbo (poza emiterem k=0), kurek napełni (iter152)
       out[base+5]  = _rng() * 1000;              // seed
       out[base+6]  = li;                         // layer
       out[base+7]  = 0;                          // anxiety — 0 przy narodzinach
