@@ -6074,6 +6074,7 @@ fn vsTreePoint(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) 
   let flags = u32(lp.treeForm.w + 0.5);
   let drawModeP = (flags >> 3u) & 3u;
   if(drawModeP == 1u){ out.pos=vec4f(2.0,2.0,0.0,1.0); out.color=vec4f(0.0); out.energy=0.0; return out; }
+  if(p.life <= 0.0){ out.pos=vec4f(2.0,2.0,0.0,1.0); out.color=vec4f(0.0); out.energy=0.0; return out; }  // iter149: martwe Owoce chowane po life (PRZEOCZONE w iter146 — to był „zabijanie nie działa")
   let nodeCount = (1u << (rDepth + 1u)) - 1u;
   let copies = max(1u, u32(lp.treeForm2.w + 0.5));
   let copy_idx = v / nodeCount;
