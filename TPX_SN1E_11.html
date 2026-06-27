@@ -7557,10 +7557,10 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     limits:{ note:'wektor cząstki przy (od)narodzinach: Losowy, Zachowany (trzyma pęd sprzed śmierci), Z emitera' },
     get:()=>{ const m=gasLife(g()).birth; return m==='keep'?1:m==='emitter'?2:0; },
     set:v=>{ if(!g().life) g().life={}; g().life.birth=['random','keep','emitter'][v]; layersDirty=true; writeLayerData(false); }});
-  regParam({id:`gaz${gi}.zycie.tempoSpawnu`,label:'Wysiew',type:'number',min:0,max:()=>g().particleCount||1,step:()=>Math.max(1,Math.round((g().particleCount||1)/100)),
-    unit:'count',
-    limits:{ logical:{min:0,max:()=>g().particleCount||1}, technical:{min:0,max:()=>g().particleCount||1},
-             note:'KUREK (iter145): cząstek/klatkę ożywianych z martwych slotów (z emitera), w SZTUKACH nie %. 0=jednorazowy (wszystkie na starcie). =pojemność → wszystkie/klatkę (do limitu). Wewn. prob=sztuki/pojemność; szer. POLSKIHEX stała (~101 kroków, bo step∝max).' },
+  regParam({id:`gaz${gi}.zycie.tempoSpawnu`,label:'Wysiew',type:'number',min:1,max:()=>g().particleCount||1,step:1,
+    unit:'logcap',
+    limits:{ logical:{min:1,max:()=>g().particleCount||1}, technical:{min:1,max:()=>g().particleCount||1},
+             note:'KUREK: cząstek/klatkę ożywianych z martwych slotów (reborn). LOG-suwak (iter150) — zejdź do 1/kl (strumyk) aż do pojemności (wszystkie/kl). 0/off = przycisk Zakręć. Naprawia iter145 gdzie krok=poj/100 dawał podłogę 1%/kl. Wewn. prob=sztuki/pojemność.' },
     fmt:v=>{ if(v<=0) return 'jednorazowy'; const cap=g().particleCount||1; return v>=cap ? 'wszystkie/kl' : Math.round(v).toLocaleString()+' cz/kl'; },
     get:()=>Math.round(((g().life&&g().life.spawnRate)||0)*(g().particleCount||1)),
     set:v=>{ if(!g().life) applyLifePreset(g(),'rebirth'); const cap=Math.max(1,g().particleCount||1); g().life.spawnRate=Math.max(0,Math.min(1.0, Number(v)/cap)); layersDirty=true; writeLayerData(false); }});
@@ -9653,7 +9653,7 @@ class LabUI {
     const unit = reg?.unit;
     if(unit === 'bias' && min < 0 && max > 0) mode = 'bias';
     else if(unit === 'multiplier' && min < 1 && max > 1) mode = 'multiplier';
-    else if(unit === 'logcount') mode = 'log';
+    else if(unit === 'logcount' || unit === 'logcap') mode = 'log';   // logcap (iter150): log-suwak ale POLSKIHEX po p.max (nie 34-bit jak logcount)
     else if(unit === 'integer' || unit === 'count' || unit === 'angle') mode = 'integer';
 
     // Cursor w LOCAL space (ctx jest po translate o (_winX, contentY))
