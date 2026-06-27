@@ -14900,39 +14900,24 @@ function drawGasBalls(ui){
   ui.kulki({ id:'gas', layout:'col', size:40, gap:8, area:{ x:6, y:_gasesY }, maxH, items });
 }
 
-// ── SZKŁO (iter139, stabilne iter140) — reużywalny frosted-glass dla DOWOLNEGO regionu uiCanvas. ──
-// Prawdziwe szkło, nie kryjąca płyta: rozmywa UI pod regionem (menusy = uiCanvas, stabilny 2D) i wlewa
-// w zaokrąglony kształt + lekki tint + górny błysk + obrys. Reużywalny: kulki, nagłówki, kolorowe szkło.
-// SIM (gpuCanvas/WebGPU) NIE jest rozmywany — odczyt mid-klatki migał i pusty na pauzie → prześwit zamiast.
-let _glassTmp = null;
+// ── SZKŁO (iter139, PRZEŚWIT iter141) — reużywalny glass dla DOWOLNEGO regionu uiCanvas. ──
+// PRZEŚWIT, nie rozmycie: szklisty tint + górny błysk + obrys, BEZ próbkowania tła. Rozmywanie (iter139/140)
+// nad CIEMNYM menu dawało efekt „wyżartego UI" (rozmyte ciemne menu = czarny prostokąt w bbox mastera), a
+// nad simem migało (WebGPU). Tu sim i menu prześwitują CZYSTO pod regionem. Reużywalny: kulki, nagłówki, kolorowe szkło.
 function drawGlass(ctx, x, y, w, h, r, opts={}){
   const dark = !!(themeState && themeState.dark);
-  const blur = opts.blur ?? 14;
-  const tr = ctx.getTransform();           // ctx jest przesunięty o origin okna → policz ABSOLUTNĄ pozycję
-  const ax = tr.e + x, ay = tr.f + y;      // do próbkowania tła (uiCanvas ma globalne współrzędne, css-px 1:1)
-  const W = Math.max(1, Math.ceil(w)), H = Math.max(1, Math.ceil(h));
-  if(!_glassTmp) _glassTmp = document.createElement('canvas');
-  if(_glassTmp.width !== W || _glassTmp.height !== H){ _glassTmp.width = W; _glassTmp.height = H; }
-  const tc = _glassTmp.getContext('2d');
-  tc.clearRect(0, 0, W, H);
-  tc.filter = 'blur(' + blur + 'px)';
-  // iter140: próbkujemy TYLKO uiCanvas (stabilny 2D, css-px 1:1). gpuCanvas (WebGPU, ruchomy sim)
-  // dawał MIGANIE przy odczycie w środku klatki, a na pauzie był pusty. Sim NIE jest rozmywany →
-  // czysty prześwit (Rafał: „prześwit jest właściwy"). Stabilne identycznie w grze i pauzie.
-  try { tc.drawImage(uiCanvas, ax, ay, w, h, 0, 0, w, h); } catch(e){}
-  tc.filter = 'none';
   ctx.save();
   ctx.beginPath(); ctx.roundRect(x, y, w, h, r); ctx.clip();
-  ctx.drawImage(_glassTmp, x, y);                                          // rozmyte tło
-  ctx.fillStyle = dark ? 'rgba(18,18,22,0.26)' : 'rgba(252,252,252,0.32)'; // lekki tint — szkło, nie płyta
+  // szklisty tint — szkło ROZJAŚNIA tło (nie zaciemnia): w dark jasnoszary półprzezr., w light biały
+  ctx.fillStyle = dark ? 'rgba(150,150,165,0.16)' : 'rgba(255,255,255,0.20)';
   ctx.fillRect(x, y, w, h);
-  const grd = ctx.createLinearGradient(0, y, 0, y + h);                    // głębia + górny błysk
-  grd.addColorStop(0,   dark ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.45)');
-  grd.addColorStop(0.5, 'rgba(255,255,255,0)');
+  const grd = ctx.createLinearGradient(0, y, 0, y + h);   // górny błysk = odbicie szkła
+  grd.addColorStop(0,   dark ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.5)');
+  grd.addColorStop(0.6, 'rgba(255,255,255,0)');
   ctx.fillStyle = grd; ctx.fillRect(x, y, w, h);
   ctx.restore();
   ctx.save();
-  ctx.strokeStyle = dark ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.55)';
+  ctx.strokeStyle = dark ? 'rgba(255,255,255,0.18)' : 'rgba(255,255,255,0.55)';
   ctx.lineWidth = 1;
   ctx.beginPath(); ctx.roundRect(x + 0.5, y + 0.5, w - 1, h - 1, r); ctx.stroke();
   ctx.restore();
