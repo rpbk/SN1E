@@ -9493,22 +9493,30 @@ class LabUI {
       _a += ((hov ? 1.12 : 1.0) - _a) * 0.28;
       _kulkiAnim[_ak] = _a;
       const Rs = R * _a;
+      // ── ANATOMIA KULKI (iter164, systemowa): KSZTAŁT · WYPEŁNIENIE · OBRYS · KONTENT ──
+      // KSZTAŁT: radius∈[0,1] na spec/item (1=koło, 0=kwadrat, między=kafelek). roundRect jednoczy oba.
+      const _rf = Math.max(0, Math.min(1, it.radius ?? spec.radius ?? 1));
+      const _path = (rr)=>{ ctx.beginPath(); ctx.roundRect(ccx - rr, ccy - rr, rr*2, rr*2, rr*_rf); };
+      // WYPEŁNIENIE: active → activeBg/kolor; bg → bg; inaczej papier (hover jaśnieje).
       ctx.save();
       ctx.shadowColor = 'rgba(0,0,0,0.12)'; ctx.shadowBlur = 6; ctx.shadowOffsetY = 2;
-      if(it.active){ ctx.fillStyle = it.activeBg || '#ef4444'; }
+      if(it.active){ ctx.fillStyle = it.activeBg || it.color || '#ef4444'; }
       else if(it.bg){ ctx.fillStyle = it.bg; }
       else { ctx.globalAlpha = hov ? 1.0 : 0.45; ctx.fillStyle = UI_COLORS.paperSolid; }
-      ctx.beginPath(); ctx.arc(ccx, ccy, Rs, 0, Math.PI*2); ctx.fill();
+      _path(Rs); ctx.fill();
       ctx.restore();
-      if(typeof _circleGloss === 'function') _circleGloss(ctx, ccx, ccy, Rs, hov);
+      if(_rf > 0.7 && typeof _circleGloss === 'function') _circleGloss(ctx, ccx, ccy, Rs, hov);   // gloss tylko dla ~okrągłych
+      // OBRYS (na kulkach bez fill): hover+it.color → obrys W KOLORZE KULKI; inaczej delikatny THEME-AWARE.
       if(!it.active && !it.bg){
-        ctx.save(); ctx.globalAlpha = hov ? 0.45 : 0.22;
-        ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 1;
-        ctx.beginPath(); ctx.arc(ccx, ccy, Rs - 0.5, 0, Math.PI*2); ctx.stroke(); ctx.restore();
+        ctx.save();
+        if(hov && it.color){ ctx.strokeStyle = it.color; ctx.globalAlpha = 1.0; ctx.lineWidth = 1.5; }
+        else { ctx.strokeStyle = fcDark ? 'rgba(255,255,255,0.6)' : 'rgba(0,0,0,0.42)'; ctx.globalAlpha = hov ? 0.5 : 0.22; ctx.lineWidth = 1; }
+        _path(Rs - 0.5); ctx.stroke(); ctx.restore();
       }
-      if(it.selected){   // highlight „aktywnego" — motyw-aware ring (ten brakujący w menu/master)
+      // SELECTED („jesteś tu"): pierścień theme-aware (wysoki kontrast, niezależny od koloru kulki).
+      if(it.selected){
         ctx.save(); ctx.strokeStyle = fcDark ? 'rgba(255,255,255,0.95)' : 'rgba(0,0,0,0.85)'; ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.arc(ccx, ccy, Rs + 2, 0, Math.PI*2); ctx.stroke(); ctx.restore();
+        _path(Rs + 2); ctx.stroke(); ctx.restore();
       }
       const onColor = !!(it.active || it.bg);
       const fg = it.fg || (onColor ? '#fff' : (it.dim ? this.T.dim : this.T.text));
@@ -12284,7 +12292,7 @@ function drawGasPanel(ui){
 
   // Update window title to reflect current gas
   const gasWin = winManager.get('gas');
-  if(gasWin) gasWin.title = `${tx('Gazy')} ${GAS_NAMES[gi]}  (${gi}/${simState.layerCount})`;
+  if(gasWin) gasWin.title = `${tx('Gaz')} ${GAS_NAMES[gi]}  (${gi}/${simState.layerCount})`;   // iter164: edytor JEDNEGO gazu → „Gaz" nie „Gazy"
 
   if(ui.section('g.id','Tożsamość', gasColor)){
     // 1. podglądy na samą górę
@@ -14890,7 +14898,7 @@ function drawGasBalls(ui){
     items.push({
       num: gi, bg: color, fg: readableTextOn(color),
       selected: selectedLayer === gi,
-      onTap: () => { selectedLayer = gi; const _gw = winManager.get('gas'); if(_gw && !_gw.visible) _anchorWin('gas'); renderUI(); },   // klik gazu otwiera edycję (iter131)
+      onTap: () => { const _gw = winManager.get('gas'); if(_gw && _gw.visible && selectedLayer === gi){ _gw.visible = false; renderUI(); return; } selectedLayer = gi; if(_gw && !_gw.visible) _anchorWin('gas'); renderUI(); },   // iter164: re-klik OTWARTEGO gazu → zamknij; inaczej wybierz+otwórz
     });
   }
   const _sb = winManager.get('__simbar__');
@@ -15197,6 +15205,7 @@ function drawSidebarContent(ui){
     const on = win.visible, col = win.color || UI_COLORS.lineStrong;
     items.push({
       icon: w.icon,
+      color: col,                                // iter164: kolor menu → hover-obrys w tym kolorze (gdy nieaktywne/bez fill)
       bg: on ? col : undefined,                  // aktywne = wypełnione kolorem; nieaktywne = glass (default kulki)
       fg: on ? readableTextOn(col) : undefined,  // undefined → default kulki = ui.T.text
       onTap: () => { if(!win.visible) _anchorWin(w.id); else win.visible = false; },
