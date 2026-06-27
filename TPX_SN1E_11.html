@@ -14900,28 +14900,26 @@ function drawGasBalls(ui){
   ui.kulki({ id:'gas', layout:'col', size:40, gap:8, area:{ x:6, y:_gasesY }, maxH, items });
 }
 
-// ── SZKŁO (iter139) — reużywalny frosted-glass dla DOWOLNEGO regionu uiCanvas. ──
-// Prawdziwe szkło, nie kryjąca płyta: rozmywa TŁO pod regionem (sim + gizma + menu pod spodem)
-// i wlewa je w zaokrąglony kształt + lekki tint + górny błysk + obrys. Reużywalny: kulki, nagłówki,
-// kolorowe szkło. uiCanvas jest w css-px (1:1); gpuCanvas/overlay w device-px (×dpr) → źródło ×dpr.
+// ── SZKŁO (iter139, stabilne iter140) — reużywalny frosted-glass dla DOWOLNEGO regionu uiCanvas. ──
+// Prawdziwe szkło, nie kryjąca płyta: rozmywa UI pod regionem (menusy = uiCanvas, stabilny 2D) i wlewa
+// w zaokrąglony kształt + lekki tint + górny błysk + obrys. Reużywalny: kulki, nagłówki, kolorowe szkło.
+// SIM (gpuCanvas/WebGPU) NIE jest rozmywany — odczyt mid-klatki migał i pusty na pauzie → prześwit zamiast.
 let _glassTmp = null;
 function drawGlass(ctx, x, y, w, h, r, opts={}){
   const dark = !!(themeState && themeState.dark);
   const blur = opts.blur ?? 14;
-  const dpr  = Math.min(devicePixelRatio||1, 2);
   const tr = ctx.getTransform();           // ctx jest przesunięty o origin okna → policz ABSOLUTNĄ pozycję
-  const ax = tr.e + x, ay = tr.f + y;      // do próbkowania tła (canvasy mają globalne współrzędne)
+  const ax = tr.e + x, ay = tr.f + y;      // do próbkowania tła (uiCanvas ma globalne współrzędne, css-px 1:1)
   const W = Math.max(1, Math.ceil(w)), H = Math.max(1, Math.ceil(h));
   if(!_glassTmp) _glassTmp = document.createElement('canvas');
   if(_glassTmp.width !== W || _glassTmp.height !== H){ _glassTmp.width = W; _glassTmp.height = H; }
   const tc = _glassTmp.getContext('2d');
   tc.clearRect(0, 0, W, H);
   tc.filter = 'blur(' + blur + 'px)';
-  try {
-    tc.drawImage(canvas,        ax*dpr, ay*dpr, w*dpr, h*dpr, 0, 0, w, h);    // sim (device-px)
-    if(overlayCanvas) tc.drawImage(overlayCanvas, ax*dpr, ay*dpr, w*dpr, h*dpr, 0, 0, w, h);  // gizma
-    tc.drawImage(uiCanvas,      ax,     ay,     w,     h,     0, 0, w, h);    // menusy pod masterem (css-px)
-  } catch(e){}
+  // iter140: próbkujemy TYLKO uiCanvas (stabilny 2D, css-px 1:1). gpuCanvas (WebGPU, ruchomy sim)
+  // dawał MIGANIE przy odczycie w środku klatki, a na pauzie był pusty. Sim NIE jest rozmywany →
+  // czysty prześwit (Rafał: „prześwit jest właściwy"). Stabilne identycznie w grze i pauzie.
+  try { tc.drawImage(uiCanvas, ax, ay, w, h, 0, 0, w, h); } catch(e){}
   tc.filter = 'none';
   ctx.save();
   ctx.beginPath(); ctx.roundRect(x, y, w, h, r); ctx.clip();
