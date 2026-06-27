@@ -9054,7 +9054,10 @@ class LabUI {
 
     const ctx = this.ctx;
     const contentY = this._winY + this._titleH;
-    ctx.clearRect(this._winX, contentY, this.W, panelH + 2);
+    // iter143: BARE okno (np. master z+1, rysowany OSTATNI) NIE czyści swojego bbox — to clearRect
+    // wymazywał menu narysowane pod spodem („bbox mastera wypierdala UI"). Cały uiCanvas i tak czyszczony
+    // raz/klatkę w winManager.render, a bare nie ma własnego tła do odtworzenia → czyszczenie tylko szkodzi.
+    if(!this._bare) ctx.clearRect(this._winX, contentY, this.W, panelH + 2);
 
     ctx.save();
     ctx.translate(this._winX, contentY);
