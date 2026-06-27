@@ -11012,7 +11012,7 @@ function drawBibliaPanel(ui){
 // Content is defined as a callback:  fn(ui: LabUI) => void
 // ══════════════════════════════════════════════════════════════════════
 class FloatWin {
-  constructor({ id, x, y, title, icon, color=UI_COLORS.black, w, maxH=null, collapsed=false, content, headerVisible=true, autoWidth=false, autoCenterX=false, visible=true, bare=false }){
+  constructor({ id, x, y, title, icon, color=UI_COLORS.black, w, maxH=null, collapsed=false, content, headerVisible=true, autoWidth=false, autoCenterX=false, visible=true, bare=false, z=0 }){
     this.id        = id;
     this.x         = x;
     this.y         = y;
@@ -11023,6 +11023,7 @@ class FloatWin {
     this.visible   = visible;    // Obsługa domyślnej widoczności  
     this.headerVisible = headerVisible;
     this.bare      = bare;       // iter097: bar bez tła/cienia body (same kafelki)
+    this.z         = z;          // iter138: warstwa Z (>0 nad oknami, <0 pod; okna=0). render/hitTest sortują po z.
     this.autoWidth = autoWidth;
     this.autoCenterX = autoCenterX; 
     this.totalW    = w ?? LAYOUT.winW;  
@@ -11236,18 +11237,10 @@ const winManager = {
   },
 
   hitTest(cx, cy){
-    // OKNA NAD BARY (iter079) — z WYJĄTKIEM master baru (iter136): simbar = glass-pill NA WIERZCHU,
-    // więc hit-test PRZED oknami. Sidebar/gasbar dalej pod oknami.
-    const sb = this._wins.find(w => w.id === '__simbar__' && w.visible);
-    if(sb && sb.containsPoint(cx, cy)) return sb;
-    for(let i = this._wins.length - 1; i >= 0; i--){
-      const w = this._wins[i];
-      if(w.id === '__sidebar__' || w.id === '__simbar__' || w.id === '__gasbar__') continue;
-      if(w.containsPoint(cx, cy)) return w;
-    }
-    for(const w of this._wins){
-      if((w.id === '__sidebar__' || w.id === '__gasbar__') && w.containsPoint(cx, cy)) return w;
-    }
+    // Z-WARSTWY (iter138): topmost-first = sort po (z malejąco, potem kolejność _wins malejąco).
+    // Zastępuje special-case barów: simbar z=+1 (nad oknami), sidebar/gasbar z=−1 (pod), okna z=0.
+    const order = this._wins.map((w, i) => ({ w, i })).sort((a, b) => ((b.w.z||0) - (a.w.z||0)) || (b.i - a.i));
+    for(const { w } of order){ if(w.visible && w.containsPoint(cx, cy)) return w; }
     return null;
   },
 
@@ -11285,10 +11278,9 @@ const winManager = {
 
   render(ctx){
     uiCtx.clearRect(0, 0, uiCanvas.width, uiCanvas.height);
-    // Master bar (simbar) renderowany OSTATNI = na wierzchu (glass-pill na górze, iter136).
-    const sb = this._wins.find(w => w.id === '__simbar__');
-    for(const win of this._wins){ if(win === sb) continue; win.render(ctx); }
-    if(sb) sb.render(ctx);
+    // Z-WARSTWY (iter138): rysuj po (z rosnąco, potem kolejność _wins rosnąco) → wyższe z na wierzchu.
+    const order = this._wins.map((w, i) => ({ w, i })).sort((a, b) => ((a.w.z||0) - (b.w.z||0)) || (a.i - b.i));
+    for(const { w } of order) w.render(ctx);
   },
 };
 // ══════════════════════════════════════════════════════════════════════
@@ -12799,6 +12791,7 @@ function ensureWins(){
 
   winManager.add(new FloatWin({
     id: '__sidebar__',
+    z: -1,                       // pod oknami (iter138)
     x: 0, y: 0,
     title: '',
     color: UI_COLORS.paperSolid,
@@ -12813,6 +12806,7 @@ function ensureWins(){
   const SIMBAR_W = 360;   // iter135: bez logo → szerokość pod same przyciski (7×44 + 6×6 + paddingi), wycentrowane
   winManager.add(new FloatWin({
     id: '__simbar__',
+    z: 1,                        // master NA WIERZCHU okien (iter138, było special-case iter136)
     x: Math.floor((W - SIMBAR_W)/2),
     y: H - 64,
     title: '',
@@ -12827,6 +12821,7 @@ function ensureWins(){
   const GASBAR_W = 52;
   winManager.add(new FloatWin({
     id: '__gasbar__',
+    z: -1,                       // pod oknami (iter138)
     x: W - GASBAR_W,
     y: 80,
     title: '',
