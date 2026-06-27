@@ -2588,8 +2588,11 @@ function _wiezTargetableValue(p){
 // Zakres param (raw set/get scale). min/max param; fallback logical; ostatecznie 0-1.
 function _paramRange(p){
   const lim = _resolveLimits(p.limits);
-  const mn = (typeof p.min === 'number') ? p.min : (lim?.logical?.min ?? 0);
-  const mx = (typeof p.max === 'number') ? p.max : (lim?.logical?.max ?? 1);
+  // iter162: rozwiązuj FUNKCYJNE min/max (np. max:()=>particleCount). Wcześniej `typeof==='number'`
+  // ignorował funkcje → param z dyn-zakresem dostawał mx=1 → więź liczyła złe wartości (systemowy bug).
+  const _num = (x)=>{ const v = (typeof x === 'function' ? x() : x); return (typeof v === 'number' && isFinite(v)) ? v : undefined; };
+  const mn = _num(p.min) ?? _num(lim?.logical?.min) ?? 0;
+  const mx = _num(p.max) ?? _num(lim?.logical?.max) ?? 1;
   return { mn, mx };
 }
 // Parametr → abstrakcyjna przestrzeń więzi [0..1] (po swoim zakresie).
@@ -3496,10 +3499,10 @@ function sampleFieldNormJS(pos, layerIndex){
   return spinFromValue(fieldValueForMode(wx, wy, g.field.dna|0, bits), bits, g?.readout??0) / bits;
 }
 function sampleFieldAnyJS(pos, layerIndex){
-  const zoomBias = simState.observerLink ? Math.round(Math.log2(Math.max(0.01, scale / Math.max(0.001, simState.observerBaseScale||1)))) : 0;
+  // (zoomBias wycięty iter162 — observerZoom modulował bits, staroć nie-UI; Rafał: wyjeb)
   const g = simState.gases[layerIndex];
   const rawBits = Math.max(1, g.field.bits|0);
-  const bits = Math.max(1, Math.min(28, rawBits + zoomBias));
+  const bits = Math.max(1, Math.min(28, rawBits));
 
   // bitmap — globalny override (dla wszystkich gazów)
   if(simState.bitmapEnabled && bitmapTex){
@@ -4985,8 +4988,7 @@ fn applyTopologyFull(pos:vec2f, vel:vec2f) -> vec2f {
 fn sampleFieldDNA(pos:vec2f, layerIndex:u32) -> f32 {
   let lp       = layers[layerIndex];
   let rawBits  = max(1u, u32(lp.fieldInfo.z));
-  let zoomBias = i32(round(log2(max(0.01, sim.observerZoom))));
-  let bits     = u32(clamp(i32(rawBits) + zoomBias, 1, 28));
+  let bits     = u32(clamp(i32(rawBits), 1, 28));   // iter162: zoomBias wycięty (staroć nie-UI)
   let p = 1u << bits; let mask = p - 1u;
   var wx = min(u32(wrap01(pos.x) * f32(p)), p - 1u);
   var wy = min(u32(wrap01(pos.y) * f32(p)), p - 1u);
@@ -5021,14 +5023,14 @@ fn sampleFieldNorm(pos:vec2f, layerIndex:u32) -> f32 {
 // sampleFieldAny: główny punkt wejścia dla sensorów. Hierarchia:
 //   bitmap (globalny) > wspólnota (per-gaz: blend) > własne DNA
 // Czyta slot tablicy DNA (funkcja/bitmapa) dla danego gazu, znormalizowane do napięcia.
-fn sampleDnaSlot(pos:vec2f, layerIndex:u32, rawBits:u32, zoomBias:i32) -> f32 {
+fn sampleDnaSlot(pos:vec2f, layerIndex:u32, rawBits:u32) -> f32 {
   let tpos = applyTopologyPos(pos);
   let dim  = textureDimensions(dnaArrayTex);
   let cx   = min(u32(tpos.x * f32(dim.x)), dim.x - 1u);
   let cy   = min(u32(fract(tpos.y) * f32(dim.y)), dim.y - 1u);   // slot DNA kafelkuje per 1.0 w [0,A]
   let v    = textureLoad(dnaArrayTex, vec2i(i32(cx), i32(cy)), i32(layerIndex), 0).r;
   // v∈[0,1], 0.5=neutral → centrum napięcia
-  return (v - 0.5) * 2.0 * f32(clamp(i32(rawBits) + zoomBias, 1, 28));
+  return (v - 0.5) * 2.0 * f32(clamp(i32(rawBits), 1, 28));   // iter162: zoomBias wycięty
 }
 
 // Pole danego gazu wg jego trybu źródła (coord.z): 0=opmap 1=funkcja 2=bitmapa.
@@ -5036,9 +5038,8 @@ fn sampleFieldSource(pos:vec2f, layerIndex:u32) -> f32 {
   let lp      = layers[layerIndex];
   let src     = i32(lp.coord.z + 0.5);
   let rawBits = max(1u, u32(lp.fieldInfo.z));
-  let zoomBias= i32(round(log2(max(0.01, sim.observerZoom))));
   if(src == 1 || src == 2){
-    return sampleDnaSlot(pos, layerIndex, rawBits, zoomBias);
+    return sampleDnaSlot(pos, layerIndex, rawBits);
   }
   return sampleFieldDNA(pos, layerIndex);
 }
@@ -5762,8 +5763,7 @@ fn applyLogicTurbo(a:u32, b:u32, mask:u32, bits:u32) -> u32 {
 fn sampleFieldNorm(pos:vec2f, layerIndex:u32) -> f32 {
   let lp = layers[layerIndex];
   let rawBits = max(1u, u32(lp.fieldInfo.z));
-  let zoomBias = i32(round(log2(max(0.01, sim.observerZoom))));
-  let bits = u32(clamp(i32(rawBits) + zoomBias, 1, 28));
+  let bits = u32(clamp(i32(rawBits), 1, 28));   // iter162: zoomBias wycięty
   let p = 1u << bits;
   let mask = p - 1u;
   var wx = min(u32(wrap01(pos.x) * f32(p)), p - 1u);
