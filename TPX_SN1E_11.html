@@ -14900,26 +14900,24 @@ function drawGasBalls(ui){
   ui.kulki({ id:'gas', layout:'col', size:40, gap:8, area:{ x:6, y:_gasesY }, maxH, items });
 }
 
-// ── SZKŁO (iter139, PRZEŚWIT iter141) — reużywalny glass dla DOWOLNEGO regionu uiCanvas. ──
-// PRZEŚWIT, nie rozmycie: szklisty tint + górny błysk + obrys, BEZ próbkowania tła. Rozmywanie (iter139/140)
-// nad CIEMNYM menu dawało efekt „wyżartego UI" (rozmyte ciemne menu = czarny prostokąt w bbox mastera), a
-// nad simem migało (WebGPU). Tu sim i menu prześwitują CZYSTO pod regionem. Reużywalny: kulki, nagłówki, kolorowe szkło.
+// ── SZKŁO (iter139…, OBRYS iter142) — reużywalny glass dla DOWOLNEGO regionu uiCanvas. ──
+// KLUCZ (diagnoza Rafała): KRYJĄCY FILL całego bbox = prostokąt MASKUJĄCY menu pod spodem. Więc ZERO fillu.
+// Glass = sam obrys kapsuły + CIENKI górny błysk przy krawędzi. Kulki związane obrysem, a menu/sim
+// PRZEŚWITUJE czysto w środku (nic nie zakrywa). Reużywalny: kulki, nagłówki, kolorowe szkło.
 function drawGlass(ctx, x, y, w, h, r, opts={}){
   const dark = !!(themeState && themeState.dark);
   ctx.save();
   ctx.beginPath(); ctx.roundRect(x, y, w, h, r); ctx.clip();
-  // szklisty tint — szkło ROZJAŚNIA tło (nie zaciemnia): w dark jasnoszary półprzezr., w light biały
-  ctx.fillStyle = dark ? 'rgba(150,150,165,0.16)' : 'rgba(255,255,255,0.20)';
-  ctx.fillRect(x, y, w, h);
-  const grd = ctx.createLinearGradient(0, y, 0, y + h);   // górny błysk = odbicie szkła
-  grd.addColorStop(0,   dark ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.5)');
-  grd.addColorStop(0.6, 'rgba(255,255,255,0)');
-  ctx.fillStyle = grd; ctx.fillRect(x, y, w, h);
+  const sh = Math.min(h * 0.4, 16);                      // górny błysk TYLKO przy górnej krawędzi (nie maskuje treści)
+  const grd = ctx.createLinearGradient(0, y, 0, y + sh);
+  grd.addColorStop(0, dark ? 'rgba(255,255,255,0.08)' : 'rgba(255,255,255,0.30)');
+  grd.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = grd; ctx.fillRect(x, y, w, sh);
   ctx.restore();
   ctx.save();
-  ctx.strokeStyle = dark ? 'rgba(255,255,255,0.18)' : 'rgba(255,255,255,0.55)';
-  ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.roundRect(x + 0.5, y + 0.5, w - 1, h - 1, r); ctx.stroke();
+  ctx.strokeStyle = dark ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.60)';   // obrys kapsuły = wiąże kulki
+  ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.roundRect(x + 0.75, y + 0.75, w - 1.5, h - 1.5, r); ctx.stroke();
   ctx.restore();
 }
 
