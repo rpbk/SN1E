@@ -5639,8 +5639,9 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
     }
   }
 
-  // Continuous stream: martwe sloty zapalają się z emitera niezależnie od respawnu
-  if (isDead && !isEmitter && spawnRate > 0.0) {
+  // Kurek: martwe sloty wracają z Miejsca narodzin — TYLKO gdy reborn (respawnMode != 0). iter148:
+  // bramka na reborn → "Na stałe" (vanish, respawnMode==0) faktycznie zostaje martwy (kurek już go nie odnawia).
+  if (isDead && !isEmitter && respawnMode != 0 && spawnRate > 0.0) {
     let rnd = hash11(p.seed + sim.time * 17.0 + f32(i) * 0.618);
     if (rnd < spawnRate) {
       let li = u32(p.layer);
@@ -7972,7 +7973,7 @@ function buildList(){
       pRow(`gaz${gi}.forma.headingSpawnu`), // Kierunek startu
       pRow(`gaz${gi}.zycie.tempoSpawnu`),   // Wysiew (0=jednorazowy)
       pRow(`gaz${gi}.zycie.dlugoscZycia`),
-      lifeIsMortal ? pRow(`gaz${gi}.zycie.poSmierci`) : null,
+      pRow(`gaz${gi}.zycie.poSmierci`),   // iter148: zawsze (eternal też umiera przez Zabij/granicę)
     ], gi);
     if(simState.gases[gi].lc.mode==='point') pushSection('gas','emitter','emiter',[
       pRow(`gaz${gi}.emiter.x`), pRow(`gaz${gi}.emiter.y`), {type:'action',label:'DRAG punkt na płótnie',key:'~',act:'noop'}
@@ -12396,10 +12397,8 @@ function drawGasPanel(ui){
     ui.row(`gaz${gi}.zycie.tempoSpawnu`, REG.params[`gaz${gi}.zycie.tempoSpawnu`]);
     // ŚMIERĆ — próg wieku (0=∞). Drugi wyzwalacz: komenda ZABIJ z Reguł.
     ui.row(`gaz${gi}.zycie.dlugoscZycia`,  REG.params[`gaz${gi}.zycie.dlugoscZycia`]);
-    // PO ŚMIERCI — tylko gdy śmiertelna (lifespan>0)
-    if((simState.gases[gi].motion.lifespan||0) > 0){
-      ui.row(`gaz${gi}.zycie.poSmierci`,   REG.params[`gaz${gi}.zycie.poSmierci`]);
-    }
+    // PO ŚMIERCI — ZAWSZE (iter148): eternal gaz też umiera (Zabij, granica=Śmierć) → onDeath istotny
+    ui.row(`gaz${gi}.zycie.poSmierci`,   REG.params[`gaz${gi}.zycie.poSmierci`]);
     // AKCJE — populacja (globalne, wszystkie cząstki): Zabij teraz / Renarodziny (rebuild od zera)
     const _lifeAct = ui.buttonGroup([{label:'☠ Zabij'},{label:'↺ Renarodziny'}]);
     if(_lifeAct===0) killAllParticles();
