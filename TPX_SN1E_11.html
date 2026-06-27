@@ -5531,7 +5531,7 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
   let deathMode   = i32(lp.deathMode   + 0.5);
   let velocityMode = i32(lp.fieldInfo.x + 0.5); // 0 random, 1 keep, 2 emitter
 
-  var isDead = p.pos.x < -0.5 || p.life <= 0.0;
+  var isDead = p.life <= 0.0;   // iter146: śmierć = life≤0 (pozycja to pozycja, nie flaga stanu)
   if (!isDead && deathMode > 0) {
     p.life -= sim.dt * (60.0 / lifespan);
   }
@@ -5607,7 +5607,8 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
     let a = hash11(p.seed + sim.time + f32(i)) * 6.2831853;
     let r = hash11(p.seed + 71.0 + f32(i) * 0.13) * 0.035;
     if (respawnMode == 0) {
-      p.pos = vec2f(-2.0, -2.0);
+      // iter146: NIE wypychamy pozycji na (-2,-2) — zostaje gdzie zmarła (pozycja=pozycja).
+      // Render chowa martwe po life≤0. (To naprawia artefakt: kreska do lewego-górnego rogu.)
       p.vel = vec2f(0.0, 0.0);
       p.life = 0.0;
       isDead = true;
@@ -6008,6 +6009,7 @@ fn vsTreeLine(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) -
   let flags = u32(lp.treeForm.w + 0.5);
   let drawModeL = (flags >> 3u) & 3u;
   if(drawModeL == 0u){ out.pos=vec4f(2.0,2.0,0.0,1.0); out.color=vec4f(0.0); out.energy=0.0; return out; }
+  if(p.life <= 0.0){ out.pos=vec4f(2.0,2.0,0.0,1.0); out.color=vec4f(0.0); out.energy=0.0; return out; }  // iter146: martwe chowane po life (pozycja=pozycja)
   // liczba węzłów/krawędzi dla tej głębokości
   let nodeCount = (1u << (rDepth + 1u)) - 1u;     // 2^(d+1)-1
   let edgeCount = select(nodeCount - 1u, 0u, nodeCount == 0u);
@@ -6106,7 +6108,7 @@ fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) 
            + select(0.0, 1.2, layerIndex == u32(sim.selectedLayer));
   let px = vec2f(size / sim.canvasSize.x, size / sim.canvasSize.y);
   var out:VSOut;
-  let dead = p.pos.x < -0.5;
+  let dead = p.life <= 0.0;   // iter146: martwa po life, nie po pozycji (pozycja=pozycja)
 
   // Źródło wysokości Z wg sim.isoHeight (slot 31):
   // 0=energy  1=trail texture  2=character  3=terrain(trail grayscale)
