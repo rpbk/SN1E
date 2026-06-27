@@ -5526,7 +5526,7 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
   // FORWARD: normalna fizyka, energia, życie
   p.energy = max(0.0, p.energy - sim.dt * 0.008);
   let lifespan = max(1.0, lp.motionInfo.z);
-  let spawnRate = clamp(lp.motionInfo.w, 0.0, 0.10);
+  let spawnRate = clamp(lp.motionInfo.w, 0.0, 1.0);   // iter145: cap 0.10 ZDJĘTY — kurek do limitu (prob=sztuki/pojemność z CPU)
   let respawnMode = i32(lp.respawnMode + 0.5);
   let deathMode   = i32(lp.deathMode   + 0.5);
   let velocityMode = i32(lp.fieldInfo.x + 0.5); // 0 random, 1 keep, 2 emitter
@@ -7553,13 +7553,13 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     limits:{ note:'wektor cząstki przy (od)narodzinach: Losowy, Zachowany (trzyma pęd sprzed śmierci), Z emitera' },
     get:()=>{ const m=gasLife(g()).birth; return m==='keep'?1:m==='emitter'?2:0; },
     set:v=>{ if(!g().life) g().life={}; g().life.birth=['random','keep','emitter'][v]; layersDirty=true; writeLayerData(false); }});
-  regParam({id:`gaz${gi}.zycie.tempoSpawnu`,label:'Wysiew',type:'number',min:0,max:100,step:0.5,
-    unit:'world',
-    limits:{ logical:{min:0,max:1.0}, technical:{min:0,max:1.0},
-             note:'0=jednorazowy (wszystkie na starcie, brak wysiewu); >0=ciągły, ~N cząstek/klatkę ożywia martwe sloty.' },
-    fmt:v=>{ if(v<=0) return 'jednorazowy'; const n=Math.round((v/100)*(g().particleCount||0)); return '~'+n.toLocaleString()+' cz/kl'; },
-    get:()=>Math.round((((g().life&&g().life.spawnRate)||0)*1000))/10,
-    set:v=>{ if(!g().life) applyLifePreset(g(),'rebirth'); g().life.spawnRate=Math.max(0,Math.min(1.0, Number(v)/100)); layersDirty=true; writeLayerData(false); }});
+  regParam({id:`gaz${gi}.zycie.tempoSpawnu`,label:'Wysiew',type:'number',min:0,max:()=>g().particleCount||1,step:()=>Math.max(1,Math.round((g().particleCount||1)/100)),
+    unit:'count',
+    limits:{ logical:{min:0,max:()=>g().particleCount||1}, technical:{min:0,max:()=>g().particleCount||1},
+             note:'KUREK (iter145): cząstek/klatkę ożywianych z martwych slotów (z emitera), w SZTUKACH nie %. 0=jednorazowy (wszystkie na starcie). =pojemność → wszystkie/klatkę (do limitu). Wewn. prob=sztuki/pojemność; szer. POLSKIHEX stała (~101 kroków, bo step∝max).' },
+    fmt:v=>{ if(v<=0) return 'jednorazowy'; const cap=g().particleCount||1; return v>=cap ? 'wszystkie/kl' : Math.round(v).toLocaleString()+' cz/kl'; },
+    get:()=>Math.round(((g().life&&g().life.spawnRate)||0)*(g().particleCount||1)),
+    set:v=>{ if(!g().life) applyLifePreset(g(),'rebirth'); const cap=Math.max(1,g().particleCount||1); g().life.spawnRate=Math.max(0,Math.min(1.0, Number(v)/cap)); layersDirty=true; writeLayerData(false); }});
   // ruch.krok (Krok ruchu / stepFraction) WYWALONY (iter043, D1) — scalony z Prędkością w jeden mnożnik.
   regParam({id:`gaz${gi}.ruch.predkosc`,label:'Prędkość',type:'number',min:1,max:2000,step:5,
     unit:'multiplier',
