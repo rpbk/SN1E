@@ -226,7 +226,7 @@ const STATIC_PRESET_COUNT = 16;          // sloty 0..15 = statyczne presety (SEN
 const TREE_PRESET_OFFSET  = STATIC_PRESET_COUNT;   // sloty 16..(16+MAX_LAYERS-1) = per-gaz drzewa
 const MAX_PRESETS = STATIC_PRESET_COUNT + MAX_LAYERS;
 const TREE_MAX_DEPTH = 5;                // 2^(5+1)-1 = 63 ≤ MAX_SAMPLES (64)
-const PARTICLE_FLOATS = 16;   // pos(2) vel(2) life seed layer anxiety energy age character memory vote znacznik parent _pad (iter121: 14→16, rodzic; 15 i tak dopchane do 16 przez align 8B)
+const PARTICLE_FLOATS = 16;   // pos(2) vel(2) life seed layer anxiety energy age character memory vote znacznik STAN _pad (iter156: slot14 parent→state 0=limbo/1=żywa; 15 dopchane do 16 przez align)
 const MAX_GOALS = 32;                    // cele — XY w world space [0,1]² + waga per gaz
 const RULES_PER_GAS = 8;                  // reguły cząstki — stała pula per gaz
 
@@ -3810,7 +3810,7 @@ function observeStartMapAsync(){
         memory:    raw[base+11],
         vote:      raw[base+12],
         // base+13 = znacznik (pomijamy)
-        parent:    raw[base+14],
+        state:     raw[base+14],
       };
       p.trail.push({x: p.latest.x, y: p.latest.y});
       if(p.trail.length > MAX_TRAIL) p.trail.shift();
@@ -4389,7 +4389,7 @@ function buildParticles(count, layers) {
       out[base+11] = 0;                          // memory — ostatnia wartość sensora
       out[base+12] = 0;                          // vote — domyślnie NIE (0)
       out[base+13] = 0;                          // znacznik — WOLNY rejestr (rule idx 10, iter118; był _pad2)
-      out[base+14] = -1;                         // parent — zasiew = Adam (-1); dzieci dostają emiter przy spawnie GPU (iter121)
+      out[base+14] = (_faucet && k > 0) ? 0.0 : 1.0;  // state — limbo(0)/żywa(1), zgodnie z life (iter156; był parent)
       out[base+15] = 0;                          // _pad (zapas)
     }
   }
@@ -5166,7 +5166,7 @@ const PARTICLE_STRUCT_WGSL = /* wgsl */`struct Particle {
   memory    : f32,   // ostatnia wartość sensora
   vote      : f32,   // binarny stan {0,1} — spin polityczny cząstki
   znacznik  : f32,   // WOLNY rejestr (rule idx 10; był _pad2). iter119 uspójnienie
-  parent    : f32,   // iter121: indeks emitera-rodzica w chwili narodzin; -1 = Adam (zasiew)
+  state     : f32,   // iter156: STAN cząstki — 0=LIMBO (martwa, bezwładna) 1=ŻYWA. Eventy life-death = etykieta. (był parent, niepotrzebny w 1.1)
   _pad      : f32,   // zapas (align 8B i tak dopchałby 15→16 → slot gratis)
 };`;
 
@@ -5382,6 +5382,9 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
   let effRev = (lp.perGas.x > 0.5) != (sim.reversed > 0.5);
   let moveSign = select(1.0, -1.0, effRev);
 
+  // iter156: LIMBO BEZWŁADNE — martwa (life≤0) NIE czuje, NIE rusza się, NIE starzeje. Tylko ŻYWA liczy ruch.
+  // (Reguły, śmierć-checki i kurek niżej już są bramkowane; tu wycinamy drogą część: sense+move+age+anxiety.)
+  if (p.life > 0.0) {
   let eval = evaluateSampler(p.pos, p.vel, layerIndex, p.seed + f32(i));
   // JEDEN mnożnik ruchu (Prędkość/100, domyślnie 1.0): ruch = wektor do wygranego sensora × mult.
   // Skok i błądzenie skalują się tym samym mult (koniec dwóch osobnych mnożników krok/prędkość).
@@ -5470,6 +5473,7 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
       p.anxiety = mix(p.anxiety, 0.0, 0.02);
     }
   }
+  }  // koniec „tylko ŻYWA liczy" — limbo bezwładne (iter156)
 
   // ── REGUŁY CZĄSTKI ──────────────────────────────────────────────────
   // Per-gaz pula RULES_PER_GAS, ewaluowana per-cząstka. Akcje terminalne
@@ -5700,11 +5704,12 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
       p.age       = 0.0;
       p.character = hash11(p.seed + 37.0 + sim.time) * 2.0 - 1.0;
       p.memory    = 0.0;
-      p.parent    = f32(emitterIndex);
+      p.state     = 1.0;   // iter156: ożywienie kurkiem → ŻYWA (slot 14 = STAN, był parent)
       isDead = false;
     }
   }
   // (auto-migracja usunięta — Reguła Migruj→gaz to robi per-cząstka)
+    p.state = select(0.0, 1.0, p.life > 0.0);   // iter156: STAN wyprowadzony z life — zawsze spójny (death→0, narodziny→1)
     particles[i] = p;
 }`; }
 
@@ -12499,7 +12504,7 @@ function drawParticlesPanel(ui){
     ui.display('Imię',     particleName(op.idx));
     ui.display('Indeks',   '#'+op.idx);
     ui.display('Warstwa',  gasName);
-    ui.display('Rodzic',   (L && L.parent>=0) ? particleName(L.parent) : 'Adam (zasiew)');
+    ui.display('Stan',     (L && L.state>0.5) ? 'żywa' : 'limbo');   // iter156: parent→stan
     ui.display('Pozycja',  L ? `${L.x.toFixed(3)}, ${L.y.toFixed(3)}` : '—');
     const speed = L ? Math.hypot(L.vx, L.vy) : 0;
     ui.display('Prędkość', L ? speed.toFixed(5) : '—');
