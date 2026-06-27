@@ -5601,42 +5601,15 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
 
   // despawn-z-rozmiaru WYCIĘTY (iter046) — feature martwy (sizeDeathMin/Max zawsze 0).
   // sizeInfo.z/.w repurpose'owane na brownMode/brownFirst per-gaz.
+  // iter151: AGED-OUT → LIMBO (martwa). KONIEC instant-respawn [A].
+  // Wcześniej reborn-cząstka umierająca ze starości odradzała się NATYCHMIAST tu, omijając kurek
+  // → odradzało ~pojemność/lifespan na klatkę NIEZALEŻNIE od Wysiewu = „wysiew nie działa".
+  // Teraz: i vanish, i reborn lądują w limbo. Kurek (niżej, bramka respawnMode!=0) ożywia reborn
+  // w tempie Wysiew; vanish zostaje martwy. Wysiew = jedyny gubernator powrotu do życia.
   if (!isDead && !isEmitter && deathMode > 0 && p.life <= 0.0) {
-    let emPos = particles[emitterIndex].pos;
-    let ex = emPos.x; let ey = emPos.y;
-    let a = hash11(p.seed + sim.time + f32(i)) * 6.2831853;
-    let r = hash11(p.seed + 71.0 + f32(i) * 0.13) * 0.035;
-    if (respawnMode == 0) {
-      // iter146: NIE wypychamy pozycji na (-2,-2) — zostaje gdzie zmarła (pozycja=pozycja).
-      // Render chowa martwe po life≤0. (To naprawia artefakt: kreska do lewego-górnego rogu.)
-      p.vel = vec2f(0.0, 0.0);
-      p.life = 0.0;
-      isDead = true;
-    } else {
-      if (respawnMode == 1) {
-        p.pos = vec2f(ex + cos(a)*r, ey + sin(a)*r);
-      } else if (respawnMode == 2) {
-        p.pos = vec2f(wrap01(p.pos.x), wrapA(p.pos.y, worldA()));
-      } else {
-        // respawnMode == 3: scatter — losowa pozycja w całym świecie (kwantowy przeskok)
-        let rx = hash11(p.seed + 31.0 + sim.time + f32(i) * 1.13);
-        let ry = hash11(p.seed + 53.0 + sim.time + f32(i) * 0.77);
-        p.pos = vec2f(rx, ry * worldA());
-      }
-      if (velocityMode == 2) {
-        let ev = particles[emitterIndex].vel;
-        p.vel = select(vec2f(cos(a), sin(a)) * 0.0015, normalize(ev) * 0.0015, length(ev) > 0.00001);
-      } else if (velocityMode == 0) {
-        p.vel = vec2f(cos(a), sin(a)) * 0.0015;
-      }
-      p.life = 1.0;
-      p.energy    = 0.5 + hash11(p.seed + 13.0) * 0.5;
-      p.age       = 0.0;
-      p.character = hash11(p.seed + 37.0 + sim.time) * 2.0 - 1.0;
-      p.memory    = 0.0;
-      p.parent    = f32(emitterIndex);
-      isDead = false;
-    }
+    p.vel = vec2f(0.0, 0.0);
+    p.life = 0.0;
+    isDead = true;
   }
 
   // Kurek: martwe sloty wracają z Miejsca narodzin — TYLKO gdy reborn (respawnMode != 0). iter148:
@@ -7550,7 +7523,7 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     unit:'list',
     limits:{ note:'Na stałe=znika; Renarodziny=odradza się w Miejscu narodzin i cykl leci od nowa. (Śmierć też z komendy ZABIJ w Regułach/terminalu.)' },
     get:()=>(gasLife(g()).onDeath==='vanish')?0:1,
-    set:v=>{ if(!g().life) g().life={}; g().life.onDeath = v ? (g().lc.mode==='chaos'?'scatter':'emitter') : 'vanish'; layersDirty=true; writeLayerData(false); }});
+    set:v=>{ if(!g().life) g().life={}; g().life.onDeath = v ? (g().lc.mode==='chaos'?'scatter':'emitter') : 'vanish'; if(v && !(g().life.spawnRate>0)) g().life.spawnRate=1.0; /* iter151: reborn bez [A] potrzebuje kurka — domyślnie max (wszystkie/kl=natychmiast), throttle Wysiewem */ layersDirty=true; writeLayerData(false); }});
   // narodziny (life.birth) — NAPRAWA ETYKIETY: to PĘD/wektor przy (od)narodzinach, nie pozycja (pozycję robi Miejsce).
   regParam({id:`gaz${gi}.zycie.narodziny`,label:'Pęd startowy',type:'list',opts:['Losowy','Zachowany','Z emitera'],
     unit:'list',
