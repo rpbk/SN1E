@@ -12393,25 +12393,27 @@ function drawGasPanel(ui){
     // Krycie przeniesione do Tożsamości (D3 — wygląd pod kolorem).
   }
   if(ui.section('g.life','Cykl życia',UI_COLORS.amanda)){
-    // NARODZINY — gdzie + jak (pęd) + kierunek startu
-    ui.row(`gaz${gi}.zycie.trybSpawnu`,    REG.params[`gaz${gi}.zycie.trybSpawnu`]);   // Miejsce narodzin
-    ui.row(`gaz${gi}.zycie.narodziny`,     REG.params[`gaz${gi}.zycie.narodziny`]);    // Pęd startowy
-    ui.row(`gaz${gi}.forma.headingSpawnu`, REG.params[`gaz${gi}.forma.headingSpawnu`]);// Kierunek startu (tryb Sensory)
-    // WYSIEW — 0=jednorazowy, >0=ciągły (~N cz/kl). Toggle wywalony (iter050).
-    ui.row(`gaz${gi}.zycie.tempoSpawnu`, REG.params[`gaz${gi}.zycie.tempoSpawnu`]);
-    // ŚMIERĆ — próg wieku (0=∞). Drugi wyzwalacz: komenda ZABIJ z Reguł.
-    ui.row(`gaz${gi}.zycie.dlugoscZycia`,  REG.params[`gaz${gi}.zycie.dlugoscZycia`]);
-    // PO ŚMIERCI — ZAWSZE (iter148): eternal gaz też umiera (Zabij, granica=Śmierć) → onDeath istotny
-    ui.row(`gaz${gi}.zycie.poSmierci`,   REG.params[`gaz${gi}.zycie.poSmierci`]);
-    // AKCJE — populacja (globalne, wszystkie cząstki): Zabij teraz / Renarodziny (rebuild od zera)
+    const _gg = simState.gases[gi];
+    // ── AKCJE (na górze, iter157) ──
+    // populacja (globalne): Zabij teraz / Renarodziny (rebuild od zera)
     const _lifeAct = ui.buttonGroup([{label:'☠ Zabij'},{label:'↺ Renarodziny'}]);
     if(_lifeAct===0) killAllParticles();
     else if(_lifeAct===1) resetParticles();
-    // AKCJE — KUREK (ten gaz): Napełnij = odkręć Wysiew na max (martwe wracają) / Zakręć = Wysiew 0 (gaz schnie)
-    const _gg = simState.gases[gi];
+    // kurek (ten gaz): Napełnij = Wysiew na max / Zakręć = Wysiew 0
     const _kurek = ui.buttonGroup([{label:'🚰 Napełnij'},{label:'🚱 Zakręć'}]);
     if(_kurek===0){ if(!_gg.life) applyLifePreset(_gg,'rebirth'); _gg.life.spawnRate=1.0; layersDirty=true; writeLayerData(false); renderUI(); setStatus('Napełnij · kurek na max (wszystkie/kl)'); }
     else if(_kurek===1){ if(_gg.life) _gg.life.spawnRate=0; layersDirty=true; writeLayerData(false); renderUI(); setStatus('Zakręć · Wysiew 0'); }
+    // ── PARAMETRY wg cyklu: narodziny → życie → śmierć → powrót ──
+    ui.label('· narodziny — gdzie i z jakim pędem ·');
+    ui.row(`gaz${gi}.zycie.trybSpawnu`,    REG.params[`gaz${gi}.zycie.trybSpawnu`]);   // Miejsce narodzin
+    ui.row(`gaz${gi}.zycie.narodziny`,     REG.params[`gaz${gi}.zycie.narodziny`]);    // Pęd startowy
+    ui.row(`gaz${gi}.forma.headingSpawnu`, REG.params[`gaz${gi}.forma.headingSpawnu`]);// Kierunek startu (tryb Drzewo)
+    ui.label('· życie — jak długo ·');
+    ui.row(`gaz${gi}.zycie.dlugoscZycia`,  REG.params[`gaz${gi}.zycie.dlugoscZycia`]); // Długość życia (0=∞)
+    ui.label('· śmierć — co potem ·');
+    ui.row(`gaz${gi}.zycie.poSmierci`,     REG.params[`gaz${gi}.zycie.poSmierci`]);    // Po śmierci (Na stałe / Renarodziny)
+    ui.label('· powrót — tempo odradzania (kurek) ·');
+    ui.row(`gaz${gi}.zycie.tempoSpawnu`,   REG.params[`gaz${gi}.zycie.tempoSpawnu`]);  // Wysiew
   }
 
 }
