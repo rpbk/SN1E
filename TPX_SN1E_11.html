@@ -309,7 +309,8 @@ function createDefaultGas(index){
         scale: 1.0,          // mnożnik długości per kolejny poziom
         subAngle: 1.0,       // mnożnik kąta per kolejny poziom
         rotation: 0,         // deg, dodatkowy obrót drzewa
-        mask: '',            // BFS bin string; '' = wszystkie aktywne
+        mask: '0' + '1'.repeat(62),   // BFS bin string. iter137: bit 0 (KORZEŃ) OFF, reszta ON = physarium default.
+                             // root ON = cząstki premiują obecną pozycję (stoją); OFF = ślizg (slime mold). 63 bity = max depth 5.
         spawnHeading: 'branch', // 'branch' | 'emitter'
         renderDepth: 2,      // rysujemy 7 węzłów — mniej niż czujemy
         twist: false,        // SKRĘT: akumulacja skrętu (spin) → spirala
@@ -11186,11 +11187,13 @@ class FloatWin {
     // 2. Maska CLIPPINGOWA i Rysowanie zawartości
     if(!this.collapsed){
       ctx.save();
-      // Clip TYLKO obszaru contentu (poniżej headera) — content nie wchodzi pod pasek tytułu.
-      // Górne rogi obszaru contentu proste (zaokrąglenie tylko u dołu okna).
-      const cTop = this.y + this.titleH;
-      const cH   = this.visibleH - this.titleH;
-      ctx.beginPath(); ctx.roundRect(this.x, cTop, this.totalW, cH, [0, 0, LAYOUT.borderR, LAYOUT.borderR]); ctx.clip();
+      // Clip obszaru contentu (poniżej headera). BARE bary BEZ klipu (iter137): klip ma proste górne
+      // rogi → ucinał zaokrąglony glass-pill mastera u góry („niezaokrąglony prostokąt przebija spód").
+      if(!this.bare){
+        const cTop = this.y + this.titleH;
+        const cH   = this.visibleH - this.titleH;
+        ctx.beginPath(); ctx.roundRect(this.x, cTop, this.totalW, cH, [0, 0, LAYOUT.borderR, LAYOUT.borderR]); ctx.clip();
+      }
 
       const effectiveMaxH = this.maxH ?? (uiCanvas.height - this.y - this.titleH - 10);
       this._ui.setWindow(this.x, this.y, this.titleH, effectiveMaxH, this.totalW);
