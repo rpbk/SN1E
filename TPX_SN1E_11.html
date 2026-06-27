@@ -5620,8 +5620,13 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
   // Kurek: martwe sloty wracają z Miejsca narodzin — TYLKO gdy reborn (respawnMode != 0). iter148:
   // bramka na reborn → "Na stałe" (vanish, respawnMode==0) faktycznie zostaje martwy (kurek już go nie odnawia).
   if (isDead && !isEmitter && respawnMode != 0 && spawnRate > 0.0) {
-    let rnd = hash11(p.seed + sim.time * 17.0 + f32(i) * 0.618);
-    if (rnd < spawnRate) {
+    // iter153: DETERMINISTYCZNE OKNO zamiast losowania (rnd lt spawnRate).
+    // Co _K-ty slot na krok jest „otwarty" (rotując po numerze kroku) → pojemność/_K = ~Wysiew slotów/krok.
+    // STAŁY rytm: Wysiew=1 → dokładnie 1 slot/krok; Wysiew=pojemność → wszystkie/krok. Koniec burstów i decaying-rate.
+    let _step = u32(sim.time * 60.0 + 0.5);                 // licznik kroków (sim.time w sekundach × 60)
+    let _K = max(1u, u32(1.0 / spawnRate + 0.5));           // _K = pojemność/Wysiew (bo spawnRate=Wysiew/pojemność)
+    let _localIdx = i - u32(max(lp.rel.w, 0.0));            // indeks w obrębie gazu (rel.w = start gazu = emiter)
+    if (((_localIdx + _step) % _K) == 0u) {
       let li = u32(p.layer);
         let lp = layers[li];
         let emPos = particles[emitterIndex].pos;
