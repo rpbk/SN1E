@@ -4557,7 +4557,7 @@ function writeSimData(dt=1/60){
   simData[2]=realDt; simData[3]=particleCount;
   simData[4]=simState.layerCount; simData[5]=selectedLayer;
   simState.blurDecay = saneDecay(simState.blurDecay);
-  simData[6]=performance.now()/1000; simData[7]=simState.blurDecay/255;
+  simData[6]=_simStep * realDt; simData[7]=simState.blurDecay/255;   // iter161: sim.time = KROK-CZAS (deterministyczny). Był performance.now()/1000 (zegar ścienny) → łamał powtarzalność 6 hashy compute. Teraz seed+ustawienia+licznik kroków → ten sam stan.
   // wspólnota: slot 8 aktywny gdy choć jeden gaz ma wspolnota=true lub bitmap
   const _anyWspolnota = simState.gases.slice(0, simState.layerCount).some(g => g.wspolnota);
   const _bitmapOn = !!(simState.bitmapEnabled && bitmapTex);
