@@ -4561,7 +4561,7 @@ function writeSimData(dt=1/60){
   const _anyWspolnota = simState.gases.slice(0, simState.layerCount).some(g => g.wspolnota);
   const _bitmapOn = !!(simState.bitmapEnabled && bitmapTex);
   simData[8] = (_anyWspolnota || _bitmapOn) ? 1.0 : 0.0;
-  simData[9]  = simState.brownMode==='colony'?1 : simState.brownMode==='individual'?2 : 0;
+  simData[9]  = _simStep;   // iter154: REALNY licznik kroków compute (rotacja okna kurka); był martwy brownMode globalny (wycięty iter046)
   simData[10] = simState.brownFirst==='right'?1:0;
   simData[11] = simState.observerLink ? (scale / Math.max(0.001, simState.observerBaseScale)) : 1.0;
   simData[12] = 1.0;
@@ -4623,8 +4623,8 @@ struct SimParams {
   time         : f32,     // slot 6
   trailFade    : f32,     // slot 7
   commonMap    : f32,     // slot 8
-  brownMode    : f32,     // slot 9
-  brownFirst   : f32,     // slot 10
+  stepCount    : f32,     // slot 9 (iter154: licznik kroków compute = _simStep; był brownMode globalny — WYCIĘTY iter046, GPU go nie czytał)
+  brownFirst   : f32,     // slot 10 (martwy — brownFirst globalny też wycięty iter046)
   observerZoom : f32,     // slot 11
   worldScale   : f32,     // slot 12
   bgR          : f32,     // slot 13
@@ -5623,7 +5623,7 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
     // iter153: DETERMINISTYCZNE OKNO zamiast losowania (rnd lt spawnRate).
     // Co _K-ty slot na krok jest „otwarty" (rotując po numerze kroku) → pojemność/_K = ~Wysiew slotów/krok.
     // STAŁY rytm: Wysiew=1 → dokładnie 1 slot/krok; Wysiew=pojemność → wszystkie/krok. Koniec burstów i decaying-rate.
-    let _step = u32(sim.time * 60.0 + 0.5);                 // licznik kroków (sim.time w sekundach × 60)
+    let _step = u32(sim.stepCount);                        // iter154: REALNY licznik kroków (1 krok compute = +1 = obrót okna o 1; działa też przy ręcznym kroku „.", nie zegarem ściennym)
     let _K = max(1u, u32(1.0 / spawnRate + 0.5));           // _K = pojemność/Wysiew (bo spawnRate=Wysiew/pojemność)
     let _localIdx = i - u32(max(lp.rel.w, 0.0));            // indeks w obrębie gazu (rel.w = start gazu = emiter)
     if (((_localIdx + _step) % _K) == 0u) {
