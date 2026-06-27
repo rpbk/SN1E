@@ -6527,8 +6527,8 @@ function drawDnaVizInto(canvasEl, gi, size=48, domain='toroid'){
     }
     return;
   }
-  const bits=Math.max(1,Math.min(12,g.field.bits|0)), mode=g.field.dna|0, rdo=g.readout??0;
-  // Porządek (coordValueForGas) + odczyt (spinFromValue) JAK GPU sampleFieldDNA — podgląd 1:1 z symulacją.
+  const bits=Math.max(1,Math.min(28,g.field.bits|0)), mode=g.field.dna|0, rdo=g.readout??0;   // iter163: cap 12→28 (1:1 z simem). NIE perf — fieldValueForMode=O(1), preview=O(pikseli). Cap był staroć.
+  // Porządek (coordValueForGas) + odczyt (spinFromValue) JAK GPU sampleFieldDNA — podgląd 1:1 z symulacją (teraz naprawdę, do 28 bitów).
   drawField(canvasEl, (u,v)=>{ const rx=(u*(1<<bits))|0, ry=(v*(1<<bits))|0; const wx=coordValueForGas(rx,bits,g), wy=coordValueForGas(ry,bits,g); return spinFromValue(fieldValueForMode(wx,wy,mode,bits),bits,rdo)/Math.max(1,bits); });
 }
 
