@@ -2259,6 +2259,13 @@ const UI_TEXT = {
     'Gaz':'Gas','próbek':'samples','Głos TAK':'Vote yes','Stan':'State','Gra':'Running','Sim cel':'Sim target','Komunikat':'Message',
     'okno zamknięte':'window closed','czekam na próbki':'waiting for samples','gaz pusty':'gas empty',
     'Statystyki pojawią się za chwilę':'Stats will appear shortly','Otwórz okno aby liczyć statystyki':'Open window to compute stats',
+    // iter179: Particle observation + nota Limitów
+    'trzyma pamięć':'memory-bound','trzymają wątki':'thread-bound',
+    'Sufit = pamięć karty ÷ 64 B na cząstkę; wątki już nie duszą.':'Ceiling = card memory ÷ 64 B per particle; threads no longer limit.',
+    'Mała pamięć = utkniesz tu; więcej w 1.2 (rozbicie buforów).':'Low memory = you cap here; more in 1.2 (buffer splitting).',
+    'Dwuklik = śledź, Backspace = wyczyść':'Double-click = track, Backspace = clear','Śledzone':'Tracked',
+    'Postaw emiter':'Place emitter','Przestań śledzić':'Stop tracking',
+    'Imię':'Name','Indeks':'Index','Warstwa':'Layer','żywa':'alive','limbo':'limbo','Oczekiwanie na dane z GPU…':'Waiting for GPU data…',
   },
 };
 
@@ -12604,9 +12611,8 @@ function drawParticlesPanel(ui){
   if(!ui.section('cp.grupa', 'Obserwacja cząstki', UI_COLORS.particle)) return;
 
   if(obs.length === 0){
-    ui.label('Dwuklik na cząstkę → zacznij śledzić');
-    ui.label('Backspace → wyczyść obserwowane');
-    ui.display('Śledzone', '0');
+    ui.label(tx('Dwuklik = śledź, Backspace = wyczyść'));
+    ui.display(tx('Śledzone'), '0');
     return;
   }
 
@@ -12625,8 +12631,8 @@ function drawParticlesPanel(ui){
   if(partWin) partWin.color = opColor;
 
   const action = ui.buttonGroup([
-    {label: 'Postaw emiter', icon: ICONS.emiter},
-    {label: 'Przestań śledzić', icon: ICONS.stopTrack, color: UI_COLORS.negative}
+    {label: tx('Postaw emiter'), icon: ICONS.emiter},
+    {label: tx('Przestań śledzić'), icon: ICONS.stopTrack, color: UI_COLORS.negative}
   ]);
   if(action === 0 && L) {
     const gi = op.gasLayer % simState.layerCount;
@@ -12640,26 +12646,26 @@ function drawParticlesPanel(ui){
     return;
   }
 
-  const gasName = 'Gaz '+(op.gasLayer+1);
+  const gasName = tx('Gaz')+' '+(op.gasLayer+1);
 
   if(ui.section('cp.info','Tożsamość cząstki', opColor)){
-    ui.display('Imię',     particleName(op.idx));
-    ui.display('Indeks',   '#'+op.idx);
-    ui.display('Warstwa',  gasName);
-    ui.display('Stan',     (L && L.state>0.5) ? 'żywa' : 'limbo');   // iter156: parent→stan
-    ui.display('Pozycja',  L ? `${L.x.toFixed(3)}, ${L.y.toFixed(3)}` : '—');
+    ui.display(tx('Imię'),     particleName(op.idx));
+    ui.display(tx('Indeks'),   '#'+op.idx);
+    ui.display(tx('Warstwa'),  gasName);
+    ui.display(tx('Stan'),     (L && L.state>0.5) ? tx('żywa') : tx('limbo'));
+    ui.display(tx('Pozycja'),  L ? `${L.x.toFixed(3)}, ${L.y.toFixed(3)}` : '—');
     const speed = L ? Math.hypot(L.vx, L.vy) : 0;
-    ui.display('Prędkość', L ? speed.toFixed(5) : '—');
+    ui.display(tx('Prędkość'), L ? speed.toFixed(5) : '—');
   }
 
   if(ui.section('cp.vitals','Życie cząstki', UI_COLORS.particle)){
     if(L){
-      ui.sparkline('Energia',   L.energy,            { color: UI_COLORS.positive, display: L.energy.toFixed(2) });
-      ui.sparkline('Wiek',      L.age/6000,          { color: UI_COLORS.camera,   display: L.age.toFixed(0) });
-      ui.sparkline('Charakter', (L.character+1)/2,   { color: semanticValueColor(L.character), display: L.character.toFixed(2) });
-      ui.sparkline('Pamięć',    L.memory,            { color: UI_COLORS.session,  display: L.memory.toFixed(2) });
+      ui.sparkline(tx('Energia'),   L.energy,            { color: UI_COLORS.positive, display: L.energy.toFixed(2) });
+      ui.sparkline(tx('Wiek'),      L.age/6000,          { color: UI_COLORS.camera,   display: L.age.toFixed(0) });
+      ui.sparkline(tx('Charakter'), (L.character+1)/2,   { color: semanticValueColor(L.character), display: L.character.toFixed(2) });
+      ui.sparkline(tx('Pamięć'),    L.memory,            { color: UI_COLORS.session,  display: L.memory.toFixed(2) });
     } else {
-      ui.label('Oczekiwanie na dane z GPU…');
+      ui.label(tx('Oczekiwanie na dane z GPU…'));
     }
   }
 
@@ -15257,14 +15263,11 @@ function drawDeviceLimits(ui){
   ui.display(tx('Pamięć na 1 raz'), fmtB(oneBuffer));
   ui.display(tx('Zmieści cząstek'), '~'+fmtN(perBuffer), UI_COLORS.positive);
   ui.display(tx('Wątki naraz'), `${WORKGROUP}`);
-  ui.display('Sufit cząstek', '~'+fmtN(liveMax)+(wallMem ? ' (trzyma pamięć)' : ' (trzymają wątki)'));
-  ui.note(
-    'Po ludzku:\n'+
-    '• Sufit cząstek = ile zmieści pamięć karty, licząc '+stride+' B na jedną cząstkę.\n'+
-    '• Od iter123 liczba wątków już nie dusi — liczy się tylko pamięć.\n'+
-    '• Gruba karta, ale mało „pamięci na 1 raz"? I tak utkniesz tu. Więcej = rozbić cząstki na kilka kawałków (1.2).\n'+
-    '• „Karta: ukryta"? Przeglądarka chowa model GPU dla prywatności — normalne.',
-    { accent: UI_COLORS.camera });
+  ui.display(tx('Sufit cząstek'), '~'+fmtN(liveMax)+' '+(wallMem ? tx('trzyma pamięć') : tx('trzymają wątki')));
+  ui.note([
+    tx('Sufit = pamięć karty ÷ 64 B na cząstkę; wątki już nie duszą.'),
+    tx('Mała pamięć = utkniesz tu; więcej w 1.2 (rozbicie buforów).'),
+  ].join('\n'), { accent: UI_COLORS.camera });
 }
 function drawObservationPanel(ui){
   drawObservationOverview(ui); // sekcja 'Przegląd' (iter073)
