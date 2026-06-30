@@ -1030,7 +1030,7 @@ function createDefaultGoal(x=0.5, y=0.5){
   return { x, y, radius: 0.5, falloff: 0, w: new Float32Array(MAX_LAYERS) };
 }
 // falloff: 0=brak(global) 1=liniowy 2=kwadratowy 3=gauss 4=odwrotność 5=odwrotność²
-const GOAL_FALLOFF_OPTS = ['Brak · global', 'Liniowy', 'Kwadratowy', 'Gauss', '1/d', '1/d²'];
+const GOAL_FALLOFF_OPTS = ['Brak', 'Liniowy', 'Kwadratowy', 'Gauss', '1/d', '1/d²'];
 // Czy cel jest aktywny dla jakiegokolwiek gazu (do renderu/skip)
 function goalHasAnyWeight(goal){
   if(!goal || !goal.w) return false;
@@ -2232,6 +2232,12 @@ const UI_TEXT = {
     'Wiek':'Age','Pamięć':'Memory','Niepokój':'Anxiety','Głos':'Vote','Życie':'Life','Znacznik':'Marker',
     'Brak':'None','Migruj':'Migrate','Respawn':'Respawn','Teleport':'Teleport','Ustaw param':'Set param','Dodaj param':'Add param','Mnóż param':'Multiply param','Głosuj':'Vote',
     'Najbliższy cel':'Nearest goal','Głosuj NIE':'Vote no','Głosuj TAK':'Vote yes','Zmień głos':'Flip vote','Losuj głos':'Random vote',
+    // iter174: Audio/Cele/Reguły/RAC — wartości, przyciski, listy, labelki
+    'Stała':'Constant','Liniowy':'Linear','Kwadratowy':'Quadratic','Wszystkie':'All',
+    'Dodaj cel':'Add goal','Dodaj regułę':'Add rule','Przykłady':'Examples','Usuń':'Remove',
+    'Usuń plik':'Remove file','Załaduj':'Load','Master plik':'Master file','Wpisów':'Entries',
+    'Lokalna':'Local','Bufor':'Buffer','Globalna':'Global','Operacja':'Operation',
+    'neutralny':'neutral',' gaz':' gas','pusta':'empty','wył.':'off',
   },
 };
 
@@ -12657,9 +12663,9 @@ function drawGoalsPanel(ui){
 
   // Dodawanie / usuwanie / przykłady
   const act = ui.buttonGroup([
-    {label:'Dodaj cel', icon: ICONS.emiter, disabled: goals.length >= MAX_GOALS},
-    {label:'Przykłady'},
-    {label:'Usuń', color: UI_COLORS.negative, disabled: goals.length === 0},
+    {label:tx('Dodaj cel'), icon: ICONS.emiter, disabled: goals.length >= MAX_GOALS},
+    {label:tx('Przykłady')},
+    {label:tx('Usuń'), color: UI_COLORS.negative, disabled: goals.length === 0},
   ]);
   if(act === 0 && goals.length < MAX_GOALS){
     goals.push(createDefaultGoal(0.5, 0.5));
@@ -12681,7 +12687,7 @@ function drawGoalsPanel(ui){
   const goalRows = goals.map((gl,i)=>{
     const dots = [];
     for(let l=0; l<simState.layerCount; l++){ if((gl.w && gl.w[l]) ? gl.w[l] !== 0 : false) dots.push(simState.gases[l]?.color || '#888'); }
-    return { label:'CEL '+i, dots, value: dots.length ? dots.length+' gaz' : 'neutralny' };
+    return { label:'CEL '+i, dots, value: dots.length ? dots.length+tx(' gaz') : tx('neutralny') };
   });
   const _glRes = ui.list(goalRows, { selected: selectedGoal });
   if(_glRes.sel != null) selectedGoal = _glRes.sel;
@@ -12716,9 +12722,9 @@ function drawRulesPanel(ui){
 
   // Dodawanie / usuwanie — ten sam UX co Gazy/Cele (pula stała 8, ruleCount = widoczne)
   const act0 = ui.buttonGroup([
-    {label:'Dodaj regułę', icon: ICONS.czasteczka, disabled: simState.ruleCount >= RULES_PER_GAS},
-    {label:'Przykłady'},
-    {label:'Usuń', color: UI_COLORS.negative, disabled: simState.ruleCount === 0},
+    {label:tx('Dodaj regułę'), icon: ICONS.czasteczka, disabled: simState.ruleCount >= RULES_PER_GAS},
+    {label:tx('Przykłady')},
+    {label:tx('Usuń'), color: UI_COLORS.negative, disabled: simState.ruleCount === 0},
   ]);
   if(act0 === 0 && simState.ruleCount < RULES_PER_GAS){
     Object.assign(rules[simState.ruleCount], createDefaultRule());   // nowa = OFF, pusta
@@ -12745,7 +12751,7 @@ function drawRulesPanel(ui){
     const live = r.on && r.action > 0;
     const dots = [];
     for(let l=0; l<simState.layerCount; l++){ if(r.gases & (1<<l)) dots.push(simState.gases[l]?.color || '#888'); }
-    return { label:'R'+i, dots, value: live && act ? act.label : (r.on ? 'pusta' : 'wył.') };
+    return { label:'R'+i, dots, value: live && act ? tx(act.label) : (r.on ? tx('pusta') : tx('wył.')) };
   });
   const _rRes = ui.list(ruleRows, { selected: selectedRule, rowH: 28 });
   if(_rRes.sel != null) selectedRule = _rRes.sel;
