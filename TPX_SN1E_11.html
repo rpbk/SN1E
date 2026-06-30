@@ -727,41 +727,41 @@ window._sessionLog = sessionLog;
 window._exportLog = exportSessionLog;
 
 const DNA_OPTIONS = [
-  {v:0,lbl:'0  ZERO  - mur absolutny'},
-  {v:1,lbl:'1  NOR   - negacja sumy'},
-  {v:2,lbl:'2  B>A   - asymetria BA'},
-  {v:3,lbl:'3  NOT-A - negacja A'},
-  {v:4,lbl:'4  A>B   - asymetria AB'},
-  {v:5,lbl:'5  NOT-B - negacja B'},
-  {v:6,lbl:'6  XOR   - fraktal'},
-  {v:7,lbl:'7  NAND  - inv. narożniki'},
-  {v:8,lbl:'8  AND   - narozniki'},
-  {v:9,lbl:'9  XNOR  - inv fraktal'},
-  {v:10,lbl:'10 B     - pasy poziome'},
-  {v:11,lbl:'11 A->B  - implikacja'},
-  {v:12,lbl:'12 A     - pasy pionowe'},
-  {v:13,lbl:'13 B->A  - impl. odwrotna'},
-  {v:14,lbl:'14 OR    - korytarze'},
-  {v:15,lbl:'15 ONE   - wolność totalna'},
-  {v:16,lbl:'16 SUB   - różnica mod 2^n'},
-  {v:17,lbl:'17 ABS   - |a-b|'},
-  {v:18,lbl:'18 ADD   - suma mod 2^n'},
-  {v:19,lbl:'19 MUL   - iloczyn mod 2^n'},
+  {v:0,lbl:'0 ZERO'},
+  {v:1,lbl:'1 NOR'},
+  {v:2,lbl:'2 B>A'},
+  {v:3,lbl:'3 NOT-A'},
+  {v:4,lbl:'4 A>B'},
+  {v:5,lbl:'5 NOT-B'},
+  {v:6,lbl:'6 XOR'},
+  {v:7,lbl:'7 NAND'},
+  {v:8,lbl:'8 AND'},
+  {v:9,lbl:'9 XNOR'},
+  {v:10,lbl:'10 B'},
+  {v:11,lbl:'11 A→B'},
+  {v:12,lbl:'12 A'},
+  {v:13,lbl:'13 B→A'},
+  {v:14,lbl:'14 OR'},
+  {v:15,lbl:'15 ONE'},
+  {v:16,lbl:'16 SUB'},
+  {v:17,lbl:'17 ABS'},
+  {v:18,lbl:'18 ADD'},
+  {v:19,lbl:'19 MUL'},
 ];
 const BEH_OPTIONS = [
-  {v:0,lbl:'Doliniarz - min napięcie'},
-  {v:1,lbl:'Krawędziarz - krawędź 0'},
-  {v:2,lbl:'Kwantowy - tunel 20%'},
-  {v:3,lbl:'Dr M Levin - grad. napięć'},
-  {v:4,lbl:'Odwrócony - max napięcie'},
-  {v:5,lbl:'Rudy & Pumeks - eksploracja'},
-  {v:6,lbl:'Claude - ciekawość granic'},
+  {v:0,lbl:'Doliniarz'},
+  {v:1,lbl:'Krawędziarz'},
+  {v:2,lbl:'Kwantowy'},
+  {v:3,lbl:'Dr M Levin'},
+  {v:4,lbl:'Odwrócony'},
+  {v:5,lbl:'Rudy i Pumeks'},
+  {v:6,lbl:'Claude'},
 ];
 const TRAIL_OPTIONS = [
-  {v:'raw',       lbl:'Surowy · absolutny'},
-  {v:'territory', lbl:'Terytorium · własny'},
-  {v:'blend',     lbl:'Mieszanina · mix'},
-  {v:'cosine',    lbl:'Cosinus · kąt'},
+  {v:'raw',       lbl:'Surowy'},
+  {v:'territory', lbl:'Terytorium'},
+  {v:'blend',     lbl:'Mieszanina'},
+  {v:'cosine',    lbl:'Cosinus'},
 ];
 const DEG = Math.PI / 180;
 const SENSOR_UNIT_PX = 12;
@@ -2121,13 +2121,8 @@ const UI_TEXT = {
     '1K · 1024px':'1K · 1024px', '2K · 2048px':'2K · 2048px',
     '4K · 4096px':'4K · 4096px', '8K · 8192px':'8K · 8192px',
     // behaviors
-    'Doliniarz - min napięcie':'Valley seeker — min voltage',
-    'Krawędziarz - krawędź 0':'Edge walker — boundary 0',
-    'Kwantowy - tunel 20%':'Quantum — 20% tunnel',
-    'Dr M Levin - grad. napięć':'Dr M Levin — voltage gradient',
-    'Odwrócony - max napięcie':'Inverted — max voltage',
-    'Rudy & Pumeks - eksploracja':'Rudy & Pumeks — exploration',
-    'Claude - ciekawość granic':'Claude — boundary curiosity',
+    'Doliniarz':'Valley seeker','Krawędziarz':'Edge walker','Kwantowy':'Quantum',
+    'Dr M Levin':'Dr M Levin','Odwrócony':'Inverted','Rudy i Pumeks':'Rudy and Pumeks','Claude':'Claude',
     'Chaos · wszędzie':'Chaos · everywhere','Punkt · emiter':'Point · emitter',
     // kamera
     'Zoom':'Zoom','Obrót':'Rotation','Pozycja X':'Position X','Pozycja Y':'Position Y',
@@ -2209,6 +2204,12 @@ const UI_TEXT = {
     'Przód':'Forward','Wstecz':'Reverse','Prostokąt':'Rectangle','Koło':'Circle',
     'Odbicie':'Bounce','Ściana':'Wall','Śmierć':'Death','Tłumienie':'Damping','Brak':'None','Wrap same':'Wrap same','Wrap flip':'Wrap flip',
     'Energia':'Energy','Trail':'Trail','Charakter':'Character','Teren':'Terrain',
+    // iter170: wartości gazu (bez interpunkcji) — zachowania, tryb śladu, blend, normalizuj
+    'Surowy':'Raw','Terytorium':'Territory','Mieszanina':'Blend','Cosinus':'Cosine',
+    'RMS głośność':'RMS loudness','Centroid barwa':'Centroid timbre','Onset atak':'Onset attack',
+    'Mic RMS':'Mic RMS','Mic Bass':'Mic Bass','Mic Mid':'Mic Mid','Mic Treble':'Mic Treble','Mic Centroid':'Mic Centroid',
+    'RAC Lokalna':'RAC Local','RAC Bufor':'RAC Buffer','RAC Globalna':'RAC Global','RAC Operacja':'RAC Operation',
+    'Reguła fala':'Rule wave','Operacja fala':'Operation wave','Próg bramki':'Gate threshold',
   },
 };
 
@@ -7111,7 +7112,7 @@ regParam({id:'swiat.tryby.blend',label:'Blend',type:'list',
   unit:'list',
   limits:{ logical:{min:0,max:2}, technical:{min:0,max:2},
            note:'tryb mieszania pikseli: 0=Alpha(płaski), 1=Additive(glow), 2=Multiply(atrament); tylko Tempolux' },
-  opts:['Alpha · płaski','Additive · glow','Multiply · atrament'],
+  opts:['Alpha','Additive','Multiply'],
   get:()=>simState.blendMode|0,
   set:v=>{simState.blendMode=v|0; renderUI();}});
 // swiat.tryby.brown / .brownNoga (globalne) WYCIĘTE (iter046) — Brown jest teraz PER GAZ (gaz*.czucie.brownMode/brownFirst).
@@ -7449,7 +7450,7 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     fmt:v=>v===0?'ignore':(v>0?'+':'')+(v/100).toFixed(2),
     get:()=>Math.round(g().sampler.wDna||0),
     set:v=>{g().sampler.wDna=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
-  regParam({id:`gaz${gi}.czucie.normalizujDna`,label:'Normalizuj DNA',type:'list',opts:['OFF · surowy','ON · [-1,+1]'],
+  regParam({id:`gaz${gi}.czucie.normalizujDna`,label:'Normalizuj DNA',type:'list',opts:['OFF','ON'],
     unit:'switch',
     limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'DOMYŚLNIE ON (iter064): pole [-1,+1] → sygnał przewidywalny. OFF=surowy (skaluje się z bitami pola). Przester rób Skalą napięć, nie tu.' },
     get:()=>(g().sampler.normalizeDna) ? 1 : 0,
@@ -7778,7 +7779,7 @@ regParam({id:'audio.glowne.wygladzenie', label:'Wygładzenie', type:'number',
 regParam({id:'audio.glowne.onsetNuta', label:'Onset', type:'list',
   unit:'list',
   limits:{ logical:{min:0,max:4}, technical:{min:0,max:4}, note:'rozdzielczość detekcji onsetów: 1=całość, 1/2, 1/4, 1/8, 1/16 nuty' },
-  opts:['1 (całość)','1/2','1/4','1/8','1/16'],
+  opts:['1','1/2','1/4','1/8','1/16'],
   get:()=>audioState.onsetNote??2,
   set:v=>{ audioState.onsetNote=v; }});
 
@@ -7787,7 +7788,7 @@ regParam({id:'audio.glowne.onsetNuta', label:'Onset', type:'list',
 // get() czyta audioState.norm.* (liczone co klatkę w audioComputeNorm).
 // Read-only z perspektywy UI (set no-op) — to wyjście analizy, nie kontrolka.
 const _audN = () => audioState.norm || {};
-regParam({id:'audio.feature.rms', label:'RMS (głośność)', type:'number', unit:'multiplier',
+regParam({id:'audio.feature.rms', label:'RMS głośność', type:'number', unit:'multiplier',
   limits:{ logical:{min:0,max:1}, note:'znormalizowana głośność (adaptacyjny min/max)' },
   get:()=>_audN().rms||0, set:()=>{} });
 regParam({id:'audio.feature.bass', label:'Bass', type:'number', unit:'multiplier',
@@ -7799,42 +7800,42 @@ regParam({id:'audio.feature.mid', label:'Mid', type:'number', unit:'multiplier',
 regParam({id:'audio.feature.treble', label:'Treble', type:'number', unit:'multiplier',
   limits:{ logical:{min:0,max:1}, note:'znormalizowane pasmo wysokie' },
   get:()=>_audN().treble||0, set:()=>{} });
-regParam({id:'audio.feature.centroid', label:'Centroid (barwa)', type:'number', unit:'multiplier',
+regParam({id:'audio.feature.centroid', label:'Centroid barwa', type:'number', unit:'multiplier',
   limits:{ logical:{min:0,max:1}, note:'znormalizowana jasność barwy (200-6000 Hz)' },
   get:()=>_audN().centroid||0, set:()=>{} });
-regParam({id:'audio.feature.onset', label:'Onset (atak)', type:'number', unit:'multiplier',
+regParam({id:'audio.feature.onset', label:'Onset atak', type:'number', unit:'multiplier',
   limits:{ logical:{min:0,max:1}, note:'siła ataku/uderzenia (trigger przy >0.35)' },
   get:()=>audioState.sample?.onset||0, set:()=>{} });
 
 // ── Źródła routingu: mikrofon live (znormalizowane 0-1, osobny kanał) ──
 const _micN = () => micState.norm || {};
-regParam({id:'audio.mic.rms', label:'Mic · RMS', type:'number', unit:'multiplier',
+regParam({id:'audio.mic.rms', label:'Mic RMS', type:'number', unit:'multiplier',
   limits:{ logical:{min:0,max:1}, note:'głośność z mikrofonu (live, adaptacyjny min/max)' },
   get:()=>_micN().rms||0, set:()=>{} });
-regParam({id:'audio.mic.bass', label:'Mic · Bass', type:'number', unit:'multiplier',
+regParam({id:'audio.mic.bass', label:'Mic Bass', type:'number', unit:'multiplier',
   limits:{ logical:{min:0,max:1}, note:'pasmo niskie z mikrofonu (live)' },
   get:()=>_micN().bass||0, set:()=>{} });
-regParam({id:'audio.mic.mid', label:'Mic · Mid', type:'number', unit:'multiplier',
+regParam({id:'audio.mic.mid', label:'Mic Mid', type:'number', unit:'multiplier',
   limits:{ logical:{min:0,max:1}, note:'pasmo średnie z mikrofonu (live)' },
   get:()=>_micN().mid||0, set:()=>{} });
-regParam({id:'audio.mic.treble', label:'Mic · Treble', type:'number', unit:'multiplier',
+regParam({id:'audio.mic.treble', label:'Mic Treble', type:'number', unit:'multiplier',
   limits:{ logical:{min:0,max:1}, note:'pasmo wysokie z mikrofonu (live)' },
   get:()=>_micN().treble||0, set:()=>{} });
-regParam({id:'audio.mic.centroid', label:'Mic · Centroid', type:'number', unit:'multiplier',
+regParam({id:'audio.mic.centroid', label:'Mic Centroid', type:'number', unit:'multiplier',
   limits:{ logical:{min:0,max:1}, note:'barwa z mikrofonu (live)' },
   get:()=>_micN().centroid||0, set:()=>{} });
 
 // ── Źródła routingu: oscylator RAC (4 fale z maszyny B-W, znormalizowane 0-1) ──
-regParam({id:'amanda.lokalna', label:'RAC · Lokalna', type:'number', unit:'multiplier',
+regParam({id:'amanda.lokalna', label:'RAC Lokalna', type:'number', unit:'multiplier',
   limits:{ logical:{min:0,max:1}, note:'fala taśmy lokalnej (stała długość, regularne tętno)' },
   get:()=>racState.out.lokalna||0, set:()=>{} });
-regParam({id:'amanda.bufor', label:'RAC · Bufor', type:'number', unit:'multiplier',
+regParam({id:'amanda.bufor', label:'RAC Bufor', type:'number', unit:'multiplier',
   limits:{ logical:{min:0,max:1}, note:'fala taśmy buforowej (zmienna długość, rytm jazzowy)' },
   get:()=>racState.out.bufor||0, set:()=>{} });
-regParam({id:'amanda.globalna', label:'RAC · Globalna', type:'number', unit:'multiplier',
+regParam({id:'amanda.globalna', label:'RAC Globalna', type:'number', unit:'multiplier',
   limits:{ logical:{min:0,max:1}, note:'fala taśmy globalnej (neutralna, rośnie skokami)' },
   get:()=>racState.out.globalna||0, set:()=>{} });
-regParam({id:'amanda.operacja', label:'RAC · Operacja', type:'number', unit:'multiplier',
+regParam({id:'amanda.operacja', label:'RAC Operacja', type:'number', unit:'multiplier',
   limits:{ logical:{min:0,max:1}, note:'fala operacji (0-15 / 15, sterowana ręcznie/skryptem)' },
   get:()=>racState.out.operacja||0, set:()=>{} });
 
@@ -7880,10 +7881,10 @@ regParam({id:'rac.bufLen', label:'Długość bufora', type:'number', min:2, max:
 regParam({id:'rac.globalLen', label:'Długość globalnej', type:'number', min:4, max:28, step:1, unit:'integer',
   limits:{ logical:{min:4,max:28}, note:'okno taśmy globalnej (rozdzielczość)' },
   get:()=>racState.globalLen, set:v=>{ racState.globalLen=clamp(Math.round(v),4,28); }});
-regParam({id:'rac.rule', label:'Reguła (fala)', type:'number', min:0, max:15, step:1, unit:'integer',
+regParam({id:'rac.rule', label:'Reguła fala', type:'number', min:0, max:15, step:1, unit:'integer',
   limits:{ logical:{min:0,max:15}, note:'operacja 0-15: fala bazowa (seed) + ewolucja CA lokalnej' },
   fmt:v=>v+' · '+(typeof BW_OP_NAMES!=='undefined'?BW_OP_NAMES[v]:v), get:()=>racState.rule, set:v=>{ racState.rule=clamp(Math.round(v),0,15); }});
-regParam({id:'rac.op', label:'Operacja (4. fala)', type:'number', min:0, max:15, step:1, unit:'integer',
+regParam({id:'rac.op', label:'Operacja fala', type:'number', min:0, max:15, step:1, unit:'integer',
   limits:{ logical:{min:0,max:15}, note:'operacja 0-15 jako 4. fala — ręcznie/skryptem' },
   fmt:v=>v+' · '+(typeof BW_OP_NAMES!=='undefined'?BW_OP_NAMES[v]:v), get:()=>racState.op, set:v=>{ racState.op=clamp(Math.round(v),0,15); }});
 
@@ -13570,7 +13571,7 @@ function drawAudioPanel(ui){
       type:'number', label:'Siła efektów', min:0, max:1000, step:10, unit:'multiplier',
       fmt:v=>v+'%', get:()=>micState.strength, set:v=>{ micState.strength = v; } });
     ui.row('audio.mic.gate', {
-      type:'number', label:'Próg (gate)', min:0, max:50, step:1, unit:'integer',
+      type:'number', label:'Próg bramki', min:0, max:50, step:1, unit:'integer',
       fmt:v=>v===0?'off':v+'‰', get:()=>micState.gate, set:v=>{ micState.gate = v; } });
 
     if(micState.active){
