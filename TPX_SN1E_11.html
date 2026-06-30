@@ -2218,7 +2218,9 @@ const UI_TEXT = {
     'Na stałe':'Permanent','Renarodziny':'Rebirth',
     'Gdziebądź':'Anywhere','Sensory':'Sensors','W miejscu śmierci':'At death place',
     'Cząstki aktywne':'Active particles',
-    '☠ Zabij':'☠ Kill','↺ Renarodziny':'↺ Rebirth',
+    'Zabij':'Kill','Kopiuj':'Copy','Wklej':'Paste',
+    'Owoce':'Fruits','Gałęzie':'Branches','Karta':'Card',
+    'obojętny':'neutral','pojedyncze':'single','jednorazowy':'one-time','wszystkie/kl':'all/fr',' cz/kl':' p/fr',
   },
 };
 
@@ -6824,7 +6826,7 @@ function _unitFmt(unit, v, p){
   switch(unit){
     case 'bias': {
       const n = Number(v);
-      if(!Number.isFinite(n) || n === 0) return 'obojętny';
+      if(!Number.isFinite(n) || n === 0) return tx('obojętny');
       // Normalizacja: jeśli param ma logical.max, normalizujemy do [-1,+1]
       // chyba że jawnie wyłączone (formatNormalized: false → raw value)
       const norm = p?.formatNormalized !== false;
@@ -7494,21 +7496,21 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     unit:'bias',
     limits:{ logical:{min:-1,max:+1}, technical:{min:-10,max:+10},
              note:'-1=stronię od kolonii własnego koloru, 0=obojętny, +1=lecę do swoich' },
-    fmt:v=>v===0?'obojętny':(v>0?'+':'')+v.toFixed(2),
+    fmt:v=>v===0?tx('obojętny'):(v>0?'+':'')+v.toFixed(2),
     get:()=>g().sampler.selfBias??1.0,
     set:v=>{g().sampler.selfBias=Math.max(-1,Math.min(1,v)); layersDirty=true; writeLayerData(false);}});
   regParam({id:`gaz${gi}.decyzja.chceObcych`,label:'Obcy',type:'number',min:-1,max:1,step:0.01,
     unit:'bias',
     limits:{ logical:{min:-1,max:+1}, technical:{min:-10,max:+10},
              note:'-1=terytorialny (odpycham obcych), 0=obojętny, +1=towarzyski (lecę do obcych)' },
-    fmt:v=>v===0?'obojętny':(v>0?'+':'')+v.toFixed(2),
+    fmt:v=>v===0?tx('obojętny'):(v>0?'+':'')+v.toFixed(2),
     get:()=>g().sampler.otherBias??-0.3,
     set:v=>{g().sampler.otherBias=Math.max(-1,Math.min(1,v)); layersDirty=true; writeLayerData(false);}});
   regParam({id:`gaz${gi}.decyzja.chcePustki`,label:'Pustka',type:'number',min:-1,max:1,step:0.01,
     unit:'bias',
     limits:{ logical:{min:-1,max:+1}, technical:{min:-10,max:+10},
              note:'-1=boję się pustki, 0=obojętny, +1=eksplorator (lecę do pustych miejsc)' },
-    fmt:v=>v===0?'obojętny':(v>0?'+':'')+v.toFixed(2),
+    fmt:v=>v===0?tx('obojętny'):(v>0?'+':'')+v.toFixed(2),
     get:()=>g().sampler.emptyBias??0.0,
     set:v=>{g().sampler.emptyBias=Math.max(-1,Math.min(1,v)); layersDirty=true; writeLayerData(false);}});
 
@@ -7550,7 +7552,7 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     unit:'integer',
     limits:{ logical:{min:1,max:16}, technical:{min:1,max:16},
              note:'N kopii drzewa wokół centrum, 360/N rozkład; 1=zwykłe, 2=planaria, 8=oktagram' },
-    fmt:v=>v===1?'pojedyncze':`×${v}`,
+    fmt:v=>v===1?tx('pojedyncze'):`×${v}`,
     get:()=>_ensureTree().copies ?? 1,
     set:v=>{ _ensureTree().copies = Math.max(1, Math.min(16, v|0)); _treeChanged(); }});
   regParam({id:`gaz${gi}.forma.render`,label:'Rysuj',type:'switch',opts:['Owoce','Gałęzie'],
@@ -7627,7 +7629,7 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     unit:'logcap',
     limits:{ logical:{min:1,max:()=>g().particleCount||1}, technical:{min:1,max:()=>g().particleCount||1},
              note:'KUREK: cząstek/klatkę ożywianych z martwych slotów (reborn). LOG-suwak (iter150) — zejdź do 1/kl (strumyk) aż do pojemności (wszystkie/kl). 0/off = przycisk Zakręć. Naprawia iter145 gdzie krok=poj/100 dawał podłogę 1%/kl. Wewn. prob=sztuki/pojemność.' },
-    fmt:v=>{ if(v<=0) return 'jednorazowy'; const cap=g().particleCount||1; return v>=cap ? 'wszystkie/kl' : Math.round(v).toLocaleString()+' cz/kl'; },
+    fmt:v=>{ if(v<=0) return tx('jednorazowy'); const cap=g().particleCount||1; return v>=cap ? tx('wszystkie/kl') : Math.round(v).toLocaleString()+tx(' cz/kl'); },
     get:()=>Math.round(((g().life&&g().life.spawnRate)||0)*(g().particleCount||1)),
     set:v=>{ if(!g().life) applyLifePreset(g(),'rebirth'); const cap=Math.max(1,g().particleCount||1); g().life.spawnRate=Math.max(0,Math.min(1.0, Number(v)/cap)); layersDirty=true; writeLayerData(false); }});
   // ruch.krok (Krok ruchu / stepFraction) WYWALONY (iter043, D1) — scalony z Prędkością w jeden mnożnik.
@@ -12410,7 +12412,7 @@ function drawGasPanel(ui){
     // ── POLSKIHEX — adres+definicja gazu. Całość się nie zmieści → podgląd + Kopiuj/Wklej (schowek). ──
     const _phCode = gazToPolski(gi);
     ui.display('POLSKIHEX', _phCode.slice(0,14)+'… ('+_phCode.length+')', UI_COLORS.dim);
-    const _phAct = ui.buttonGroup([{label:'⧉ Kopiuj'},{label:'⤓ Wklej'}]);
+    const _phAct = ui.buttonGroup([{label:tx('Kopiuj')},{label:tx('Wklej')}]);
     if(_phAct===0){
       const ta=document.createElement('textarea'); ta.value=_phCode; ta.style.position='fixed'; ta.style.opacity='0'; document.body.appendChild(ta); ta.select();
       try{ document.execCommand('copy'); setStatus('POLSKIHEX skopiowany · '+_phCode.length+' liter'); }catch(_){ }
@@ -12506,7 +12508,7 @@ function drawGasPanel(ui){
   }
   if(ui.section('g.life','Cykl życia',UI_COLORS.amanda)){
     // Akcje na górze: Zabij / Renarodziny (Napełnij/Zakręć wywalone iter159 — to metapreset, nie tu)
-    const _lifeAct = ui.buttonGroup([{label:'☠ Zabij'},{label:'↺ Renarodziny'}]);
+    const _lifeAct = ui.buttonGroup([{label:tx('Zabij')},{label:tx('Renarodziny')}]);
     if(_lifeAct===0) killAllParticles();
     else if(_lifeAct===1) resetParticles();
     // Params w kolejności cyklu: narodziny → życie → śmierć → powrót
@@ -12524,7 +12526,7 @@ function drawGasPanel(ui){
 function drawCameraPanel(ui){
   if(!ui.section('cam.grupa', 'Kamera', UI_COLORS.camera)) return;
   const action = ui.buttonGroup([
-    {label: 'Resetuj widok', icon: ICONS.resetwidok}
+    {label: tx('Resetuj widok'), icon: ICONS.resetwidok}
   ]);
   ui.row('kamera.zoom', REG.params['kamera.zoom']);
   ui.row('kamera.panX', REG.params['kamera.panX']);
