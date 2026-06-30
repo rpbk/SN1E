@@ -2266,6 +2266,10 @@ const UI_TEXT = {
     'Dwuklik = śledź, Backspace = wyczyść':'Double-click = track, Backspace = clear','Śledzone':'Tracked',
     'Postaw emiter':'Place emitter','Przestań śledzić':'Stop tracking',
     'Imię':'Name','Indeks':'Index','Warstwa':'Layer','żywa':'alive','limbo':'limbo','Oczekiwanie na dane z GPU…':'Waiting for GPU data…',
+    // iter181: terminal help (7 bitów)
+    'KONSOLA':'CONSOLE','skrypt = ten sam kanał co suwaki':'script = same channel as the sliders','ustaw parametr':'set parameter',
+    'wartość względna':'relative value','odczyt':'read','akcje':'actions','info parametru, wszystkie, manual':'param info, all, manual',
+    'zamyka':'closes','historia':'history','podpowiedź':'hint',
   },
 };
 
@@ -8954,11 +8958,14 @@ const Components = {
       ctx.beginPath(); ctx.roundRect(x, y, 3, h, [r, 0, 0, r]); ctx.fill();
     }
 
-    // Etykieta
+    // Etykieta (iter181: minimalny text-shadow — głębia + czytelność na obu motywach)
     ctx.fillStyle = pal.text || '#111';
     ctx.font = '500 11px ' + UI_FONT;
     ctx.textBaseline = 'alphabetic';
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.22)'; ctx.shadowBlur = 1.5; ctx.shadowOffsetY = 0.5;
     ctx.fillText(String(label || ''), x + 8, y + 16);
+    ctx.restore();
 
     // Chevron prawo
     const chevX = x + w - 18;
@@ -14382,12 +14389,13 @@ function qcRenderLog(){
   // iter111: blok instruktażu na górze logu — co się robi w konsoli (dimmed, theme-aware, bez kropek)
   const help =
     `<div style="color:${pal.dim};opacity:0.8;line-height:1.7;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid ${pal.dim}33;">`
-    + `<span style="color:${pal.accent};font-weight:600;opacity:0.95;">ŚN1E KONSOLA</span> — sterowanie skryptem (ten sam kanał co suwaki UI)<br>`
-    + `<span style="color:${pal.ok}">USTAW</span> GAZ 0 KOLOR #ff0000 &nbsp;&nbsp;ustaw parametr &nbsp;&nbsp;&nbsp; <span style="color:${pal.ok}">USTAW</span> GAZ 0 DNA +1 &nbsp;&nbsp;wartość względna (+ - * / %)<br>`
-    + `<span style="color:${pal.ok}">CZYTAJ</span> GAZ 0 KOLOR &nbsp;&nbsp;odczyt &nbsp;&nbsp;&nbsp; <span style="color:${pal.ok}">DODAJ</span> &nbsp; <span style="color:${pal.ok}">DUPLIKUJ</span> &nbsp; <span style="color:${pal.ok}">USUŃ GAZ</span> 0 &nbsp;&nbsp;gazy<br>`
-    + `<span style="color:${pal.ok}">LOSUJ</span> &nbsp; <span style="color:${pal.ok}">PAUZA</span> &nbsp; <span style="color:${pal.ok}">GRAJ</span> &nbsp; <span style="color:${pal.ok}">PRZEBUDUJ</span> &nbsp;&nbsp;akcje<br>`
-    + `<span style="color:${pal.accent}">?</span> GAZ 0 &nbsp;info parametru &nbsp;&nbsp; <span style="color:${pal.accent}">??</span> wszystkie &nbsp;&nbsp; <span style="color:${pal.accent}">???</span> manual &nbsp;&nbsp; <span style="color:${pal.ok}">WYWOŁAJ BIBLIA</span> 12.3 &nbsp;replay<br>`
-    + `<span style="opacity:0.6;">~ zamyka konsolę &nbsp; ↑↓ historia &nbsp; Tab podpowiedź</span>`
+    + `<span style="color:${pal.accent};font-weight:600;opacity:0.95;">ŚN1E ${tx('KONSOLA')}</span> — ${tx('skrypt = ten sam kanał co suwaki')}<br>`
+    + `<span style="color:${pal.ok}">USTAW</span> GAZ 0 KOLOR #ff0000 &nbsp;&nbsp;${tx('ustaw parametr')}<br>`
+    + `<span style="color:${pal.ok}">USTAW</span> GAZ 0 RUCH +1 &nbsp;&nbsp;${tx('wartość względna')} (+ - * / %)<br>`
+    + `<span style="color:${pal.ok}">CZYTAJ</span> GAZ 0 KOLOR &nbsp;&nbsp;${tx('odczyt')}<br>`
+    + `<span style="color:${pal.ok}">LOSUJ PAUZA GRAJ PRZEBUDUJ</span> &nbsp;&nbsp;${tx('akcje')}<br>`
+    + `<span style="color:${pal.accent}">? ?? ???</span> &nbsp;&nbsp;${tx('info parametru, wszystkie, manual')}<br>`
+    + `<span style="opacity:0.6;">~ ${tx('zamyka')} &nbsp; ↑↓ ${tx('historia')} &nbsp; Tab ${tx('podpowiedź')}</span>`
     + `</div>`;
   qcLog.innerHTML = help + html;
   qcLog.scrollTop = qcLog.scrollHeight;
