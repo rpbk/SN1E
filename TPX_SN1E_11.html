@@ -2254,6 +2254,11 @@ const UI_TEXT = {
     'Koszt / cząstkę':'Cost / particle','Koszt / klatkę':'Cost / frame','Render / klatkę':'Render / frame','Sufit cząstek':'Particle ceiling',
     'Czujniki max':'Sensors max','Budżet GPU':'GPU budget','węzłów':'nodes','cele':'goals','reguły':'rules','mld':'B','mln':'M','tys':'K',
     'Karta':'Card','Pamięć na 1 raz':'Memory at once','Zmieści cząstek':'Fits particles','Wątki naraz':'Threads at once','ukryta przez przeglądarkę':'hidden by browser',
+    // iter178: System + Analityka + UI
+    'Jasny':'Light','Ciemny':'Dark','Ukryj':'Hide','Pokaż':'Show','Tryb edytowany':'Edited theme',
+    'Gaz':'Gas','próbek':'samples','Głos TAK':'Vote yes','Stan':'State','Gra':'Running','Sim cel':'Sim target','Komunikat':'Message',
+    'okno zamknięte':'window closed','czekam na próbki':'waiting for samples','gaz pusty':'gas empty',
+    'Statystyki pojawią się za chwilę':'Stats will appear shortly','Otwórz okno aby liczyć statystyki':'Open window to compute stats',
   },
 };
 
@@ -12823,22 +12828,22 @@ function drawAnalyticsPanel(ui){
   const gasColor = simState.gases[gi]?.color || ui.T.acc;
 
   if(ui.section('ana.gaz', 'Obserwacja gazu', gasColor)){
-    ui.display('Gaz', `Gaz ${gi}`, gasColor);
+    ui.display(tx('Gaz'), `${tx('Gaz')} ${gi}`, gasColor);
     if(!a || a.count === 0){
       const visible = winManager.get('analytics')?.visible;
       const hasParticles = getGasParticleCount(gi) > 0;
-      ui.display('Status', !visible ? 'okno zamknięte' : (hasParticles ? 'czekam na próbki…' : 'gaz pusty (0 cząstek)'));
-      ui.label(visible ? 'Statystyki pojawią się za chwilę' : 'Otwórz okno → panel liczy statystyki');
+      ui.display(tx('Status'), !visible ? tx('okno zamknięte') : (hasParticles ? tx('czekam na próbki') : tx('gaz pusty')));
+      ui.label(visible ? tx('Statystyki pojawią się za chwilę') : tx('Otwórz okno aby liczyć statystyki'));
       return;
     }
-    ui.display('Cząstek', `${getGasParticleCount(gi).toLocaleString()}  ·  ${a.count} próbek`);
+    ui.display(tx('Cząstki'), `${getGasParticleCount(gi).toLocaleString('en-US')}  ${a.count} ${tx('próbek')}`);
     const vr = _voteRatios[gi];
-    if(vr) ui.display('Głos TAK', `${(vr.ratio*100).toFixed(0)}%`);
+    if(vr) ui.display(tx('Głos TAK'), `${(vr.ratio*100).toFixed(0)}%`);
     for(const k of ['energia','wiek','charakter','niepokoj','predkosc','pamiec','glos']){
       const st = a.params[k];
       if(!st) continue;
       const [dmin,dmax] = ANA_RANGES[k] || [0,1];
-      ui.statRow(ANA_LABELS[k] || k, st, dmin, dmax, gasColor);
+      ui.statRow(tx(ANA_LABELS[k] || k), st, dmin, dmax, gasColor);
     }
   }
 }
@@ -12846,15 +12851,15 @@ function drawAnalyticsPanel(ui){
 // ── Panel Debug — live stats ─────────────────────────────────────────
 function drawDebugPanel(ui){
   if(ui.section('dbg.sys', 'System', ui.T.acc)){
-    ui.display('Stan', simState.paused ? 'Pauza' : 'Gra', simState.paused ? UI_COLORS.negative : UI_COLORS.positive);
-    ui.display('Cząstki',   debugStats.particles);
-    ui.display('FPS · ms',  debugStats.fps + ' fps · ' + debugStats.ms + ' ms');
-    ui.display('Sim · cel', simState.paused ? 'pauza' : `${Math.round(debugStats.simFps||0)} / ${debugStats.simTarget||60} fps  ${(debugStats.simFps||0) >= (debugStats.simTarget||60)*0.9 ? '✓ wyrabia' : '⚠ nie wyrabia'}`);
+    ui.display(tx('Stan'), simState.paused ? tx('Pauza') : tx('Gra'), simState.paused ? UI_COLORS.negative : UI_COLORS.positive);
+    ui.display(tx('Cząstki'),   debugStats.particles);
+    ui.display('FPS ms',  debugStats.fps + ' fps  ' + debugStats.ms + ' ms');
+    ui.display(tx('Sim cel'), simState.paused ? tx('pauza') : `${Math.round(debugStats.simFps||0)} / ${debugStats.simTarget||60} fps  ${(debugStats.simFps||0) >= (debugStats.simTarget||60)*0.9 ? '✓ '+tx('wyrabia') : '⚠ '+tx('nie wyrabia')}`);
     ui.display('Seed',      debugStats.seed);
     ui.display('Log Δ',     debugStats.log);
     if(debugStats.status && debugStats.status !== 'booting…'){
       const s = String(debugStats.status);
-      ui.display('Komunikat', s.length > 32 ? s.substring(0,30)+'…' : s);
+      ui.display(tx('Komunikat'), s.length > 32 ? s.substring(0,30)+'…' : s);
     }
   }
 }
