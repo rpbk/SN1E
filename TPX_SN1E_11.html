@@ -1768,7 +1768,6 @@ let _simAccum = 0;        // akumulator dt dla simFps throttle
 let scale=1, panX=0, panY=0, rotation=0, dragMode='none', dragSX=0, dragSY=0, dragEmitGi=-1, dragGoalGi=-1;
 let _dragStartX=0, _dragStartY=0, _dragMoved=false; const DRAG_THRESHOLD=4;   // iter090: próg klik-vs-drag dla uchwytów (klik tylko zaznacza, nie przyciąga)
 let cameraInited=false;
-let showBigSensor=false;
 // iter185: kolejność wg układu sidebara (iter132 grupy). sim/gas zostają na 1/2 (rdzeń), reszta = G1 reszta → G2 → G3.
 const WINDOW_TOGGLE_ORDER = ['sim','gas','export','audio','goals','rules','terminal','analytics','controls','ui'];
 function toggleWindowBySlot(slot){
@@ -1780,21 +1779,14 @@ function toggleWindowBySlot(slot){
   if(win.visible) winManager.bringToFront(id);
   renderUI();
 }
-function openBigSensorWindow(){
-  const win = winManager.get('sensorbig');
+// iter186: podgląd (PREVIEWS: dna/sensor/karta) — toggle okna po id + odśwież render. Klawisze V/D/K.
+function togglePreviewWindow(prevId){
+  const win = winManager.get('prev.'+prevId);
   if(!win) return;
-  win.visible = true;
-  winManager.bringToFront('sensorbig');
-  showBigSensor = true;
-  sensorBigWrap.classList.remove('show'); // legacy DOM popup disabled
+  win.visible = !win.visible;
+  if(win.visible) winManager.bringToFront('prev.'+prevId);
   updateSensorViz();
   renderUI();
-}
-function syncBigSensorWindow(){
-  const win = winManager.get('sensorbig');
-  if(!win) return;
-  showBigSensor = !!win.visible;
-  sensorBigWrap.classList.remove('show'); // legacy DOM popup disabled; canvas is used only as a source
 }
 let activeUiTouchPointers = new Set();
 let lastUiTouchTs = -1;
@@ -2280,7 +2272,7 @@ const UI_TEXT = {
     'Spacja':'Space','pauza gra':'pause play','krok przy pauzie':'step while paused','zmień gaz':'switch gas',
     'Dwuklik':'Double-click','śledź cząstkę':'track particle','przestań śledzić':'stop tracking',
     'konsola':'console','ukryj pokaż HUD':'hide show HUD','fokus':'focus','wstecz':'back',
-    'przebuduj':'rebuild','podgląd sensora':'sensor preview',
+    'przebuduj':'rebuild','podgląd sensora':'sensor preview','podgląd DNA':'DNA preview','podgląd karty':'card preview',
     // iter185: tytuły okien podglądu (· usunięty)
     'Podgląd Dna':'Preview DNA','Podgląd Sensor':'Preview Sensor','Podgląd Karta':'Preview Card',
     // iter185: tytuły okien (drawTitleBar tłumaczy na żywo)
@@ -8242,17 +8234,9 @@ window.addEventListener('keydown', e=>{
   if(k==='f'){ fitToView(); return; }
   if(k==='+' || k==='='){ const r=cvWrap.getBoundingClientRect(); zoomAtClient(r.left+r.width/2, r.top+r.height/2, 1.12); return; }   // iter184: zoom z klawiatury (środek widoku)
   if(k==='-' || k==='_'){ const r=cvWrap.getBoundingClientRect(); zoomAtClient(r.left+r.width/2, r.top+r.height/2, 1/1.12); return; }
-  if(k==='v'){
-    const win = winManager.get('sensorbig');
-    if(win){
-      win.visible = !win.visible;
-      if(win.visible) winManager.bringToFront('sensorbig');
-      syncBigSensorWindow();
-      updateSensorViz();
-      renderUI();
-    }
-    return;
-  }
+  if(k==='v'){ togglePreviewWindow('sensor'); return; }   // iter186: V → podgląd Sensor (było: stub sensorbig)
+  if(k==='d'){ togglePreviewWindow('dna');    return; }   // iter186: D → podgląd DNA
+  if(k==='k'){ togglePreviewWindow('karta');  return; }   // iter186: K → podgląd Karta
   if(k==='h' || k==='H'){ simState.hideHud=!simState.hideHud; applyHudVisibility(); return; }
   if(k==='i' || k==='I'){ e.preventDefault(); _inputDebug=!_inputDebug; return; }  // Bud 1: debug overlay rdzenia interakcji
   if(k===' '){ e.preventDefault(); simState.paused = !simState.paused; return; }
@@ -11321,10 +11305,6 @@ class FloatWin {
     }
     if(isCloseHov && Input.clicked && Input._downButton === 0){
       this.visible = false;
-      if(this.id === 'sensorbig'){
-        showBigSensor = false;
-        sensorBigWrap.classList.remove('show');
-      }
       renderUI();
     }
   }
@@ -12915,6 +12895,8 @@ function drawControlsPanel(ui){
   }
   if(ui.section('ctrl.obs', tx('Obserwacja'), UI_COLORS.controls)){
     ui.display('V',          tx('podgląd sensora'));
+    ui.display('D',          tx('podgląd DNA'));
+    ui.display('K',          tx('podgląd karty'));
     ui.display(tx('Dwuklik'), tx('śledź cząstkę'));
     ui.display('Backspace',  tx('przestań śledzić'));
   }
@@ -13190,19 +13172,7 @@ function ensureWins(){
     collapsed: false
   }));
 
-  winManager.add(new FloatWin({
-    id: 'sensorbig',
-    x: W - 360,
-    y: H - 360,
-    title: tx('Sensor (→ Obserwacja)'),
-    icon: ICONS.czasteczka,
-    color: UI_COLORS.camera,
-    w: LAYOUT.winW,
-    maxH: 380,
-    content: (ui)=>{ ui.display('Przeniesione', 'Obserwacja › Sensor'); },
-    visible: false,
-    collapsed: false
-  }));
+  // iter186: usunięto stub 'sensorbig' (Sensor → Obserwacja) — V toczy teraz prev.sensor (togglePreviewWindow).
 
   // Generyczne okna podglądu — jedno per wpis PREVIEWS (klik miniaturki je otwiera, ostry render).
   PREVIEWS.forEach((prev, i)=>{
@@ -15511,7 +15481,6 @@ function drawCanvasUI(){
     setTimeout(_constrainWins, 100);  // po CSS parse — safe area dostępne
     const gasWin = winManager.get('gas');
     if(gasWin) gasWin.color = simState.gases[selectedLayer].color || UI_COLORS.gas;
-    syncBigSensorWindow();
     _uiWidgetRects.length = 0;       // bufor widżetów — czyść przed renderem (recording zawsze on)
     if(_synthClickAt){               // Bud 6: klawiaturowa aktywacja focusu = syntetyczny klik na 1 klatkę
       _synthSave = { x: Input.x, y: Input.y };
