@@ -2242,6 +2242,8 @@ const UI_TEXT = {
     'Parametry':'Parameters','Więzi':'Bindings','z więziami':'with bindings',
     'Cel':'Goal','Reguła':'Rule','Brak celów':'No goals','Brak reguł':'No rules',
     'Neurony synapsy':'Neurons synapses','brak więzi':'no bindings','Główne':'Main',
+    // iter176: komponent więzi/Maszyna teraz z labeli → audio.glowne brakujące EN
+    'Powiąż':'Link','Ciało':'Body','Czucie':'Sensing','Ruch':'Movement','Życie':'Life','Wagi':'Weights','Pozycja':'Position',
   },
 };
 
@@ -6915,18 +6917,16 @@ function _prettyParamName(id){
   // wildcard gaz* (więzi do wszystkich gazów) → "Gazy"
   if(id.startsWith('gaz*.')){
     const rest = id.slice(5);
-    const a = (typeof _reverseLookup === 'function') ? _reverseLookup(TERM_GAS, rest) : null;
-    return ('Gazy ' + (a || rest.split('.').pop())).replace(/\s*·\s*/g, ' ');
+    const reg2 = REG.params['gaz0.'+rest];
+    const leaf = reg2?.label || rest.split('.').pop();
+    return (tx('Gazy') + ' ' + tx(leaf)).replace(/\s*·\s*/g, ' ');   // iter176: label tłumaczalny, nie alias
   }
   const parts = id.split('.');
   const grp = _groupLabel(parts[0]);
   const reg = REG.params[id];
-  let leaf = null;
-  const gm = id.match(/^gaz\d+\.(.+)$/);
-  if(gm && typeof _reverseLookup === 'function') leaf = _reverseLookup(TERM_GAS, gm[1]);
-  if(!leaf && typeof _reverseLookup === 'function') leaf = _reverseLookup(TERM_GLOBAL, id);
-  if(!leaf) leaf = reg?.label || parts[parts.length - 1];
-  return (grp + ' ' + leaf).replace(/\s*·\s*/g, ' ');
+  // iter176: liść z LABELA (tłumaczalny przez tx), nie z aliasu UPPERCASE — spójne EN w więziach/Maszynie
+  const leaf = reg?.label || parts[parts.length - 1];
+  return (tx(grp) + ' ' + tx(leaf)).replace(/\s*·\s*/g, ' ');
 }
 
 function buildParamTree(mode = 'all', extraFilter = null){
@@ -6955,7 +6955,7 @@ function buildParamTree(mode = 'all', extraFilter = null){
     const parts = id.split('.');
     const g  = parts[0];
     const sub = parts.length >= 3 ? parts[1] : '·';
-    const leafLabel = _alias(id) || reg.label || parts[parts.length - 1];
+    const leafLabel = reg.label || _alias(id) || parts[parts.length - 1];   // iter176: label-first → tx'owalny (spójne EN w drzewie Maszyny)
     if(!root.has(g)) root.set(g, new Map());
     const subMap = root.get(g);
     if(!subMap.has(sub)) subMap.set(sub, []);
