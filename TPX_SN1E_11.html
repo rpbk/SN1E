@@ -1769,7 +1769,8 @@ let scale=1, panX=0, panY=0, rotation=0, dragMode='none', dragSX=0, dragSY=0, dr
 let _dragStartX=0, _dragStartY=0, _dragMoved=false; const DRAG_THRESHOLD=4;   // iter090: próg klik-vs-drag dla uchwytów (klik tylko zaznacza, nie przyciąga)
 let cameraInited=false;
 let showBigSensor=false;
-const WINDOW_TOGGLE_ORDER = ['sim','gas','rules','goals','analytics','audio','terminal','controls','export','ui'];
+// iter185: kolejność wg układu sidebara (iter132 grupy). sim/gas zostają na 1/2 (rdzeń), reszta = G1 reszta → G2 → G3.
+const WINDOW_TOGGLE_ORDER = ['sim','gas','export','audio','goals','rules','terminal','analytics','controls','ui'];
 function toggleWindowBySlot(slot){
   const id = WINDOW_TOGGLE_ORDER[slot-1];
   if(!id) return;
@@ -2280,6 +2281,10 @@ const UI_TEXT = {
     'Dwuklik':'Double-click','śledź cząstkę':'track particle','przestań śledzić':'stop tracking',
     'konsola':'console','ukryj pokaż HUD':'hide show HUD','fokus':'focus','wstecz':'back',
     'przebuduj':'rebuild','podgląd sensora':'sensor preview',
+    // iter185: tytuły okien podglądu (· usunięty)
+    'Podgląd Dna':'Preview DNA','Podgląd Sensor':'Preview Sensor','Podgląd Karta':'Preview Card',
+    // iter185: tytuły okien (drawTitleBar tłumaczy na żywo)
+    'Środowisko':'Environment','Reguły':'Rules','Kod':'Code','Eksporty':'Exports',
   },
 };
 
@@ -8976,14 +8981,11 @@ const Components = {
       ctx.beginPath(); ctx.roundRect(x, y, 3, h, [r, 0, 0, r]); ctx.fill();
     }
 
-    // Etykieta (iter181: minimalny text-shadow — głębia + czytelność na obu motywach)
+    // Etykieta (iter185: bez text-shadow — Rafał chce go tylko na paskach tytułowych okien, nie na podmenu)
     ctx.fillStyle = pal.text || '#111';
     ctx.font = '500 11px ' + UI_FONT;
     ctx.textBaseline = 'alphabetic';
-    ctx.save();
-    ctx.shadowColor = 'rgba(0,0,0,0.22)'; ctx.shadowBlur = 1.5; ctx.shadowOffsetY = 0.5;
     ctx.fillText(String(label || ''), x + 8, y + 16);
-    ctx.restore();
 
     // Chevron prawo
     const chevX = x + w - 18;
@@ -11262,7 +11264,7 @@ class FloatWin {
     ctx.fillStyle = contentColor;
     ctx.font = LAYOUT.fontBold + LAYOUT.fontLg + ' ' + UI_FONT;
     ctx.textAlign = 'left';
-    ctx.fillText(title, textX, y + h * 0.65);
+    ctx.fillText(tx(title), textX, y + h * 0.65);   // iter185: tytuł okna tłumaczony na żywo
     ctx.restore();
 
     const canClose = !String(this.id || '').startsWith('__');
@@ -12923,7 +12925,7 @@ function drawControlsPanel(ui){
     ui.display('Esc',        tx('wstecz'));
   }
   if(ui.section('ctrl.okna', tx('Okna'), UI_COLORS.controls)){
-    const NAMES = ['Środowisko','Gazy','Reguły','Cele','Obserwacja','Audio','Kod','Skróty','Eksporty','UI'];
+    const NAMES = ['Środowisko','Gazy','Eksporty','Audio','Cele','Reguły','Kod','Obserwacja','Skróty','UI'];   // iter185: sync z WINDOW_TOGGLE_ORDER (układ sidebara)
     for(let i = 0; i < WINDOW_TOGGLE_ORDER.length; i++){
       const key = i === 9 ? '0' : String(i+1);
       ui.display(key, tx(NAMES[i] || WINDOW_TOGGLE_ORDER[i]));
@@ -13207,7 +13209,7 @@ function ensureWins(){
     winManager.add(new FloatWin({
       id: 'prev.'+prev.id,
       x: RIGHT_X - 48 - i*28, y: WINDOW_Y + 130 + i*28,
-      title: 'Podgląd · ' + prev.label,
+      title: 'Podgląd ' + prev.label,   // iter185: bez · (interpunkcja); tłumaczone przez tx() w drawTitleBar
       icon: ICONS.czasteczka,
       color: UI_COLORS.camera,
       w: LAYOUT.winW, maxH: 380,
