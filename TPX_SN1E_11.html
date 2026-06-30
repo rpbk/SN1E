@@ -2279,6 +2279,8 @@ const UI_TEXT = {
     'Środowisko':'Environment','Reguły':'Rules','Kod':'Code','Eksporty':'Exports',
     // iter187: karta gazu
     'GAZ':'GAS',
+    // iter188: label DNA na podglądzie
+    'FUNKCJA':'FUNCTION','BITMAPA':'BITMAP','wczytana':'loaded','pusta':'empty',
   },
 };
 
@@ -6700,7 +6702,8 @@ function drawCommonVizInto(canvasEl, size=48){
   });
 }
 // ── Karta gazu (iter030, próbna) — złoty podział, bez labelek, kod polskihex + glify, „jak do gry" ──
-function drawGasCardInto(canvasEl, gi){
+function drawGasCardInto(canvasEl, gi, opts){
+  const bleed = !!(opts && opts.bleed);   // iter188: edge-to-edge w oknie podglądu — bez marginesu/ramy, tint zostaje
   // iter187: KARTA = PEŁNY KOD GAZU. Ciało to cała serializacja POLSKIHEX gazu (~70 liter, do 80)
   // wyłożona na siatce mono w kolorze gazu. „Cały kod gazu tu" (Rafał) — adresuj nie nazywaj do końca.
   // Nagłówek: GAZ <indeks> + masa (cząstki). Rama/tint = kolor gazu. Wszystko czytane z params.
@@ -6711,20 +6714,22 @@ function drawGasCardInto(canvasEl, gi){
   if(!g) return;
   const col = g.color || '#888888';
   const MONO = `ui-monospace,'Courier New',monospace`;
-  const m  = Math.max(2, Math.round(Math.min(W,H)*0.035));
+  const m  = bleed ? 0 : Math.max(2, Math.round(Math.min(W,H)*0.035));
   const x0 = m, y0 = m, cw = W-2*m, ch = H-2*m;
   const S  = Math.min(cw, ch);
-  const r  = Math.max(4, S*0.05);
+  const r  = bleed ? 0 : Math.max(4, S*0.05);
   const padX = S*0.07;
   const innerW = cw - 2*padX;
 
   // tło ciemne + tint koloru + ramka koloru
   ctx.fillStyle = '#0d0d11';
   ctx.beginPath(); ctx.roundRect(x0,y0,cw,ch,r); ctx.fill();
-  ctx.save(); ctx.globalAlpha = 0.10; ctx.fillStyle = col;
+  ctx.save(); ctx.globalAlpha = bleed ? 0.13 : 0.10; ctx.fillStyle = col;
   ctx.beginPath(); ctx.roundRect(x0,y0,cw,ch,r); ctx.fill(); ctx.restore();
-  ctx.strokeStyle = col; ctx.lineWidth = Math.max(1, S*0.012);
-  ctx.beginPath(); ctx.roundRect(x0+0.75,y0+0.75,cw-1.5,ch-1.5,r); ctx.stroke();
+  if(!bleed){
+    ctx.strokeStyle = col; ctx.lineWidth = Math.max(1, S*0.012);
+    ctx.beginPath(); ctx.roundRect(x0+0.75,y0+0.75,cw-1.5,ch-1.5,r); ctx.stroke();
+  }
 
   // — NAGŁÓWEK: GAZ <indeks> ———— ◆ masa —
   const cnt = getGasParticleCount(gi);
@@ -6760,6 +6765,36 @@ function drawGasCardInto(canvasEl, gi){
   }
   ctx.textAlign='left'; ctx.textBaseline='alphabetic';
 }
+
+// iter188: label DNA na podglądzie — „co to za DNA" tekstem, z params (OPMAP/Funkcja/Bitmapa). Tylko duży podgląd.
+function drawDnaLabelInto(canvasEl, gi){
+  const g = simState.gases[gi]; if(!g) return;
+  const ctx = canvasEl.getContext('2d');
+  const W = canvasEl.width, H = canvasEl.height;
+  const src = g.field?.source ?? 0;
+  const bits = g.field?.bits | 0;
+  let head, detail;
+  if(src===1){ head='FUNKCJA'; detail = String(g.field?.fnExpr || ''); }
+  else if(src===2){ head='BITMAPA'; detail = dnaSlotFilled[gi] ? tx('wczytana') : tx('pusta'); }
+  else { head='OPMAP';
+    const op = (typeof DNA_OPTIONS!=='undefined' && DNA_OPTIONS[g.field?.dna|0]) ? DNA_OPTIONS[g.field.dna|0].lbl : ('#'+(g.field?.dna|0));
+    detail = op + '   ' + bits + ' bit'; }
+  const MONO = `ui-monospace,'Courier New',monospace`;
+  const fs = Math.max(9, Math.round(W*0.045));
+  const pad = Math.round(W*0.035);
+  const barH = Math.round(fs*2.4);
+  ctx.save();
+  ctx.fillStyle = 'rgba(8,8,12,0.60)';
+  ctx.fillRect(0, H-barH, W, barH);
+  ctx.textBaseline='alphabetic'; ctx.textAlign='left';
+  ctx.font = `bold ${fs}px ${MONO}`;
+  ctx.fillStyle = 'rgba(150,200,255,0.95)';
+  ctx.fillText(tx(head), pad, H-barH + fs*1.0);
+  ctx.font = `${fs}px ${MONO}`;
+  ctx.fillStyle = 'rgba(232,232,242,0.92)';
+  ctx.fillText(detail, pad, H-barH + fs*2.05);
+  ctx.restore();
+}
 // getBrownPresetOrders WYCIĘTE (iter045, D4) — Brown-kolonia sortuje drzewo po emiterze w updateBrownSensors.
 
 
@@ -6770,9 +6805,9 @@ let _probkaDebounce = null;
 // Każda miniaturka = wpis {id,label,draw(cv)}. Klik → własne okno 'prev.<id>' renderujące podgląd
 // DUŻY i OSTRO (draw do canvasa w rozmiarze okna, nie upscale miniaturki). Throttle co 6 klatek.
 const PREVIEWS = [
-  { id:'dna',    label:'Dna',     draw:(cv)=>drawDnaVizInto(cv, selectedLayer, cv.width) },
+  { id:'dna',    label:'Dna',     draw:(cv)=>{ drawDnaVizInto(cv, selectedLayer, cv.width); drawDnaLabelInto(cv, selectedLayer); } },   // iter188: + label co to za DNA
   { id:'sensor', label:'Sensor',  draw:(cv)=>drawSensorVizInto(cv, selectedLayer, cv.width) },
-  { id:'karta',  label:'Karta',   draw:(cv)=>drawGasCardInto(cv, selectedLayer) },
+  { id:'karta',  label:'Karta',   draw:(cv)=>drawGasCardInto(cv, selectedLayer, {bleed:true}) },   // iter188: duży podgląd edge-to-edge
 ];
 function getPreview(id){ return PREVIEWS.find(p=>p.id===id); }
 function makeBigPreviewContent(id){
