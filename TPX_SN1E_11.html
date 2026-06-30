@@ -7959,7 +7959,13 @@ regParam({id:'ui.tryb.jezyk', label:'Język', type:'list', opts:['PL','EN'],
   unit:'list',
   limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'język interfejsu; PL=natywny, EN=tłumaczenie przez tx()' },
   get:()=>langState.lang==='en'?1:0,
-  set:v=>{ langState.lang=v?'en':'pl'; renderUI(); }});
+  set:v=>{ langState.lang=v?'en':'pl'; renderUI();
+    // iter183: konsola żyje — odśwież log (help→aktualny język) i wyczyść input po zmianie języka
+    if(typeof quakeConsole!=='undefined' && quakeConsole && quakeConsole.style.display==='flex'){
+      if(typeof qcInput!=='undefined' && qcInput){ qcInput.value=''; _qcHistoryIdx=-1; }
+      if(typeof qcRenderLog==='function') qcRenderLog();
+    }
+  }});
 regParam({id:'ui.tryb.fontMono', label:'Font mono', type:'list', opts:['Wył','Mono'],
   unit:'list',
   limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'przebija TYLKO rodzinę fontu UI na monospace (ui-monospace); nic więcej' },
