@@ -2273,6 +2273,13 @@ const UI_TEXT = {
     // iter182: PPM (context menu)
     'Kopiuj alias':'Copy alias','Kopiuj ID':'Copy ID','Kopiuj komendę':'Copy command','Pokaż info w konsoli':'Show info in console','Otwórz konsolę z parametrem':'Open console with parameter',
     'Schowaj interfejs':'Hide interface','Pokaż interfejs':'Show interface',
+    // iter184: Skróty klawiszowe (przebudowa Narzędzi)
+    'Skróty klawiszowe':'Keyboard shortcuts','Kamera':'Camera','Nawigacja':'Navigation',
+    'przesuń widok':'pan view','przybliż oddal':'zoom','obróć':'rotate','dopasuj':'fit',
+    'Spacja':'Space','pauza gra':'pause play','krok przy pauzie':'step while paused','zmień gaz':'switch gas',
+    'Dwuklik':'Double-click','śledź cząstkę':'track particle','przestań śledzić':'stop tracking',
+    'konsola':'console','ukryj pokaż HUD':'hide show HUD','fokus':'focus','wstecz':'back',
+    'przebuduj':'rebuild','podgląd sensora':'sensor preview',
   },
 };
 
@@ -8228,6 +8235,8 @@ window.addEventListener('keydown', e=>{
   if(k==='q'){ rotation-=Math.PI/16; applyTransform(); return; }
   if(k==='e'){ rotation+=Math.PI/16; applyTransform(); return; }
   if(k==='f'){ fitToView(); return; }
+  if(k==='+' || k==='='){ const r=cvWrap.getBoundingClientRect(); zoomAtClient(r.left+r.width/2, r.top+r.height/2, 1.12); return; }   // iter184: zoom z klawiatury (środek widoku)
+  if(k==='-' || k==='_'){ const r=cvWrap.getBoundingClientRect(); zoomAtClient(r.left+r.width/2, r.top+r.height/2, 1/1.12); return; }
   if(k==='v'){
     const win = winManager.get('sensorbig');
     if(win){
@@ -12887,27 +12896,34 @@ function drawDebugPanel(ui){
 }
 
 function drawControlsPanel(ui){
-  if(ui.section('ctrl.widok', 'Widok', UI_COLORS.controls)){
-    ui.display('MMB drag',  tx('pan widoku'));
-    ui.display('Scroll',    tx('zoom'));
-    ui.display('Q / E',     tx('obróć'));
-    ui.display('F',         tx('fit do ekranu'));
-    ui.display('H',         tx('schowaj/pokaż HUD'));
-    ui.display('V',         tx('podgląd sensora'));
+  // iter184: ściągawka skrótów — przebudowa. Realne klawisze z keydown (8208), 5 grup noetycznych,
+  // PL+EN, opisy krótkie bez interpunkcji. Słowa-klawisze (Spacja/Dwuklik) tx-owane; glify uniwersalne.
+  if(ui.section('ctrl.kamera', tx('Kamera'), UI_COLORS.controls)){
+    ui.display('MMB',        tx('przesuń widok'));
+    ui.display('Scroll + -', tx('przybliż oddal'));
+    ui.display('Q E',        tx('obróć'));
+    ui.display('F',          tx('dopasuj'));
   }
-  if(ui.section('ctrl.sym', 'Symulacja', UI_COLORS.controls)){
-    ui.display('Spacja',    tx('pauza / gra'));
-    ui.display('. (kropka)',tx('krok x1 (gdy pauza)'));
-    ui.display('C',         tx('wyczyść ślad'));
-    ui.display('R',         tx('przebuduj'));
-    ui.display('[ / ]',     tx('zmień gaz'));
+  if(ui.section('ctrl.sym', tx('Symulacja'), UI_COLORS.controls)){
+    ui.display(tx('Spacja'), tx('pauza gra'));
+    ui.display('.',          tx('krok przy pauzie'));
+    ui.display('R',          tx('przebuduj'));
+    ui.display('C',          tx('wyczyść ślad'));
+    ui.display('[ ]',        tx('zmień gaz'));
   }
-  if(ui.section('ctrl.czastki', 'Cząstki', UI_COLORS.controls)){
-    ui.display('Dwuklik',   tx('śledź cząstkę'));
-    ui.display('Backspace', tx('wyczyść śledzenie'));
+  if(ui.section('ctrl.obs', tx('Obserwacja'), UI_COLORS.controls)){
+    ui.display('V',          tx('podgląd sensora'));
+    ui.display(tx('Dwuklik'), tx('śledź cząstkę'));
+    ui.display('Backspace',  tx('przestań śledzić'));
   }
-  if(ui.section('ctrl.okna', 'Okna', UI_COLORS.controls)){
-    const NAMES = ['Środowisko','Gazy','Reguły','Cele','Obserwacja','Audio','Kod','Narzędzia','Eksporty','UI'];
+  if(ui.section('ctrl.nav', tx('Nawigacja'), UI_COLORS.controls)){
+    ui.display('~',          tx('konsola'));
+    ui.display('H',          tx('ukryj pokaż HUD'));
+    ui.display('Tab ↑ ↓',    tx('fokus'));
+    ui.display('Esc',        tx('wstecz'));
+  }
+  if(ui.section('ctrl.okna', tx('Okna'), UI_COLORS.controls)){
+    const NAMES = ['Środowisko','Gazy','Reguły','Cele','Obserwacja','Audio','Kod','Skróty','Eksporty','UI'];
     for(let i = 0; i < WINDOW_TOGGLE_ORDER.length; i++){
       const key = i === 9 ? '0' : String(i+1);
       ui.display(key, tx(NAMES[i] || WINDOW_TOGGLE_ORDER[i]));
@@ -13163,7 +13179,7 @@ function ensureWins(){
     id: 'controls',
     x: 390,
     y: 345,
-    title: tx('Narzędzia'),
+    title: tx('Skróty klawiszowe'),
     icon: ICONS.sterowanie,
     color: UI_COLORS.controls,
     w: LAYOUT.winW,
