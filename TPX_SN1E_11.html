@@ -247,9 +247,9 @@ const RULE_PARAMS = [
 ];
 const RULE_OPS = ['>', '<', '>=', '<=', '==', '!='];   // wgsl idx = pozycja
 const RULE_ACTIONS = [
-  {id:'brak',     wgsl:0, label:'— brak —',   terminal:false, needsParam:false, needsVal:false, needsTarget:false},
+  {id:'brak',     wgsl:0, label:'Brak',        terminal:false, needsParam:false, needsVal:false, needsTarget:false},
   {id:'zabij',    wgsl:1, label:'Zabij',       terminal:true,  needsParam:false, needsVal:false, needsTarget:false},
-  {id:'migruj',   wgsl:2, label:'Migruj→gaz',  terminal:true,  needsParam:false, needsVal:false, needsTarget:true},
+  {id:'migruj',   wgsl:2, label:'Migruj',       terminal:true,  needsParam:false, needsVal:false, needsTarget:true},
   {id:'respawn',  wgsl:3, label:'Respawn',     terminal:true,  needsParam:false, needsVal:false, needsTarget:false},
   {id:'teleport', wgsl:4, label:'Teleport',    terminal:true,  needsParam:false, needsVal:false, needsTarget:true},
   {id:'ustaw',    wgsl:5, label:'Ustaw param', terminal:false, needsParam:true,  needsVal:true,  needsTarget:false},
@@ -2221,6 +2221,17 @@ const UI_TEXT = {
     'Zabij':'Kill','Kopiuj':'Copy','Wklej':'Paste',
     'Owoce':'Fruits','Gałęzie':'Branches','Karta':'Card',
     'obojętny':'neutral','pojedyncze':'single','jednorazowy':'one-time','wszystkie/kl':'all/fr',' cz/kl':' p/fr',
+    // iter173: sekcje pozostałych menu + wartości reguł (EN)
+    'Pozycja celu':'Goal position','Wagi gazów':'Gas weights','Warunek':'Condition',
+    'Obserwacja cząstki':'Particle observation','Tożsamość cząstki':'Particle identity','Życie cząstki':'Particle life','Ślad cząstki':'Particle trail',
+    'Obserwacja gazu':'Gas observation','System':'System','Widok':'View','Okna':'Windows',
+    'Więzi general':'General bindings','Oscylator':'Oscillator','Maszyna bitowa':'Bit machine','Fale Amandy':'Amanda waves','Więzi fal':'Wave bindings',
+    'Odtwarzacz':'Player','Audiowięzi':'Audio bindings','Mikrofon':'Mic','Przegląd':'Overview','Kalkulator kosztu':'Cost calculator','Limity karty':'Card limits',
+    'Biblia':'Bible','Wideo':'Video','Dane':'Data','Snapshot POLSKIHEX':'Snapshot POLSKIHEX',
+    // wartości reguł
+    'Wiek':'Age','Pamięć':'Memory','Niepokój':'Anxiety','Głos':'Vote','Życie':'Life','Znacznik':'Marker',
+    'Brak':'None','Migruj':'Migrate','Respawn':'Respawn','Teleport':'Teleport','Ustaw param':'Set param','Dodaj param':'Add param','Mnóż param':'Multiply param','Głosuj':'Vote',
+    'Najbliższy cel':'Nearest goal','Głosuj NIE':'Vote no','Głosuj TAK':'Vote yes','Zmień głos':'Flip vote','Losuj głos':'Random vote',
   },
 };
 
@@ -12231,7 +12242,7 @@ function drawExportPanel(ui){
     }
   }
 
-  if(ui.section('exp.grp.stan', 'Snapshot (POLSKIHEX)', UI_COLORS.dim)){
+  if(ui.section('exp.grp.stan', 'Snapshot POLSKIHEX', UI_COLORS.dim)){
     ui.label && ui.label('Zapis pełnego stanu ŚN1E jako POLSKIHEX — wkrótce');
   }
 }
@@ -12848,7 +12859,7 @@ function drawControlsPanel(ui){
     ui.display('Dwuklik',   tx('śledź cząstkę'));
     ui.display('Backspace', tx('wyczyść śledzenie'));
   }
-  if(ui.section('ctrl.okna', 'Okna (1–0)', UI_COLORS.controls)){
+  if(ui.section('ctrl.okna', 'Okna', UI_COLORS.controls)){
     const NAMES = ['Środowisko','Gazy','Reguły','Cele','Obserwacja','Audio','Kod','Narzędzia','Eksporty','UI'];
     for(let i = 0; i < WINDOW_TOGGLE_ORDER.length; i++){
       const key = i === 9 ? '0' : String(i+1);
@@ -13332,7 +13343,7 @@ function drawMaszynaPanel(ui){
   };
 
   // ── Sekcja więzi general (wolnostojące) — twórz/usuń dynamicznie (sedno first-class) ──
-  if(ui.section('masz.general', '✛ Więzi general', UI_COLORS.acc)){
+  if(ui.section('masz.general', 'Więzi general', UI_COLORS.acc)){
     const gens = bindings.filter(b => b.ctx === 'general');
     if(!gens.length) ui.label('  (brak — „+ nowa więź" tworzy wolnostojącą)');
     for(const w of gens){
