@@ -2238,6 +2238,10 @@ const UI_TEXT = {
     'Usuń plik':'Remove file','Załaduj':'Load','Master plik':'Master file','Wpisów':'Entries',
     'Lokalna':'Local','Bufor':'Buffer','Globalna':'Global','Operacja':'Operation',
     'neutralny':'neutral',' gaz':' gas','pusta':'empty','wył.':'off',
+    // iter175: Maszyna + listy
+    'Parametry':'Parameters','Więzi':'Bindings','z więziami':'with bindings',
+    'Cel':'Goal','Reguła':'Rule','Brak celów':'No goals','Brak reguł':'No rules',
+    'Neurony synapsy':'Neurons synapses','brak więzi':'no bindings','Główne':'Main',
   },
 };
 
@@ -11117,7 +11121,7 @@ function drawBibliaPanel(ui){
   }
 
   const all = bibliaLog._allEntries();
-  ui.display('Wpisów', all.length, UI_COLORS.dim);
+  ui.display(tx('Wpisów'), all.length, UI_COLORS.dim);
 
   // codeView 16 linii: addr "klatka.sub" → {frame, idx}
   const lines = all.map(e => {
@@ -12680,14 +12684,14 @@ function drawGoalsPanel(ui){
     return;
   }
 
-  if(goals.length === 0){ ui.display('Brak celów', ''); return; }
+  if(goals.length === 0){ ui.display(tx('Brak celów'), ''); return; }
 
   // Lista celów — reuse komponentu listy (jak Gazy): wybór → grupy params niżej (iter056)
   const n = goals.length;
   const goalRows = goals.map((gl,i)=>{
     const dots = [];
     for(let l=0; l<simState.layerCount; l++){ if((gl.w && gl.w[l]) ? gl.w[l] !== 0 : false) dots.push(simState.gases[l]?.color || '#888'); }
-    return { label:'CEL '+i, dots, value: dots.length ? dots.length+tx(' gaz') : tx('neutralny') };
+    return { label:tx('Cel')+' '+i, dots, value: dots.length ? dots.length+tx(' gaz') : tx('neutralny') };
   });
   const _glRes = ui.list(goalRows, { selected: selectedGoal });
   if(_glRes.sel != null) selectedGoal = _glRes.sel;
@@ -12742,7 +12746,7 @@ function drawRulesPanel(ui){
     return;
   }
 
-  if(simState.ruleCount === 0){ ui.display('Brak reguł', ''); return; }
+  if(simState.ruleCount === 0){ ui.display(tx('Brak reguł'), ''); return; }
 
   // Lista widocznych reguł — reuse ui.list (kropki = maska gazów stosujących regułę)
   const n = simState.ruleCount;
@@ -12751,7 +12755,7 @@ function drawRulesPanel(ui){
     const live = r.on && r.action > 0;
     const dots = [];
     for(let l=0; l<simState.layerCount; l++){ if(r.gases & (1<<l)) dots.push(simState.gases[l]?.color || '#888'); }
-    return { label:'R'+i, dots, value: live && act ? tx(act.label) : (r.on ? tx('pusta') : tx('wył.')) };
+    return { label:tx('Reguła')+' '+i, dots, value: live && act ? tx(act.label) : (r.on ? tx('pusta') : tx('wył.')) };
   });
   const _rRes = ui.list(ruleRows, { selected: selectedRule, rowH: 28 });
   if(_rRes.sel != null) selectedRule = _rRes.sel;
@@ -13305,7 +13309,7 @@ function drawMaszynaPanel(ui){
   if(act === 2) f.tylkoWiezi = !f.tylkoWiezi;
 
   const bindMap = _bindingsByParam();   // zawsze — do liczników i filtra
-  ui.display('Neurony · synapsy', Object.keys(REG.params).length + ' · ' + (typeof bindings!=='undefined' ? bindings.length : '?'));
+  ui.display(tx('Neurony synapsy'), Object.keys(REG.params).length + ' ' + (typeof bindings!=='undefined' ? bindings.length : '?'));
   let _wkey = 0;
 
   const hasBind = (leaf) => (bindMap.get(leaf.id)?.length || 0) > 0;
@@ -13351,7 +13355,7 @@ function drawMaszynaPanel(ui){
   // ── Sekcja więzi general (wolnostojące) — twórz/usuń dynamicznie (sedno first-class) ──
   if(ui.section('masz.general', 'Więzi general', UI_COLORS.acc)){
     const gens = bindings.filter(b => b.ctx === 'general');
-    if(!gens.length) ui.label('  (brak — „+ nowa więź" tworzy wolnostojącą)');
+    if(!gens.length) ui.label('  ('+tx('brak więzi')+')');
     for(const w of gens){
       // general = BEZ filtra: dowolny param jako wejście I wyjście (surowa więź, fundament node-editora 1.2).
       // Filtry per-kontekst zostają tam, gdzie więzi są kuratorowane (panele audio/mic/rac, więzi pod paramem).
