@@ -2270,6 +2270,9 @@ const UI_TEXT = {
     'KONSOLA':'CONSOLE','skrypt = ten sam kanał co suwaki':'script = same channel as the sliders','ustaw parametr':'set parameter',
     'wartość względna':'relative value','odczyt':'read','akcje':'actions','info parametru, wszystkie, manual':'param info, all, manual',
     'zamyka':'closes','historia':'history','podpowiedź':'hint',
+    // iter182: PPM (context menu)
+    'Kopiuj alias':'Copy alias','Kopiuj ID':'Copy ID','Kopiuj komendę':'Copy command','Pokaż info w konsoli':'Show info in console','Otwórz konsolę z parametrem':'Open console with parameter',
+    'Schowaj interfejs':'Hide interface','Pokaż interfejs':'Show interface',
   },
 };
 
@@ -9011,25 +9014,25 @@ const _contextMenu = {
     const dark = themeState && themeState.dark;
     div.style.cssText = `
       position:fixed; left:${x}px; top:${y}px;
-      background:${dark ? BRAND.bgDark + 'F5' : BRAND.bgLight + 'FA'};
-      border:1px solid ${dark ? BRAND.borderDark : BRAND.borderLight};
+      background:${UI_COLORS.paperSolid || UI_COLORS.paper};
+      border:1px solid ${UI_COLORS.line};
       border-radius:6px;
       box-shadow:0 4px 16px rgba(0,0,0,0.3);
       font-family:'Inter',system-ui,sans-serif; font-size:12px;
-      color:${dark ? BRAND.textDark : BRAND.textLight};
+      color:${UI_COLORS.text};
       z-index:100000; min-width:180px; padding:4px 0;
       user-select:none;
     `;
     for(const item of items){
       if(item === '---'){
         const sep = document.createElement('div');
-        sep.style.cssText = `height:1px; background:${dark ? BRAND.borderDark : BRAND.borderLight}; margin:4px 0;`;
+        sep.style.cssText = `height:1px; background:${UI_COLORS.line}; margin:4px 0;`;
         div.appendChild(sep);
         continue;
       }
       const row = document.createElement('div');
       row.style.cssText = `padding:6px 14px; cursor:pointer; display:flex; justify-content:space-between; gap:14px;`;
-      row.innerHTML = `<span>${item.label}</span><span style="color:${BRAND.ghost}; font-size:10px;">${item.hint || ''}</span>`;
+      row.innerHTML = `<span>${item.label}</span><span style="color:${UI_COLORS.dim}; font-size:10px;">${item.hint || ''}</span>`;
       row.addEventListener('mouseenter', ()=>{ row.style.background = dark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.05)'; });
       row.addEventListener('mouseleave', ()=>{ row.style.background = 'transparent'; });
       row.addEventListener('click', ()=>{
@@ -9102,7 +9105,7 @@ function _openParamContextMenu(paramId, x, y){
         if(typeof qcOpen === 'function'){ qcOpen(); }
         if(typeof qcInput !== 'undefined' && qcInput){
           qcInput.value = '?' + (alias !== paramId ? alias : paramId);
-          setTimeout(()=>qcInput.focus(), 50);
+          setTimeout(()=>{ qcInput.focus(); qcInput.setSelectionRange(qcInput.value.length, qcInput.value.length); }, 50);
         }
       }},
     { label: tx('Otwórz konsolę z parametrem'), hint: 'USTAW',
@@ -9111,7 +9114,7 @@ function _openParamContextMenu(paramId, x, y){
         if(typeof qcInput !== 'undefined' && qcInput){
           const v = p.get?.();
           qcInput.value = `USTAW ${cmdPath} ${v ?? ''}`.trim() + ' ';
-          setTimeout(()=>qcInput.focus(), 50);
+          setTimeout(()=>{ qcInput.focus(); qcInput.setSelectionRange(qcInput.value.length, qcInput.value.length); }, 50);   // iter182: karetka na końcu
         }
       }},
   ];
@@ -14443,6 +14446,7 @@ function qcApplySuggest(idx){
 
 function qcOpen(){
   if(termState) termState.inputFocused = false;
+  qcInput.value = '';   // iter182: czyść linię input przy otwarciu (PPM ustawia wartość PO qcOpen)
   // Theme sync — read current app theme and adjust console colors
   qcApplyTheme();
   quakeConsole.style.display = 'flex';
