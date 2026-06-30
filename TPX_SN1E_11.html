@@ -1798,10 +1798,7 @@ function syncBigSensorWindow(){
 let activeUiTouchPointers = new Set();
 let lastUiTouchTs = -1;
 
-const simData = new Float32Array(48);   // iter070: Antybabajaga 36-43; iter168: pole prędkości 44-47 (readK,writeStr,decay,pad) = 192B (12×16)
-// ── POLE PRĘDKOŚCI (iter168) — siatka stała 512², niezależna od simRes (zero rebuildów) ──
-const VEL_GRID = 512;
-let velGridBuffer = null, velDecayPipeline = null, velDecayBindGroup = null;
+const simData = new Float32Array(44);   // iter070: Antybabajaga sloty 36-43 (on,x,y,r,soft,opacity,shape,pad) = 176B (11×16)
 const LAYER_FLOATS = 56;  // +treeForm2 vec4f (52-55): pełny zestaw param drzewa (jedno źródło)
 const layerData = new Float32Array(MAX_LAYERS * LAYER_FLOATS);
 const presetsData = new Uint32Array(MAX_PRESETS * 4);
@@ -2205,6 +2202,13 @@ const UI_TEXT = {
     'Język':'Language','Font mono':'Mono font','Kontrast':'Contrast','Saturacja':'Saturation','Jasność':'Lightness',
     'Klatka':'Frame','Emitery':'Emitters','Drzewo sensora':'Sensor tree','Granice świata':'World boundaries',
     'Cele':'Goals','Ślady obserw.':'Observed trails',
+    // === iter169: Symulator — przegrupowanie + nazwy + wartości (bez interpunkcji) ===
+    'Tło':'Background','Gumka':'Eraser','Render':'Render','Projekcja':'Projection',
+    'Granica zewnętrzna':'Outer boundary','Granica wewnętrzna':'Inner boundary','Promień wewnętrzny':'Inner radius',
+    'Rozdzielczość':'Resolution','Rozdzielczość DNA':'DNA resolution',
+    'Przód':'Forward','Wstecz':'Reverse','Prostokąt':'Rectangle','Koło':'Circle',
+    'Odbicie':'Bounce','Ściana':'Wall','Śmierć':'Death','Tłumienie':'Damping','Brak':'None','Wrap same':'Wrap same','Wrap flip':'Wrap flip',
+    'Energia':'Energy','Trail':'Trail','Charakter':'Character','Teren':'Terrain',
   },
 };
 
@@ -4651,10 +4655,6 @@ function writeSimData(dt=1/60){
   simData[41] = clamp(_ab?.opacity  ?? 1.0, 0, 1);
   simData[42] = (_ab?.shape ?? 0) | 0;
   simData[43] = particleDispatchDims().strideX;   // 2D dispatch: i = gid.y*strideX + gid.x (iter123)
-  simData[44] = Math.max(0, simState.velReadK ?? 0.0);          // pole prędkości (iter168)
-  simData[45] = Math.max(0, simState.velWriteStr ?? 1.0);
-  simData[46] = clamp(simState.velDecay ?? 0.9, 0.0, 0.999);
-  simData[47] = 0.0;
   // update canvas bg
   const a = simState.bgAlpha ?? 1.0;
   cvWrap.style.background = a < 0.01 ? 'transparent'
@@ -4710,10 +4710,6 @@ struct SimParams {
   antybabaOp   : f32,     // slot 41 — krycie wypełnienia 0..1 (iter070)
   antybabaShape: f32,     // slot 42 — kształt: 0=koło 1=kwadrat 2=romb (iter070)
   dispatchStrideX : f32,  // slot 43 — szerokość siatki dispatcha w X = gx*WORKGROUP (2D dispatch, iter123; był antybabaPad)
-  velReadK   : f32,       // slot 44 — pole prędkości: siła odczytu/advekcji (iter168; 0=off)
-  velWriteStr: f32,       // slot 45 — siła zapisu (depozyt prędkości do pola)
-  velDecay   : f32,       // slot 46 — zanik pola prędkości / klatkę (lepkość)
-  _velPad    : f32,       // slot 47 — wyrównanie do 16B (48 f32 = 192B)
 };`;
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -5260,7 +5256,6 @@ struct SensorSample { dist:f32, angle:f32, relative:f32, nodeDepth:f32, };  // n
 @group(0) @binding(8) var<storage, read> goalPos : array<vec4f>;        // MAX_GOALS × (x,y,_,_)
 @group(0) @binding(9) var<storage, read> goalWeights : array<f32>;      // MAX_GOALS × MAX_LAYERS
 @group(0) @binding(10) var<storage, read> rules : array<vec4f>;         // MAX_LAYERS × RULES_PER_GAS × 2 vec4f
-@group(0) @binding(6) var<storage, read_write> velGrid : array<atomic<i32>>;   // iter168 pole prędkości: VEL_GRID² × (Σvx,Σvy,licznik) fixed-point ×1024
 @group(0) @binding(11) var dnaArrayTex : texture_2d_array<f32>;          // per-gaz pole (funkcja/bitmapa)
 ${SHARED_WGSL}
 // Sumaryczny wektor "ciągnięcia do celów" dla cząstki danego gazu, w world space.
@@ -5527,28 +5522,6 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
     } else {
       p.anxiety = mix(p.anxiety, 0.0, 0.02);
     }
-  }
-
-  // ── POLE PRĘDKOŚCI (iter168, compute-atomic) — advekcja przez wspólne pole ──
-  // GATHER: średnia prędkość ośrodka (suma/licznik, fantom +1 na zero). SPLAT: wlej swoją prędkość.
-  // Skala fixed-point 1024 skraca się w dzieleniu. Gather czyta pole po velDecay (lekki self-race tolerowany).
-  // Bramka: readK=0 (domyślne) → cały blok pominięty = zero atomików, zero kosztu, zero zmiany zachowania.
-  if(sim.velReadK > 0.0001){
-    let _vg = ${VEL_GRID}u;
-    let _vc = vec2u(clamp(p.pos, vec2f(0.0), vec2f(0.99999)) * f32(_vg));
-    let _vi = (_vc.y * _vg + _vc.x) * 3u;
-    let _sx = f32(atomicLoad(&velGrid[_vi + 0u]));
-    let _sy = f32(atomicLoad(&velGrid[_vi + 1u]));
-    let _cn = f32(atomicLoad(&velGrid[_vi + 2u]));
-    let _vmed = vec2f(_sx, _sy) / (_cn + 1024.0);   // fantom: +1 licznika (=1024 w skali)
-    let _k = sim.velReadK;
-    if(_k > 0.0001){
-      p.pos = vec2f(wrap01(p.pos.x + _vmed.x * _k), wrapA(p.pos.y + _vmed.y * _k, worldA()));
-      p.vel = mix(p.vel, _vmed, _k * 0.5);
-    }
-    atomicAdd(&velGrid[_vi + 0u], i32(p.vel.x * sim.velWriteStr * 1024.0));
-    atomicAdd(&velGrid[_vi + 1u], i32(p.vel.y * sim.velWriteStr * 1024.0));
-    atomicAdd(&velGrid[_vi + 2u], 1024);
   }
   }  // koniec „tylko ŻYWA liczy" — limbo bezwładne (iter156)
 
@@ -7076,19 +7049,9 @@ regParam({id:'swiat.obraz.zanikSladu',label:'Zanikanie śladu',type:'number',min
   unit:'integer',
   limits:{ logical:{min:0,max:120}, technical:{min:0,max:255},
            note:'tempo zanikania trail bufora; 0=trwałe, 255=instant fade; ~30-60 daje "akwarela"' },
-  fmt:v=>saneDecay(v)+' · '+(saneDecay(v)/255).toFixed(3),get:()=>simState.blurDecay,set:v=>{simState.blurDecay=saneDecay(v);}});
-// ── POLE PRĘDKOŚCI (iter168) — eksperyment advekcji przez wspólne pole (grid-side) ──
-regParam({id:'swiat.fizyka.pedOdczyt',label:'Pęd · odczyt',type:'number',min:0,max:2,step:0.01,
-  limits:{logical:{min:0,max:1},technical:{min:0,max:4},note:'pole prędkości: siła advekcji — ile prędkość ośrodka niesie cząstkę. 0=off (zero zmiany). Podkręć, by zobaczyć nurt (iter168)'},
-  get:()=>simState.velReadK ?? 0,set:v=>{simState.velReadK=Math.max(0,v);}});
-regParam({id:'swiat.fizyka.pedZapis',label:'Pęd · zapis',type:'number',min:0,max:4,step:0.01,
-  limits:{logical:{min:0,max:2},technical:{min:0,max:8},note:'siła depozytu prędkości cząstki do wspólnego pola (skaluje magnitudę nurtu)'},
-  get:()=>simState.velWriteStr ?? 1,set:v=>{simState.velWriteStr=Math.max(0,v);}});
-regParam({id:'swiat.fizyka.pedZanik',label:'Pęd · lepkość',type:'number',min:0,max:0.999,step:0.001,
-  limits:{logical:{min:0.5,max:0.98},technical:{min:0,max:0.999},note:'zanik pola prędkości na klatkę; niżej=szybciej zapomina (lepkość/dyssypacja)'},
-  fmt:v=>(v??0.9).toFixed(3),get:()=>simState.velDecay ?? 0.9,set:v=>{simState.velDecay=clamp(v,0,0.999);}});
+  fmt:v=>saneDecay(v)+' '+(saneDecay(v)/255).toFixed(3),get:()=>simState.blurDecay,set:v=>{simState.blurDecay=saneDecay(v);}});
 // Antybabajaga (iter066) — gumka śladu pod kursorem (efekt obserwatora à rebours)
-regParam({id:'swiat.antybaba.dziala',label:'Antybabajaga',type:'list',opts:['OFF','ON'],unit:'switch',
+regParam({id:'swiat.antybaba.dziala',label:'Gumka',type:'list',opts:['OFF','ON'],unit:'switch',
   limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'kursor wygasza ślad pod sobą → gaz tam wraca do czystego DNA (ślad=0). Promień widoczny też przy OFF.' },
   get:()=>(simState.antybaba?.on)?1:0, set:v=>{ if(!simState.antybaba) simState.antybaba={on:false,radius:0.12}; simState.antybaba.on=!!v; renderUI(); }});
 regParam({id:'swiat.antybaba.promien',label:'Promień',type:'number',min:0.01,max:0.6,step:0.01,unit:'frac',
@@ -7176,16 +7139,16 @@ regParam({id:'swiat.swiat.wysokoscSkala',label:'Skala wysokości',type:'number',
 regParam({id:'swiat.swiat.wysokoscZrodlo',label:'Źródło wysokości',type:'list',
   unit:'list',
   limits:{ logical:{min:0,max:4}, technical:{min:0,max:4}, note:'co modeluje wysokość: 0=energia 1=trail 2=charakter 3=teren 4=audio' },
-  opts:['Energia','Trail · pole','Charakter','Teren · R','Audio · RMS'],
+  opts:['Energia','Trail','Charakter','Teren','Audio'],
   get:()=>simState.isoHeight??0,
   set:v=>{simState.isoHeight=v; writeSimData();}});
-regParam({id:'swiat.swiat.rozdzielczoscSym',label:'Gęstość',type:'number',min:256,max:8192,step:64,
+regParam({id:'swiat.swiat.rozdzielczoscSym',label:'Rozdzielczość',type:'number',min:256,max:8192,step:64,
   unit:'integer',
   limits:{ logical:{min:512,max:4096}, technical:{min:256,max:8192}, note:'gęstość rastra świata (ślad + pole DNA): px dłuższego boku. wyższe = ostrzej/wolniej. real-time; ślad re-ziarnia się płynnie (ping-pong resample)' },
   fmt:v=>v+'px',
   get:()=>simState.simBase||2048,
   set:v=>{simState.simBase=clamp(Math.round(v),256,8192); simState.worldW=null; simState.worldH=null; resizeTrailPreserving(); writeSimData(); renderUI();}});
-regParam({id:'swiat.swiat.rozdzielczoscDna',label:'Rozdz. DNA',type:'number',min:64,max:2048,step:32,
+regParam({id:'swiat.swiat.rozdzielczoscDna',label:'Rozdzielczość DNA',type:'number',min:64,max:2048,step:32,
   unit:'integer',
   limits:{ logical:{min:128,max:1024}, technical:{min:64,max:2048}, note:'rozdzielczość bakowanych slotów DNA (funkcja/bitmapa); opmap jest proceduralny → niezależny od tego. real-time = rebake per zmiana' },
   fmt:v=>v+'px',
@@ -7394,7 +7357,7 @@ regParam({id:'swiat.obraz.przezroczystoscTla',label:'Krycie tła',type:'number',
   fmt:v=>v.toFixed(2),
   get:()=>simState.bgAlpha??1,
   set:v=>{simState.bgAlpha=Math.max(0,Math.min(1,v)); if(device) writeSimData(); renderUI();}});
-regParam({id:'swiat.tryby.kierunekCzasu',label:'Kierunek czasu',type:'list',opts:['→ Przód','← Wstecz'],
+regParam({id:'swiat.tryby.kierunekCzasu',label:'Kierunek czasu',type:'list',opts:['Przód','Wstecz'],
   unit:'list',
   limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'globalna strzałka czasu; 1=cały świat biegnie wstecz' },
   get:()=>simState.reversed?1:0,
@@ -7405,13 +7368,13 @@ regParam({id:'swiat.swiat.ksztalt',label:'Kształt świata',type:'list',
   opts:['Prostokąt','Koło'],
   get:()=>simState.worldShape||0,
   set:v=>{simState.worldShape=v; writeSimData(); renderUI(); renderOverlay();}});
-regParam({id:'swiat.swiat.granicaZewn',label:'Granica zewn',type:'list',
+regParam({id:'swiat.swiat.granicaZewn',label:'Granica zewnętrzna',type:'list',
   unit:'list',
   limits:{ logical:{min:0,max:6}, technical:{min:0,max:6}, note:'co się dzieje gdy cząstka dotyka brzegu: Wrap/Odbicie/Ściana/Mobius/Klein/Śmierć/Tłumienie' },
   opts:['Wrap','Odbicie','Ściana','Mobius','Klein','Śmierć','Tłumienie'],
   get:()=>simState.outer ?? simState.outerParticles ?? 0,
   set:v=>{ simState.outer = v|0; simState.outerParticles = v|0; simState.outerSensors = v|0; writeSimData(); }});
-regParam({id:'swiat.swiat.granicaWewn',label:'Granica wewn',type:'list',
+regParam({id:'swiat.swiat.granicaWewn',label:'Granica wewnętrzna',type:'list',
   unit:'list',
   limits:{ logical:{min:0,max:6}, technical:{min:0,max:6}, note:'zachowanie przy wewn. otworze (gdy worldShape=Koło z wormhole)' },
   opts:['Brak','Wrap same','Wrap flip','Odbicie','Ściana','Śmierć','Tłumienie'],
@@ -7425,7 +7388,7 @@ regParam({id:'swiat.swiat.promien',label:'Promień świata',type:'number',min:10
   set:v=>{simState.circleRadius=v/100;}});
 // percepcjaKrawedzi (circleSensorMode) WYJEBANY (iter017) — percepcja sensora wynika teraz z `outer`,
 // jedna topologia dla wszystkich światów: Wrap=antypoda/torus, Odbicie=lustro, Ściana=clamp. Stan circleSensorMode martwy.
-regParam({id:'swiat.swiat.promienWewn',label:'Promień wewn',type:'number',min:1,max:49,step:1,
+regParam({id:'swiat.swiat.promienWewn',label:'Promień wewnętrzny',type:'number',min:1,max:49,step:1,
   unit:'world',
   limits:{ logical:{min:0.01,max:0.4}, technical:{min:0.01,max:0.49}, note:'promień wewn. otworu (wormhole) gdy worldShape=Koło; 0=brak otworu' },
   fmt:v=>(v/100).toFixed(2),
@@ -12332,32 +12295,44 @@ function drawTransportBar(ctx, canvasW, canvasH){
 
 // ── SIM panel content ────────────────────────────────────────────────
 function drawSimPanel(ui){
+  // iter169: przegrupowanie Symulator — Symulacja · Świat · Projekcja · Render · Tło · Gumka (zachowanie params nietknięte)
   if(ui.section('sim','Symulacja',UI_COLORS.simulator)){
     ui.row('swiat.symulacja.predkosc',   REG.params['swiat.symulacja.predkosc']);
     ui.row('swiat.symulacja.seed',     REG.params['swiat.symulacja.seed']);
-    ui.row('swiat.tryby.kierunekCzasu',  REG.params['swiat.tryby.kierunekCzasu']);  // globalny czas — przeniesiony z Tryby (D2)
+    ui.row('swiat.tryby.kierunekCzasu',  REG.params['swiat.tryby.kierunekCzasu']);
   }
   if(ui.section('world','Świat',UI_COLORS.simulator)){
-    ui.row('swiat.projekcja.szerokosc',      REG.params['swiat.projekcja.szerokosc']);
-    ui.row('swiat.projekcja.wysokosc',      REG.params['swiat.projekcja.wysokosc']);
-    ui.row('swiat.swiat.rozdzielczoscSym',          REG.params['swiat.swiat.rozdzielczoscSym']);
-    ui.row('swiat.swiat.rozdzielczoscDna',          REG.params['swiat.swiat.rozdzielczoscDna']);
-    ui.row('sim.worldScale',      REG.params['sim.worldScale']);
-    ui.row('swiat.swiat.napiecie',    REG.params['swiat.swiat.napiecie']);
     ui.row('swiat.swiat.ksztalt',       REG.params['swiat.swiat.ksztalt']);
-    ui.row('swiat.swiat.granicaZewn',            REG.params['swiat.swiat.granicaZewn']);
-    ui.row('swiat.swiat.granicaWewn',        REG.params['swiat.swiat.granicaWewn']);
+    ui.row('swiat.swiat.granicaZewn',   REG.params['swiat.swiat.granicaZewn']);
+    ui.row('swiat.swiat.granicaWewn',   REG.params['swiat.swiat.granicaWewn']);
     const _sh = simState.worldShape || 0;
     if(_sh >= 1) ui.row('swiat.swiat.promien', REG.params['swiat.swiat.promien']);
     if((simState.innerType||0) >= 1) ui.row('swiat.swiat.promienWewn', REG.params['swiat.swiat.promienWewn']);
+    ui.row('sim.worldScale',          REG.params['sim.worldScale']);
+    ui.row('swiat.swiat.napiecie',    REG.params['swiat.swiat.napiecie']);
+    ui.row('swiat.obraz.zanikSladu',  REG.params['swiat.obraz.zanikSladu']);   // zanik = pamięć/decay ośrodka (Rafał: ważne) → tu, nie w tle
   }
-  if(ui.section('disp','Obraz',UI_COLORS.simulator)){
-    ui.row('swiat.obraz.zanikSladu',   REG.params['swiat.obraz.zanikSladu']);
-    ui.row('swiat.obraz.kolorTla', REG.params['swiat.obraz.kolorTla']);
+  if(ui.section('proj','Projekcja',UI_COLORS.simulator)){
+    ui.row('swiat.projekcja.szerokosc',      REG.params['swiat.projekcja.szerokosc']);
+    ui.row('swiat.projekcja.wysokosc',       REG.params['swiat.projekcja.wysokosc']);
+    ui.row('swiat.swiat.rozdzielczoscSym',   REG.params['swiat.swiat.rozdzielczoscSym']);
+    ui.row('swiat.swiat.rozdzielczoscDna',   REG.params['swiat.swiat.rozdzielczoscDna']);
+  }
+  if(ui.section('render','Render',UI_COLORS.amanda)){
+    ui.row('swiat.tryby.render',  REG.params['swiat.tryby.render']);
+    if(simState.treeRender){
+      ui.row('swiat.tryby.blend',   REG.params['swiat.tryby.blend']);
+    } else {
+      ui.row('swiat.swiat.plaskorzezba',     REG.params['swiat.swiat.plaskorzezba']);
+      ui.row('swiat.swiat.wysokoscZrodlo',   REG.params['swiat.swiat.wysokoscZrodlo']);
+    }
+  }
+  if(ui.section('bg','Tło',UI_COLORS.simulator)){
+    ui.row('swiat.obraz.kolorTla',           REG.params['swiat.obraz.kolorTla']);
     ui.row('swiat.obraz.przezroczystoscTla', REG.params['swiat.obraz.przezroczystoscTla']);
   }
-  // Antybabajaga (iter066) — gumka śladu pod kursorem; promień widoczny też przy OFF
-  if(ui.section('antybaba','Antybabajaga',UI_COLORS.negative)){
+  // Gumka (d. Antybabajaga, iter066→przezwane iter169) — gumka śladu pod kursorem; promień widoczny też przy OFF
+  if(ui.section('gumka','Gumka',UI_COLORS.negative)){
     ui.row('swiat.antybaba.dziala',  REG.params['swiat.antybaba.dziala']);
     ui.row('swiat.antybaba.ksztalt', REG.params['swiat.antybaba.ksztalt']);
     ui.row('swiat.antybaba.promien', REG.params['swiat.antybaba.promien']);
@@ -12365,17 +12340,6 @@ function drawSimPanel(ui){
     ui.row('swiat.antybaba.y',       REG.params['swiat.antybaba.y']);
     ui.row('swiat.antybaba.miekkosc',REG.params['swiat.antybaba.miekkosc']);
     ui.row('swiat.antybaba.krycie',  REG.params['swiat.antybaba.krycie']);
-  }
-  if(ui.section('render','Rendering',UI_COLORS.amanda)){
-    ui.row('swiat.tryby.render',  REG.params['swiat.tryby.render']);
-    if(simState.treeRender){
-      // Tempolux (cząstki-drzewa)
-      ui.row('swiat.tryby.blend',   REG.params['swiat.tryby.blend']);
-    } else {
-      // SDF — płaskorzeźba = mnożnik (Skala wysokości wyjebana, isoScale=1.0 neutralne); źródło zawsze widoczne
-      ui.row('swiat.swiat.plaskorzezba',     REG.params['swiat.swiat.plaskorzezba']);
-      ui.row('swiat.swiat.wysokoscZrodlo',   REG.params['swiat.swiat.wysokoscZrodlo']);
-    }
   }
   // Grupa Brown WYCIĘTA z panelu świata (iter046) — Brown jest per-gaz, w panelu gazu (sekcja Obserwacja).
 }
@@ -13714,9 +13678,6 @@ const TERM_GLOBAL = {
   'GUMKA KRYCIE':'swiat.antybaba.krycie',
   'KSZTAŁT ŚWIATA':'swiat.swiat.ksztalt','KSZTALT SWIATA':'swiat.swiat.ksztalt',
   'ROZDZIELCZOŚĆ DNA':'swiat.swiat.rozdzielczoscDna','ROZDZIELCZOSC DNA':'swiat.swiat.rozdzielczoscDna',
-  'PĘD ODCZYT':'swiat.fizyka.pedOdczyt','PED ODCZYT':'swiat.fizyka.pedOdczyt',
-  'PĘD ZAPIS':'swiat.fizyka.pedZapis','PED ZAPIS':'swiat.fizyka.pedZapis',
-  'PĘD LEPKOŚĆ':'swiat.fizyka.pedZanik','PED LEPKOSC':'swiat.fizyka.pedZanik',
 };
 
 const TERM_GAS = {
@@ -16108,7 +16069,6 @@ function rebuildTrailBindGroups(){
     {binding:3, resource:{buffer:presetBuffer}},
     {binding:4, resource:{buffer:sensorBuffer}},
     {binding:5, resource: trailViews[i]},
-    {binding:6, resource:{buffer:velGridBuffer}},
     {binding:8, resource:{buffer:goalPosBuffer}},
     {binding:9, resource:{buffer:goalWeightBuffer}},
     {binding:10, resource:{buffer:ruleBuffer}},
@@ -16180,7 +16140,6 @@ async function init(){
   goalPosBuffer    = device.createBuffer({size: MAX_GOALS * 4 * 4, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
   goalWeightBuffer = device.createBuffer({size: MAX_GOALS * MAX_LAYERS * 4, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
   ruleBuffer       = device.createBuffer({size: MAX_LAYERS * RULES_PER_GAS * 8 * 4, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
-  velGridBuffer    = device.createBuffer({size: VEL_GRID * VEL_GRID * 3 * 4, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});   // iter168 pole prędkości
 
   // ── AMANDA GPU buffers ────────────────────────────────────────────────
   // amandaOut layout: [0..MAX_LAYERS-1] = sampler result vec4f, [MAX_LAYERS..2*MAX_LAYERS-1] = emitter pos vec4f
@@ -16211,26 +16170,6 @@ async function init(){
     else console.log('[shader commonMap] OK, warnings:', info.messages.filter(m=>m.type==='warning').length);
   });
   computePipeline = device.createComputePipeline({layout:'auto', compute:{module:computeModule, entryPoint:'updateParticles'}});
-  // ── POLE PRĘDKOŚCI (iter168) — pass zaniku siatki (osobny moduł compute) ──
-  const velDecayModule = device.createShaderModule({code: `${SIM_PARAMS_WGSL}
-@group(0) @binding(0) var<storage, read_write> velGrid : array<atomic<i32>>;
-@group(0) @binding(1) var<uniform> sim : SimParams;
-@compute @workgroup_size(8,8)
-fn velDecay(@builtin(global_invocation_id) gid:vec3u){
-  let g = ${VEL_GRID}u;
-  if(gid.x >= g || gid.y >= g){ return; }
-  let base = (gid.y*g + gid.x)*3u;
-  let d = sim.velDecay;
-  atomicStore(&velGrid[base+0u], i32(f32(atomicLoad(&velGrid[base+0u]))*d));
-  atomicStore(&velGrid[base+1u], i32(f32(atomicLoad(&velGrid[base+1u]))*d));
-  atomicStore(&velGrid[base+2u], i32(f32(atomicLoad(&velGrid[base+2u]))*d));
-}`});
-  velDecayModule.getCompilationInfo().then(info=>{const e=info.messages.filter(m=>m.type==='error'); if(e.length) console.error('[shader velDecay ERRORS]', e.map(x=>x.lineNum+': '+x.message)); else console.log('[shader velDecay] OK');});
-  velDecayPipeline = device.createComputePipeline({layout:'auto', compute:{module:velDecayModule, entryPoint:'velDecay'}});
-  velDecayBindGroup = device.createBindGroup({layout: velDecayPipeline.getBindGroupLayout(0), entries:[
-    {binding:0, resource:{buffer:velGridBuffer}},
-    {binding:1, resource:{buffer:simBuffer}}
-  ]});
   commonMapPipeline = device.createComputePipeline({layout:'auto', compute:{module:commonMapModule, entryPoint:'buildCommonMap'}});
   // ── AMANDA pipeline ───────────────────────────────────────────────────
   const amandaModule = device.createShaderModule({code: makeAmandaShader()});
@@ -16546,7 +16485,6 @@ function frame(t){
       writeSimData(SIM_DT);
       const writeTrailIndex = 1 - currentRead;
       const cpass = encoder.beginComputePass();
-      cpass.setPipeline(velDecayPipeline); cpass.setBindGroup(0, velDecayBindGroup); cpass.dispatchWorkgroups(Math.ceil(VEL_GRID/8), Math.ceil(VEL_GRID/8));   // iter168 zanik pola prędkości (przed update)
       cpass.setPipeline(computePipeline); cpass.setBindGroup(0, computeBindGroups[currentRead]); const _pdd = particleDispatchDims(); cpass.dispatchWorkgroups(_pdd.gx, _pdd.gy);
       if(hasPointLayers && amandaBindGroups[currentRead]){
         cpass.setPipeline(amandaPipeline);
