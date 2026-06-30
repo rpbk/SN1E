@@ -13268,7 +13268,7 @@ function ensureWins(){
 // Powód 2: debug. Cokolwiek się w maszynie poustawia, finalnie to lista X parametrów
 // (neuronów) z wartościami + więzi (synapsy). Etap A: READ-ONLY, zero zmian w silniku.
 // Arbitraż „1 aktywna więź per param" dochodzi w etapie B (iter005).
-const maszynaFilter = { params: true, wiezi: true, tylkoWiezi: false };
+const maszynaFilter = { params: true, wiezi: false, tylkoWiezi: false };   // iter180: default Parametry on, Więzi off (Rafał)
 const _maszynaInit = new Set();  // grupy domyślnie zwinięte (raz na grupę, potem user steruje)
 
 // Wszystkie więzi z trzech silosów (audio/mic/rac) + ich targetGas.
@@ -13321,13 +13321,11 @@ function drawMaszynaPanel(ui){
   const f = maszynaFilter;
   // Parametry/Więzi = co pokazać per neuron. „z więziami" = które neurony (tylko okablowane).
   const act = ui.buttonGroup([
-    { label: (f.params ? '◉' : '○') + ' Parametry' },
-    { label: (f.wiezi  ? '◉' : '○') + ' Więzi' },
-    { label: (f.tylkoWiezi ? '◉' : '○') + ' z więziami' },
-  ]);
+    { label: (f.params ? '◉' : '○') + ' ' + tx('Parametry') },
+    { label: (f.wiezi  ? '◉' : '○') + ' ' + tx('Więzi') },
+  ]);   // iter180: „z więziami" wywalone (wystarczy info), taby tx'owane
   if(act === 0) f.params = !f.params;
   if(act === 1) f.wiezi  = !f.wiezi;
-  if(act === 2) f.tylkoWiezi = !f.tylkoWiezi;
 
   const bindMap = _bindingsByParam();   // zawsze — do liczników i filtra
   ui.display(tx('Neurony synapsy'), Object.keys(REG.params).length + ' ' + (typeof bindings!=='undefined' ? bindings.length : '?'));
