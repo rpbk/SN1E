@@ -2244,6 +2244,16 @@ const UI_TEXT = {
     'Neurony synapsy':'Neurons synapses','brak więzi':'no bindings','Główne':'Main',
     // iter176: komponent więzi/Maszyna teraz z labeli → audio.glowne brakujące EN
     'Powiąż':'Link','Ciało':'Body','Czucie':'Sensing','Ruch':'Movement','Życie':'Life','Wagi':'Weights','Pozycja':'Position',
+    // iter177: Obserwacja — przycisk Maszyny, noty skrócone, displaye
+    '+ nowa więź':'+ new binding','Gazy obsada':'Gases','Tempo':'Tempo','pauza':'paused','wyrabia':'ok','nie wyrabia':'over budget',
+    'Wszystkie gazy naraz plus tempo silnika. Klik gaz = wybór.':'All gases at once plus engine tempo. Click a gas to select.',
+    'Sufit cząstek = twardy limit bufora GPU.':'Particle ceiling = hard GPU buffer limit.',
+    'Koszt/klatkę = ALU/cząstkę × cząstki; fps mówi czy się mieści.':'Cost/frame = ALU/particle × particles; fps tells if it fits.',
+    'Render = cząstki × węzły drzewa × kopie (osobny mnożnik od ALU).':'Render = particles × tree nodes × copies (multiplier separate from ALU).',
+    'Sterowniki: głębokość drzewa, cele, reguły, źródło pola.':'Drivers: tree depth, goals, rules, field source.',
+    'Koszt / cząstkę':'Cost / particle','Koszt / klatkę':'Cost / frame','Render / klatkę':'Render / frame','Sufit cząstek':'Particle ceiling',
+    'Czujniki max':'Sensors max','Budżet GPU':'GPU budget','węzłów':'nodes','cele':'goals','reguły':'rules','mld':'B','mln':'M','tys':'K',
+    'Karta':'Card','Pamięć na 1 raz':'Memory at once','Zmieści cząstek':'Fits particles','Wątki naraz':'Threads at once','ukryta przez przeglądarkę':'hidden by browser',
   },
 };
 
@@ -13364,7 +13374,7 @@ function drawMaszynaPanel(ui){
         filterOut: null, filterOutKey: 'genOut', onChange: () => {} });
       if(ui.buttonGroup([{ label: '× usuń', danger: true }]) === 0){ removeBinding(w); }
     }
-    if(ui.buttonGroup([{ label: '+ nowa więź' }]) === 0){ createGeneralBinding(); }
+    if(ui.buttonGroup([{ label: tx('+ nowa więź') }]) === 0){ createGeneralBinding(); }
   }
 
   const tree = buildParamTree('active');
@@ -15150,13 +15160,13 @@ function drawSimBar(ui){
 // Przegląd (iter073): puls całości na górze — globalnie + mini-lista WSZYSTKICH gazów (klik=wybór).
 function drawObservationOverview(ui){
   if(!ui.section('obs.przeglad', 'Przegląd', UI_COLORS.simulator)) return;
-  ui.note('Puls całości: wszystkie gazy naraz + tempo silnika. Klik gaz na liście = wybór do szczegółów niżej.', { accent: UI_COLORS.simulator });   // demo komponentu note (iter076)
+  ui.note(tx('Wszystkie gazy naraz plus tempo silnika. Klik gaz = wybór.'), { accent: UI_COLORS.simulator });
   const L = simState.layerCount|0;
   const total = getTotalParticles();
-  ui.display('Gazy · obsada', `${L}  ·  ${total.toLocaleString('pl-PL')} cząstek`);
+  ui.display(tx('Gazy obsada'), `${L}  ${total.toLocaleString('en-US')}`);
   const tgt = debugStats.simTarget || 60;
   const simOk = (debugStats.simFps||0) >= tgt*0.9;
-  ui.display('Tempo', simState.paused ? 'pauza' : `${Math.round(debugStats.fps||0)} fps  ${simOk?'✓ wyrabia':'⚠ nie wyrabia'}`);
+  ui.display(tx('Tempo'), simState.paused ? tx('pauza') : `${Math.round(debugStats.fps||0)} fps  ${simOk?'✓ '+tx('wyrabia'):'⚠ '+tx('nie wyrabia')}`);
   // mini-lista gazów (reuse ui.list jak Lista gazów): kolor + GAS N + % obsady · głos TAK%
   const rows = [];
   for(let gi=0; gi<L; gi++){
@@ -15165,7 +15175,7 @@ function drawObservationOverview(ui){
     const pct = total>0 ? Math.round(cnt/total*100) : 0;
     const vr = _voteRatios[gi];
     const vote = vr ? `${Math.round(vr.ratio*100)}%` : '–';
-    rows.push({ color: g?.color, label: 'GAS '+gi, value: `${pct}% · gł ${vote}` });
+    rows.push({ color: g?.color, label: 'GAS '+gi, value: `${pct}%  ${vote}` });
   }
   const res = ui.list(rows, { selected: selectedLayer });
   if(res.sel != null){ selectedLayer = res.sel; renderUI(); }
@@ -15200,30 +15210,29 @@ function drawCostCalculator(ui){
   }
   const avgALU = total > 0 ? weightedALU/total : 0;
   const totalALU = weightedALU;     // = avgALU × total
-  const fmtALU = v => v>=1e9 ? (v/1e9).toFixed(1)+' mld' : v>=1e6 ? (v/1e6).toFixed(1)+' mln' : v>=1e3 ? (v/1e3).toFixed(0)+' tys' : Math.round(v)+'';
+  const fmtALU = v => v>=1e9 ? (v/1e9).toFixed(1)+' '+tx('mld') :v>=1e6 ? (v/1e6).toFixed(1)+' '+tx('mln') :v>=1e3 ? (v/1e3).toFixed(0)+' '+tx('tys') :Math.round(v)+'';
   const maxP = getMaxParticlesByApi();
   const partPct = Math.round(total/Math.max(1,maxP)*100);
   const simOk = !simState.paused && (debugStats.simFps||0) >= (debugStats.simTarget||60)*0.9;
 
-  ui.display('Koszt / cząstkę', `~${Math.round(avgALU)} ALU`);
-  ui.display('Koszt / klatkę', `~${fmtALU(totalALU)} ALU`);
-  ui.display('Render / klatkę', `~${fmtALU(renderNodes)} węzłów`);
-  ui.display('Sufit cząstek', `${total.toLocaleString('pl-PL')} / ${maxP.toLocaleString('pl-PL')}  (${partPct}%)`,
+  ui.display(tx('Koszt / cząstkę'), `~${Math.round(avgALU)} ALU`);
+  ui.display(tx('Koszt / klatkę'), `~${fmtALU(totalALU)} ALU`);
+  ui.display(tx('Render / klatkę'), `~${fmtALU(renderNodes)} ${tx('węzłów')}`);
+  ui.display(tx('Sufit cząstek'), `${total.toLocaleString('en-US')} / ${maxP.toLocaleString('en-US')}  ${partPct}%`,
              partPct>90 ? UI_COLORS.negative : UI_COLORS.text);
-  ui.display('Czujniki (max)', `${maxSensors}  ·  render d${maxRenderDepth} · cele ${goalsON} · reguły ${rulesON}`);
-  ui.display('Budżet GPU', simState.paused ? 'pauza' : (simOk ? '✓ wyrabia (jest zapas)' : '⚠ nie wyrabia (przeciążony)'),
+  ui.display(tx('Czujniki max'), `${maxSensors}  d${maxRenderDepth}  ${tx('cele')} ${goalsON}  ${tx('reguły')} ${rulesON}`);
+  ui.display(tx('Budżet GPU'), simState.paused ? tx('pauza') : (simOk ? '✓ '+tx('wyrabia') : '⚠ '+tx('nie wyrabia')),
              simState.paused ? UI_COLORS.text : (simOk ? UI_COLORS.positive : UI_COLORS.negative));
-  ui.note(
-    'Z czego wynikają limity:\n'+
-    '• Sufit cząstek — twardy, z bufora GPU / API urządzenia (max ' + maxP.toLocaleString('pl-PL') + ', WG ' + WORKGROUP + ').\n'+
-    '• ALU = elementarna operacja GPU. Koszt/klatkę = ALU/cząstkę × cząstki. Czy się mieści, mówi fps (jeśli „nie wyrabia" — przekraczasz moc GPU).\n'+
-    '• Render/klatkę = węzły śladu-drzewa = cząstki × (2^(renderDepth+1)−1) × kopie. UKRYTY mnożnik OSOBNY od ALU (geometria, nie decyzja). Głębokie drzewo + mało cząstek = tanio; dużo cząstek + głęboki render = drogo.\n'+
-    '• Sterowniki kosztu: głębokość drzewa (czujniki = 2^(głęb+1)−1, dominują), liczba celów (×2 wołania), aktywne reguły, źródło pola (funkcja/bitmapa drożej). Próg głębokości tnie czujniki; renderDepth tnie render (osobno od czucia).',
-    { accent: UI_COLORS.negative });
+  ui.note([
+    tx('Sufit cząstek = twardy limit bufora GPU.'),
+    tx('Koszt/klatkę = ALU/cząstkę × cząstki; fps mówi czy się mieści.'),
+    tx('Render = cząstki × węzły drzewa × kopie (osobny mnożnik od ALU).'),
+    tx('Sterowniki: głębokość drzewa, cele, reguły, źródło pola.'),
+  ].join('\n'), { accent: UI_COLORS.negative });
 }
 // Limity karty (iter123; uproszczone + GPU iter124) — co realnie ogranicza liczbę cząstek, po ludzku.
 function gpuLabel(){
-  const a = adapterInfo; if(!a) return 'ukryta przez przeglądarkę';
+  const a = adapterInfo; if(!a) return tx('ukryta przez przeglądarkę');
   const desc = (a.description||'').trim(); if(desc) return desc;
   const dev  = (a.device||'').trim();      if(dev)  return dev;
   const va = [(a.vendor||'').trim(), (a.architecture||'').trim()].filter(Boolean).join(' ');
@@ -15234,15 +15243,15 @@ function drawDeviceLimits(ui){
   const A = adapterLimits || {};
   const stride = PARTICLE_FLOATS * 4;
   const fmtB = b => !b ? '—' : b>=1e9 ? (b/1e9).toFixed(2)+' GB' : b>=1e6 ? Math.round(b/1e6)+' MB' : b+' B';
-  const fmtN = v => v>=1e9 ? (v/1e9).toFixed(1)+' mld' : v>=1e6 ? (v/1e6).toFixed(0)+' mln' : v>=1e3 ? (v/1e3).toFixed(0)+' tys' : Math.round(v)+'';
+  const fmtN = v => v>=1e9 ? (v/1e9).toFixed(1)+' '+tx('mld') :v>=1e6 ? (v/1e6).toFixed(0)+' '+tx('mln') :v>=1e3 ? (v/1e3).toFixed(0)+' '+tx('tys') :Math.round(v)+'';
   const oneBuffer = Math.min(A.maxStorageBufferBindingSize||0, A.maxBufferSize||0);
   const perBuffer = Math.floor(oneBuffer / stride);
   const liveMax   = getMaxParticlesByApi();
   const wallMem   = perBuffer <= liveMax + 1;   // pamięć trzyma sufit (vs wątki)
-  ui.display('Karta', gpuLabel());
-  ui.display('Pamięć na 1 raz', fmtB(oneBuffer));
-  ui.display('Zmieści cząstek', '~'+fmtN(perBuffer), UI_COLORS.positive);
-  ui.display('Wątki naraz', `${WORKGROUP}`);
+  ui.display(tx('Karta'), gpuLabel());
+  ui.display(tx('Pamięć na 1 raz'), fmtB(oneBuffer));
+  ui.display(tx('Zmieści cząstek'), '~'+fmtN(perBuffer), UI_COLORS.positive);
+  ui.display(tx('Wątki naraz'), `${WORKGROUP}`);
   ui.display('Sufit cząstek', '~'+fmtN(liveMax)+(wallMem ? ' (trzyma pamięć)' : ' (trzymają wątki)'));
   ui.note(
     'Po ludzku:\n'+
