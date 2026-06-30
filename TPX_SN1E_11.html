@@ -2277,6 +2277,8 @@ const UI_TEXT = {
     'Podgląd Dna':'Preview DNA','Podgląd Sensor':'Preview Sensor','Podgląd Karta':'Preview Card',
     // iter185: tytuły okien (drawTitleBar tłumaczy na żywo)
     'Środowisko':'Environment','Reguły':'Rules','Kod':'Code','Eksporty':'Exports',
+    // iter187: karta gazu
+    'GAZ':'GAS',
   },
 };
 
@@ -6699,83 +6701,63 @@ function drawCommonVizInto(canvasEl, size=48){
 }
 // ── Karta gazu (iter030, próbna) — złoty podział, bez labelek, kod polskihex + glify, „jak do gry" ──
 function drawGasCardInto(canvasEl, gi){
-  // KAFELEK PIERWIASTKA (iter065): cały kwadrat = karta, typografia drukowanego pierwiastka.
-  // Górą pełna 8-literowa NAZWA-ADRES (serif-mono). Niżej grid 3×3: rząd RGB = LICZBA ATOMOWA
-  // (trójwymiarowy adres — to dosłownie kolor gazu!), pod nim 3-znakowe kody głównych parametrów.
-  // Stopka = masa (liczba cząstek). „Adresuj nie nazywaj" — Możliwek to adres, nie etykieta.
+  // iter187: KARTA = PEŁNY KOD GAZU. Ciało to cała serializacja POLSKIHEX gazu (~70 liter, do 80)
+  // wyłożona na siatce mono w kolorze gazu. „Cały kod gazu tu" (Rafał) — adresuj nie nazywaj do końca.
+  // Nagłówek: GAZ <indeks> + masa (cząstki). Rama/tint = kolor gazu. Wszystko czytane z params.
   const ctx = canvasEl.getContext('2d');
   const W = canvasEl.width, H = canvasEl.height;
   const g = simState.gases[gi];
   ctx.clearRect(0,0,W,H);
   if(!g) return;
   const col = g.color || '#888888';
+  const MONO = `ui-monospace,'Courier New',monospace`;
   const m  = Math.max(2, Math.round(Math.min(W,H)*0.035));
   const x0 = m, y0 = m, cw = W-2*m, ch = H-2*m;
   const S  = Math.min(cw, ch);
-  const r  = Math.max(4, S*0.06);
-  const cx = x0 + cw/2;
-  const padX = S*0.085;
+  const r  = Math.max(4, S*0.05);
+  const padX = S*0.07;
   const innerW = cw - 2*padX;
-  const MONO = `'Courier New',ui-monospace,monospace`;   // serif-mono — drukowany pierwiastek
-  // tło ciemne + tint koloru (kategoria) + ramka koloru
+
+  // tło ciemne + tint koloru + ramka koloru
   ctx.fillStyle = '#0d0d11';
   ctx.beginPath(); ctx.roundRect(x0,y0,cw,ch,r); ctx.fill();
-  ctx.save(); ctx.globalAlpha = 0.12; ctx.fillStyle = col;
+  ctx.save(); ctx.globalAlpha = 0.10; ctx.fillStyle = col;
   ctx.beginPath(); ctx.roundRect(x0,y0,cw,ch,r); ctx.fill(); ctx.restore();
-  ctx.strokeStyle = col; ctx.lineWidth = Math.max(1, S*0.013);
+  ctx.strokeStyle = col; ctx.lineWidth = Math.max(1, S*0.012);
   ctx.beginPath(); ctx.roundRect(x0+0.75,y0+0.75,cw-1.5,ch-1.5,r); ctx.stroke();
 
-  // — NAZWA-ADRES: pełne 8 liter, góra, pełna szerokość —
-  const fp = (((g.field?.dna|0)) | (((g.field?.bits|0))<<5) | (((g.dec?.behavior|0))<<10) | ((((g.sampler?.tree?.depth|0))&7)<<15) | ((g.lc?.mode==='point'?1:0)<<18) | ((g.reversed?1:0)<<19)) >>> 0;
-  let name = String(seedToPolski(fp) || '').slice(0,8);
-  while(name.length < 8) name += '·';
-  const nameFs = Math.min(S*0.19, innerW/(8*0.62));   // 8 znaków mono → wypełnia szerokość
-  ctx.fillStyle = 'rgba(242,242,248,0.97)';
-  ctx.font = `bold ${Math.round(nameFs)}px ${MONO}`;
-  ctx.textAlign='center'; ctx.textBaseline='alphabetic';
-  ctx.fillText(name, cx, y0+padX+nameFs*0.82);
-  const ruleY = y0 + padX + nameFs*1.18;
-  ctx.save(); ctx.globalAlpha=0.5; ctx.strokeStyle=col; ctx.lineWidth=Math.max(1,S*0.007);
-  ctx.beginPath(); ctx.moveTo(x0+padX, ruleY); ctx.lineTo(x0+cw-padX, ruleY); ctx.stroke(); ctx.restore();
-
-  // — GRID 3×3 (jeden font, jeden rozmiar) —
-  const cellFs = Math.max(8, S*0.115);
-  const colX = [x0+padX, x0+padX+innerW/3, x0+padX+2*innerW/3];   // lewe krawędzie kolumn
-  const gridTop = ruleY + cellFs*1.35;
-  const rowH = cellFs*1.5;
-  ctx.font = `${Math.round(cellFs)}px ${MONO}`;
-  ctx.textAlign='left';
-
-  // rząd 0: RGB = LICZBA ATOMOWA (trójwymiarowy adres = sam kolor gazu)
-  const hex = String(col).replace('#','');
-  const hx  = hex.length===3 ? hex.split('').map(c=>c+c).join('') : hex;
-  const cv  = parseInt(hx,16) || 0;
-  const rgb = [(cv>>16)&255, (cv>>8)&255, cv&255].map(n=>String(n).padStart(3,'0'));
-  ctx.fillStyle = col;
-  for(let c=0;c<3;c++) ctx.fillText(rgb[c], colX[c], gridTop);
-
-  // rzędy 1-2: 3-znakowe kody głównych parametrów
-  const depth = g.sampler?.tree?.depth ?? 0;
-  const beh   = g.dec?.behavior | 0;
-  const bits  = g.field?.bits | 0;
-  const life  = (g.motion?.lifespan||0) > 0 ? '†' : '∞';
-  const dirP  = (g.reversed?'↤':'↦') + (g.lc?.mode==='point'?'•':'∴');
-  const fwd   = '→'+Math.round(g.sampler?.forwardBias||0);
-  const cells = [ 'd'+depth, '~'+beh, bits+'b', life, dirP, fwd ];
-  ctx.fillStyle = 'rgba(226,226,236,0.86)';
-  for(let i=0;i<cells.length;i++){
-    const yy = gridTop + (1 + Math.floor(i/3))*rowH;
-    ctx.fillText(cells[i], colX[i%3], yy);
-  }
-
-  // — STOPKA: masa = liczba cząstek —
+  // — NAGŁÓWEK: GAZ <indeks> ———— ◆ masa —
   const cnt = getGasParticleCount(gi);
   const cntS = cnt>=1000 ? (cnt/1000).toFixed(cnt>=100000?0:1).replace(/\.0$/,'')+'k' : ''+cnt;
-  ctx.fillStyle = 'rgba(200,200,212,0.6)';
-  ctx.font = `${Math.round(cellFs*0.92)}px ${MONO}`;
-  ctx.textAlign='center';
-  ctx.fillText('◆ '+cntS, cx, y0+ch-padX*0.7);
+  const headFs = Math.max(8, S*0.072);
+  ctx.font = `bold ${Math.round(headFs)}px ${MONO}`;
+  ctx.textBaseline='alphabetic';
+  const headY = y0 + padX + headFs;
+  ctx.fillStyle = col; ctx.textAlign='left';
+  ctx.fillText(tx('GAZ')+' '+gi, x0+padX, headY);
+  ctx.fillStyle = 'rgba(200,200,212,0.6)'; ctx.textAlign='right';
+  ctx.fillText('◆ '+cntS, x0+cw-padX, headY);
+  const ruleY = headY + headFs*0.55;
+  ctx.save(); ctx.globalAlpha=0.4; ctx.strokeStyle=col; ctx.lineWidth=Math.max(1,S*0.006);
+  ctx.beginPath(); ctx.moveTo(x0+padX, ruleY); ctx.lineTo(x0+cw-padX, ruleY); ctx.stroke(); ctx.restore();
 
+  // — CIAŁO: pełny kod gazu (POLSKIHEX) na siatce mono, COLS znaków/rząd, auto-fit —
+  const code = String(gazToPolski(gi) || '');
+  const COLS = 8;
+  const rows = Math.max(1, Math.ceil(code.length / COLS));
+  const gridTop = ruleY + S*0.045;
+  const gridBot = y0 + ch - padX;
+  const gridH = Math.max(8, gridBot - gridTop);
+  const cellW = innerW / COLS;
+  const cellH = gridH / rows;
+  const chFs = Math.max(6, Math.min(cellW*0.92, cellH*0.74));
+  ctx.font = `${Math.round(chFs)}px ${MONO}`;
+  ctx.textAlign='center'; ctx.textBaseline='middle';
+  ctx.fillStyle = col;
+  for(let i=0;i<code.length;i++){
+    const cc = i % COLS, rr = (i/COLS)|0;
+    ctx.fillText(code[i], x0+padX + cellW*(cc+0.5), gridTop + cellH*(rr+0.5));
+  }
   ctx.textAlign='left'; ctx.textBaseline='alphabetic';
 }
 // getBrownPresetOrders WYCIĘTE (iter045, D4) — Brown-kolonia sortuje drzewo po emiterze w updateBrownSensors.
