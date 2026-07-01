@@ -6435,10 +6435,13 @@ function drawSensorVizInto(canvasEl, gi, size=64){
   ctx.clearRect(0,0,W,H);
   ctx.save();
 
-  const gridColor = 'rgba(255,255,255,0.08)';
-  const relColor  = 'rgba(255,210,60,0.85)';
-  const absColor  = 'rgba(120,190,255,0.82)';
-  const bodyColor = 'rgba(255,110,190,0.90)';
+  // iter200: tusz theme-aware — podgląd leży na papierze motywu; biały tusz znikał w jasnym.
+  const _dk = !!(themeState && themeState.dark);
+  const _ink = _dk ? '255,255,255' : '0,0,0';
+  const gridColor = `rgba(${_ink},${_dk?0.08:0.10})`;
+  const relColor  = _dk ? 'rgba(255,210,60,0.85)' : 'rgba(178,138,0,0.9)';
+  const absColor  = _dk ? 'rgba(120,190,255,0.82)' : 'rgba(30,110,200,0.9)';
+  const bodyColor = _dk ? 'rgba(255,110,190,0.90)' : 'rgba(205,30,120,0.9)';
   const dnaColor  = `rgba(${Math.round(255*(wD/totalWeight))},70,${Math.round(255*(wT/totalWeight))},0.95)`;
   const trailColor= `rgba(${Math.round(110*(wD/totalWeight))},150,255,0.95)`;
 
@@ -6448,7 +6451,7 @@ function drawSensorVizInto(canvasEl, gi, size=64){
   for(let x=Math.round(CX % step); x<=W; x+=step){ ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,H); ctx.stroke(); }
   for(let y=Math.round(CY % step); y<=H; y+=step){ ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(W,y); ctx.stroke(); }
 
-  ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+  ctx.strokeStyle = `rgba(${_ink},0.12)`;
   ctx.lineWidth = Math.max(0.75, size/180);
   ctx.beginPath(); ctx.arc(CX, CY, outerR, 0, Math.PI*2); ctx.stroke();
 
@@ -6528,7 +6531,7 @@ function drawSensorVizInto(canvasEl, gi, size=64){
         for(const ch of [l, r2]){
           if(ch >= total) continue;
           const live = mask[i] && mask[ch];
-          ctx.strokeStyle = live ? (inRender ? colMain : colDim) : 'rgba(255,255,255,0.08)';
+          ctx.strokeStyle = live ? (inRender ? colMain : colDim) : `rgba(${_ink},0.08)`;   // iter200: theme-aware
           ctx.beginPath(); ctx.moveTo(px(i), py(i)); ctx.lineTo(px(ch), py(ch)); ctx.stroke();
         }
       }
@@ -6546,7 +6549,7 @@ function drawSensorVizInto(canvasEl, gi, size=64){
       }
     }
     // korzeń wyróżniony (tylko raz, na środku)
-    ctx.fillStyle = 'rgba(255,255,255,0.95)';
+    ctx.fillStyle = `rgba(${_ink},0.95)`;   // iter200: theme-aware
     ctx.beginPath(); ctx.arc(CX, CY, Math.max(2,size/36), 0, Math.PI*2); ctx.fill();
   }
 
@@ -6581,9 +6584,9 @@ function drawSensorVizInto(canvasEl, gi, size=64){
   }
 
   // center / mind-body core
-  ctx.fillStyle = 'rgba(255,255,255,0.92)';
+  ctx.fillStyle = `rgba(${_ink},0.92)`;   // iter200: theme-aware
   ctx.beginPath(); ctx.arc(CX, CY, Math.max(2,size/26), 0, Math.PI*2); ctx.fill();
-  ctx.fillStyle = 'rgba(255,255,255,0.18)';
+  ctx.fillStyle = `rgba(${_ink},0.18)`;
   ctx.beginPath(); ctx.arc(CX, CY, Math.max(4,size/14), 0, Math.PI*2); ctx.fill();
 
   if(size >= 100){
@@ -10196,7 +10199,7 @@ class LabUI {
         // Klik na opcji — body wcześniej mogło już skonsumować click, ale używamy raw Input.clicked
         if(Input.clicked){ d.param.set(i); this.dropdown=null; Input._clickConsumed = true; break; }
       }
-      if(i === _ddFocusIdx){ ctx.strokeStyle='rgba(0,0,0,0.95)'; ctx.lineWidth=1.5; ctx.beginPath(); ctx.roundRect(clX+1, iy+1, d.w-2, this.rowH-2, 3); ctx.stroke(); }
+      if(i === _ddFocusIdx){ ctx.strokeStyle=this.T.text; ctx.lineWidth=1.5; ctx.beginPath(); ctx.roundRect(clX+1, iy+1, d.w-2, this.rowH-2, 3); ctx.stroke(); }   // iter200: ring theme-aware (czarny znikał w ciemnym)
       ctx.fillStyle = d.param.get()===i ? this.T.acc : this.T.text;
       ctx.font = '11px ' + UI_FONT;
       ctx.fillText(tx(d.opts[i]).substring(0,26), clX + 8, iy + 16);
@@ -10264,7 +10267,7 @@ class LabUI {
           return;
         }
       }
-      if(idx === _ddFocusIdx){ ctx.strokeStyle='rgba(0,0,0,0.95)'; ctx.lineWidth=1.5; ctx.beginPath(); ctx.roundRect(clX+1, iy+1, d.w-2, this.rowH-2, 3); ctx.stroke(); }
+      if(idx === _ddFocusIdx){ ctx.strokeStyle=this.T.text; ctx.lineWidth=1.5; ctx.beginPath(); ctx.roundRect(clX+1, iy+1, d.w-2, this.rowH-2, 3); ctx.stroke(); }   // iter200: ring theme-aware (czarny znikał w ciemnym)
       const indent = 8 + depth * 12;
       ctx.font = '11px ' + UI_FONT;
       if(node.type === 'group'){
