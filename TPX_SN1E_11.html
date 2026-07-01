@@ -9377,8 +9377,8 @@ class LabUI {
     const col = color || this.T.acc;
     const isOpen = this.sectionOpen[id] !== false;
     const h = 24;
-    const lx = this._isTopmost ? (Input.x - this._winX) : -9999;
-    const ly = this._isTopmost ? (Input.y - this._winY - this._titleH) : -9999;
+    const lx = _stageOwns(this._ownerId) ? (Input.x - this._winX) : -9999;   // Bud 3 (iter203): okluzja przez Stage (było _isTopmost)
+    const ly = _stageOwns(this._ownerId) ? (Input.y - this._winY - this._titleH) : -9999;
     const res = Components.sectionHeader(this.ctx, {
       x: 0, y: this.y, w: this.W, h,
       cursorX: lx, cursorY: ly,
@@ -9615,8 +9615,8 @@ class LabUI {
     const w = this.W - p * 2;
     const h = 26;
 
-    const lx = this._isTopmost ? (Input.x - this._winX) : -9999;
-    const ly = this._isTopmost ? (Input.y - this._winY - this._titleH) : -9999;
+    const lx = _stageOwns(this._ownerId) ? (Input.x - this._winX) : -9999;   // Bud 3 (iter203): okluzja przez Stage (było _isTopmost)
+    const ly = _stageOwns(this._ownerId) ? (Input.y - this._winY - this._titleH) : -9999;
 
     const res = Components.buttonGroup(this.ctx, {
       x: p, y: this.y, w, h, gap,
@@ -9889,8 +9889,8 @@ class LabUI {
     // Cursor w LOCAL space (ctx jest po translate o (_winX, contentY))
     // isHov() już to robi, ale my potrzebujemy raw lx/ly.
     // Plus respect topmost — gdy okno nie jest top, slider się nie aktywuje.
-    const lx = this._isTopmost ? (Input.x - this._winX) : -9999;
-    const ly = this._isTopmost ? (Input.y - this._winY - this._titleH) : -9999;
+    const lx = _stageOwns(this._ownerId) ? (Input.x - this._winX) : -9999;   // Bud 3 (iter203): okluzja przez Stage (było _isTopmost)
+    const ly = _stageOwns(this._ownerId) ? (Input.y - this._winY - this._titleH) : -9999;
 
     Components.slider(ctx, {
       x: x3, y: barY, w: this.wCtrl, h: barH,
@@ -9921,8 +9921,8 @@ class LabUI {
     const hw  = Math.floor(this.wCtrl / n);
 
     // Cursor w LOCAL space
-    const lx = this._isTopmost ? (Input.x - this._winX) : -9999;
-    const ly = this._isTopmost ? (Input.y - this._winY - this._titleH) : -9999;
+    const lx = _stageOwns(this._ownerId) ? (Input.x - this._winX) : -9999;   // Bud 3 (iter203): okluzja przez Stage (było _isTopmost)
+    const ly = _stageOwns(this._ownerId) ? (Input.y - this._winY - this._titleH) : -9999;
 
     const palette = {
       activeBg:     UI_COLORS.blockHover,
@@ -9956,8 +9956,8 @@ class LabUI {
     ctx.fillStyle = this.T.text; ctx.font = '11px ' + UI_FONT;
     ctx.fillText(`[${vi}]`, x2, this.y + 17);
 
-    const lx = this._isTopmost ? (Input.x - this._winX) : -9999;
-    const ly = this._isTopmost ? (Input.y - this._winY - this._titleH) : -9999;
+    const lx = _stageOwns(this._ownerId) ? (Input.x - this._winX) : -9999;   // Bud 3 (iter203): okluzja przez Stage (było _isTopmost)
+    const ly = _stageOwns(this._ownerId) ? (Input.y - this._winY - this._titleH) : -9999;
 
     const isOpen = !!(this.dropdown && this.dropdown.id === id);
     const res = Components.dropdownButton(ctx, {
@@ -10092,8 +10092,8 @@ class LabUI {
     // gain slider — IDENTYCZNY jak param-slider (_slider): h=14, gating topmost, pełna paleta
     Components.slider(ctx, {
       x: cx, y: y + (rowH-14)/2, w: gainW, h: 14,
-      cursorX: this._isTopmost ? (Input.x - this._winX) : -9999,
-      cursorY: this._isTopmost ? (Input.y - (this._winY + this._titleH)) : -9999,
+      cursorX: _stageOwns(this._ownerId) ? (Input.x - this._winX) : -9999,   // Bud 3 (iter203): okluzja przez Stage
+      cursorY: _stageOwns(this._ownerId) ? (Input.y - (this._winY + this._titleH)) : -9999,
       globalX: Input.x, globalY: Input.y, originX: this._winX,
       value: clamp(wiez.gain ?? 1, 0, 1), min: 0, max: 1, step: 0.01, mode: 'linear',
       id: 'wzg'+(opts.key||''), activeId: this.activeId,
