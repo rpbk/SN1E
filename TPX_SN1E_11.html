@@ -2284,6 +2284,8 @@ const UI_TEXT = {
     'GAZ':'GAS',
     // iter188: label DNA na podglądzie
     'FUNKCJA':'FUNCTION','BITMAPA':'BITMAP','wczytana':'loaded','pusta':'empty',
+    // iter191: overlay podglądu sensora (drzewo)
+    'drzewo':'tree','kąt':'angle','podkąt':'sub angle','długość':'length','skala':'scale','obrót':'rotation','kopie':'copies','ciało':'body','czułków':'sensors',
   },
 };
 
@@ -6404,9 +6406,8 @@ function drawSensorVizInto(canvasEl, gi, size=64){
   const wT = Math.max(0, g.sampler.wTrail || 0) / 100;
   const totalWeight = Math.max(0.0001, wD + wT);
   const maxSensorDist = Math.max(...(samples.length?samples:[[1,0,0]]).map(s => s[0] * sensorScale), 1);
-  const domainMax = Math.max(maxSensorDist, bodyRange, 1);
+  const domainMax = Math.max(maxSensorDist, 1);   // iter191: bodyRange to GŁĘBOKOŚĆ drzewa (nie dystans) → poza skalą przestrzenną
   const sc = outerR * 0.92 / domainMax;
-  const bodyR = bodyRange * sc;
   const hasRel = samples.some(s=>s[2] > 0.5);
   const hasAbs = samples.some(s=>!(s[2] > 0.5));
 
@@ -6417,7 +6418,6 @@ function drawSensorVizInto(canvasEl, gi, size=64){
   const relColor  = 'rgba(255,210,60,0.85)';
   const absColor  = 'rgba(120,190,255,0.82)';
   const bodyColor = 'rgba(255,110,190,0.90)';
-  const bodyFill  = 'rgba(255,110,190,0.08)';
   const dnaColor  = `rgba(${Math.round(255*(wD/totalWeight))},70,${Math.round(255*(wT/totalWeight))},0.95)`;
   const trailColor= `rgba(${Math.round(110*(wD/totalWeight))},150,255,0.95)`;
 
@@ -6431,15 +6431,8 @@ function drawSensorVizInto(canvasEl, gi, size=64){
   ctx.lineWidth = Math.max(0.75, size/180);
   ctx.beginPath(); ctx.arc(CX, CY, outerR, 0, Math.PI*2); ctx.stroke();
 
-  if(bodyR > 1.5){
-    ctx.fillStyle = bodyFill;
-    ctx.beginPath(); ctx.arc(CX, CY, bodyR, 0, Math.PI*2); ctx.fill();
-    ctx.strokeStyle = bodyColor;
-    ctx.lineWidth = Math.max(1.0, size/110);
-    ctx.setLineDash([Math.max(2,size/38), Math.max(3,size/28)]);
-    ctx.beginPath(); ctx.arc(CX, CY, bodyR, 0, Math.PI*2); ctx.stroke();
-    ctx.setLineDash([]);
-  }
+  // iter191: głębokość ciała NIE jest okręgiem — to próg głębokości drzewa (shader ~5410: depth ≤ bodyRange).
+  // Węzły-ciało oznaczane różowo NA drzewie (pętla węzłów niżej), nie promieniem.
 
   if(hasRel){
     ctx.strokeStyle = 'rgba(255,210,60,0.28)';
@@ -6520,9 +6513,10 @@ function drawSensorVizInto(canvasEl, gi, size=64){
       }
       for(let i=0;i<total;i++){
         const lvl = Math.floor(Math.log2(i+1));
-        const r = Math.max(1.6, size/48);
+        const isBody = lvl <= bodyRange;   // iter191: ciało = węzły do głębokości bodyRange (1:1 z shaderem ~5410)
+        const r = Math.max(1.6, size/48) * (isBody ? 1.35 : 1);
         if(mask[i]){
-          ctx.fillStyle = (lvl <= rdepth) ? colNode : colNodeDim;
+          ctx.fillStyle = isBody ? bodyColor : ((lvl <= rdepth) ? colNode : colNodeDim);
           ctx.beginPath(); ctx.arc(px(i), py(i), r, 0, Math.PI*2); ctx.fill();
         } else if(k === 0){
           ctx.strokeStyle = 'rgba(180,180,180,0.25)'; ctx.lineWidth = Math.max(0.6,size/240);
@@ -6581,13 +6575,14 @@ function drawSensorVizInto(canvasEl, gi, size=64){
     // Budowa parametryczna drzewa (zamiast legendy wag); preset → liczba czułków.
     if(useTree){
       const t = g.sampler.tree || {};
-      row(`drzewo d${t.depth??0}·render d${t.renderDepth??0}`, relColor);
-      row(`kąt ${Math.round(t.spread??0)}°·podkąt ${(t.subAngle??1).toFixed(2)}`, absColor);
-      row(`dł ${(t.length??1).toFixed(2)}·skala ${(t.scale??1).toFixed(2)}`, bodyColor);
-      row(`obrót ${Math.round(t.rotation??0)}°·kopie ${t.copies??1}`, trailColor);
+      row(`${tx('drzewo')} d${t.depth??0}  render d${t.renderDepth??0}`, relColor);
+      row(`${tx('kąt')} ${Math.round(t.spread??0)}°  ${tx('podkąt')} ${(t.subAngle??1).toFixed(2)}`, absColor);
+      row(`${tx('długość')} ${(t.length??1).toFixed(2)}  ${tx('skala')} ${(t.scale??1).toFixed(2)}`, trailColor);
+      row(`${tx('obrót')} ${Math.round(t.rotation??0)}°  ${tx('kopie')} ${t.copies??1}`, relColor);
+      row(`${tx('ciało')} ≤ d${bodyRange|0}`, bodyColor);
     } else {
-      row(`preset · ${samples.length} czułków`, relColor);
-      row(`○ ciało ${bodyRange.toFixed(1)}`, bodyColor);
+      row(`preset  ${samples.length} ${tx('czułków')}`, relColor);
+      row(`${tx('ciało')} ≤ ${bodyRange.toFixed(1)}`, bodyColor);
     }
     if(hasRel){
       ctx.fillStyle = 'rgba(255,210,60,0.55)';
