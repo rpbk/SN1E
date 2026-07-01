@@ -6568,7 +6568,7 @@ function drawSensorVizInto(canvasEl, gi, size=64){
   if(size >= 100){
     ctx.save();
     const fs = Math.max(6, size/20);
-    ctx.font = `${fs}px 'Inter',system-ui,sans-serif`;
+    ctx.font = `${fs}px ui-monospace,'Courier New',monospace`;   // iter192: mono info na podglądzie drzewa (spójne z kartami)
     const legendX = CX - outerR + 2;
     let legendY = CY + outerR - Math.max(18,size/7.5);
     const row = (txt, color) => { ctx.fillStyle = color; ctx.fillText(txt, legendX, legendY); legendY += fs + 3; };
