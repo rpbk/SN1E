@@ -6571,26 +6571,20 @@ function drawSensorVizInto(canvasEl, gi, size=64){
     const fs = Math.max(6, size/20);
     ctx.font = `${fs}px ui-monospace,'Courier New',monospace`;   // iter192: mono info na podglądzie drzewa (spójne z kartami)
     const legendX = CX - outerR + 2;
-    let legendY = CY + outerR - Math.max(18,size/7.5);
-    // iter193: format jak PARTICLE FORM (mockup) — WARTOŚĆ lewo (kolor), OPIS prawo (dim), mono, pogrupowane.
-    const valColW = fs * 9;
-    const labCol = 'rgba(190,190,205,0.5)';
-    const rowVL = (val, label, color) => {
-      ctx.fillStyle = color;  ctx.fillText(val,   legendX, legendY);
-      ctx.fillStyle = labCol; ctx.fillText(label, legendX + valColW, legendY);
-      legendY += fs + 3;
-    };
+    let legendY = CY + outerR - Math.max(18,size/7.5) - (fs + 3);   // iter194: start o linię wyżej (Rafał)
+    // iter194: bez labelek — same WARTOŚCI (opisy w mockupie były adnotacją Rafała, nie treścią). Mono, pogrupowane.
+    const row = (val, color) => { ctx.fillStyle = color; ctx.fillText(val, legendX, legendY); legendY += fs + 3; };
     if(useTree){
       const t = g.sampler.tree || {};
       const tw = t.twist ? ' Twist' : '';
-      rowVL(`${t.copies??1}`,                                             tx('kopie'),                                   relColor);
-      rowVL(`${t.depth??0} ${t.renderDepth??0}`,                          `${tx('głębokość')} render`,                   relColor);
-      rowVL(`${(t.length??1).toFixed(2)} *${(t.scale??1).toFixed(2)}`,    `${tx('długość')} *${tx('skala')}`,             absColor);
-      rowVL(`${Math.round(t.rotation??0)}° ${Math.round(t.spread??0)}° *${(t.subAngle??1).toFixed(2)}${tw}`, `${tx('obrót')} ${tx('kąt')} ${tx('podkąt')}`, absColor);
-      rowVL(`d${bodyRange|0}`,                                            tx('ciało'),                                   bodyColor);
+      row(`${t.copies??1}`,                                             relColor);
+      row(`${t.depth??0} ${t.renderDepth??0}`,                          relColor);
+      row(`${(t.length??1).toFixed(2)} *${(t.scale??1).toFixed(2)}`,    absColor);
+      row(`${Math.round(t.rotation??0)}° ${Math.round(t.spread??0)}° *${(t.subAngle??1).toFixed(2)}${tw}`, absColor);
+      row(`d${bodyRange|0}`,                                            bodyColor);
     } else {
-      rowVL(`${samples.length}`,        tx('czułków'), relColor);
-      rowVL(`d${bodyRange.toFixed(1)}`, tx('ciało'),   bodyColor);
+      row(`${samples.length}`,        relColor);
+      row(`d${bodyRange.toFixed(1)}`, bodyColor);
     }
     if(hasRel){
       ctx.fillStyle = 'rgba(255,210,60,0.55)';
