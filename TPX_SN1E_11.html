@@ -3445,6 +3445,10 @@ function applyLifePreset(g, preset){
   g.life.onDeath  = def.onDeath;
   g.life.birth    = def.birth;
   g.life.spawnRate= def.spawnRate;
+  // iter196: reborn (here/emitter/scatter) POTRZEBUJE kurka (spawnRate>0) po iter151 (aged-out→limbo,
+  // koniec instant-respawn [A]). Presety mają spawnRate=0 (relikt) → renarodziny martwe aż do ręcznego
+  // przełączenia „Renarodziny" (7699 forsuje 1.0). Centralnie tu → randomizacja i cykl presetów też działają.
+  if(def.onDeath !== 'vanish' && !(g.life.spawnRate > 0)) g.life.spawnRate = 1.0;
   // Auto-lifespan: wieczna → ∞ (0); śmiertelna bez wartości → sensowny default
   if(def.mode === 'eternal'){
     g.motion.lifespan = 0;
