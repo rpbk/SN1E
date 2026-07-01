@@ -643,7 +643,10 @@ function regDumpBitLen(ids){ let n = 0; for(const id of ids){ const p = REG.para
 // ── Gaz: wszystkie params gaz{gi}.* POZA regułami (bez per-cząstkowych reguł) ──
 function gasParamIds(gi){
   const pre = `gaz${gi}.`;
-  return Object.keys(REG.params).filter(id => id.startsWith(pre) && !/\.regula\d/.test(id));
+  // iter190: emiter.x/y OUT z kodu. Pozycja emitera to RUNTIME (GPU/Amanda ją przesuwa), nie partytura.
+  // POLSKIHEX = deterministyczna partytura → kopiuj-wklej daje 1:1 (decyzja Rafała). Serialize+deserialize
+  // + dump w terminalu idą przez tę samą listę → wykluczenie spójne, round-trip zachowany.
+  return Object.keys(REG.params).filter(id => id.startsWith(pre) && !/\.regula\d/.test(id) && !/\.emiter\.[xy]$/.test(id));
 }
 function gazToPolski(gi){ return regDumpToPolski(gasParamIds(gi)); }
 function polskiToGaz(str, gi){ return polskiToRegDump(str, gasParamIds(gi)); }
