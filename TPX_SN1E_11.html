@@ -6567,30 +6567,27 @@ function drawSensorVizInto(canvasEl, gi, size=64){
   ctx.beginPath(); ctx.arc(CX, CY, Math.max(4,size/14), 0, Math.PI*2); ctx.fill();
 
   if(size >= 100){
-    ctx.save();
-    const fs = Math.max(6, size/20);
-    ctx.font = `${fs}px ui-monospace,'Courier New',monospace`;   // iter192: mono info na podglądzie drzewa (spójne z kartami)
-    const legendX = CX - outerR + 2;
-    let legendY = CY + outerR - Math.max(18,size/7.5) - (fs + 3);   // iter194: start o linię wyżej (Rafał)
-    // iter194: bez labelek — same WARTOŚCI (opisy w mockupie były adnotacją Rafała, nie treścią). Mono, pogrupowane.
-    const row = (val, color) => { ctx.fillStyle = color; ctx.fillText(val, legendX, legendY); legendY += fs + 3; };
-    if(useTree){
-      const t = g.sampler.tree || {};
-      const tw = t.twist ? ' Twist' : '';
-      row(`${t.copies??1}`,                                             relColor);
-      row(`${t.depth??0} ${t.renderDepth??0}`,                          relColor);
-      row(`${(t.length??1).toFixed(2)} *${(t.scale??1).toFixed(2)}`,    absColor);
-      row(`${Math.round(t.rotation??0)}° ${Math.round(t.spread??0)}° *${(t.subAngle??1).toFixed(2)}${tw}`, absColor);
-      row(`d${bodyRange|0}`,                                            bodyColor);
-    } else {
-      row(`${samples.length}`,        relColor);
-      row(`d${bodyRange.toFixed(1)}`, bodyColor);
-    }
+    // iter195: info w STOPCE (wspólny system drawPreviewFooter) — same wartości, mono, gradient tła.
+    const t = g.sampler.tree || {};
+    const tw = t.twist ? ' Twist' : '';
+    const lines = useTree ? [
+      { text: `${t.copies??1}`,                                          color: relColor },
+      { text: `${t.depth??0} ${t.renderDepth??0}`,                       color: relColor },
+      { text: `${(t.length??1).toFixed(2)} *${(t.scale??1).toFixed(2)}`, color: absColor },
+      { text: `${Math.round(t.rotation??0)}° ${Math.round(t.spread??0)}° *${(t.subAngle??1).toFixed(2)}${tw}`, color: absColor },
+      { text: `d${bodyRange|0}`,                                         color: bodyColor },
+    ] : [
+      { text: `${samples.length}`,        color: relColor },
+      { text: `d${bodyRange.toFixed(1)}`, color: bodyColor },
+    ];
+    drawPreviewFooter(ctx, 0, 0, W, H, lines);
     if(hasRel){
-      ctx.fillStyle = 'rgba(255,210,60,0.55)';
+      ctx.save();
+      ctx.font = `${Math.max(6,size/20)}px ui-monospace,'Courier New',monospace`;
+      ctx.fillStyle = 'rgba(255,210,60,0.55)'; ctx.textAlign='left'; ctx.textBaseline='alphabetic';
       ctx.fillText('fwd', CX + outerR - Math.max(20,size/5) + 2, CY - Math.max(4,size/20));
+      ctx.restore();
     }
-    ctx.restore();
   }
 
   ctx.restore();
@@ -6702,6 +6699,32 @@ function drawCommonVizInto(canvasEl, size=48){
   });
 }
 // ── Karta gazu (iter030, próbna) — złoty podział, bez labelek, kod polskihex + glify, „jak do gry" ──
+// iter195: JEDEN system info dla podglądów — WSZYSTKO W STOPCE (dół-lewo), mono, gradient tła (czytelność nad viz).
+// Region-based (x0,y0,w,h): karta podaje swój obszar wewnętrzny, DNA/sensor pełny canvas. lines=[{text,color?}].
+function drawPreviewFooter(ctx, x0, y0, w, h, lines){
+  if(!lines || !lines.length) return 0;
+  const fs  = Math.max(9, Math.round(w*0.042));
+  const pad = Math.round(w*0.032);
+  const lh  = fs + Math.max(2, Math.round(fs*0.32));
+  const blockH = lines.length*lh;
+  const top = y0 + h - blockH - pad*0.5;
+  const grad = ctx.createLinearGradient(0, top - pad, 0, y0 + h);
+  grad.addColorStop(0, 'rgba(6,6,10,0)');
+  grad.addColorStop(1, 'rgba(6,6,10,0.80)');
+  ctx.save();
+  ctx.fillStyle = grad; ctx.fillRect(x0, top - pad, w, (y0 + h) - (top - pad));
+  ctx.font = `${fs}px ui-monospace,'Courier New',monospace`;
+  ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+  let y = top + fs;
+  for(const ln of lines){
+    ctx.fillStyle = (ln && ln.color) || 'rgba(232,232,242,0.9)';
+    ctx.fillText((ln && ln.text) || '', x0 + pad, y);
+    y += lh;
+  }
+  ctx.restore();
+  return blockH + pad*1.5;
+}
+
 function drawGasCardInto(canvasEl, gi, opts){
   const bleed = !!(opts && opts.bleed);   // iter188: edge-to-edge w oknie podglądu — bez marginesu/ramy, tint zostaje
   // iter187: KARTA = PEŁNY KOD GAZU. Ciało to cała serializacja POLSKIHEX gazu (~70 liter, do 80)
@@ -6731,27 +6754,15 @@ function drawGasCardInto(canvasEl, gi, opts){
     ctx.beginPath(); ctx.roundRect(x0+0.75,y0+0.75,cw-1.5,ch-1.5,r); ctx.stroke();
   }
 
-  // — NAGŁÓWEK: GAZ <indeks> ———— ◆ masa —
+  // — CIAŁO: pełny kod gazu (POLSKIHEX) na siatce mono, od GÓRY; zostawia miejsce na stopkę —
   const cnt = getGasParticleCount(gi);
   const cntS = cnt>=1000 ? (cnt/1000).toFixed(cnt>=100000?0:1).replace(/\.0$/,'')+'k' : ''+cnt;
-  const headFs = Math.max(8, S*0.072);
-  ctx.font = `bold ${Math.round(headFs)}px ${MONO}`;
-  ctx.textBaseline='alphabetic';
-  const headY = y0 + padX + headFs;
-  ctx.fillStyle = col; ctx.textAlign='left';
-  ctx.fillText(tx('GAZ')+' '+gi, x0+padX, headY);
-  ctx.fillStyle = 'rgba(200,200,212,0.6)'; ctx.textAlign='right';
-  ctx.fillText('◆ '+cntS, x0+cw-padX, headY);
-  const ruleY = headY + headFs*0.55;
-  ctx.save(); ctx.globalAlpha=0.4; ctx.strokeStyle=col; ctx.lineWidth=Math.max(1,S*0.006);
-  ctx.beginPath(); ctx.moveTo(x0+padX, ruleY); ctx.lineTo(x0+cw-padX, ruleY); ctx.stroke(); ctx.restore();
-
-  // — CIAŁO: pełny kod gazu (POLSKIHEX) na siatce mono, COLS znaków/rząd, auto-fit —
   const code = String(gazToPolski(gi) || '');
   const COLS = 8;
   const rows = Math.max(1, Math.ceil(code.length / COLS));
-  const gridTop = ruleY + S*0.045;
-  const gridBot = y0 + ch - padX;
+  const footerReserve = S*0.17;   // 2 linie stopki (GAZ + masa)
+  const gridTop = y0 + padX*0.7;
+  const gridBot = y0 + ch - footerReserve;
   const gridH = Math.max(8, gridBot - gridTop);
   const cellW = innerW / COLS;
   const cellH = gridH / rows;
@@ -6764,6 +6775,12 @@ function drawGasCardInto(canvasEl, gi, opts){
     ctx.fillText(code[i], x0+padX + cellW*(cc+0.5), gridTop + cellH*(rr+0.5));
   }
   ctx.textAlign='left'; ctx.textBaseline='alphabetic';
+
+  // — STOPKA: GAZ <indeks> + masa (wspólny system drawPreviewFooter) —
+  drawPreviewFooter(ctx, x0, y0, cw, ch, [
+    { text: `${tx('GAZ')} ${gi}`, color: col },
+    { text: `◆ ${cntS}`,          color: 'rgba(210,210,220,0.7)' },
+  ]);
 }
 
 // iter188: label DNA na podglądzie — „co to za DNA" tekstem, z params (OPMAP/Funkcja/Bitmapa). Tylko duży podgląd.
@@ -6779,21 +6796,11 @@ function drawDnaLabelInto(canvasEl, gi){
   else { head='OPMAP';
     const op = (typeof DNA_OPTIONS!=='undefined' && DNA_OPTIONS[g.field?.dna|0]) ? DNA_OPTIONS[g.field.dna|0].lbl : ('#'+(g.field?.dna|0));
     detail = op + '   ' + bits + ' bit'; }
-  const MONO = `ui-monospace,'Courier New',monospace`;
-  const fs = Math.max(9, Math.round(W*0.045));
-  const pad = Math.round(W*0.035);
-  const barH = Math.round(fs*2.4);
-  ctx.save();
-  ctx.fillStyle = 'rgba(8,8,12,0.60)';
-  ctx.fillRect(0, H-barH, W, barH);
-  ctx.textBaseline='alphabetic'; ctx.textAlign='left';
-  ctx.font = `bold ${fs}px ${MONO}`;
-  ctx.fillStyle = 'rgba(150,200,255,0.95)';
-  ctx.fillText(tx(head), pad, H-barH + fs*1.0);
-  ctx.font = `${fs}px ${MONO}`;
-  ctx.fillStyle = 'rgba(232,232,242,0.92)';
-  ctx.fillText(detail, pad, H-barH + fs*2.05);
-  ctx.restore();
+  // iter195: wspólny system — info w stopce (dół-lewo)
+  drawPreviewFooter(ctx, 0, 0, W, H, [
+    { text: tx(head), color: 'rgba(150,200,255,0.95)' },
+    { text: detail,   color: 'rgba(232,232,242,0.92)' },
+  ]);
 }
 // getBrownPresetOrders WYCIĘTE (iter045, D4) — Brown-kolonia sortuje drzewo po emiterze w updateBrownSensors.
 
