@@ -8199,7 +8199,9 @@ window.addEventListener('pointermove', e=>{
   // Martwa strefa: dopóki nie ruszysz wyraźnie (próg), traktuj jako klik, nie drag.
   // Chroni przed mikrodrżeniem myszy przy kliknięciu, które wcześniej krok po kroku
   // przestawiało wartość (i zalewało Biblię). Prawdziwy drag rusza grubo ponad próg.
-  const DRAG_DEADZONE = 6;
+  // Bud 5 (iter205): JEDEN próg klik-vs-drag w silniku = DRAG_THRESHOLD; value-drag = baza+2
+  // (wartość chroni mocniej — przypadkowy nudge parametru boli bardziej niż drag okna).
+  const DRAG_DEADZONE = DRAG_THRESHOLD + 2;
   if(!valueDrag.moved && Math.abs(valueDrag.accum) < DRAG_DEADZONE) return;
   while(Math.abs(valueDrag.accum) >= pxPerStep){
     const dir = valueDrag.accum > 0 ? 1 : -1;
