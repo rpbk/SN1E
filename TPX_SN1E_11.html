@@ -8527,6 +8527,17 @@ function inputTick(){
   // Bud 2b: buduj ŻYWE drzewo Stage co klatkę (świat+okna+dropdown). Routing canvasu
   // i (docelowo) cała władza hit() czytają z niego. Debug overlay nadkłada widżety.
   buildStageWorld();
+  // Bud 3 (iter201): JEDEN hit na klatkę — topmost region pod kursorem. Komponenty pytają
+  // _stageOwns() zamiast liczyć okluzję same (_isTopmost/_inDD/panelH). Kandydat na jedyną władzę.
+  _stageTop = Stage.hit(Input.x, Input.y);
+}
+// Bud 3: czy topmost region pod kursorem należy do okna/doka winId (region okna lub jego dziecko:
+// rząd/kontrolka/pasek). Okno wyżej, dropdown-overlay (z8000), świat — automatycznie NIE moje.
+let _stageTop = null;
+function _stageOwns(winId){
+  let r = _stageTop;
+  while(r){ if(r.id === winId) return true; r = r.parent; }
+  return false;
 }
 
 // Globalny rect aktualnie otwartego dropdownu (w canvas-space).
@@ -9289,12 +9300,11 @@ class LabUI {
 
   isHov(x, y, w, h){
     _uiWidgetRects.push({ x:this._winX+x, y:this._winY+this._titleH+y, w, h, ctrl:false, win:this._ownerId });  // rejestr rzędu (zawsze on; arbitraż przez z-order)
-    if(!this._isTopmost) return false; // MUST BE TOPMOST
-    if(this.dropdown && this._inDD()) return false;
+    // Bud 3 (iter201): okluzję rozstrzyga STAGE (jedna władza) — kursor musi być w regionie
+    // MOJEGO okna. Zastępuje _isTopmost + _inDD (dropdown=z8000 wygrywa) + panelH (clip regionu).
+    if(!_stageOwns(this._ownerId)) return false;
     const lx = Input.x - this._winX;
     const ly = Input.y - (this._winY + this._titleH);
-    const panelH = Math.min(this._panelH + 8, this.H);
-    if(ly > panelH) return false; 
     return lx>=x && lx<=x+w && ly>=y && ly<=y+h;
   }
 
@@ -9678,7 +9688,7 @@ class LabUI {
       const it = view[i], cell = lay.cells[i];
       if(!it || it.spacer){ continue; }   // spacer (null) = pusty slot, miejsce zarezerwowane (odstęp)
       const x = cell.x, y = cell.y, D = cell.d, R = D/2, ccx = x + D/2, ccy = y + D/2;
-      const hov = this._isTopmost
+      const hov = _stageOwns(this._ownerId)   // Bud 3 (iter201): okluzja przez Stage (było _isTopmost)
         && Input.x >= this._winX + x && Input.x <= this._winX + x + D
         && Input.y >= this._winY + y && Input.y <= this._winY + y + D;
       _recWidget(ctx, x, y, D, D, it.pid || null, 'circle');   // hit-area = bazowe D (skala jest tylko wizualna)
