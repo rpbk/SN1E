@@ -9679,6 +9679,13 @@ class LabUI {
         && Input.x >= this._winX + x && Input.x <= this._winX + x + D
         && Input.y >= this._winY + y && Input.y <= this._winY + y + D;
       _recWidget(ctx, x, y, D, D, it.pid || null, 'circle');   // hit-area = bazowe D (skala jest tylko wizualna)
+      // iter199: tooltip kulki — ten sam system hintów co rzędy paramów (iter165, 400ms hoveru)
+      if(hov && it.hint){
+        _hintSeen = true;
+        const _hid = 'kulki:' + (spec.id||'') + ':' + i;
+        if(_hintId !== _hid){ _hintId = _hid; _hintT0 = performance.now(); }
+        else if(performance.now() - _hintT0 >= 400){ _hintBox = { note: it.hint, label: '' }; }
+      }
       // MIKROINTERAKCJA (iter133): kulka delikatnie rośnie na hover. Ease co klatkę (UI rysowane w pętli).
       const _ak = (spec.id||'') + ':' + i;
       let _a = _kulkiAnim[_ak]; if(_a == null) _a = 1;
@@ -15101,8 +15108,11 @@ function drawGasBalls(ui){
   const items = [];
   for(let gi = 0; gi < L; gi++){
     const color = (simState.gases[gi] && simState.gases[gi].color) || '#888';
+    const _c = getGasParticleCount(gi);   // iter199: tooltip z obsadą (numer już jest na kulce)
+    const _cS = _c>=1000 ? (_c/1000).toFixed(_c>=100000?0:1).replace(/\.0$/,'')+'k' : ''+_c;
     items.push({
       num: gi, bg: color, fg: readableTextOn(color),
+      hint: `${tx('Gaz')} ${gi}  ${_cS}`,
       selected: selectedLayer === gi,
       onTap: () => { const _gw = winManager.get('gas'); if(_gw && _gw.visible && selectedLayer === gi){ _gw.visible = false; renderUI(); return; } selectedLayer = gi; if(_gw && !_gw.visible) _anchorWin('gas'); renderUI(); },   // iter164: re-klik OTWARTEGO gazu → zamknij; inaczej wybierz+otwórz
     });
@@ -15209,8 +15219,10 @@ function drawSimBar(ui){
   ];
 
   // Master track → komponent KULKI. Same przyciski (logo ŚN1E usunięte iter135), ciaśniejszy odstęp, od lewej.
+  // iter199: tooltips simbara (kolejność = items wyżej: play/krok/zdjęcie/zapis/wczytaj/nagraj/losuj)
+  const hints = [ paused ? tx('Graj') : tx('Pauza'), tx('Krok'), tx('Zdjęcie'), tx('Eksport'), tx('Import'), tx('Nagrywaj'), tx('Losuj') ];
   ui.kulki({ id:'__simbar__', layout:'row', size:44, gap:6, fill:true, area:{ x:8, y:TOP },
-    items: items.map(it => ({ icon:it.icon, bg:it.color, active:it.active, dim:it.dim, onTap:it.act, onRight:it.actR })) });
+    items: items.map((it, i) => ({ icon:it.icon, bg:it.color, active:it.active, dim:it.dim, onTap:it.act, onRight:it.actR, hint: hints[i] })) });
 }
 
 // ── PANELE SCALONE (refactor menusów) ──────────────────────────────────────
@@ -15399,7 +15411,7 @@ function drawSidebarContent(ui){
     if(!w){ items.push(null); continue; }        // separator grup → spacer
     if(w.term){                                  // Terminal = DOM quake-console (nie okno winManagera)
       const _open = (typeof quakeConsole !== 'undefined' && quakeConsole && quakeConsole.style.display === 'flex');
-      items.push({ label: w.label, selected: !!_open, onTap: () => qcToggle() });
+      items.push({ label: w.label, selected: !!_open, onTap: () => qcToggle(), hint: 'Terminal' });   // iter199: tooltip
       continue;
     }
     const win = winManager.get(w.id);
@@ -15411,6 +15423,7 @@ function drawSidebarContent(ui){
       bg: on ? col : undefined,                  // aktywne = wypełnione kolorem; nieaktywne = glass (default kulki)
       fg: on ? readableTextOn(col) : undefined,  // undefined → default kulki = ui.T.text
       onTap: () => { if(!win.visible) _anchorWin(w.id); else win.visible = false; },
+      hint: tx(win.title),                       // iter199: tooltip = tytuł okna (tłumaczony)
     });
   }
   ui.kulki({ id:'__sidebar__', layout:'col', size:SIDEBAR_W - 8, gap:10, area:{ x:4, y:8 }, items });
