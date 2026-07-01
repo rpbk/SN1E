@@ -6731,11 +6731,7 @@ function drawPreviewFooter(ctx, x0, y0, w, h, lines){
   const lh  = fs + Math.max(2, Math.round(fs*0.32));
   const blockH = lines.length*lh;
   const top = y0 + h - blockH - pad*0.5;
-  const grad = ctx.createLinearGradient(0, top - pad, 0, y0 + h);
-  grad.addColorStop(0, 'rgba(6,6,10,0)');
-  grad.addColorStop(1, 'rgba(6,6,10,0.80)');
-  ctx.save();
-  ctx.fillStyle = grad; ctx.fillRect(x0, top - pad, w, (y0 + h) - (top - pad));
+  ctx.save();   // iter202: bez gradientu tła (Rafał) — czysty tekst na viz
   ctx.font = `${fs}px ui-monospace,'Courier New',monospace`;
   ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
   let y = top + fs;
