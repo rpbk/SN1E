@@ -2287,6 +2287,8 @@ const UI_TEXT = {
     'FUNKCJA':'FUNCTION','BITMAPA':'BITMAP','wczytana':'loaded','pusta':'empty',
     // iter197: błąd mica widoczny w sekcji Mikrofon
     'Błąd':'Error',
+    // iter198: chrome Biblii
+    'Eksport':'Export','Import':'Import',
     // iter191: overlay podglądu sensora (drzewo)
     'drzewo':'tree','kąt':'angle','podkąt':'sub angle','długość':'length','skala':'scale','obrót':'rotation','kopie':'copies','ciało':'body','czułków':'sensors',
     'głębokość':'depth',   // iter193
@@ -11182,8 +11184,8 @@ function drawBibliaPanel(ui){
   if(!ui.section('biblia.sec', 'Biblia', UI_COLORS.acc)) return;
 
   const act = ui.buttonGroup([
-    { label: 'Eksport', icon: ICONS.zapisz },
-    { label: 'Import',  icon: ICONS.wczytaj },
+    { label: tx('Eksport'), icon: ICONS.zapisz },   // iter198: chrome Biblii tłumaczony (logowane komendy zostają PL — zapis dosłowny)
+    { label: tx('Import'),  icon: ICONS.wczytaj },
   ]);
   if(act === 0) bibliaExportTxt();
   if(act === 1){
@@ -13575,9 +13577,9 @@ function drawAudioPanel(ui){
   // Gaz docelowy — 0-based: Gaz 0..N-1, potem "Wszystkie" na końcu.
   // Wewnętrznie targetGas: 0..N-1 = konkretny gaz, 6 = Wszystkie (sentinel).
   const gasOpts = [];
-  for(let i = 0; i < simState.layerCount; i++) gasOpts.push('Gaz ' + i);
+  for(let i = 0; i < simState.layerCount; i++) gasOpts.push(tx('Gaz') + ' ' + i);   // iter198: wartość „Gaz N" tłumaczona
   const allIdx = gasOpts.length;
-  gasOpts.push('Wszystkie');
+  gasOpts.push(tx('Wszystkie'));
   ui.row('audio.glowne.gaz', {
     label: 'Gaz docelowy',
     type:  'list',
