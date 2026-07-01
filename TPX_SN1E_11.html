@@ -8254,6 +8254,38 @@ function moveCursor(dir){
   const flat=getFlat(); const inter=[]; for(let i=0;i<flat.length;i++) if(isInteractive(flat[i])) inter.push({i});
   let pos=inter.findIndex(x=>x.i===uiCursor); if(pos<0) pos=0; const next=pos+dir; if(next>=0&&next<inter.length){ uiCursor=inter[next].i; renderUI(); }
 }
+// ── Bud 6 (iter206): REJESTR HOTKEYÓW — deklaratywny klawisz→akcja, JEDNA prawda. ──
+// Drabina if-else padła; dispatcher (niżej) czyta stąd. Panel Skróty (drawControlsPanel)
+// = prezentacja tych samych skrótów. scope: 'global' zawsze | 'root' tylko menu główne
+// (uiStack.length===1). prev: e.preventDefault() dla klawiszy z akcją domyślną przeglądarki.
+// Nawigacja MODELU (dropdown/fokus: strzałki, Tab, Enter, Esc) zostaje NAD rejestrem — to
+// klawiatura fokusu, nie skróty. act(k) dostaje wciśnięty klawisz (sloty okien 1-9).
+const HOTKEYS = [
+  // Kamera
+  { keys:['q'],         scope:'global', act:()=>{ rotation-=Math.PI/16; applyTransform(); } },
+  { keys:['e'],         scope:'global', act:()=>{ rotation+=Math.PI/16; applyTransform(); } },
+  { keys:['f'],         scope:'global', act:()=>fitToView() },
+  { keys:['+','='],     scope:'global', act:()=>{ const r=cvWrap.getBoundingClientRect(); zoomAtClient(r.left+r.width/2, r.top+r.height/2, 1.12); } },
+  { keys:['-','_'],     scope:'global', act:()=>{ const r=cvWrap.getBoundingClientRect(); zoomAtClient(r.left+r.width/2, r.top+r.height/2, 1/1.12); } },
+  // Symulacja
+  { keys:[' '],         scope:'global', prev:true, act:()=>{ simState.paused = !simState.paused; } },
+  { keys:['.'],         scope:'global', prev:true, act:()=>{ if(simState.paused) simState._stepOnce = true; } },
+  { keys:['c','C'],     scope:'global', prev:true, act:()=>clearTrailNow() },
+  { keys:['['],         scope:'global', act:()=>{ selectedLayer=(selectedLayer-1+simState.layerCount)%simState.layerCount; renderUI(); } },
+  { keys:[']'],         scope:'global', act:()=>{ selectedLayer=(selectedLayer+1)%simState.layerCount; renderUI(); } },
+  // Obserwacja
+  { keys:['v'],         scope:'global', act:()=>togglePreviewWindow('sensor') },
+  { keys:['d'],         scope:'global', act:()=>togglePreviewWindow('dna') },
+  { keys:['k'],         scope:'global', act:()=>togglePreviewWindow('karta') },
+  { keys:['Backspace'], scope:'global', prev:true, act:()=>observed.clear() },
+  // Nawigacja / system
+  { keys:['h','H'],     scope:'global', act:()=>{ simState.hideHud=!simState.hideHud; applyHudVisibility(); } },
+  { keys:['i','I'],     scope:'global', prev:true, act:()=>{ _inputDebug=!_inputDebug; } },   // Bud 1: debug overlay rdzenia
+  // Menu główne (root)
+  { keys:['1','2','3','4','5','6','7','8','9'], scope:'root', prev:true, act:(k)=>toggleWindowBySlot(Number(k)) },
+  { keys:['0'],         scope:'root', prev:true, act:()=>toggleWindowBySlot(10) },
+  { keys:['r'],         scope:'root', act:()=>{ rebuild(); renderUI(); } },
+];
 window.addEventListener('keydown', e=>{
   if(e.target && ['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName)) return;
   const k=e.key;
@@ -8272,26 +8304,13 @@ window.addEventListener('keydown', e=>{
   if(k==='Tab'){ e.preventDefault(); _moveFocus(e.shiftKey ? -1 : 1); return; }
   if(k==='Enter'){ e.preventDefault(); if(_focusId){ _activateFocus(); } else { activateCurrent(); } return; }
   if(k==='Escape'){ e.preventDefault(); if(uiStack.length>1){ uiStack.pop(); uiCursor=0; renderUI(); } return; }
-  if(k==='['){ selectedLayer=(selectedLayer-1+simState.layerCount)%simState.layerCount; renderUI(); return; }
-  if(k===']'){ selectedLayer=(selectedLayer+1)%simState.layerCount; renderUI(); return; }
-  if(k==='q'){ rotation-=Math.PI/16; applyTransform(); return; }
-  if(k==='e'){ rotation+=Math.PI/16; applyTransform(); return; }
-  if(k==='f'){ fitToView(); return; }
-  if(k==='+' || k==='='){ const r=cvWrap.getBoundingClientRect(); zoomAtClient(r.left+r.width/2, r.top+r.height/2, 1.12); return; }   // iter184: zoom z klawiatury (środek widoku)
-  if(k==='-' || k==='_'){ const r=cvWrap.getBoundingClientRect(); zoomAtClient(r.left+r.width/2, r.top+r.height/2, 1/1.12); return; }
-  if(k==='v'){ togglePreviewWindow('sensor'); return; }   // iter186: V → podgląd Sensor (było: stub sensorbig)
-  if(k==='d'){ togglePreviewWindow('dna');    return; }   // iter186: D → podgląd DNA
-  if(k==='k'){ togglePreviewWindow('karta');  return; }   // iter186: K → podgląd Karta
-  if(k==='h' || k==='H'){ simState.hideHud=!simState.hideHud; applyHudVisibility(); return; }
-  if(k==='i' || k==='I'){ e.preventDefault(); _inputDebug=!_inputDebug; return; }  // Bud 1: debug overlay rdzenia interakcji
-  if(k===' '){ e.preventDefault(); simState.paused = !simState.paused; return; }
-  if(k==='.'){ e.preventDefault(); if(simState.paused){ simState._stepOnce = true; } return; }
-  if(k==='c' || k==='C'){ e.preventDefault(); clearTrailNow(); return; }
-  if(k==='Backspace'){ e.preventDefault(); observed.clear(); return; }
-  if(uiStack.length===1){
-    if(k>='1' && k<='9'){ e.preventDefault(); toggleWindowBySlot(Number(k)); return; }
-    if(k==='0'){ e.preventDefault(); toggleWindowBySlot(10); return; }
-    if(k==='r'){ rebuild(); renderUI(); return; }
+  // Bud 6 (iter206): pojedyncze klawisze → dispatcher z REJESTRU (drabina padła)
+  for(const hk of HOTKEYS){
+    if(!hk.keys.includes(k)) continue;
+    if(hk.scope === 'root' && uiStack.length !== 1) continue;   // zły zakres → jak stara bramka: nic
+    if(hk.prev) e.preventDefault();
+    hk.act(k);
+    return;
   }
 });
 
