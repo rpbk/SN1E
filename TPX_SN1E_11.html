@@ -10150,6 +10150,18 @@ class LabUI {
     return out;
   }
 
+  // Bud 4 (iter204): positioner Y — lista wychodzi za DÓŁ EKRANU → flip nad kotwicę
+  // (anchorY = górna krawędź listy pod przyciskiem; przycisk ma rowH). Jak u góry też
+  // się nie mieści → przypnij do dołu ekranu. Współrzędne window-local (translate w _drawDD).
+  _ddFlipY(anchorY, h){
+    const absTop = this._winY + this._titleH;
+    const M = 8;
+    if(absTop + anchorY + h <= uiCanvas.height - M) return anchorY;   // mieści się w dół
+    const up = anchorY - h - this.rowH;                               // nad przyciskiem
+    if(absTop + up >= M) return up;
+    return (uiCanvas.height - M - h) - absTop;                        // przypnij do dołu ekranu
+  }
+
   _drawDD(){
     if(!this.dropdown) return;
     if(this.dropdown._tree){ this._drawTreeDD(); return; }
@@ -10158,8 +10170,8 @@ class LabUI {
     
     // Zlikwidowane clampowanie do wysokości okna - dropdown teraz legalnie wychodzi poza nie!
     const clX = Math.min(Math.max(4, d.x), this.W - d.w - 4);
-    const clY = d.y; 
-    
+    const clY = this._ddFlipY(d.y, h);   // Bud 4 (iter204): flip nad kotwicę przy dolnej krawędzi ekranu
+
     d.clampedX = clX; d.clampedY = clY;
     const ctx = this.ctx;
     
@@ -10225,7 +10237,7 @@ class LabUI {
     d._scroll = Math.max(0, Math.min(d._scroll || 0, Math.max(0, total - visN)));
     const h = visN * this.rowH;
     const clX = Math.min(Math.max(4, d.x), this.W - d.w - 4);
-    const clY = d.y;
+    const clY = this._ddFlipY(d.y, h);   // Bud 4 (iter204): flip przy krawędzi ekranu
     d.clampedX = clX; d.clampedY = clY;
 
     ctx.save();
