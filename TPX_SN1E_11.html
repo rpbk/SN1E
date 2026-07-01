@@ -1187,6 +1187,7 @@ const micState = {
   gate: 5,              // noise gate: próg RMS ‰ (0=off, ~5-10 tnie szum)
   master: 100,          // 0-100% master głośności mica (do miksu w eksporcie)
   monitorOut: false,    // czy mic słychać w głośnikach (zwykle nie — sprzężenie)
+  lastError: null,      // iter197: ostatni błąd startu mica — pokazywany w sekcji Mikrofon (był niewidoczny)
   sample: { rms:0, bass:0, mid:0, treble:0, centroid:0, onset:0 },
   smooth: { rms:0, bass:0, mid:0, treble:0, centroid:0 },
   norm:   { rms:0, bass:0, mid:0, treble:0, centroid:0 },
@@ -2284,6 +2285,8 @@ const UI_TEXT = {
     'GAZ':'GAS',
     // iter188: label DNA na podglądzie
     'FUNKCJA':'FUNCTION','BITMAPA':'BITMAP','wczytana':'loaded','pusta':'empty',
+    // iter197: błąd mica widoczny w sekcji Mikrofon
+    'Błąd':'Error',
     // iter191: overlay podglądu sensora (drzewo)
     'drzewo':'tree','kąt':'angle','podkąt':'sub angle','długość':'length','skala':'scale','obrót':'rotation','kopie':'copies','ciało':'body','czułków':'sensors',
     'głębokość':'depth',   // iter193
@@ -2571,6 +2574,15 @@ function audioComputeNorm(){
 // ── MIKROFON: start/stop + live sampling ─────────────────────────────
 async function micStart(){
   if(micState.active) return true;
+  // iter197: błąd mica był NIEWIDOCZNY (setStatus→debugStats.status→tylko panel System „Komunikat").
+  // Teraz micState.lastError → czerwona linia w sekcji Mikrofon. + guard na brak mediaDevices (file:///HTTP).
+  micState.lastError = null;
+  if(!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)){
+    micState.lastError = 'brak mediaDevices — mic wymaga localhost/HTTPS (file:// i HTTP blokują)';
+    setStatus('Mikrofon · ' + micState.lastError);
+    console.warn('[mic] ' + micState.lastError);
+    return false;
+  }
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: {
       echoCancellation: false, noiseSuppression: false, autoGainControl: false
@@ -2596,7 +2608,9 @@ async function micStart(){
     ensureMicGraph();   // podłącz mic do stałego grafu (stereo merger → recGain → mixer)
     return true;
   } catch(err){
-    setStatus('Mikrofon · błąd: ' + (err && err.message || err));
+    micState.lastError = (err && (err.name ? err.name + ': ' : '') + (err.message || err)) || 'nieznany błąd';
+    setStatus('Mikrofon · błąd: ' + micState.lastError);
+    console.warn('[mic] getUserMedia/graph:', err);
     return false;
   }
 }
@@ -13640,9 +13654,10 @@ function drawAudioPanel(ui){
     ]);
     if(micAct === 0){
       if(micState.active) micStop();
-      else micStart().then(ok => { if(ok) setStatus('Mikrofon · aktywny'); });
+      else micStart().then(ok => { if(ok){ setStatus('Mikrofon · aktywny'); renderUI(); } });   // iter197: renderUI po async starcie (przycisk od razu „Stop mic")
     }
     if(micAct === 1 && micState.active) micState.driveEnabled = !micState.driveEnabled;
+    if(micState.lastError) ui.display(tx('Błąd'), micState.lastError, UI_COLORS.negative);   // iter197: błąd widoczny TU, nie w schowanym Systemie
 
     ui.row('audio.mic.master', {
       type:'number', label:'Master mic', min:0, max:100, step:1, unit:'integer',
