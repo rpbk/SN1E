@@ -6833,7 +6833,7 @@ function openBigPreview(id){
   const win = winManager.get('prev.'+id);
   if(win){ win.visible = true; winManager.bringToFront('prev.'+id); renderUI(); }
 }
-function updateSensorViz(){ const gi=selectedLayer; drawDnaVizInto(dnaMini, gi, 100, 'toroid'); drawSensorVizInto(sensorMini, gi, 100); drawGasCardInto(kartaMini, gi); }
+function updateSensorViz(){ const gi=selectedLayer; drawDnaVizInto(dnaMini, gi, 100, 'toroid'); drawDnaLabelInto(dnaMini, gi); drawSensorVizInto(sensorMini, gi, 100); drawGasCardInto(kartaMini, gi, {bleed:true}); }   // iter189: mini karta bleed + label DNA na mini (spójne z dużym podglądem)
 function mountPreviewCanvases(){} // IMGUI handles previews directly
 
 // ══════════════════════════════════════════════════════════════════════════
