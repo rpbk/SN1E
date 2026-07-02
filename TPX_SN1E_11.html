@@ -1774,6 +1774,9 @@ const TRAIL_FORMAT = 'rgba8unorm';
 // + Znoszenie per gaz (advekcja ciałem). Indeks po (x, y/A) — aspekt świata poprawny (≠168).
 const MAPY_GRID = 512;
 let mapyGridBuffer = null, mapyDecayPipeline = null, mapyDecayBindGroup = null;
+// iter216: widok map (hotkey M): 0=Świat(normalny) 1=Pęd(HSV kierunku) 2=Masa(heat) 3=Głos(polaryzacja).
+// Stan debug-widoku — NIE param (nie wchodzi do POLSKIHEX/Biblii).
+let _mapyView = 0, mapyViewPipeline = null, mapyViewBindGroup = null;
 let particleCount = 0, perLayerCount = 0, selectedLayer = 0, selectedObserved = 0;
 let lastTime = 0, fpsSmooth = 0, _frameCount = 0;
 let _simFpsActual = 0, _simStepsWin = 0, _simTimeWin = 0;   // realny rate kroków sim (okno 0,5s) — „czy wyrabia"
@@ -2302,6 +2305,7 @@ const UI_TEXT = {
     'Eksport':'Export','Import':'Import',
     // iter215: MAPY ŚWIATA — labelki + noty
     'Mapy':'Maps','Zapis pędu':'Momentum write','Zapis głosu':'Vote write','Pamięć map':'Map memory',
+    'widok map':'map view','Pęd':'Momentum','Masa':'Mass',   // Widok/Głos już wyżej (bez duplikatów)
     'Waga pędu':'Momentum weight','Waga masy':'Mass weight','Waga głosu':'Vote weight','Znoszenie':'Drift',
     'siła depozytu pędu do mapy świata; 0=mapa pędu wyłączona':'momentum deposit strength into the world map; 0=momentum map off',
     'czy cząstki odciskają swój głos (TAK/NIE) do mapy — polaryzacja przestrzeni':'whether particles imprint their vote (YES/NO) into the map — polarization of space',
@@ -4960,7 +4964,7 @@ function writeSimData(dt=1/60){
   simData[44] = Math.max(0, simState.mapyPedZapis ?? 0);       // iter215 MAPY: siła zapisu pędu (0=off)
   simData[45] = Math.max(0, simState.mapyGlosZapis ?? 0);      // iter215 MAPY: zapis głosu (0=off)
   simData[46] = clamp(simState.mapyPamiec ?? 0.9, 0, 0.999);   // iter215 MAPY: pamięć (retencja/klatkę; 168: velDecay)
-  simData[47] = 0;
+  simData[47] = _mapyView;                                     // iter216: widok map (hotkey M)
   // update canvas bg
   const a = simState.bgAlpha ?? 1.0;
   cvWrap.style.background = a < 0.01 ? 'transparent'
@@ -5019,7 +5023,7 @@ struct SimParams {
   mapyPedZapis : f32,     // slot 44 — MAPY (iter215): siła zapisu pędu do mapy (0=off)
   mapyGlosZapis: f32,     // slot 45 — MAPY: zapis głosu (0=off)
   mapyPamiec   : f32,     // slot 46 — MAPY: pamięć mapy (retencja/klatkę 0..0.999)
-  mapyPad      : f32,     // slot 47 — zapas (align 16B)
+  mapyView     : f32,     // slot 47 — iter216: widok map (0=świat 1=pęd 2=masa 3=głos; hotkey M)
 };`;
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -8615,6 +8619,7 @@ const HOTKEYS = [
   { keys:['v'],         scope:'global', act:()=>togglePreviewWindow('sensor') },
   { keys:['d'],         scope:'global', act:()=>togglePreviewWindow('dna') },
   { keys:['k'],         scope:'global', act:()=>togglePreviewWindow('karta') },
+  { keys:['m','M'],     scope:'global', act:()=>{ _mapyView = (_mapyView + 1) % 4; setStatus(tx('Widok') + ': ' + tx(['Świat','Pęd','Masa','Głos'][_mapyView])); } },   // iter216: cykl widoków map
   { keys:['Backspace'], scope:'global', prev:true, act:()=>observed.clear() },
   // Nawigacja / system
   { keys:['h','H'],     scope:'global', act:()=>{ simState.hideHud=!simState.hideHud; applyHudVisibility(); } },
@@ -13350,6 +13355,7 @@ function drawControlsPanel(ui){
     ui.display('V',          tx('podgląd sensora'));
     ui.display('D',          tx('podgląd DNA'));
     ui.display('K',          tx('podgląd karty'));
+    ui.display('M',          tx('widok map'));
     ui.display(tx('Dwuklik'), tx('śledź cząstkę'));
     ui.display('Backspace',  tx('przestań śledzić'));
   }
@@ -16814,6 +16820,60 @@ fn mapyDecay(@builtin(global_invocation_id) gid:vec3u){
     {binding:0, resource:{buffer:mapyGridBuffer}},
     {binding:1, resource:{buffer:simBuffer}},
   ]});
+  // ── iter216: WIDOK MAP (hotkey M) — fullscreen pass zamiast trail-display ──
+  // Ten sam bufor co atomics, tu widziany jako zwykłe i32 (read-only w fragmencie — legalne aliasowanie między pipeline'ami).
+  // UV = konwencja vsFullscreen (0,0 lewy-góra) = (x, y/A) świata — 1:1 z indeksowaniem map.
+  const mapyViewModule = device.createShaderModule({code: `${SIM_PARAMS_WGSL}
+@group(0) @binding(0) var<storage, read> mapyGridR : array<i32>;
+@group(0) @binding(1) var<uniform> sim : SimParams;
+struct MVOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, };
+@vertex
+fn vsMapy(@builtin(vertex_index) v:u32) -> MVOut {
+  var pos = array<vec2f,3>(vec2f(-1,-3), vec2f(-1,1), vec2f(3,1));
+  var uv  = array<vec2f,3>(vec2f(0,2), vec2f(0,0), vec2f(2,0));
+  var out:MVOut; out.pos = vec4f(pos[v], 0, 1); out.uv = uv[v]; return out;
+}
+fn mapyHue(h:f32) -> vec3f {   // hue → RGB (pełne nasycenie)
+  let k = fract(vec3f(h, h + 1.0/3.0, h + 2.0/3.0)) * 6.0;
+  return clamp(min(k, 4.0 - k), vec3f(0.0), vec3f(1.0));
+}
+@fragment
+fn fsMapy(in:MVOut) -> @location(0) vec4f {
+  let mode = i32(sim.mapyView + 0.5);
+  let g  = ${MAPY_GRID}u;
+  let c  = vec2u(clamp(in.uv, vec2f(0.0), vec2f(0.99999)) * f32(g));
+  let i  = (c.y * g + c.x) * 4u;
+  let sx = f32(mapyGridR[i + 0u]);
+  let sy = f32(mapyGridR[i + 1u]);
+  let cn = f32(mapyGridR[i + 2u]);
+  let sv = f32(mapyGridR[i + 3u]);
+  if(mode == 1){   // PĘD: kierunek nurtu → barwa (koło HSV), siła → jasność (nasycenie jak sensor: /0.003)
+    let v  = vec2f(sx, sy) / (cn + 1024.0);
+    let vl = length(v);
+    let hue = atan2(v.y, v.x) / 6.2831853 + 0.5;
+    let val = min(1.0, vl / 0.003);
+    return vec4f(mapyHue(hue) * val, 1.0);
+  }
+  if(mode == 2){   // MASA: heat (czerń → żar → bursztyn) — saturacja jak sensor (~8 cząstek = 0.5)
+    let m = cn / (cn + 8192.0);
+    return vec4f(min(1.0, m * 1.6), m * 0.85, m * 0.2, 1.0);
+  }
+  // GŁOS: polaryzacja — czerwony=TAK, niebieski=NIE; jasność = masa (puste = czerń)
+  let m = cn / (cn + 8192.0);
+  let p = clamp(select(0.5, sv / cn, cn > 512.0), 0.0, 1.0);
+  return vec4f(p * m * 1.6, m * 0.12, (1.0 - p) * m * 1.6, 1.0);
+}`});
+  mapyViewModule.getCompilationInfo().then(info=>{const e=info.messages.filter(m=>m.type==='error'); if(e.length) console.error('[shader mapyView ERRORS]', e.map(x=>x.lineNum+': '+x.message)); else console.log('[shader mapyView] OK');});
+  mapyViewPipeline = device.createRenderPipeline({
+    layout:'auto',
+    vertex:{module:mapyViewModule, entryPoint:'vsMapy'},
+    fragment:{module:mapyViewModule, entryPoint:'fsMapy', targets:[{format}]},
+    primitive:{topology:'triangle-list'}
+  });
+  mapyViewBindGroup = device.createBindGroup({layout: mapyViewPipeline.getBindGroupLayout(0), entries:[
+    {binding:0, resource:{buffer:mapyGridBuffer}},
+    {binding:1, resource:{buffer:simBuffer}},
+  ]});
 
   const computeModule = device.createShaderModule({code: makeComputeShader(WORKGROUP)});
   computeModule.getCompilationInfo().then(info=>{
@@ -17219,7 +17279,12 @@ function frame(t){
     }
     const view = context.getCurrentTexture().createView();
     const displayPass = encoder.beginRenderPass({colorAttachments:[{view, clearValue:{r:0,g:0,b:0,a:1}, loadOp:'clear', storeOp:'store'}]});
-    displayPass.setPipeline(displayPipeline); displayPass.setBindGroup(0, displayBindGroups[currentRead]); displayPass.draw(3,1,0,0); displayPass.end();
+    displayPass.setPipeline(displayPipeline); displayPass.setBindGroup(0, displayBindGroups[currentRead]); displayPass.draw(3,1,0,0);
+    // iter216: widok map (M) — rysuje NAD trailem w tym samym passie (opaque = czysta mapa)
+    if(_mapyView > 0 && mapyViewPipeline){
+      displayPass.setPipeline(mapyViewPipeline); displayPass.setBindGroup(0, mapyViewBindGroup); displayPass.draw(3,1,0,0);
+    }
+    displayPass.end();
     if(amandaOutBuffer && simState.layerCount>0) amandaScheduleReadback(encoder);  // sync emiterów wszystkich gazów
     observeScheduleReadback(encoder);
     layerSampleSchedule(encoder);
