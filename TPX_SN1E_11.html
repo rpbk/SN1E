@@ -1364,6 +1364,9 @@ let   layerSampleTick = 0;           // co ile klatek
 const LAYER_SAMPLE_INTERVAL = 60;   // raz na sekundę
 let   _layerCounts = {};             // { gasIdx: szacunkowa liczba SLOTÓW (żywe+martwe) }
 let   _layerAlive  = {};             // iter210: { gasIdx: szacunkowa liczba ŻYWYCH (life>0) } — ten sam sampler
+// iter211 HiDPI: uiCanvas ma backing store ×UI_DPR (ostry na retinie), ale CAŁA logika/Input/Stage
+// zostaje w CSS px (px == clientXY — założenie rdzenia interakcji przeżywa). UI_W/UI_H = rozmiar CSS.
+let UI_DPR = 1, UI_W = 0, UI_H = 0;
 let observePickBuf    = null;        // one-time full readback for click-pick (lazy)
 let amandaPipeline    = null;
 let amandaBindGroups  = [];
@@ -4349,8 +4352,11 @@ function resize(){
 
   const rect = cvWrap.getBoundingClientRect();
   const cssW = Math.floor(rect.width), cssH = Math.floor(rect.height);
-  if(uiCanvas.width !== cssW || uiCanvas.height !== cssH){
-    uiCanvas.width = cssW; uiCanvas.height = cssH;
+  UI_DPR = Math.min(devicePixelRatio || 1, 2);   // iter211 HiDPI: cap 2 jak sim
+  UI_W = cssW; UI_H = cssH;
+  const _bw = Math.round(cssW * UI_DPR), _bh = Math.round(cssH * UI_DPR);
+  if(uiCanvas.width !== _bw || uiCanvas.height !== _bh){
+    uiCanvas.width = _bw; uiCanvas.height = _bh;
   }
   uiCanvas.style.width = cssW + 'px';
   uiCanvas.style.height = cssH + 'px';
@@ -6861,7 +6867,7 @@ function makeBigPreviewContent(id){
   return (ui)=>{
     const p = ui.p;
     const size = Math.max(32, Math.min(ui.W - p*2, (ui._maxH || 360) - p*2 - 8));
-    const px = Math.round(size);
+    const px = Math.round(size * (UI_DPR || 1));   // iter211 HiDPI: podgląd renderowany w device px → ostry na retinie
     if(big.width !== px){ big.width = big.height = px; tick = 0; }
     if((tick++ % 6) === 0){ const prev = getPreview(id); if(prev){ try{ prev.draw(big); }catch(_){} } }
     ui.ctx.fillStyle = UI_COLORS.paperSolid;
@@ -8469,8 +8475,8 @@ function _drawHint(ctx){
   let bw = 0; for(const l of all) bw = Math.max(bw, ctx.measureText(l).width); bw = Math.min(MAXW, bw + PAD*2);
   const bh = all.length*LH + PAD*2 - 2;
   let bx = Input.x + 16, by = Input.y + 14;
-  if(bx + bw > uiCanvas.width - 4) bx = Input.x - bw - 8;
-  if(by + bh > uiCanvas.height - 4) by = Input.y - bh - 8;
+  if(bx + bw > UI_W - 4) bx = Input.x - bw - 8;   // iter211: CSS px
+  if(by + bh > UI_H - 4) by = Input.y - bh - 8;
   const dark = !!(themeState && themeState.dark);
   ctx.fillStyle = dark ? 'rgba(22,24,30,0.97)' : 'rgba(252,252,254,0.98)';
   ctx.strokeStyle = dark ? 'rgba(255,255,255,0.16)' : 'rgba(0,0,0,0.16)';
@@ -10200,10 +10206,10 @@ class LabUI {
   _ddFlipY(anchorY, h){
     const absTop = this._winY + this._titleH;
     const M = 8;
-    if(absTop + anchorY + h <= uiCanvas.height - M) return anchorY;   // mieści się w dół
+    if(absTop + anchorY + h <= UI_H - M) return anchorY;   // mieści się w dół (iter211: CSS px)
     const up = anchorY - h - this.rowH;                               // nad przyciskiem
     if(absTop + up >= M) return up;
-    return (uiCanvas.height - M - h) - absTop;                        // przypnij do dołu ekranu
+    return (UI_H - M - h) - absTop;                        // przypnij do dołu ekranu (iter211: CSS px)
   }
 
   _drawDD(){
@@ -10567,7 +10573,7 @@ function createLabTextArea({ id, winId, lines = 1, placeholder = '', theme = 'li
         return;
       }
       const H = lines * _LABTA.LINE_H + _LABTA.PAD_V;
-      const screenH = uiCanvas ? uiCanvas.height : window.innerHeight;
+      const screenH = UI_H || window.innerHeight;   // iter211: CSS px (DOM pozycjonowany w CSS)
       const idealTop = win.y + win.visibleH;
       const top = Math.min(idealTop, screenH - H - 4);
       ta.style.display = 'block';
@@ -11317,7 +11323,7 @@ class FloatWin {
   get visibleH(){
     if(this.collapsed) return this.titleH;
     const paddingBottom = this.headerVisible ? 8 : 0;
-    return this.titleH + Math.min(this._ui._panelH + paddingBottom, this.maxH ?? (uiCanvas.height - this.y - this.titleH - 10));
+    return this.titleH + Math.min(this._ui._panelH + paddingBottom, this.maxH ?? (UI_H - this.y - this.titleH - 10));   // iter211: CSS px
   }
 
   containsPoint(cx, cy){
@@ -11440,7 +11446,7 @@ class FloatWin {
       const cw = this._ui.contentW;
       if(cw > 0 && cw !== this.totalW){ this.totalW = cw; this._ui.totalW = cw; }
       if(this.autoCenterX){
-        const newX = Math.floor((uiCanvas.width - this.totalW) / 2);
+        const newX = Math.floor((UI_W - this.totalW) / 2);   // iter211: CSS px
         if(newX !== this.x) this.x = newX;
       }
     }
@@ -11466,7 +11472,7 @@ class FloatWin {
         ctx.beginPath(); ctx.roundRect(this.x, cTop, this.totalW, cH, [0, 0, LAYOUT.borderR, LAYOUT.borderR]); ctx.clip();
       }
 
-      const effectiveMaxH = this.maxH ?? (uiCanvas.height - this.y - this.titleH - 10);
+      const effectiveMaxH = this.maxH ?? (UI_H - this.y - this.titleH - 10);   // iter211: CSS px
       this._ui.setWindow(this.x, this.y, this.titleH, effectiveMaxH, this.totalW);
       this._ui.T.acc = this.color; 
       this._ui.beginFrame();
@@ -11540,14 +11546,15 @@ const winManager = {
       if(Math.hypot(cx - this._drag.startX, cy - this._drag.startY) < DRAG_THRESHOLD) return;
       this._drag.moved = true;
     }
-    win.x = Math.max(0, Math.min(uiCanvas.width  - win.totalW,    cx - offX));
-    win.y = Math.max(0, Math.min(uiCanvas.height - win.titleH - 4, cy - offY));
+    win.x = Math.max(0, Math.min(UI_W - win.totalW,    cx - offX));   // iter211: CSS px
+    win.y = Math.max(0, Math.min(UI_H - win.titleH - 4, cy - offY));
   },
 
   onPointerUp(){ this._drag = null; },
 
   render(ctx){
-    uiCtx.clearRect(0, 0, uiCanvas.width, uiCanvas.height);
+    uiCtx.setTransform(UI_DPR, 0, 0, UI_DPR, 0, 0);   // iter211 HiDPI: baza na klatkę — rysowanie/logika w CSS px
+    uiCtx.clearRect(0, 0, UI_W, UI_H);
     // Z-WARSTWY (iter138): rysuj po (z rosnąco, potem kolejność _wins rosnąco) → wyższe z na wierzchu.
     const order = this._wins.map((w, i) => ({ w, i })).sort((a, b) => ((a.w.z||0) - (b.w.z||0)) || (a.i - b.i));
     for(const { w } of order) w.render(ctx);
@@ -11573,7 +11580,8 @@ let _recWinId = null;      // id okna którego treść aktualnie się rysuje (ta
 function _recWidget(ctx, x, y, w, h, pid, shape){
   if(_recWinId==null) return;   // recording zawsze on (bud 3/6); gate tylko: jesteśmy w treści okna
   const t = ctx.getTransform();
-  _uiWidgetRects.push({ x: t.e + x, y: t.f + y, w, h, ctrl:true, win:_recWinId, pid: pid||null, shape: shape||'rect' });
+  const _sx = t.a || 1, _sy = t.d || 1;   // iter211 HiDPI: baza skaluje transform — rejestr wraca do CSS px
+  _uiWidgetRects.push({ x: t.e / _sx + x, y: t.f / _sy + y, w, h, ctrl:true, win:_recWinId, pid: pid||null, shape: shape||'rect' });
 }
 function mkRegion(spec){
   return Object.assign({
@@ -11586,7 +11594,7 @@ function mkRegion(spec){
 const Stage = {
   root: null,
   begin(){
-    this.root = mkRegion({ id:'__root__', z:-1, x:0, y:0, w:uiCanvas.width, h:uiCanvas.height });
+    this.root = mkRegion({ id:'__root__', z:-1, x:0, y:0, w:UI_W, h:UI_H });   // iter211: Stage w CSS px (px == clientXY)
     return this.root;
   },
   add(parent, spec){ const r = mkRegion(spec); r.parent = parent; parent.children.push(r); return r; },
@@ -11747,7 +11755,7 @@ function _ddClose(){ const a=_openDD(); if(a){ a.ui.dropdown=null; _ddFocusIdx=-
 function buildStageWorld(){
   const root = Stage.begin();
   // ── Warstwa świata (canvas) — najniżej; world-handle jako dzieci ──
-  const world = Stage.add(root, { id:'__world__', z:0, x:0, y:0, w:uiCanvas.width, h:uiCanvas.height, data:{kind:'canvas'} });
+  const world = Stage.add(root, { id:'__world__', z:0, x:0, y:0, w:UI_W, h:UI_H, data:{kind:'canvas'} });   // iter211: CSS px
   try {
     const rect = cvWrap.getBoundingClientRect();
     for(let gi=0; gi<simState.layerCount; gi++){
@@ -11835,8 +11843,8 @@ function drawInputDebugOverlay(ctx){
     ctx.font = 'bold 12px ' + UI_FONT;
     const tw = ctx.measureText(label).width;
     let lx = Input.x + 14, ly = Input.y + 14;
-    if(lx+tw+12 > uiCanvas.width) lx = uiCanvas.width - tw - 12;
-    if(ly+22 > uiCanvas.height) ly = Input.y - 28;
+    if(lx+tw+12 > UI_W) lx = UI_W - tw - 12;   // iter211: CSS px
+    if(ly+22 > UI_H) ly = Input.y - 28;
     ctx.fillStyle = 'rgba(20,20,30,0.92)';
     ctx.beginPath(); ctx.roundRect(lx, ly, tw+12, 20, 4); ctx.fill();
     ctx.fillStyle = '#fff'; ctx.textAlign='left'; ctx.textBaseline='middle';
@@ -13059,7 +13067,7 @@ function ensureWins(){
   if(_winsReady) return;
   _winsReady = true;
 
-  const W = uiCanvas.width, H = uiCanvas.height;
+  const W = UI_W, H = UI_H;   // iter211: CSS px
   const PW = LAYOUT.winW;
   const MARGIN = 24;
 
@@ -15134,7 +15142,7 @@ function _anchorWin(id){
   const sa = _safeArea();
   if(id === 'gas' || id === 'gaslist'){
     // Gaz/Lista gazów startują PO PRAWEJ, przy kulkach gazów (iter131). Stagger żeby się nie nakładały.
-    const W = uiCanvas.width, GASBAR_W = 52;
+    const W = UI_W, GASBAR_W = 52;   // iter211: CSS px
     win.x = Math.max(52 + sa.left, W - (win.totalW || 280) - GASBAR_W - 12 - sa.right);
     win.y = sa.top + 8 + (id === 'gaslist' ? 48 : 0);
   } else {
@@ -15574,7 +15582,8 @@ function drawCanvasUI(){
   _hintBox = null; _hintSeen = false;   // iter165: reset hinta per klatka
   try {
     if(simState.hideHud){
-      uiCtx.clearRect(0, 0, uiCanvas.width, uiCanvas.height);
+      uiCtx.setTransform(UI_DPR, 0, 0, UI_DPR, 0, 0);   // iter211 HiDPI: baza też na ścieżce hideHud
+      uiCtx.clearRect(0, 0, UI_W, UI_H);
       _hideAllDomOverlays();
       // Usuń focus z aktywnego elementu żeby H key docierało do handlera
       if(document.activeElement && document.activeElement !== document.body){
@@ -16063,7 +16072,7 @@ cvWrap.addEventListener('wheel', e=>{
 let _resizeRebuildTimer = null;
 function _constrainWins(){
   if(!uiCanvas) return;
-  const W = uiCanvas.width, H = uiCanvas.height;
+  const W = UI_W, H = UI_H;   // iter211: CSS px
   const sa = _safeArea();
   const minX = sa.left, maxX = W - sa.right;
   // Safe-zone całego UI (iter131): master bar rezerwuje dolny pasek = jego wysokość + paddingi (12+12).
@@ -16093,8 +16102,11 @@ function onViewportResize(){
   if(!device) return;
   const rect = cvWrap.getBoundingClientRect();
   const cssW = Math.floor(rect.width), cssH = Math.floor(rect.height);
-  if(uiCanvas.width !== cssW || uiCanvas.height !== cssH){
-    uiCanvas.width = cssW; uiCanvas.height = cssH;
+  UI_DPR = Math.min(devicePixelRatio || 1, 2);   // iter211 HiDPI
+  UI_W = cssW; UI_H = cssH;
+  const _bw = Math.round(cssW * UI_DPR), _bh = Math.round(cssH * UI_DPR);
+  if(uiCanvas.width !== _bw || uiCanvas.height !== _bh){
+    uiCanvas.width = _bw; uiCanvas.height = _bh;
     uiCanvas.style.width = cssW + 'px'; uiCanvas.style.height = cssH + 'px';
   }
   _constrainWins();
