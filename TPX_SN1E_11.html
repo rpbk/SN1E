@@ -8569,6 +8569,11 @@ function _cursorInDropdown(globalX, globalY){
   return globalX >= r.x && globalX < r.x + r.w && globalY >= r.y && globalY < r.y + r.h;
 }
 // Używaj zamiast Input.clicked gdy chcesz "zjeść" klik
+// Bud 7 (iter207) — DECYZJA: protokół konsumpcji ZOSTAJE by design. Okluzję MIĘDZY oknami/
+// dropdownem/światem rozstrzyga Stage (_stageOwns, iter201/203). Konsumpcja arbitruje
+// WEWNĄTRZ okna między nakładającymi się warstwami (rząd podświetla się POD kontrolką —
+// celowe UX: hover się nakłada, klik dostaje pierwszy czytający = draw-order). To standard
+// immediate-mode, nie dług. Dług zdjęty: cursorClaimed z masterów (redundantny pas).
 Object.defineProperty(Input, 'click', {
   get(){
     if(Input._titleBarConsumed) return false;
@@ -8692,8 +8697,9 @@ const Components = {
     const pal = palette || {};
     const cX = cursorX ?? Input.x;
     const cY = cursorY ?? Input.y;
-    const cursorClaimed = (globalX != null && globalY != null) && _cursorInDropdown(globalX, globalY);
-    const hov = !disabled && !cursorClaimed && Components.inside(cX, cY, x, y, w, h);
+    // Bud 7 (iter207): cursorClaimed OUT — cursorX od callerów jest Stage-gated (iter203),
+    // dropdown z8000 zaślepia mastery przez sentinel. Jedna władza, zero podwójnych pasów.
+    const hov = !disabled && Components.inside(cX, cY, x, y, w, h);
     const click = hov && Input.click && !disabled && !Input.rightClick;
     const rightClick = hov && Input.rightClick;
 
@@ -8752,8 +8758,7 @@ const Components = {
     const inset  = knobR;                                 // wcięcie zakresu ruchu (gałka nie wyjeżdża za krawędź)
     const usableW = Math.max(1, w - inset*2);
     _recWidget(ctx, x, y, w, h, id);   // pid = id slidera (=param id) → strzałki regulują właściwy param
-    const cursorClaimed = (globalX != null && globalY != null) && _cursorInDropdown(globalX, globalY);
-    const hov = !cursorClaimed && Components.inside(cursorX, cursorY, x, y, w, h);
+    const hov = Components.inside(cursorX, cursorY, x, y, w, h);   // Bud 7 (iter207): cursorClaimed OUT (sentinel Stage-gated pokrywa dropdown)
     const rightClick = hov && Input.rightClick;
 
     // Right-click NIE aktywuje slidera. Tylko zwraca rightClick:true do callera.
@@ -8864,8 +8869,7 @@ const Components = {
     const { x, y, w, h, cursorX, cursorY, globalX, globalY, active, label, position, palette } = spec;
     _recWidget(ctx, x, y, w, h);
     const pal = palette || {};
-    const cursorClaimed = (globalX != null && globalY != null) && _cursorInDropdown(globalX, globalY);
-    const hov = !cursorClaimed && Components.inside(cursorX, cursorY, x, y, w, h);
+    const hov = Components.inside(cursorX, cursorY, x, y, w, h);   // Bud 7 (iter207): cursorClaimed OUT
     // Right-click NIE wywołuje kliku — segment nie aktywuje option. Tylko event do callera.
     const click = hov && Input.click && !Input.rightClick;
     const rightClick = hov && Input.rightClick;
@@ -8907,8 +8911,7 @@ const Components = {
     const { x, y, w, h, cursorX, cursorY, globalX, globalY, label, palette, isOpen } = spec;
     _recWidget(ctx, x, y, w, h);
     const pal = palette || {};
-    const cursorClaimed = (globalX != null && globalY != null) && _cursorInDropdown(globalX, globalY);
-    const hov = !cursorClaimed && Components.inside(cursorX, cursorY, x, y, w, h);
+    const hov = Components.inside(cursorX, cursorY, x, y, w, h);   // Bud 7 (iter207): cursorClaimed OUT (sentinel Stage-gated pokrywa dropdown)
     const click = hov && Input.click && !Input.rightClick;
     const rightClick = hov && Input.rightClick;
 
@@ -8943,8 +8946,7 @@ const Components = {
     const bw = Math.floor((w - gap * (n - 1)) / n);
     let clickedIdx = -1, rightClickIdx = -1;
     let bx = x;
-    const cursorClaimed = (globalX != null && globalY != null) && _cursorInDropdown(globalX, globalY);
-
+    // Bud 7 (iter207): cursorClaimed OUT (sentinel Stage-gated pokrywa dropdown)
     for(let i = 0; i < n; i++){
       const btn = typeof buttons[i] === 'string' ? { label: buttons[i] } : buttons[i];
       const isDanger   = !!btn.danger;
@@ -8958,7 +8960,7 @@ const Components = {
 
       const this_w = i < n - 1 ? bw : (x + w - bx);
       _recWidget(ctx, bx, y, this_w, h);
-      const hov = !isDisabled && !cursorClaimed && Components.inside(cursorX, cursorY, bx, y, this_w, h);
+      const hov = !isDisabled && Components.inside(cursorX, cursorY, bx, y, this_w, h);
 
       if(isDisabled) ctx.globalAlpha = 0.38;
 
@@ -9025,8 +9027,7 @@ const Components = {
     const { x, y, w, h, cursorX, cursorY, globalX, globalY, label, color, isOpen, palette } = spec;
     _recWidget(ctx, x, y, w, h);
     const pal = palette || {};
-    const cursorClaimed = (globalX != null && globalY != null) && _cursorInDropdown(globalX, globalY);
-    const hov = !cursorClaimed && Components.inside(cursorX, cursorY, x, y, w, h);
+    const hov = Components.inside(cursorX, cursorY, x, y, w, h);   // Bud 7 (iter207): cursorClaimed OUT (sentinel Stage-gated pokrywa dropdown)
     const click = hov && Input.click && !Input.rightClick;
     const rightClick = hov && Input.rightClick;
 
@@ -10045,7 +10046,10 @@ class LabUI {
     const isOpen = !!(this.dropdown && this.dropdown._tree && this.dropdown._owner === label);
     const res = Components.dropdownButton(ctx, {
       x, y, w, h,
-      cursorX: Input.x - this._winX, cursorY: Input.y - (this._winY + this._titleH),
+      // Bud 7 (iter207): był surowy kursor (jedyny caller bez bramki — polegał na cursorClaimed);
+      // teraz sentinel Stage-gated jak wszyscy (iter203) — warunek zdjęcia cursorClaimed z masterów.
+      cursorX: _stageOwns(this._ownerId) ? (Input.x - this._winX) : -9999,
+      cursorY: _stageOwns(this._ownerId) ? (Input.y - (this._winY + this._titleH)) : -9999,
       globalX: Input.x, globalY: Input.y,
       label: (pfx ? pfx + ': ' : '') + (selectedId ? _prettyParamName(selectedId) : '—'),
       palette: { text:this.T.text, bg:this.T.noBg, hoverBg:this.T.blockHover, border:this.T.border, radius:LAYOUT.btnR },
