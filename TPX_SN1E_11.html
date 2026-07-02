@@ -1362,7 +1362,8 @@ let   layerSampleBuf  = null;        // staging buffer
 let   layerSamplePend = false;       // czy czeka na GPU
 let   layerSampleTick = 0;           // co ile klatek
 const LAYER_SAMPLE_INTERVAL = 60;   // raz na sekundę
-let   _layerCounts = {};             // { gasIdx: szacunkowy_procent }
+let   _layerCounts = {};             // { gasIdx: szacunkowa liczba SLOTÓW (żywe+martwe) }
+let   _layerAlive  = {};             // iter210: { gasIdx: szacunkowa liczba ŻYWYCH (life>0) } — ten sam sampler
 let observePickBuf    = null;        // one-time full readback for click-pick (lazy)
 let amandaPipeline    = null;
 let amandaBindGroups  = [];
@@ -2214,7 +2215,7 @@ const UI_TEXT = {
     'Losowy':'Random','Wzdłuż gałęzi':'Along branch','Zachowany':'Kept','Z emitera':'From emitter',
     'Na stałe':'Permanent','Renarodziny':'Rebirth',
     'Gdziebądź':'Anywhere','Sensory':'Sensors','W miejscu śmierci':'At death place',
-    'Cząstki aktywne':'Active particles',
+    'Cząstki aktywne':'Active particles','Cząstki żywe':'Alive particles',
     'Zabij':'Kill','Kopiuj':'Copy','Wklej':'Paste',
     'Owoce':'Fruits','Gałęzie':'Branches','Karta':'Card',
     'obojętny':'neutral','pojedyncze':'single','jednorazowy':'one-time','wszystkie/kl':'all/fr',' cz/kl':' p/fr',
@@ -3972,13 +3973,15 @@ function observeStartMapAsync(){
 function layerSampleSchedule(encoder){
   if(!layerSampleBuf || layerSamplePend || layerSampleBuf.mapState !== 'unmapped') return;
   if((++layerSampleTick % LAYER_SAMPLE_INTERVAL) !== 0) return;
-  // Kopiujemy LAYER_SAMPLE_N losowych cząstek — tylko float `layer` (offset 6*4 w Particle)
+  // Kopiujemy LAYER_SAMPLE_N losowych cząstek — floaty `layer` (6) i `life` (4) (iter210: + żywe)
   const stride = PARTICLE_FLOATS * 4;
   const layerOffset = 6 * 4;  // p.layer = float na pozycji 6
+  const lifeOffset  = 4 * 4;  // p.life  = float na pozycji 4
   const step = Math.max(1, Math.floor(particleCount / LAYER_SAMPLE_N));
   for(let i = 0; i < LAYER_SAMPLE_N; i++){
     const pIdx = Math.min((i * step) % particleCount, particleCount - 1);
-    encoder.copyBufferToBuffer(particleBuffer, pIdx * stride + layerOffset, layerSampleBuf, i * 4, 4);
+    encoder.copyBufferToBuffer(particleBuffer, pIdx * stride + layerOffset, layerSampleBuf, i * 2 * 4, 4);
+    encoder.copyBufferToBuffer(particleBuffer, pIdx * stride + lifeOffset,  layerSampleBuf, i * 2 * 4 + 4, 4);
   }
   layerSamplePend = true;
 }
@@ -3989,18 +3992,21 @@ function layerSampleMapAsync(){
   layerSampleBuf.mapAsync(GPUMapMode.READ).then(()=>{
     const raw = new Float32Array(layerSampleBuf.getMappedRange().slice(0));
     layerSampleBuf.unmap();
-    const counts = {};
-    for(let i = 0; i < raw.length; i++){
+    const counts = {}, alive = {};   // iter210: sloty + żywe z jednej próbki
+    for(let i = 0; i + 1 < raw.length; i += 2){
       const g = Math.round(raw[i]);
       counts[g] = (counts[g] ?? 0) + 1;
+      if(raw[i+1] > 0) alive[g] = (alive[g] ?? 0) + 1;
     }
     // Przelicz na szacunkowe liczby
-    const total = raw.length;
-    const result = {};
+    const total = raw.length / 2;
+    const result = {}, resAlive = {};
     for(const [g, cnt] of Object.entries(counts)){
-      result[parseInt(g)] = Math.round(cnt / total * particleCount);
+      result[parseInt(g)]   = Math.round(cnt / total * particleCount);
+      resAlive[parseInt(g)] = Math.round((alive[g] ?? 0) / total * particleCount);
     }
     _layerCounts = result;
+    _layerAlive  = resAlive;
   }).catch(()=>{});
 }
 // ── VOTE sampling ─────────────────────────────────────────────────────────
@@ -12569,6 +12575,11 @@ function drawGasPanel(ui){
     ui.sparkline('Cząstki aktywne', (typeof _actualCount==='number') ? _actualCount : null,
       { key:`active.${gi}`, color: UI_COLORS.positive,
         display: (typeof _actualCount==='number') ? _actualCount.toLocaleString() : '—' });
+    // iter210: żywe (life>0) z tego samego samplera — aktywne liczy SLOTY, żywe realne życie (weryfikacja śmierci)
+    const _aliveCount = _layerAlive[gi];
+    ui.sparkline('Cząstki żywe', (typeof _aliveCount==='number') ? _aliveCount : null,
+      { key:`alive.${gi}`, color: UI_COLORS.acc,
+        display: (typeof _aliveCount==='number') ? _aliveCount.toLocaleString() : '—' });
     // ── POLSKIHEX — adres+definicja gazu. Całość się nie zmieści → podgląd + Kopiuj/Wklej (schowek). ──
     const _phCode = gazToPolski(gi);
     ui.display('POLSKIHEX', _phCode.slice(0,14)+'… ('+_phCode.length+')', UI_COLORS.dim);
@@ -16318,7 +16329,7 @@ async function init(){
   amandaReadBuf     = device.createBuffer({size: MAX_LAYERS * 2 * 4 * 4, usage: GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
   if(observeStagingBuf) observeStagingBuf.destroy();
   observeStagingBuf = device.createBuffer({size: MAX_OBSERVED * PARTICLE_FLOATS * 4, usage: GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
-  layerSampleBuf    = device.createBuffer({size: LAYER_SAMPLE_N * 4, usage: GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
+  layerSampleBuf    = device.createBuffer({size: LAYER_SAMPLE_N * 2 * 4, usage: GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});   // iter210: layer + life
 
   const computeModule = device.createShaderModule({code: makeComputeShader(WORKGROUP)});
   computeModule.getCompilationInfo().then(info=>{
