@@ -329,6 +329,7 @@ function createDefaultGas(index){
     readout: 0,         // OŚ 2 odczyt wyniku: 0=Napięcie (2·pc−bits), 1=Parzystość (pc mod 2)
     particleSize:   1.0,   // SDF render (b — potrzebne przy SDF)
     particleShape:  0,     // SDF
+    mapy: { wagaPedu: 0, wagaMasy: 0, wagaGlosu: 0, znoszenie: 0 },   // iter215 MAPY: odczyt sensorem (UI ±, GPU /100) + advekcja; 0 = zero kosztu
     // energySizeScale/ageSizeScale WYCIĘTE iter063 (SDF = goły fallback, modulacja zbędna)
     // deep-clean iter054: wycięte martwe pola — partOfCommon, sampler.preset/sensorScale, tree.enabled/pulsar/rekat,
     // body.stepFraction, life.preset, wspolnota, sizeDeathMin/Max, migration (zastąpione Regułami).
@@ -1767,6 +1768,12 @@ let treePointPipelines = null; // [Alpha, Additive, Multiply] point variants
 let computeBindGroups = [], renderBindGroup, fadeBindGroups = [], displayBindGroups = [];
 let readTrailIndex = 0;
 const TRAIL_FORMAT = 'rgba8unorm';
+// ── MAPY ŚWIATA (iter215; wzorzec sprawdzony w iter168) ─────────────────────
+// JEDEN bufor u32-atomics 512²×4: Σvx, Σvy, licznik(masa), Σgłos — fixed-point ×1024.
+// Substancja na poziomie SIMA (zapis/pamięć), odczyt per gaz przez SENSOR (wagi w Obserwacji)
+// + Znoszenie per gaz (advekcja ciałem). Indeks po (x, y/A) — aspekt świata poprawny (≠168).
+const MAPY_GRID = 512;
+let mapyGridBuffer = null, mapyDecayPipeline = null, mapyDecayBindGroup = null;
 let particleCount = 0, perLayerCount = 0, selectedLayer = 0, selectedObserved = 0;
 let lastTime = 0, fpsSmooth = 0, _frameCount = 0;
 let _simFpsActual = 0, _simStepsWin = 0, _simTimeWin = 0;   // realny rate kroków sim (okno 0,5s) — „czy wyrabia"
@@ -1799,8 +1806,8 @@ function togglePreviewWindow(prevId){
 let activeUiTouchPointers = new Set();
 let lastUiTouchTs = -1;
 
-const simData = new Float32Array(44);   // iter070: Antybabajaga sloty 36-43 (on,x,y,r,soft,opacity,shape,pad) = 176B (11×16)
-const LAYER_FLOATS = 56;  // +treeForm2 vec4f (52-55): pełny zestaw param drzewa (jedno źródło)
+const simData = new Float32Array(48);   // iter215: MAPY sloty 44-47 (pedZapis,glosZapis,pamiec,pad) = 192B (12×16); iter070: Antybabajaga 36-43
+const LAYER_FLOATS = 60;  // iter215: +mapy vec4f (56-59: wagaPedu/wagaMasy/wagaGlosu/znoszenie); treeForm2 (52-55)
 const layerData = new Float32Array(MAX_LAYERS * LAYER_FLOATS);
 const presetsData = new Uint32Array(MAX_PRESETS * 4);
 const sensorData = new Float32Array(MAX_PRESETS * MAX_SAMPLES * 4);
@@ -2293,6 +2300,16 @@ const UI_TEXT = {
     'Błąd':'Error',
     // iter198: chrome Biblii
     'Eksport':'Export','Import':'Import',
+    // iter215: MAPY ŚWIATA — labelki + noty
+    'Mapy':'Maps','Zapis pędu':'Momentum write','Zapis głosu':'Vote write','Pamięć map':'Map memory',
+    'Waga pędu':'Momentum weight','Waga masy':'Mass weight','Waga głosu':'Vote weight','Znoszenie':'Drift',
+    'siła depozytu pędu do mapy świata; 0=mapa pędu wyłączona':'momentum deposit strength into the world map; 0=momentum map off',
+    'czy cząstki odciskają swój głos (TAK/NIE) do mapy — polaryzacja przestrzeni':'whether particles imprint their vote (YES/NO) into the map — polarization of space',
+    'retencja map na klatkę (/1000); 900=mapa pamięta ~1s, 0=natychmiast znika, 999=prawie trwała':'map retention per frame (/1000); 900=remembers ~1s, 0=vanishes instantly, 999=almost permanent',
+    'gain mapy pędu (×): czułek pyta czy nurt płynie wzdłuż niego. + = z prądem, − = pod prąd, 0=ignoruj':'momentum map gain (×): the feeler asks whether the current flows along it. + = with the flow, − = upstream, 0=ignore',
+    'gain mapy masy (×): gęstość tłumu bez tożsamości. + = do zagęszczeń, − = ciśnienie (unikaj tłoku), 0=ignoruj':'mass map gain (×): crowd density without identity. + = toward crowds, − = pressure (avoid crowding), 0=ignore',
+    'gain mapy głosu (×): polaryzacja TAK/NIE miejsca. + = do TAK, − = do NIE, 0=ignoruj':'vote map gain (×): YES/NO polarization of a place. + = toward YES, − = toward NO, 0=ignore',
+    'advekcja: średni pęd ośrodka niesie cząstkę (wiatr/woda). 0=off, 1=pełne porwanie. Działa ciałem, nie decyzją':'advection: mean momentum of the medium carries the particle (wind/water). 0=off, 1=fully swept. Acts on the body, not the decision',
     // ── iter212: NOTY hintów (limits.note) — hover-hint + terminal `?` idą przez tx() ──
     '-1=boję się pustki, 0=obojętny, +1=eksplorator (lecę do pustych miejsc)':'-1=afraid of emptiness, 0=neutral, +1=explorer (I go to empty places)',
     '-1=jaśnieje z wiekiem, 0=stała jasność, +1=ciemnieje':'-1=brightens with age, 0=constant brightness, +1=darkens',
@@ -4804,6 +4821,11 @@ function writeLayerData(randomize=false){
     layerData[base+39] = 0;                                       // sizeInfo.w wolne (był brownFirst)
     // migrate vec4f (40-43): .x repurpose = PRÓG GŁĘBOKOŚCI czucia (iter059); .yzw RESERVED (po migracji→Reguły)
     layerData[base+40] = Math.max(0, g.body.senseDepthCap||0); layerData[base+41] = 0; layerData[base+42] = 0; layerData[base+43] = -1;
+    // iter215 MAPY (sloty 56-59): wagi sensora (jak wDna/wTrail: UI ±, GPU /100) + Znoszenie (advekcja)
+    layerData[base+56] = (g.mapy?.wagaPedu  ?? 0) / 100;
+    layerData[base+57] = (g.mapy?.wagaMasy  ?? 0) / 100;
+    layerData[base+58] = (g.mapy?.wagaGlosu ?? 0) / 100;
+    layerData[base+59] = Math.max(0, g.mapy?.znoszenie ?? 0);
     layerData[base+44] = (g.coordOrder ?? 1);  // coord.x: OŚ 1 porządek 0=Cartesian 1=Gray
     layerData[base+45] = (gasUsesTree(g) && g.sampler.tree.spawnHeading === 'branch') ? 1.0 : 0.0; // coord.y: tree branch-heading flag
     layerData[base+46] = (g.field?.source ?? 0);        // coord.z
@@ -4935,6 +4957,10 @@ function writeSimData(dt=1/60){
   simData[41] = clamp(_ab?.opacity  ?? 1.0, 0, 1);
   simData[42] = (_ab?.shape ?? 0) | 0;
   simData[43] = particleDispatchDims().strideX;   // 2D dispatch: i = gid.y*strideX + gid.x (iter123)
+  simData[44] = Math.max(0, simState.mapyPedZapis ?? 0);       // iter215 MAPY: siła zapisu pędu (0=off)
+  simData[45] = Math.max(0, simState.mapyGlosZapis ?? 0);      // iter215 MAPY: zapis głosu (0=off)
+  simData[46] = clamp(simState.mapyPamiec ?? 0.9, 0, 0.999);   // iter215 MAPY: pamięć (retencja/klatkę; 168: velDecay)
+  simData[47] = 0;
   // update canvas bg
   const a = simState.bgAlpha ?? 1.0;
   cvWrap.style.background = a < 0.01 ? 'transparent'
@@ -4990,6 +5016,10 @@ struct SimParams {
   antybabaOp   : f32,     // slot 41 — krycie wypełnienia 0..1 (iter070)
   antybabaShape: f32,     // slot 42 — kształt: 0=koło 1=kwadrat 2=romb (iter070)
   dispatchStrideX : f32,  // slot 43 — szerokość siatki dispatcha w X = gx*WORKGROUP (2D dispatch, iter123; był antybabaPad)
+  mapyPedZapis : f32,     // slot 44 — MAPY (iter215): siła zapisu pędu do mapy (0=off)
+  mapyGlosZapis: f32,     // slot 45 — MAPY: zapis głosu (0=off)
+  mapyPamiec   : f32,     // slot 46 — MAPY: pamięć mapy (retencja/klatkę 0..0.999)
+  mapyPad      : f32,     // slot 47 — zapas (align 16B)
 };`;
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -5442,6 +5472,40 @@ fn trailDecisionSignal(trailVec:vec3f, selfColor:vec3f, rel:vec3f, wTrail:f32, t
   return (rel.x * selfAmt + rel.y * otherAmt + rel.z * emptyAmt) * wTrail;
 }
 
+// ── MAPY ŚWIATA — odczyt sensorem (iter215) ──────────────────────────────────
+// Czwarty/piąty/szósty zmysł czułka: pęd, masa, głos z wspólnego bufora map.
+// PĘD skalaryzowany kierunkiem GAŁĘZI: dot(v̄, dir) — czułek jako wiatromierz
+// („czy nurt TAM płynie wzdłuż mnie?"); waga ujemna = łosoś pod prąd. Siła nurtu
+// nasycana przy ~2×baseStep (0.003) — pełny sygnał od żwawego tłumu.
+// MASA = licznik saturowany (~8 cząstek w komórce = 0.5). GŁOS = polaryzacja [−1,+1].
+// Bramka wagami: gaz z zerami nie płaci NIC (jeden if). Fantom +1 licznika jak w 168.
+fn mapySignal(spos:vec2f, dir:vec2f, layerIndex:u32) -> f32 {
+  let mp = layers[layerIndex].mapy;
+  if(abs(mp.x) + abs(mp.y) + abs(mp.z) < 0.0001){ return 0.0; }
+  let g  = ${MAPY_GRID}u;
+  let c  = vec2u(clamp(vec2f(spos.x, spos.y / worldA()), vec2f(0.0), vec2f(0.99999)) * f32(g));
+  let i  = (c.y * g + c.x) * 4u;
+  let sx = f32(atomicLoad(&mapyGrid[i + 0u]));
+  let sy = f32(atomicLoad(&mapyGrid[i + 1u]));
+  let cn = f32(atomicLoad(&mapyGrid[i + 2u]));
+  let sv = f32(atomicLoad(&mapyGrid[i + 3u]));
+  var sig = 0.0;
+  if(abs(mp.x) > 0.0001){
+    let v  = vec2f(sx, sy) / (cn + 1024.0);          // średni pęd ośrodka (fixed-point skraca się)
+    let vl = length(v);
+    if(vl > 0.000001){
+      sig += mp.x * dot(v / vl, dir) * min(1.0, vl / 0.003);
+    }
+  }
+  if(abs(mp.y) > 0.0001){
+    sig += mp.y * (cn / (cn + 8192.0));              // masa: saturacja ~8 cząstek → 0.5
+  }
+  if(abs(mp.z) > 0.0001 && cn > 512.0){
+    sig += mp.z * (clamp(sv / cn, 0.0, 1.0) * 2.0 - 1.0);   // głos: polaryzacja TAK/NIE
+  }
+  return sig;
+}
+
 // ── Ewaluacja jednego czułka sensora ─────────────────────────────────────────
 // evalOneSensor: metryka dla jednego czułka (im wyżej, tym lepszy kierunek).
 // Wyjście: vec4f(spos.xy, metric*voltageScale, valid)
@@ -5464,7 +5528,7 @@ fn evalOneSensor(pos:vec2f, hd:vec2f, dir:vec2f, scaledDist:f32,
   let spos     = applyTopologyPos(spos_raw);
   let trailVec = trailDecisionVec(spos);
   let trailSig = trailDecisionSignal(trailVec, selfColor, rel, wTrail, trailMode);
-  let sc       = sampleFieldAny(spos, layerIndex) * wDna + trailSig;
+  let sc       = sampleFieldAny(spos, layerIndex) * wDna + trailSig + mapySignal(spos, dir, layerIndex);   // iter215: zmysły map (pęd/masa/głos)
   var metric = 0.0; var valid = true;
   if      (beh==0){ if(sc>0.0){valid=false;} metric=-sc; }
   else if (beh==1){ if(sc>0.0){valid=false;} metric=sc+1000.0; }
@@ -5526,6 +5590,7 @@ struct LayerParams {
   coord      : vec4f,  // x=porzadek (0=Cartesian 1=Gray) y=treeSpawnHeading (0=emitter 1=branch) z=source w=odczyt (0=napiecie 1=parzystosc)
   treeForm   : vec4f,  // TPX: x=renderDepth y=spread(rad) z=lenMult w=flags(twist|pulsar<<1|rekat<<2)
   treeForm2  : vec4f,  // x=baseLen y=subAngle z=rotation(rad) w=zapas
+  mapy       : vec4f,  // iter215 MAPY: x=wagaPedu y=wagaMasy z=wagaGlosu (sensor) w=znoszenie (advekcja)
 };
 ${PARTICLE_STRUCT_WGSL}
 struct PresetMeta { offset:u32, count:u32, _a:u32, _b:u32, };
@@ -5536,7 +5601,7 @@ struct SensorSample { dist:f32, angle:f32, relative:f32, nodeDepth:f32, };  // n
 @group(0) @binding(3) var<storage, read> presets : array<PresetMeta>;
 @group(0) @binding(4) var<storage, read> sensorSamples : array<SensorSample>;
 @group(0) @binding(5) var trailTex : texture_2d<f32>;
-// binding 6 (brownSensors) USUNIĘTY iter062 — Brown zastąpiony „Trzymaj przód" (decyzja z sensorSamples w naturalnej kolejności).
+@group(0) @binding(6) var<storage, read_write> mapyGrid : array<atomic<i32>>;   // iter215 MAPY: 512²×4 (Σvx,Σvy,masa,Σgłos) fixed-point ×1024 (slot po Brownie, iter062)
 @group(0) @binding(8) var<storage, read> goalPos : array<vec4f>;        // MAX_GOALS × (x,y,_,_)
 @group(0) @binding(9) var<storage, read> goalWeights : array<f32>;      // MAX_GOALS × MAX_LAYERS
 @group(0) @binding(10) var<storage, read> rules : array<vec4f>;         // MAX_LAYERS × RULES_PER_GAS × 2 vec4f
@@ -5809,6 +5874,36 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
       p.anxiety = mix(p.anxiety, alignTarget, 0.05);
     } else {
       p.anxiety = mix(p.anxiety, 0.0, 0.02);
+    }
+  }
+
+  // ── MAPY ŚWIATA (iter215; wzorzec iter168) — splat + Znoszenie ────────────
+  // Indeks po (x, y/A) — aspekt świata poprawny (168 clampował y∈[0,A] do 1 = bug przy A≠1).
+  // ZNOSZENIE (advekcja per gaz, lp.mapy.w): surowa pozycja — granicę składa applyTopologyFull
+  // (lekcja iter208: twardy wrap tutaj omijałby Odbicie/Ścianę). Gather przed splatem (jak 168).
+  // SPLAT: pęd × sim.mapyPedZapis, licznik zawsze gdy jakikolwiek zapis on, głos × mapyGlosZapis.
+  {
+    let _mzn = lp.mapy.w;
+    let _mw  = sim.mapyPedZapis + sim.mapyGlosZapis;
+    if(_mw > 0.0001 || _mzn > 0.0001){
+      let _mg = ${MAPY_GRID}u;
+      let _mA = worldA();
+      let _mc = vec2u(clamp(vec2f(p.pos.x, p.pos.y / _mA), vec2f(0.0), vec2f(0.99999)) * f32(_mg));
+      let _mi = (_mc.y * _mg + _mc.x) * 4u;
+      if(_mzn > 0.0001){
+        let _sx = f32(atomicLoad(&mapyGrid[_mi + 0u]));
+        let _sy = f32(atomicLoad(&mapyGrid[_mi + 1u]));
+        let _cn = f32(atomicLoad(&mapyGrid[_mi + 2u]));
+        let _vmed = vec2f(_sx, _sy) / (_cn + 1024.0);   // fantom +1 licznika (skala 1024)
+        p.pos = p.pos + _vmed * _mzn;                    // surowo — topologia niżej poskłada
+        p.vel = mix(p.vel, _vmed, _mzn * 0.5);
+      }
+      if(sim.mapyPedZapis > 0.0001){
+        atomicAdd(&mapyGrid[_mi + 0u], i32(p.vel.x * sim.mapyPedZapis * 1024.0));
+        atomicAdd(&mapyGrid[_mi + 1u], i32(p.vel.y * sim.mapyPedZapis * 1024.0));
+      }
+      if(_mw > 0.0001){ atomicAdd(&mapyGrid[_mi + 2u], 1024); }
+      if(sim.mapyGlosZapis > 0.0001){ atomicAdd(&mapyGrid[_mi + 3u], i32(clamp(p.vote, 0.0, 1.0) * 1024.0)); }
     }
   }
   }  // koniec „tylko ŻYWA liczy" — limbo bezwładne (iter156)
@@ -6086,6 +6181,7 @@ struct LayerParams {
   coord      : vec4f,  // x=porzadek (0=Cartesian 1=Gray) y=treeSpawnHeading (0=emitter 1=branch) z=source w=odczyt (0=napiecie 1=parzystosc)
   treeForm   : vec4f,  // TPX: x=renderDepth y=spread(rad) z=lenMult w=flags(twist|pulsar<<1|rekat<<2)
   treeForm2  : vec4f,  // x=baseLen y=subAngle z=rotation(rad) w=zapas
+  mapy       : vec4f,  // iter215 MAPY: x=wagaPedu y=wagaMasy z=wagaGlosu (sensor) w=znoszenie (advekcja)
 };
 @group(0) @binding(0) var<uniform> sim : SimParams;
 @group(0) @binding(1) var<storage, read> layers : array<LayerParams>;
@@ -6176,6 +6272,7 @@ struct LayerParams {
   coord      : vec4f,  // x=porzadek (0=Cartesian 1=Gray) y=treeSpawnHeading (0=emitter 1=branch) z=source w=odczyt (0=napiecie 1=parzystosc)
   treeForm   : vec4f,  // TPX: x=renderDepth y=spread(rad) z=lenMult w=flags(twist|pulsar<<1|rekat<<2)
   treeForm2  : vec4f,  // x=baseLen y=subAngle z=rotation(rad) w=zapas
+  mapy       : vec4f,  // iter215 MAPY: x=wagaPedu y=wagaMasy z=wagaGlosu (sensor) w=znoszenie (advekcja)
 };
 struct PresetMeta { offset:u32, count:u32, _a:u32, _b:u32, };
 struct SensorSample { dist:f32, angle:f32, relative:f32, nodeDepth:f32, };  // nodeDepth: 0=brak(dystans), N=poziom+1
@@ -6188,6 +6285,7 @@ ${PARTICLE_STRUCT_WGSL}
 @group(0) @binding(4) var                    trailTex     : texture_2d<f32>;
 @group(0) @binding(5) var<storage, read>     particles    : array<Particle>;
 @group(0) @binding(6) var<storage, read_write> amandaOut  : array<vec4f>;
+@group(0) @binding(7) var<storage, read_write> mapyGrid : array<atomic<i32>>;   // iter215 MAPY (SHARED_WGSL mapySignal — Amanda czuje ten sam świat)
 @group(0) @binding(8) var dnaArrayTex : texture_2d_array<f32>;
 
 ${SHARED_WGSL}
@@ -6273,6 +6371,7 @@ struct LayerParams {
   coord      : vec4f,  // x=porzadek (0=Cartesian 1=Gray) y=treeSpawnHeading (0=emitter 1=branch) z=source w=odczyt (0=napiecie 1=parzystosc)
   treeForm   : vec4f,  // TPX: x=renderDepth y=spread(rad) z=lenMult w=flags(twist|pulsar<<1|rekat<<2)
   treeForm2  : vec4f,  // x=baseLen y=subAngle z=rotation(rad) w=zapas
+  mapy       : vec4f,  // iter215 MAPY: x=wagaPedu y=wagaMasy z=wagaGlosu (sensor) w=znoszenie (advekcja)
 };
 ${PARTICLE_STRUCT_WGSL}
 @group(0) @binding(0) var<storage, read> particles : array<Particle>;
@@ -7354,6 +7453,20 @@ regParam({id:'swiat.obraz.zanikSladu',label:'Zanikanie śladu',type:'number',min
   limits:{ logical:{min:0,max:120}, technical:{min:0,max:255},
            note:'tempo zanikania trail bufora; 0=trwałe, 255=instant fade; ~30-60 daje "akwarela"' },
   fmt:v=>saneDecay(v)+' '+(saneDecay(v)/255).toFixed(3),get:()=>simState.blurDecay,set:v=>{simState.blurDecay=saneDecay(v);}});
+// ── MAPY ŚWIATA (iter215) — substancja na poziomie sima; odczyt per gaz w Obserwacji ──
+regParam({id:'swiat.mapy.pedZapis',label:'Zapis pędu',type:'number',min:0,max:400,step:5,
+  unit:'multiplier',
+  limits:{ logical:{min:0,max:4}, technical:{min:0,max:4}, note:'siła depozytu pędu do mapy świata; 0=mapa pędu wyłączona' },
+  fmt:v=>v===0?'off':(v/100).toFixed(2)+'×',
+  get:()=>Math.round((simState.mapyPedZapis??0)*100),set:v=>{simState.mapyPedZapis=Math.max(0,v/100);}});
+regParam({id:'swiat.mapy.glosZapis',label:'Zapis głosu',type:'list',opts:['OFF','ON'],unit:'switch',
+  limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'czy cząstki odciskają swój głos (TAK/NIE) do mapy — polaryzacja przestrzeni' },
+  get:()=>(simState.mapyGlosZapis??0)>0?1:0,set:v=>{simState.mapyGlosZapis=v?1:0;}});
+regParam({id:'swiat.mapy.pamiec',label:'Pamięć map',type:'number',min:0,max:999,step:1,
+  unit:'integer',
+  limits:{ logical:{min:0,max:999}, technical:{min:0,max:999}, note:'retencja map na klatkę (/1000); 900=mapa pamięta ~1s, 0=natychmiast znika, 999=prawie trwała' },
+  fmt:v=>(v/1000).toFixed(3),
+  get:()=>Math.round((simState.mapyPamiec??0.9)*1000),set:v=>{simState.mapyPamiec=clamp(v/1000,0,0.999);}});
 // Antybabajaga (iter066) — gumka śladu pod kursorem (efekt obserwatora à rebours)
 regParam({id:'swiat.antybaba.dziala',label:'Gumka',type:'list',opts:['OFF','ON'],unit:'switch',
   limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'kursor wygasza ślad pod sobą → gaz tam wraca do czystego DNA (ślad=0). Promień widoczny też przy OFF.' },
@@ -7766,6 +7879,36 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     fmt:v=>v===0?'ignore':(v>0?'+':'')+(v/100).toFixed(2),
     get:()=>Math.round(g().sampler.wTrail||0),
     set:v=>{g().sampler.wTrail=v; layersDirty=true; writeLayerData(false); updateSensorViz();}});
+  // ── MAPY (iter215) — trzy nowe zmysły sensora + Znoszenie (advekcja ciałem) ──
+  const _mapyDef = () => { const gg = g(); if(!gg.mapy) gg.mapy = { wagaPedu:0, wagaMasy:0, wagaGlosu:0, znoszenie:0 }; return gg.mapy; };
+  regParam({id:`gaz${gi}.mapy.wagaPedu`,label:'Waga pędu',type:'number',min:-1000,max:1000,step:10,
+    unit:'bias',
+    limits:{ logical:{min:-3,max:+3}, technical:{min:-10,max:+10},
+             note:'gain mapy pędu (×): czułek pyta czy nurt płynie wzdłuż niego. + = z prądem, − = pod prąd, 0=ignoruj' },
+    fmt:v=>v===0?'ignore':(v>0?'+':'')+(v/100).toFixed(2),
+    get:()=>Math.round(_mapyDef().wagaPedu||0),
+    set:v=>{_mapyDef().wagaPedu=v; layersDirty=true; writeLayerData(false);}});
+  regParam({id:`gaz${gi}.mapy.wagaMasy`,label:'Waga masy',type:'number',min:-1000,max:1000,step:10,
+    unit:'bias',
+    limits:{ logical:{min:-3,max:+3}, technical:{min:-10,max:+10},
+             note:'gain mapy masy (×): gęstość tłumu bez tożsamości. + = do zagęszczeń, − = ciśnienie (unikaj tłoku), 0=ignoruj' },
+    fmt:v=>v===0?'ignore':(v>0?'+':'')+(v/100).toFixed(2),
+    get:()=>Math.round(_mapyDef().wagaMasy||0),
+    set:v=>{_mapyDef().wagaMasy=v; layersDirty=true; writeLayerData(false);}});
+  regParam({id:`gaz${gi}.mapy.wagaGlosu`,label:'Waga głosu',type:'number',min:-1000,max:1000,step:10,
+    unit:'bias',
+    limits:{ logical:{min:-3,max:+3}, technical:{min:-10,max:+10},
+             note:'gain mapy głosu (×): polaryzacja TAK/NIE miejsca. + = do TAK, − = do NIE, 0=ignoruj' },
+    fmt:v=>v===0?'ignore':(v>0?'+':'')+(v/100).toFixed(2),
+    get:()=>Math.round(_mapyDef().wagaGlosu||0),
+    set:v=>{_mapyDef().wagaGlosu=v; layersDirty=true; writeLayerData(false);}});
+  regParam({id:`gaz${gi}.mapy.znoszenie`,label:'Znoszenie',type:'number',min:0,max:100,step:1,
+    unit:'multiplier',
+    limits:{ logical:{min:0,max:1}, technical:{min:0,max:1},
+             note:'advekcja: średni pęd ośrodka niesie cząstkę (wiatr/woda). 0=off, 1=pełne porwanie. Działa ciałem, nie decyzją' },
+    fmt:v=>v===0?'off':(v/100).toFixed(2),
+    get:()=>Math.round((_mapyDef().znoszenie||0)*100),
+    set:v=>{_mapyDef().znoszenie=clamp(v/100,0,1); layersDirty=true; writeLayerData(false);}});
   regParam({id:`gaz${gi}.czucie.trybSladu`,label:'Tryb śladu',type:'list',opts:TRAIL_OPTIONS.map(o=>o.lbl),
     unit:'list',
     limits:{ logical:{min:0,max:3}, technical:{min:0,max:3}, note:'0=Surowy 1=Terytorium 2=Mieszanina 3=Cosinus' },
@@ -12668,6 +12811,12 @@ function drawSimPanel(ui){
     ui.row('swiat.swiat.napiecie',    REG.params['swiat.swiat.napiecie']);
     ui.row('swiat.obraz.zanikSladu',  REG.params['swiat.obraz.zanikSladu']);   // zanik = pamięć/decay ośrodka (Rafał: ważne) → tu, nie w tle
   }
+  // MAPY ŚWIATA (iter215) — substancja: zapis+pamięć tu; odczyt per gaz w GAZ→Obserwacja
+  if(ui.section('mapy',tx('Mapy'),UI_COLORS.simulator)){
+    ui.row('swiat.mapy.pedZapis',  REG.params['swiat.mapy.pedZapis']);
+    ui.row('swiat.mapy.glosZapis', REG.params['swiat.mapy.glosZapis']);
+    ui.row('swiat.mapy.pamiec',    REG.params['swiat.mapy.pamiec']);
+  }
   if(ui.section('proj','Projekcja',UI_COLORS.simulator)){
     ui.row('swiat.projekcja.szerokosc',      REG.params['swiat.projekcja.szerokosc']);
     ui.row('swiat.projekcja.wysokosc',       REG.params['swiat.projekcja.wysokosc']);
@@ -12839,6 +12988,10 @@ function drawGasPanel(ui){
     ui.row(`gaz${gi}.czucie.normalizujDna`,   REG.params[`gaz${gi}.czucie.normalizujDna`]);
     ui.row(`gaz${gi}.czucie.wagaSladu`,    REG.params[`gaz${gi}.czucie.wagaSladu`]);
     ui.row(`gaz${gi}.czucie.trybSladu`, REG.params[`gaz${gi}.czucie.trybSladu`]);
+    // MAPY (iter215): trzy nowe zmysły — czytane z map świata (Sim→Mapy musi pisać)
+    ui.row(`gaz${gi}.mapy.wagaPedu`,  REG.params[`gaz${gi}.mapy.wagaPedu`]);
+    ui.row(`gaz${gi}.mapy.wagaMasy`,  REG.params[`gaz${gi}.mapy.wagaMasy`]);
+    ui.row(`gaz${gi}.mapy.wagaGlosu`, REG.params[`gaz${gi}.mapy.wagaGlosu`]);
     ui.row(`gaz${gi}.czucie.czujnikZera`, REG.params[`gaz${gi}.czucie.czujnikZera`]);
     ui.row(`gaz${gi}.czucie.progGlebokosci`, REG.params[`gaz${gi}.czucie.progGlebokosci`]); // próg głębokości (iter059) — czuj tylko górne poziomy, tnie koszt
     // Trzymaj przód (iter062) — zastąpił Browna/Pierwszą nogę/Próg grawitacji
@@ -12852,6 +13005,7 @@ function drawGasPanel(ui){
     ui.row(`gaz${gi}.decyzja.chcePustki`,    REG.params[`gaz${gi}.decyzja.chcePustki`]);
     // bodyRange → Drzewo; Próg grawitacji → grupa Brown (D2, bo to ono uruchamia Browna)
     ui.row(`gaz${gi}.ruch.predkosc`,        REG.params[`gaz${gi}.ruch.predkosc`]);  // jeden mnożnik ruchu (Krok scalony, D1)
+    ui.row(`gaz${gi}.mapy.znoszenie`,       REG.params[`gaz${gi}.mapy.znoszenie`]); // MAPY (iter215): advekcja — nurt niesie ciało
     // Krok ruchu wywalony (D1, scalony z Prędkością). Zanik z wiekiem wywalony z Decyzji (D3 — to mini-fiszka, nie decyzja).
     // Krycie przeniesione do Tożsamości (D3 — wygląd pod kolorem).
   }
@@ -14064,6 +14218,10 @@ const TERM_GLOBAL = {
   'ERASER SOFTNESS':'swiat.antybaba.miekkosc','ERASER OPACITY':'swiat.antybaba.krycie',
   'WORLD SHAPE':'swiat.swiat.ksztalt','DNA RESOLUTION':'swiat.swiat.rozdzielczoscDna',
   'MAP THRESHOLD':'swiat.dna.bitmapProg','MAP PRESET':'swiat.dna.bitmapPreset',
+  // iter215: MAPY ŚWIATA
+  'ZAPIS PĘDU':'swiat.mapy.pedZapis','ZAPIS PEDU':'swiat.mapy.pedZapis','MOMENTUM WRITE':'swiat.mapy.pedZapis',
+  'ZAPIS GŁOSU':'swiat.mapy.glosZapis','ZAPIS GLOSU':'swiat.mapy.glosZapis','VOTE WRITE':'swiat.mapy.glosZapis',
+  'PAMIĘĆ MAP':'swiat.mapy.pamiec','PAMIEC MAP':'swiat.mapy.pamiec','MAP MEMORY':'swiat.mapy.pamiec',
 };
 
 const TERM_GAS = {
@@ -14127,6 +14285,11 @@ const TERM_GAS = {
   'TREE FORM':'forma.glebokoscRenderu','TREE RENDER':'forma.render','DRAW':'forma.render',
   'TWIST':'forma.skret','COPIES':'forma.kopie',
   'SOURCE':'pole.source','ORDER':'pole.coordOrder','READOUT':'pole.readout','FORMULA':'pole.wzor',
+  // iter215: MAPY ŚWIATA — wagi sensora + Znoszenie
+  'WAGA PĘDU':'mapy.wagaPedu','WAGA PEDU':'mapy.wagaPedu','MOMENTUM WEIGHT':'mapy.wagaPedu',
+  'WAGA MASY':'mapy.wagaMasy','MASS WEIGHT':'mapy.wagaMasy',
+  'WAGA GŁOSU':'mapy.wagaGlosu','WAGA GLOSU':'mapy.wagaGlosu','VOTE WEIGHT':'mapy.wagaGlosu',
+  'ZNOSZENIE':'mapy.znoszenie','DRIFT':'mapy.znoszenie',
 };
 
 // Aliasy wartości — level 4 operacje + booleans
@@ -16535,6 +16698,7 @@ function rebuildAmandaBindGroups(){
     {binding:4, resource: trailViews[i]},
     {binding:5, resource:{buffer:particleBuffer}},
     {binding:6, resource:{buffer:amandaOutBuffer}},
+    {binding:7, resource:{buffer:mapyGridBuffer}},   // iter215 MAPY
     {binding:8, resource: dnaArrayView},
   ]}));
 }
@@ -16546,6 +16710,7 @@ function rebuildTrailBindGroups(){
     {binding:3, resource:{buffer:presetBuffer}},
     {binding:4, resource:{buffer:sensorBuffer}},
     {binding:5, resource: trailViews[i]},
+    {binding:6, resource:{buffer:mapyGridBuffer}},   // iter215 MAPY
     {binding:8, resource:{buffer:goalPosBuffer}},
     {binding:9, resource:{buffer:goalWeightBuffer}},
     {binding:10, resource:{buffer:ruleBuffer}},
@@ -16626,6 +16791,29 @@ async function init(){
   if(observeStagingBuf) observeStagingBuf.destroy();
   observeStagingBuf = device.createBuffer({size: MAX_OBSERVED * PARTICLE_FLOATS * 4, usage: GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
   layerSampleBuf    = device.createBuffer({size: LAYER_SAMPLE_N * 2 * 4, usage: GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});   // iter210: layer + life
+
+  // ── MAPY ŚWIATA (iter215) — bufor + pass pamięci (wzorzec velDecay z iter168) ──
+  mapyGridBuffer = device.createBuffer({size: MAPY_GRID * MAPY_GRID * 4 * 4, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});   // 512²×4 kanały = 4MB
+  const mapyDecayModule = device.createShaderModule({code: `${SIM_PARAMS_WGSL}
+@group(0) @binding(0) var<storage, read_write> mapyGrid : array<atomic<i32>>;
+@group(0) @binding(1) var<uniform> sim : SimParams;
+@compute @workgroup_size(8,8)
+fn mapyDecay(@builtin(global_invocation_id) gid:vec3u){
+  if(gid.x >= ${MAPY_GRID}u || gid.y >= ${MAPY_GRID}u){ return; }
+  let base = (gid.y * ${MAPY_GRID}u + gid.x) * 4u;
+  // JEDNA pamięć dla wszystkich kanałów — średnie (Σv/licznik, Σgłos/licznik) zostają niestronnicze.
+  let d = sim.mapyPamiec;
+  atomicStore(&mapyGrid[base+0u], i32(f32(atomicLoad(&mapyGrid[base+0u]))*d));
+  atomicStore(&mapyGrid[base+1u], i32(f32(atomicLoad(&mapyGrid[base+1u]))*d));
+  atomicStore(&mapyGrid[base+2u], i32(f32(atomicLoad(&mapyGrid[base+2u]))*d));
+  atomicStore(&mapyGrid[base+3u], i32(f32(atomicLoad(&mapyGrid[base+3u]))*d));
+}`});
+  mapyDecayModule.getCompilationInfo().then(info=>{const e=info.messages.filter(m=>m.type==='error'); if(e.length) console.error('[shader mapyDecay ERRORS]', e.map(x=>x.lineNum+': '+x.message)); else console.log('[shader mapyDecay] OK');});
+  mapyDecayPipeline = device.createComputePipeline({layout:'auto', compute:{module:mapyDecayModule, entryPoint:'mapyDecay'}});
+  mapyDecayBindGroup = device.createBindGroup({layout: mapyDecayPipeline.getBindGroupLayout(0), entries:[
+    {binding:0, resource:{buffer:mapyGridBuffer}},
+    {binding:1, resource:{buffer:simBuffer}},
+  ]});
 
   const computeModule = device.createShaderModule({code: makeComputeShader(WORKGROUP)});
   computeModule.getCompilationInfo().then(info=>{
@@ -16962,6 +17150,11 @@ function frame(t){
       writeSimData(SIM_DT);
       const writeTrailIndex = 1 - currentRead;
       const cpass = encoder.beginComputePass();
+      // iter215 MAPY: pass pamięci PRZED update (jak velDecay w 168) — tylko gdy mapy w użyciu
+      if(mapyDecayPipeline && ((simState.mapyPedZapis ?? 0) > 0 || (simState.mapyGlosZapis ?? 0) > 0)){
+        cpass.setPipeline(mapyDecayPipeline); cpass.setBindGroup(0, mapyDecayBindGroup);
+        cpass.dispatchWorkgroups(Math.ceil(MAPY_GRID/8), Math.ceil(MAPY_GRID/8));
+      }
       cpass.setPipeline(computePipeline); cpass.setBindGroup(0, computeBindGroups[currentRead]); const _pdd = particleDispatchDims(); cpass.dispatchWorkgroups(_pdd.gx, _pdd.gy);
       if(hasPointLayers && amandaBindGroups[currentRead]){
         cpass.setPipeline(amandaPipeline);
