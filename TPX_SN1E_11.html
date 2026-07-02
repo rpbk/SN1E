@@ -14034,6 +14034,32 @@ const TERM_GLOBAL = {
   'GUMKA KRYCIE':'swiat.antybaba.krycie',
   'KSZTAŁT ŚWIATA':'swiat.swiat.ksztalt','KSZTALT SWIATA':'swiat.swiat.ksztalt',
   'ROZDZIELCZOŚĆ DNA':'swiat.swiat.rozdzielczoscDna','ROZDZIELCZOSC DNA':'swiat.swiat.rozdzielczoscDna',
+  // ── iter213: aliasy EN (DSL dwujęzyczny; te same id, OBJECT FEATURE, bez interpunkcji) ──
+  'GASES':'gaz.lista.ile','FADE':'swiat.obraz.zanikSladu','TRAIL FADE':'swiat.obraz.zanikSladu',
+  'VOLTAGE':'swiat.swiat.napiecie',
+  'RESOLUTION':'swiat.swiat.rozdzielczoscSym','DENSITY':'swiat.swiat.rozdzielczoscSym',
+  'WIDTH':'swiat.projekcja.szerokosc','HEIGHT':'swiat.projekcja.wysokosc',
+  'SIM SPEED':'swiat.symulacja.predkosc',
+  'BG COLOR':'swiat.obraz.kolorTla','BACKGROUND':'swiat.obraz.kolorTla',
+  'BG ALPHA':'swiat.obraz.przezroczystoscTla',
+  'TIME':'swiat.tryby.kierunekCzasu',
+  'HEIGHT SCALE':'swiat.swiat.wysokoscSkala','ISO SCALE':'swiat.swiat.wysokoscSkala',
+  'ISO HEIGHT':'swiat.swiat.wysokoscZrodlo',
+  'BOUNDARY':'swiat.swiat.granicaZewn','TOPOLOGY':'swiat.swiat.granicaZewn',
+  'CENTER':'swiat.swiat.granicaWewn','INNER':'swiat.swiat.granicaWewn',
+  'RADIUS':'swiat.swiat.promien',
+  'AUDIO GAS':'audio.glowne.gaz','AUDIO STRENGTH':'audio.glowne.sila',
+  'AUDIO SMOOTHING':'audio.glowne.wygladzenie','AUDIO NOTE':'audio.glowne.onsetNuta',
+  'LINK':'audio.glowne.powiaz',
+  'PARTICLES PER GAS':'swiat.symulacja.czastkiNaGaz',
+  'ROTATION':'kamera.obrot',
+  'TRAIL LENGTH':'slad.dlugosc','TRAIL WIDTH':'slad.grubosc','TRAIL OPACITY':'slad.krycie',
+  'TRAIL GLOW':'slad.poswiata','TRAIL TIP':'slad.czubek',
+  'ERASER':'swiat.antybaba.dziala','ERASER SHAPE':'swiat.antybaba.ksztalt',
+  'ERASER RADIUS':'swiat.antybaba.promien','ERASER X':'swiat.antybaba.x','ERASER Y':'swiat.antybaba.y',
+  'ERASER SOFTNESS':'swiat.antybaba.miekkosc','ERASER OPACITY':'swiat.antybaba.krycie',
+  'WORLD SHAPE':'swiat.swiat.ksztalt','DNA RESOLUTION':'swiat.swiat.rozdzielczoscDna',
+  'MAP THRESHOLD':'swiat.dna.bitmapProg','MAP PRESET':'swiat.dna.bitmapPreset',
 };
 
 const TERM_GAS = {
@@ -14077,6 +14103,26 @@ const TERM_GAS = {
   'PORZĄDEK':'pole.coordOrder','PORZADEK':'pole.coordOrder',
   'ODCZYT':'pole.readout',
   'WZÓR':'pole.wzor','WZOR':'pole.wzor',
+  // ── iter213: aliasy EN (DSL dwujęzyczny; te same id) ──
+  'PARTICLES':'tozsamosc.czastki','COLOR':'tozsamosc.kolor','BITS':'pole.bity',
+  'DNA WEIGHT':'czucie.wagaDna','TRAIL WEIGHT':'czucie.wagaSladu',
+  'NORMALIZE':'czucie.normalizujDna','TRAIL MODE':'czucie.trybSladu',
+  'ZERO SENSE':'czucie.czujnikZera',
+  'SELF':'decyzja.chceSwoich','OTHER':'decyzja.chceObcych','EMPTY':'decyzja.chcePustki',
+  'SPEED':'ruch.predkosc','LIFE':'zycie.dlugoscZycia','BODY':'forma.glebokoscCiala',
+  'HOLD FORWARD':'czucie.trzymajPrzodu','DEPTH CAP':'czucie.progGlebokosci',
+  'AGE FADE':'ksztalt.zanikZWiekiem','OPACITY':'ksztalt.przezroczystosc',
+  'DEATH':'zycie.poSmierci','BIRTH':'zycie.narodziny','SEEDING':'zycie.tempoSpawnu',
+  'BEHAVIOR':'decyzja.zachowanie','SPAWN MODE':'zycie.trybSpawnu',
+  'EMITTER X':'emiter.x','EMITTER Y':'emiter.y',
+  'TIME':'decyzja.kierunekCzasu','DIRECTION':'decyzja.kierunekCzasu',
+  'SIZE':'ksztalt.rozmiar','SHAPE':'ksztalt.ksztalt',
+  'TREE DEPTH':'forma.glebokoscCzucia','TREE ANGLE':'forma.kat','TREE LENGTH':'forma.dlugosc',
+  'TREE SCALE':'forma.skala','TREE SUBANGLE':'forma.podkat','TREE ROTATION':'forma.obrot',
+  'TREE MASK':'forma.maska','TREE HEADING':'forma.headingSpawnu',
+  'TREE FORM':'forma.glebokoscRenderu','TREE RENDER':'forma.render','DRAW':'forma.render',
+  'TWIST':'forma.skret','COPIES':'forma.kopie',
+  'SOURCE':'pole.source','ORDER':'pole.coordOrder','READOUT':'pole.readout','FORMULA':'pole.wzor',
 };
 
 // Aliasy wartości — level 4 operacje + booleans
@@ -14085,11 +14131,11 @@ const TERM_VALUES = {
   'NIEB':5,'NOT-B':5,'XOR':6,'NAND':7,
   'AND':8,'XNOR':9,'B':10,'IMPL':11,
   'A':12,'LPMI':13,'LUB':14,'OR':14,'JEDEN':15,'ONE':15,
-  'ON':1,'OFF':0,'TAK':1,'NIE':0,
-  'PRZÓD':0,'PRZOD':0,'WSTECZ':1,
-  'POKAŻ':0,'POKAZ':0,'SCHOWAJ':1,
+  'ON':1,'OFF':0,'TAK':1,'NIE':0,'YES':1,'NO':0,
+  'PRZÓD':0,'PRZOD':0,'WSTECZ':1,'FORWARD':0,'BACK':1,'BACKWARD':1,   // iter213: EN
+  'POKAŻ':0,'POKAZ':0,'SCHOWAJ':1,'SHOW':0,'HIDE':1,
   // Tree spawn heading: GAŁĄŹ=1 (kierunek z gałęzi), EMITER=0 (heading emitera)
-  'GAŁĄŹ':1,'GALAZ':1,'EMITER':0,
+  'GAŁĄŹ':1,'GALAZ':1,'EMITER':0,'BRANCH':1,'EMITTER':0,
 };
 
 // ── Helpers ───────────────────────────────────────────────────────────
