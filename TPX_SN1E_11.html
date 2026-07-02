@@ -13985,6 +13985,10 @@ const TERM_VERBS = {
   'PAUZA':'action','PAUSE':'action',
   'GRAJ':'action','PLAY':'action',
   'OKNO':'action',
+  // iter214: więzi ze skryptu (podręcznik rozdz. 6)
+  'ZWIĄŻ':'action','ZWIAZ':'action','BIND':'action',
+  'ROZWIĄŻ':'action','ROZWIAZ':'action','UNBIND':'action',
+  'WIĘZI':'action','WIEZI':'action','BINDINGS':'action',
 };
 
 const TERM_GLOBAL = {
@@ -14296,6 +14300,70 @@ function termExecute(rawLine) {
     const ok = applyFunctionDNA(expr, gi);
     if (ok) termPush(`✓ FUNKCJA gaz ${gi} → ${expr.slice(0,32)}`, 'ok');
     else    termPush(`✗ FUNKCJA — błąd składni we wzorze`, 'err');
+    _termDone(); return;
+  }
+
+  // ── WIĘZI ZE SKRYPTU (iter214, projekt: podręcznik rozdz. 6) ────────────
+  // ZWIĄŻ <źródło> Z <cel> [SIŁA g]  — utwórz/zaktualizuj więź (ctx 'general', pula wspólna `bindings`)
+  // ROZWIĄŻ <cel>                    — zerwij skryptowe więzi do celu
+  // WIĘZI                            — wypisz aktywne więzi (wszystkie konteksty; * = skryptowa)
+  // Adres = alias globalny (ZOOM) | GAZ n ALIAS (GAZ 0 BITY) | surowe id. Reuse termLookupParam.
+  const _termResolveAddr = (toks) => {
+    if(!toks || !toks.length) return null;
+    let gi = -1, rr = toks;
+    if((rr[0] === 'GAZ' || rr[0] === 'GAS') && rr.length > 1 && /^\d+$/.test(rr[1])){
+      gi = clamp(parseInt(rr[1],10), 0, simState.layerCount - 1); rr = rr.slice(2);
+    }
+    const found = termLookupParam(rr, gi >= 0 ? TERM_GAS : TERM_GLOBAL);
+    let id = found ? (gi >= 0 ? `gaz${gi}.${found.id}` : found.id) : null;
+    if(!id && rr.length === 1 && REG.params[rr[0].toLowerCase()]) id = rr[0].toLowerCase();
+    return (id && REG.params[id]) ? id : null;
+  };
+  if (tokens[0] === 'ZWIĄŻ' || tokens[0] === 'ZWIAZ' || tokens[0] === 'BIND') {
+    let rest = tokens.slice(1);
+    // SIŁA g — obetnij ogon zanim szukamy łącznika Z
+    let sila = 100;
+    const sIdx = rest.findIndex(t => t === 'SIŁA' || t === 'SILA' || t === 'STRENGTH');
+    if(sIdx >= 0){
+      const v = parseFloat(rest[sIdx+1]);
+      if(isFinite(v)) sila = (v <= 10 ? v * 100 : v);   // 0.5 → 50%; 50 → 50%
+      rest = rest.slice(0, sIdx);
+    }
+    // Łącznik Z: aliasy potrafią zawierać token Z (ISO Z) → próbuj każdy indeks aż OBIE strony się rozwiążą.
+    let srcId = null, dstId = null;
+    for(let zi = 1; zi < rest.length - 1; zi++){
+      if(rest[zi] !== 'Z' && rest[zi] !== 'WITH' && rest[zi] !== 'TO') continue;
+      const s = _termResolveAddr(rest.slice(0, zi));
+      const d = _termResolveAddr(rest.slice(zi + 1));
+      if(s && d){ srcId = s; dstId = d; break; }
+    }
+    if(!srcId || !dstId){
+      termPush('✗ ZWIĄŻ <źródło> Z <cel> [SIŁA g] — np. ZWIĄŻ ZOOM Z GAZ 0 BITY SIŁA 0.5', 'err');
+      _termDone(); return;
+    }
+    let w = bindings.find(b => b._script && b.dst === dstId);
+    if(w){ w.src = srcId; w.sila = sila; w.on = true; }
+    else { w = { src: srcId, dst: dstId, gain: 1, on: true, mode: 'value', ctx: 'general', sila, targetGas: 6, _script: true }; bindings.push(w); }
+    termPush(`✓ WIĘŹ ${srcId} → ${dstId}  siła ${(sila/100).toFixed(2)}`, 'ok');
+    _termDone(); return;
+  }
+  if (tokens[0] === 'ROZWIĄŻ' || tokens[0] === 'ROZWIAZ' || tokens[0] === 'UNBIND') {
+    const dstId = _termResolveAddr(tokens.slice(1));
+    if(!dstId){ termPush('✗ ROZWIĄŻ <cel> — nieznany adres', 'err'); _termDone(); return; }
+    let n = 0;
+    for(let i = bindings.length - 1; i >= 0; i--){
+      if(bindings[i]._script && bindings[i].dst === dstId){ bindings.splice(i, 1); n++; }
+    }
+    termPush(n ? `✓ ROZWIĄŻ ${dstId}` : `✗ brak skryptowej więzi do ${dstId}`, n ? 'ok' : 'err');
+    _termDone(); return;
+  }
+  if (tokens[0] === 'WIĘZI' || tokens[0] === 'WIEZI' || tokens[0] === 'BINDINGS') {
+    const act = bindings.filter(b => b.on);
+    for(const b of act){
+      const s = b.ctx === 'general' ? ((b.sila ?? 100) / 100) : 1;
+      termPush(`  ${b._script ? '*' : ' '}${b.ctx}  ${b.src} → ${b.dst}  ×${s.toFixed(2)}`, 'ok');
+    }
+    termPush(act.length ? `✓ ${act.length} aktywnych więzi (* = skryptowa)` : '— brak aktywnych więzi', 'ok');
     _termDone(); return;
   }
 
