@@ -5035,18 +5035,22 @@ fn applyTopologyFull(pos:vec2f, vel:vec2f) -> vec2f {
     let nd = vec2f(ndw.x, ndw.y / _Acirc);             // kierunek z powrotem do przestrzeni znormalizowanej
 
     if (dist > cr) {
+      // iter209 (matma boundary): FOLD radialny zamiast formuły jednokrotnej. Stara liczyła
+      // JEDNO odbicie (bounce=2cr−dist) i przy dużym przestrzale (skok, mult>1 — odsłonięte
+      // przez iter208) spadała w max(0.002,…) = snap do środka. Fold obsługuje dowolną
+      // krotność; w pierwszym okresie identyczny ze starą formułą (zero zmiany zachowania).
       if (outer == 1 || outer == 6) {
-        let bounce_dist = cr - (dist - cr);
-        return clamp(vec2f(0.5) + nd * max(0.002, bounce_dist), vec2f(0.001), vec2f(0.999));
+        // Odbicie: trójkątny fold dist → [0, cr] (radialny odpowiednik foldu prostokąta)
+        let m = fract(dist / (2.0 * cr)) * 2.0 * cr;
+        let distF = select(m, 2.0 * cr - m, m > cr);
+        return clamp(vec2f(0.5) + nd * max(0.002, distF), vec2f(0.001), vec2f(0.999));
       } else if (outer == 2) {
         return clamp(vec2f(0.5) + nd * (cr - 0.002), vec2f(0.001), vec2f(0.999));
-      } else if (outer == 5) {
-        let bounce_dist = cr - (dist - cr);
-        return clamp(vec2f(0.5) - nd * max(0.001, bounce_dist), vec2f(0.001), vec2f(0.999));
       }
-      // Wrap (outer 0/3/4 w kole = antypodalne)
-      let bounce_dist = cr - (dist - cr);
-      return clamp(vec2f(0.5) - nd * max(0.001, bounce_dist), vec2f(0.001), vec2f(0.999));
+      // Antypoda (wrap 0/3/4; outer 5 też tu — cząstka i tak martwa): fold dist → [−cr, cr]
+      // (wejście po przeciwnej stronie; przejście przez środek ciągłe, bez clampa 0.001)
+      let rf = (fract((dist + cr) / (2.0 * cr)) * 2.0 - 1.0) * cr;
+      return clamp(vec2f(0.5) + nd * rf, vec2f(0.001), vec2f(0.999));
     }
 
     if (inner >= 1 && sim.wormholeR > 0.0 && dist < sim.wormholeR) {
@@ -5707,15 +5711,20 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
 
   // ── Śmierć: cząstka która właśnie wyszła poza zewn. lub weszła w wewn. ────
   if (!isDead && !isEmitter_early) {
+    // iter209 (matma boundary): ASPEKT. y żyje w [0,A] (wrapA), środek świata = (0.5, 0.5·A).
+    // Stare checki zakładały świat kwadratowy (y>1.0, środek 0.5) → przy A>1 pas y∈(1,A] zabijał
+    // legalne cząstki, przy A<1 strefa nigdy nie sięgała krawędzi; koło/wormhole miały zły środek.
+    // Metryki 1:1 z applyTopologyFull (koło: length((pn−0.5)·(1,A)) — tu równoważnie na world-coords).
+    let _Ad = worldA();
     if (outerMode == 5) {
-      let outsideRect   = p.pos.x < 0.0 || p.pos.x > 1.0 || p.pos.y < 0.0 || p.pos.y > 1.0;
-      let outsideCircle = (worldShp == 1) && (length(p.pos - vec2f(0.5)) > sim.circleRadius);
+      let outsideRect   = p.pos.x < 0.0 || p.pos.x > 1.0 || p.pos.y < 0.0 || p.pos.y > _Ad;
+      let outsideCircle = (worldShp == 1) && (length(p.pos - vec2f(0.5, 0.5 * _Ad)) > sim.circleRadius);
       if (outsideRect || outsideCircle) { p.life = -1.0; isDead = true; }
     }
     if (!isDead && innerMode == 5 && sim.wormholeR > 0.0) {
-      let d = p.pos - vec2f(0.5);
-      let insideInnerCircle = (worldShp == 1) && (length(d) < sim.wormholeR);
-      let insideInnerRect   = (worldShp != 1) && abs(d.x) < sim.wormholeR && abs(d.y) < sim.wormholeR;
+      let dn = vec2f(p.pos.x, p.pos.y / _Ad) - vec2f(0.5);   // przestrzeń znormalizowana — jak inner w applyTopologyFull
+      let insideInnerCircle = (worldShp == 1) && (length(dn * vec2f(1.0, _Ad)) < sim.wormholeR);
+      let insideInnerRect   = (worldShp != 1) && abs(dn.x) < sim.wormholeR && abs(dn.y) < sim.wormholeR;
       if (insideInnerCircle || insideInnerRect) { p.life = -1.0; isDead = true; }
     }
   }
@@ -15745,7 +15754,7 @@ function drawBoundariesGizmo(env){
     const c  = worldToScreen(0.5, _Ag*0.5);                 // środek świata = (0.5, A/2) → środek canvasu
     const px = r * overlayCanvas.width;                     // koło izotropowe: promień w jedn. świata = width
     ctx.save();
-    ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+    ctx.strokeStyle = bgLuma() > 0.5 ? 'rgba(0,0,0,0.22)' : 'rgba(255,255,255,0.12)';   // iter209: tusz kontrastuje z tłem sim (biały znikał na jasnym tle)
     ctx.lineWidth = 1;
     ctx.setLineDash([4,8]);
     ctx.beginPath(); ctx.arc(c.x, c.y, px, 0, Math.PI*2); ctx.stroke();
