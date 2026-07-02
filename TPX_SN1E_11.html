@@ -5582,8 +5582,12 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
       if(wrapsX){ fullMove.x = fullMove.x - round(fullMove.x); }
       if(wrapsY){ let _A = worldA(); fullMove.y = fullMove.y - _A * round(fullMove.y / _A); }
     }
-    let newPos   = p.pos + fullMove * mult * energyScale * moveSign;
-    p.pos = vec2f(wrap01(newPos.x), wrapA(newPos.y, worldA()));
+    // iter208 FIX BOUNDARY: był twardy wrap01/wrapA — gałąź SKOKU olewała sim.outer
+    // (Odbicie/Ściana/Mobius/Klein) i wpychała pozycję w [0,1) ZANIM applyTopologyFull
+    // (niżej, jedyna władza granicy) mógł cokolwiek odbić → skoki wyglądały jak wrap.
+    // Teraz jak gałąź normalnego ruchu: surowa pozycja, granicę składa applyTopologyFull.
+    // Bonus spójności: przy outer==5 (śmierć za granicą) skok też podlega śmierci.
+    p.pos = p.pos + fullMove * mult * energyScale * moveSign;
     p.vel = select(dir * baseStep, normalize(fullMove) * (length(fullMove) * mult * energyScale), length(fullMove) > 0.00001);   // heading ZAWSZE w przód (moonwalk: twarz w przód, ruch w tył)
     // Skok do dobrego miejsca = mały zysk energii
     p.energy = min(1.0, p.energy + 0.002);
