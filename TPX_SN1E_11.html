@@ -4205,8 +4205,12 @@ function layerSampleMapAsync(){
 }
 // ── VOTE sampling ─────────────────────────────────────────────────────────
 // Stosunek yes:no per gaz, próbkowany jak layer count (bez atomics → bez contention).
+// iter217 (dieta z audytu WYDAJNOSC): 8192 strided-copy to ~2k komend enkodera/klatkę przy
+// interwale 4 — hikupy, na mobile realny koszt. (1) interwał 4→24 (głos TAK % nie potrzebuje
+// 15 Hz), (2) bramka: próbkuj TYLKO gdy okno Obserwacja otwarte (jedyni konsumenci _voteRatios
+// tam żyją; getVoteRatio = API bez wołań). Porządny fix (compute→1 copy) = 1.2.
 let voteSampleBuf = null, voteSamplePend = false, voteSampleTick = 0;
-const VOTE_SAMPLE_N = 4096, VOTE_SAMPLE_INTERVAL = 4;
+const VOTE_SAMPLE_N = 4096, VOTE_SAMPLE_INTERVAL = 24;
 let _voteRatios = {};   // {gasIndex: {yes, total, ratio}}
 function ensureVoteSampleBuf(){
   if(!voteSampleBuf && device){
@@ -4214,6 +4218,7 @@ function ensureVoteSampleBuf(){
   }
 }
 function voteSampleSchedule(encoder){
+  if(!winManager.get('analytics')?.visible) return;   // iter217: bramka — bez okna nikt tego nie czyta
   ensureVoteSampleBuf();
   if(!voteSampleBuf || voteSamplePend || voteSampleBuf.mapState !== 'unmapped') return;
   if((++voteSampleTick % VOTE_SAMPLE_INTERVAL) !== 0) return;
