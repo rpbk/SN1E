@@ -2269,9 +2269,10 @@ const UI_TEXT = {
     // iter215: MAPY ŚWIATA — labelki + noty
     'Mapy':'Maps','Zapis pędu':'Momentum write','Zapis masy':'Mass write','Zapis głosu':'Vote write','Pamięć map':'Map memory',
     'Scena':'Scene','Scena JSON':'Scene JSON','Losuj gaz':'Randomize gas','Śmierć (zabij wszystkie)':'Death (kill all)',
-    'Biblia: partytura (seed + zdarzenia) — pełny replay':'Bible: score (seed + events) — full replay',
-    'Parametry: cały rejestr (id + wartość)':'Parameters: full registry (id + value)',
-    'Scena: pełny snapshot (simState + Biblia) w JSON':'Scene: full snapshot (simState + Bible) as JSON',
+    'Biblia: historia sesji — seed + komendy, odtwarza przebieg 1:1':'Bible: session history — seed + commands, replays the run 1:1',
+    'Parametry: wszystkie ustawienia symulatora i gazów (tekst)':'Parameters: every simulator & gas setting (text)',
+    'Scena: ustawienia + gazy + historia — komplet w jednym JSON':'Scene: settings + gases + history — everything in one JSON',
+    'Zapis pełnego stanu ŚN1E jako jedno słowo POLSKIHEX — plan 1.2':'Full ŚN1E state as a single POLSKIHEX word — planned for 1.2',
     'czy sygnał masy (gęstość tłumu) jest pisany/czytelny — jawny kurek (iter226), wcześniej masa była produktem ubocznym zapisu pędu/głosu':'whether the mass signal (crowd density) is written/readable — explicit valve (iter226); before, mass was a side product of momentum/vote writes',
     'widok map':'map view','Pęd':'Momentum','Masa':'Mass',   // Widok/Głos już wyżej (bez duplikatów)
     'Waga pędu':'Momentum weight','Waga masy':'Mass weight','Waga głosu':'Vote weight','Znoszenie':'Drift',
@@ -9778,7 +9779,7 @@ class LabUI {
     if(res.act){
       const gi = res.act.row;
       if(res.act.ai === 0){ simState.gases[gi].hidden = !simState.gases[gi].hidden; writeLayerData(false); }
-      else if(res.act.ai === 1){ randomizeGas(gi); }
+      else if(res.act.ai === 1){ randomizeGas(gi); _logBibliaEvent({ raw:`LOSUJ GAZ ${gi}`, source:'INTERFACE' }); }   // iter232: domknięty determinizm — kostka loguje
       return selected;
     }
     return res.sel != null ? res.sel : selected;
@@ -9890,7 +9891,8 @@ class LabUI {
       ctx.restore();
       if(_rf > 0.7 && typeof _circleGloss === 'function') _circleGloss(ctx, ccx, ccy, Rs, hov);   // gloss tylko dla ~okrągłych
       // OBRYS (na kulkach bez fill): hover+it.color → obrys W KOLORZE KULKI; inaczej delikatny THEME-AWARE.
-      if(!it.active && !it.bg){
+      // iter232: opt-out per item/spec (`obrys:false`) — mapbar bez obrysów (Rafał).
+      if(!it.active && !it.bg && (it.obrys ?? spec.obrys) !== false){
         ctx.save();
         if(hov && it.color){ ctx.strokeStyle = it.color; ctx.globalAlpha = 1.0; ctx.lineWidth = 1.5; }
         else { ctx.strokeStyle = fcDark ? 'rgba(255,255,255,0.6)' : 'rgba(0,0,0,0.42)'; ctx.globalAlpha = hov ? 0.5 : 0.22; ctx.lineWidth = 1; }
@@ -12536,14 +12538,16 @@ function drawExportPanel(ui){
     if(dAct === 0 && typeof bibliaExportTxt === 'function') bibliaExportTxt();
     if(dAct === 1) exportParamsTxt();
     if(dAct === 2) exportSceneJson();
-    // iter231 (Rafał): metryczka pod eksportami danych — co wychodzi + ile ~waży
-    ui.exportRow(tx('Biblia: partytura (seed + zdarzenia) — pełny replay'), _sz.biblia);
-    ui.exportRow(tx('Parametry: cały rejestr (id + wartość)'),              _sz.params);
-    ui.exportRow(tx('Scena: pełny snapshot (simState + Biblia) w JSON'),    _sz.scena);
+    // iter231/232 (Rafał): metryczka pod eksportami — językiem stanu symulatora, nie lingo
+    ui.exportRow(tx('Biblia: historia sesji — seed + komendy, odtwarza przebieg 1:1'), _sz.biblia);
+    ui.exportRow(tx('Parametry: wszystkie ustawienia symulatora i gazów (tekst)'),     _sz.params);
+    ui.exportRow(tx('Scena: ustawienia + gazy + historia — komplet w jednym JSON'),    _sz.scena);
   }
 
+  // iter232 (decyzja: MÓWIMY) — jawna zapowiedź zamiast mętnego „wkrótce": scena-jako-słowo
+  // to domknięcie symetrii z gazem-jako-słowem; fundament (saturacja adresów) gotowy od iter219.
   if(ui.section('exp.grp.stan', 'Snapshot POLSKIHEX', UI_COLORS.dim)){
-    ui.label && ui.label('Zapis pełnego stanu ŚN1E jako POLSKIHEX — wkrótce');
+    ui.label && ui.label(tx('Zapis pełnego stanu ŚN1E jako jedno słowo POLSKIHEX — plan 1.2'));
   }
 }
 
@@ -12883,9 +12887,10 @@ function drawGasPanel(ui){
   }
   if(ui.section('g.life','Cykl życia',UI_COLORS.amanda)){
     // Akcje na górze: Zabij / Renarodziny (Napełnij/Zakręć wywalone iter159 — to metapreset, nie tu)
+    // iter232: obie logują do Biblii (ŚMIERĆ/TASUJ w executorze) — determinizm domknięty.
     const _lifeAct = ui.buttonGroup([{label:tx('Zabij')},{label:tx('Renarodziny')}]);
-    if(_lifeAct===0) killAllParticles();
-    else if(_lifeAct===1) resetParticles();
+    if(_lifeAct===0){ killAllParticles(); _logBibliaEvent({ raw:'ŚMIERĆ', source:'INTERFACE' }); }
+    else if(_lifeAct===1){ resetParticles(); _logBibliaEvent({ raw:'TASUJ', source:'INTERFACE' }); }
     // Params w kolejności cyklu: narodziny → życie → śmierć → powrót
     ui.row(`gaz${gi}.zycie.trybSpawnu`,    REG.params[`gaz${gi}.zycie.trybSpawnu`]);   // Miejsce narodzin
     ui.row(`gaz${gi}.zycie.narodziny`,     REG.params[`gaz${gi}.zycie.narodziny`]);    // Pęd startowy
@@ -14025,6 +14030,7 @@ const TERM_VERBS = {
   'LOSUJ':'action','RANDOMIZE':'action',
   'TASUJ':'action','SHUFFLE':'action',
   'MAPA':'action','MAP':'action',   // iter222: widok map (ŚWIAT|PĘD|MASA|GŁOS) — poza Biblią
+  'ŚMIERĆ':'action','SMIERC':'action','DEATH':'action',   // iter232: zabij wszystkie (kurki życia decydują o odrodzeniu)
 
   'PRZEBUDUJ':'action','REBUILD':'action',
   'PAUZA':'action','PAUSE':'action',
@@ -14589,13 +14595,24 @@ function termExecute(rawLine) {
   if (verb === 'action') {
     const t = tokens[0];
     if(t === 'LOSUJ' || t === 'RANDOMIZE'){
-      randomizeEmitters();
-      termPush(`✓ Losuj — SEED #${sessionSeedHex()} · klatka ${_frameCount}`, 'ok');
-      _logSeedEvent(`LOSUJ klatka ${_frameCount}`);
-      // Nie loguj LOSUJ jako komendy do biblii — seed jest już zapisany w genesis
+      // iter232: LOSUJ GAZ n = losuj JEDEN gaz (domyka determinizm kostki z Listy gazów i PPM „L").
+      // Replay-safe: wpis Biblii niesie klatkę, a RNG losowań seeduje się z SESSION_SEED^klatka(^gaz).
+      if(tokens[1] === 'GAZ' || tokens[1] === 'GAS'){
+        const gi = clamp(parseInt(tokens[2], 10) || 0, 0, simState.layerCount - 1);
+        randomizeGas(gi);
+        termPush(`✓ Losuj gaz ${gi} — klatka ${_frameCount}`, 'ok');
+      } else {
+        randomizeEmitters();
+        termPush(`✓ Losuj — SEED #${sessionSeedHex()} · klatka ${_frameCount}`, 'ok');
+        _logSeedEvent(`LOSUJ klatka ${_frameCount}`);
+      }
     } else if(t === 'TASUJ' || t === 'SHUFFLE'){
       resetParticles();
       termPush('✓ Tasuj — cząstki przetasowane', 'ok');
+    } else if(t === 'ŚMIERĆ' || t === 'SMIERC' || t === 'DEATH'){
+      // iter232: śmierć wszystkich jako komenda (domyka determinizm przycisku Zabij i PPM „R").
+      killAllParticles();
+      termPush('✓ Śmierć — wszystkie cząstki zabite (kurki życia decydują o odrodzeniu)', 'ok');
     } else if(t === 'PRZEBUDUJ' || t === 'REBUILD'){
       rebuildDebounced(0);
       termPush('✓ Przebuduj', 'ok');
@@ -15619,10 +15636,12 @@ function drawSimBar(ui){
       dim: !paused },
     { icon: ICONS.zdjecie || ICONS.camera,
       act: () => exportPng() },
-    // PPM (iter231): pozostałe eksporty danych pod ręką — nie logują (eksport ≠ zdarzenie).
+    // PPM (iter231/232): pełne menu eksportów — główna akcja PIERWSZA (redundantnie, ale jawnie).
+    // Eksporty nie logują (eksport ≠ zdarzenie).
     { icon: ICONS.zapisz,
       act: () => bibliaExportTxt(),
       actR: () => _contextMenu.open([
+        { label: tx('Biblia'), action: ()=> bibliaExportTxt() },
         { label: tx('Parametry'), action: ()=> exportParamsTxt() },
         { label: tx('Scena JSON'), action: ()=> exportSceneJson() },
       ], Input.rightX, Input.rightY) },
@@ -15638,11 +15657,12 @@ function drawSimBar(ui){
         };
         inp.click();
       }},
-    // PPM (iter231): Anuluj — jedyna droga poza panelem, żeby porzucić nagranie bez pliku.
+    // PPM (iter231/232): główna akcja pierwsza; Anuluj = porzuć nagranie bez pliku.
     { icon: ICONS.nagraj || ICONS.rec || ICONS.debog,
       active: recState?.mode === 'recording',
       act: () => { recState?.mode === 'recording' ? recStop() : recStart(); },
       actR: () => { if(recState?.mode === 'recording') _contextMenu.open([
+        { label: tx('Stop'), action: ()=> recStop() },
         { label: tx('Anuluj'), action: ()=> recCancel() },
       ], Input.rightX, Input.rightY); } },
     // iter230 (test Amandy): stare PPM-menu Losuja wycięte (Przebuduj=hotkey r / komenda).
@@ -15652,7 +15672,10 @@ function drawSimBar(ui){
       act: () => { writeLayerData(true); randomizeEmitters();
         _logBibliaEvent({ raw:`LOSUJ #${sessionSeedHex()}`, source:'INTERFACE' }); },
       actR: () => _contextMenu.open([
-        { label: tx('Losuj gaz') + ' ' + selectedLayer, action: ()=> randomizeGas(selectedLayer) },
+        { label: tx('Losuj'), action: ()=> { writeLayerData(true); randomizeEmitters();
+            _logBibliaEvent({ raw:`LOSUJ #${sessionSeedHex()}`, source:'INTERFACE' }); } },
+        { label: tx('Losuj gaz') + ' ' + selectedLayer, action: ()=> { randomizeGas(selectedLayer);
+            _logBibliaEvent({ raw:`LOSUJ GAZ ${selectedLayer}`, source:'INTERFACE' }); } },   // iter232: loguje — determinizm domknięty
       ], Input.rightX, Input.rightY) },
     // Pill „R" = soft restart / renarodziny wszystkiego (Rafał: „czasem wszystko umrze i chuj,
     // albo schowa się w jeden piksel"). resetParticles = świeże ŻYWE cząstki na kanonicznych
@@ -15662,7 +15685,10 @@ function drawSimBar(ui){
       act: () => { resetParticles();
         _logBibliaEvent({ raw:'TASUJ', source:'INTERFACE' }); },
       actR: () => _contextMenu.open([
-        { label: tx('Śmierć (zabij wszystkie)'), action: ()=> killAllParticles() },
+        { label: tx('Restart (renarodziny)'), action: ()=> { resetParticles();
+            _logBibliaEvent({ raw:'TASUJ', source:'INTERFACE' }); } },
+        { label: tx('Śmierć (zabij wszystkie)'), action: ()=> { killAllParticles();
+            _logBibliaEvent({ raw:'ŚMIERĆ', source:'INTERFACE' }); } },   // iter232: loguje — determinizm domknięty
       ], Input.rightX, Input.rightY) },
   ];
 
@@ -15676,7 +15702,7 @@ function drawSimBar(ui){
 // ── Mapbar (iter222): przełącznik widoku map (iter216) — kulki-litery Ś/P/M/G.
 // Hotkey M cykluje, kulki celują; ta sama zmienna _mapyView (widok ≠ partytura, poza Biblią).
 function drawMapBar(ui){
-  ui.kulki({ id:'__mapbar__', layout:'row', size:32, gap:6, fill:true, area:{ x:8, y:6 },
+  ui.kulki({ id:'__mapbar__', layout:'row', size:32, gap:6, fill:true, obrys:false, area:{ x:8, y:6 },   // iter232: bez obrysów (Rafał)
     items: ['Ś','P','M','G'].map((L, i) => ({
       label: L,
       active: _mapyView === i,
