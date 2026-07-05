@@ -6582,7 +6582,6 @@ function drawSensorVizInto(canvasEl, gi, size=64){
       const colMain = `hsla(${hue},85%,60%,0.55)`;
       const colDim  = `hsla(${hue},60%,45%,0.30)`;
       const colNode = `hsla(${hue},85%,60%,0.9)`;
-      const colNodeDim = `hsla(${hue},60%,45%,0.55)`;
       ctx.lineWidth = Math.max(0.7, size/180);
       for(let i=0;i<total;i++){
         const l = 2*i+1, r2 = 2*i+2;
@@ -6599,13 +6598,30 @@ function drawSensorVizInto(canvasEl, gi, size=64){
       for(let i=0;i<total;i++){
         const lvl = Math.floor(Math.log2(i+1));
         const isBody = lvl <= bodyRange;   // iter191: ciało = węzły do głębokości bodyRange (1:1 z shaderem ~5410)
+        const inRender = lvl <= rdepth;
         const r = Math.max(1.6, size/48) * (isBody ? 1.35 : 1);
+        const nx = px(i), ny = py(i);
         if(mask[i]){
-          ctx.fillStyle = isBody ? bodyColor : ((lvl <= rdepth) ? colNode : colNodeDim);
-          ctx.beginPath(); ctx.arc(px(i), py(i), r, 0, Math.PI*2); ctx.fill();
+          // iter223 (Rafał): rodzaj czułki = KSZTAŁT + WYPEŁNIENIE, nie kolor+alpha (rozmywało się w oczach).
+          // CIAŁO = pełne koło (materia) · UMYSŁ w renderze = koło-obrys · UMYSŁ poza renderem = krzyżyk
+          // (czuje, ale się nie rysuje). Hue zostaje osią KOPII drzewa; alpha pełna wszędzie.
+          if(isBody){
+            ctx.fillStyle = bodyColor;
+            ctx.beginPath(); ctx.arc(nx, ny, r, 0, Math.PI*2); ctx.fill();
+          } else if(inRender){
+            ctx.strokeStyle = colNode; ctx.lineWidth = Math.max(1, size/140);
+            ctx.beginPath(); ctx.arc(nx, ny, r, 0, Math.PI*2); ctx.stroke();
+          } else {
+            ctx.strokeStyle = colNode; ctx.lineWidth = Math.max(1, size/140);
+            const cr = r * 0.9;
+            ctx.beginPath();
+            ctx.moveTo(nx-cr, ny-cr); ctx.lineTo(nx+cr, ny+cr);
+            ctx.moveTo(nx-cr, ny+cr); ctx.lineTo(nx+cr, ny-cr);
+            ctx.stroke();
+          }
         } else if(k === 0){
           ctx.strokeStyle = 'rgba(180,180,180,0.25)'; ctx.lineWidth = Math.max(0.6,size/240);
-          ctx.beginPath(); ctx.arc(px(i), py(i), r*0.8, 0, Math.PI*2); ctx.stroke();
+          ctx.beginPath(); ctx.arc(nx, ny, r*0.8, 0, Math.PI*2); ctx.stroke();
         }
       }
     }
