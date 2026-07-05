@@ -1835,6 +1835,7 @@ const UI_COLORS = {
   controls: '#FBAD53',
   maszyna: '#2DD4BF',                   // iter234: Maszyna — teal (miała czarny acc, „main menu z czarnym")
   eksporty: '#facc15',                  // iter234: Eksporty przejmują złoty zwolniony przez Środowisko
+  reguly: '#818CF8',                    // iter235: Reguły — indygo, WŁASNY stabilny kolor (dziedziczyły zmienny gas → biały na jasnym)
   
   // Stany przełączników ON / OFF
   yesBg: '#111111',                     // Włączony = czarne tło
@@ -2488,7 +2489,7 @@ function applyTheme(name){
     const _winColorMap = {
       'sim':       'simulator',
       'gas':       'gas',
-      'rules':     'gas',
+      'rules':     'reguly',   // iter235: własny kolor (nie dziedziczy zmiennego gas)
       'goals':     'particle',
       'amanda':    'amanda',
       'session':   'session',
@@ -8633,6 +8634,32 @@ window.addEventListener('pointerdown', e => {
 window.addEventListener('pointerup',   e => { Input.isDown = false; Input._titleBarConsumed = false; winManager.onPointerUp(); });
 window.addEventListener('pointercancel',e=>{ Input.isDown = false; winManager.onPointerUp(); });
 window.addEventListener('wheel', e => { if(_overConsole(e)) return; Input.wheelDelta += e.deltaY; }, {passive:true});
+
+// ── DRAG-AND-DROP importu (iter235): upuść Scenę .json / Biblię .txt na okno silnika ──
+// Dispatcher (importAnyText) rozpoznaje treść — .json→Scena, wpis 0.0→Biblia, params→nota.
+let _dndDepth = 0;   // licznik enter/leave (dzieci generują zdarzenia — inaczej migocze)
+function _dndOverlay(on){
+  let el = document.getElementById('dnd-overlay');
+  if(on && !el){
+    el = document.createElement('div'); el.id = 'dnd-overlay';
+    el.style.cssText = 'position:fixed;inset:0;z-index:6000;pointer-events:none;display:flex;align-items:center;justify-content:center;'
+      + 'background:rgba(17,17,17,0.72);border:3px dashed rgba(255,255,255,0.55);'
+      + 'font:600 22px ui-monospace,monospace;letter-spacing:.05em;color:#f3f3f0';
+    el.textContent = 'Upuść Scenę (.json) lub Biblię (.txt)';
+    document.body.appendChild(el);
+  } else if(!on && el){ el.remove(); }
+}
+window.addEventListener('dragenter', e => { e.preventDefault(); _dndDepth++; _dndOverlay(true); });
+window.addEventListener('dragover',  e => { e.preventDefault(); if(e.dataTransfer) e.dataTransfer.dropEffect = 'copy'; });
+window.addEventListener('dragleave', e => { e.preventDefault(); if(--_dndDepth <= 0){ _dndDepth = 0; _dndOverlay(false); } });
+window.addEventListener('drop', e => {
+  e.preventDefault(); _dndDepth = 0; _dndOverlay(false);
+  const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+  if(!f) return;
+  const r = new FileReader();
+  r.onload = ev => importAnyText(ev.target.result, f.name);
+  r.readAsText(f, 'utf-8');
+});
 // Context menu — prawy klik. preventDefault tylko nad canvasem (nie psujemy systemowego menu w textarea/input)
 window.addEventListener('contextmenu', e => {
   const tag = (e.target?.tagName || '').toLowerCase();
@@ -11363,6 +11390,59 @@ function bibliaLoadForPlayback(text){
   setStatus(`Biblia · załadowano ${bibliaLog.length} wpisów · SEED #${sessionSeedHex()}`);
 }
 
+// ── Scena JSON → OBECNY stan (iter235): pełne odtworzenie konfiguracji ────────
+// Scena JSON niesie snapshot simState (całe ustawienia + gazy) + sessionLog (historia).
+// Import = STATE RESTORE (nie replay): podmień seed, wgraj simState, przebuduj GPU.
+// (Domyka lukę: Scena była eksportem jednostronnym — teraz round-trip.)
+function importSceneJson(obj){
+  const s = obj && obj.simState;
+  if(!s || typeof s !== 'object'){ setStatus('Scena · błąd: brak simState w pliku'); return; }
+  simState.paused = true;
+  if(obj.seed) { try { setSessionSeed(String(obj.seed)); } catch(_){} }
+  // Podmień CAŁĄ konfigurację (simState był w całości serializowany przy eksporcie).
+  // Object.assign zachowuje referencję simState (trzymają ją domknięcia), podmienia pola.
+  for(const k of Object.keys(s)) simState[k] = s[k];
+  ensureGasStorage();
+  if(typeof sanitizeGasParticleCounts === 'function') sanitizeGasParticleCounts();
+  if(typeof sanitizeGoals === 'function') sanitizeGoals();
+  rebuild();                 // pełna odbudowa buforów GPU pod nową konfigurację
+  writeLayerData(true);
+  if(typeof writeGoalData === 'function') writeGoalData();
+  if(typeof writeRuleData === 'function') writeRuleData();
+  renderUI(); if(typeof renderOverlay === 'function') renderOverlay(); if(typeof updateSensorViz === 'function') updateSensorViz();
+  simState.paused = false;
+  setStatus(`Scena wczytana · ${simState.layerCount} gaz(ów) · SEED #${sessionSeedHex()}`);
+}
+
+// ── Dispatcher importu (iter235): jeden punkt dla kulki Import i drag-and-drop ─
+// Rozpoznaje po treści (nie po rozszerzeniu — pliki bywają przemianowane):
+//   • JSON ({...}) → Scena  • wpis 0.0 w liniach → Biblia  • id⇥wartość → Parametry (referencja, nie wczytujemy)
+function importAnyText(text, filename){
+  const t = String(text || '').trim();
+  if(!t){ setStatus('Import · pusty plik'); return; }
+  if(t[0] === '{'){
+    try { importSceneJson(JSON.parse(t)); }
+    catch(e){ setStatus('Import · błąd JSON: ' + (e.message||e)); }
+    return;
+  }
+  const lines = t.split('\n');
+  if(lines.some(l => /^\s*0\.0\b/.test(l))){ bibliaLoadForPlayback(t); return; }
+  // Parametry (id⇥wartość) — eksport CZYTELNY (wartości sformatowane), nie round-trippable.
+  if(lines.some(l => /\t/.test(l) && /^[a-z]+(\.[a-z0-9]+)+/i.test(l.trim()))){
+    setStatus('To plik Parametrów (referencja) — pełny stan wczytasz przez Scenę lub Biblię');
+    return;
+  }
+  setStatus('Import · nierozpoznany plik (oczekiwano Sceny .json lub Biblii .txt)');
+}
+function importFilePick(){   // otwórz picker → dispatcher
+  const inp = document.createElement('input');
+  inp.type = 'file'; inp.accept = '.json,.txt,.light,application/json,text/plain';
+  inp.onchange = e => { const f = e.target.files[0]; if(!f) return;
+    const r = new FileReader(); r.onload = ev => importAnyText(ev.target.result, f.name);
+    r.readAsText(f, 'utf-8'); };
+  inp.click();
+}
+
 function drawChaosynPanel(ui){
   if(!ui.section('sim.chaos', 'Chaos', UI_COLORS.negative)) return;
 
@@ -11403,14 +11483,7 @@ function drawBibliaPanel(ui){
     { label: tx('Import'),  icon: ICONS.wczytaj },
   ]);
   if(act === 0) bibliaExportTxt();
-  if(act === 1){
-    const inp = document.createElement('input');
-    inp.type='file'; inp.accept='.txt,.light,text/plain';
-    inp.onchange = e => { const f = e.target.files[0]; if(!f) return;
-      const r = new FileReader(); r.onload = ev => bibliaLoadForPlayback(ev.target.result);
-      r.readAsText(f, 'utf-8'); };
-    inp.click();
-  }
+  if(act === 1) importFilePick();   // iter235: dispatcher (Scena .json / Biblia .txt)
 
   const all = bibliaLog._allEntries();
   ui.display(tx('Wpisów'), all.length, UI_COLORS.dim);
@@ -12551,11 +12624,7 @@ function drawExportPanel(ui){
     ui.exportRow(tx('Scena: ustawienia + historia'),     _sz.scena);
   }
 
-  // iter232 (decyzja: MÓWIMY) — jawna zapowiedź zamiast mętnego „wkrótce": scena-jako-słowo
-  // to domknięcie symetrii z gazem-jako-słowem; fundament (saturacja adresów) gotowy od iter219.
-  if(ui.section('exp.grp.stan', 'Snapshot POLSKIHEX', UI_COLORS.dim)){
-    ui.label && ui.label(tx('Zapis pełnego stanu ŚN1E jako jedno słowo POLSKIHEX — plan 1.2'));
-  }
+  // Snapshot POLSKIHEX (placeholder „wkrótce") WYCIĘTY iter235 (Rafał) — wróci gdy będzie działał.
 }
 
 // ── Eksporty danych (iter231): wydzielone funkcje + metryczki rozmiaru ──────
@@ -13482,7 +13551,7 @@ function ensureWins(){
     y: H - 300,
     title: tx('Reguły'),
     icon: ICONS.czasteczka,
-    color: UI_COLORS.gas,
+    color: UI_COLORS.reguly,   // iter235: własny indygo (był zmienny gas → biały na jasnym)
     w: LAYOUT.winW,
     content: drawRulesPanel,
     visible: false,
@@ -15653,17 +15722,7 @@ function drawSimBar(ui){
         { label: tx('Scena JSON'), action: ()=> exportSceneJson() },
       ], Input.rightX, Input.rightY) },
     { icon: ICONS.wczytaj,
-      act: () => {
-        const inp = document.createElement('input');
-        inp.type='file'; inp.accept='.txt,.light,text/plain';
-        inp.onchange = e => {
-          const f = e.target.files[0]; if(!f) return;
-          const r = new FileReader();
-          r.onload = ev => bibliaLoadForPlayback(ev.target.result);
-          r.readAsText(f, 'utf-8');
-        };
-        inp.click();
-      }},
+      act: () => importFilePick() },   // iter235: dispatcher (Scena .json / Biblia .txt)
     // PPM (iter231/232): główna akcja pierwsza; Anuluj = porzuć nagranie bez pliku.
     { icon: ICONS.nagraj || ICONS.rec || ICONS.debog,
       active: recState?.mode === 'recording',
@@ -15885,7 +15944,7 @@ function drawSidebarContent(ui){
     {id:'audio',     icon: ICONS.icoAudio},       // Audio
     // iter234 (Rafał): brakujące ikony = litery/glify (czasteczka grała 5 ról; ikony rysuje Rafał)
     {id:'goals',     label:'◎'},                  // Cele — glif celownika
-    {id:'rules',     label:'R'},                  // Reguły
+    {id:'rules',     label:'IF'},                 // Reguły — „IF" (było R → kolizja z Restart, iter235)
     null,                                         // odstęp 1 kulki
     // ── GRUPA 2 ──
     {id:'terminal',  icon: ICONS.icoTerminal},    // Kod
@@ -15953,17 +16012,7 @@ function drawBottomBarContent(ui){
   const svW = 96;
   if(h.pill(ICONS.zapisz, tx('Zapisz'), svW, false, h.hovAt(svW))) bibliaExportTxt();
   const ldW = 100;
-  if(h.pill(ICONS.wczytaj, tx('Wczytaj'), ldW, false, h.hovAt(ldW))){
-    const inp = document.createElement('input');
-    inp.type = 'file'; inp.accept = '.txt,text/plain';
-    inp.onchange = e => {
-      const f = e.target.files[0]; if(!f) return;
-      const r = new FileReader();
-      r.onload = ev => bibliaLoadForPlayback(ev.target.result);
-      r.readAsText(f, 'utf-8');
-    };
-    inp.click();
-  }
+  if(h.pill(ICONS.wczytaj, tx('Wczytaj'), ldW, false, h.hovAt(ldW))) importFilePick();   // iter235: dispatcher
 
   h.sep();
 
