@@ -13950,6 +13950,7 @@ const TERM_VERBS = {
   'LOSUJ':'action','RANDOMIZE':'action',
   'TASUJ':'action','SHUFFLE':'action',
   'MAPA':'action','MAP':'action',   // iter222: widok map (ŚWIAT|PĘD|MASA|GŁOS) — poza Biblią
+  'BENCH':'action','BENCHMARK':'action',   // iter229 AD HOC: batch-benchmark — poza Biblią
 
   'PRZEBUDUJ':'action','REBUILD':'action',
   'PAUZA':'action','PAUSE':'action',
@@ -14187,7 +14188,7 @@ function termExecute(rawLine) {
     // ? / ?? / ??? i komendy API ŚN1E — zapytania do systemu, NIE zdarzenia biblii.
     // MAPA <widok> = przełącznik widoku (iter216/222: widok ≠ partytura) — też poza Biblią;
     // dwutokenowe aliasy paramów (MAPA SRODEK / MAPA PRESET) NIE łapią się w ten wzorzec.
-    if(!/^(\?|EKSPORT|EXPORT|SAVE|DUMP|CZYŚĆ|CZYSC|CLEAR|MAP\b|MAPA\s*(ŚWIAT|SWIAT|PĘD|PED|MASA|GŁOS|GLOS|$))/.test(norm)){
+    if(!/^(\?|EKSPORT|EXPORT|SAVE|DUMP|CZYŚĆ|CZYSC|CLEAR|BENCH|MAP\b|MAPA\s*(ŚWIAT|SWIAT|PĘD|PED|MASA|GŁOS|GLOS|$))/.test(norm)){
       const entry = _logBibliaEvent({ raw: norm, source: 'KONSOLA' });
       // Konsola pokazuje komendę w formacie biblii — przekaż adres+segmenty do wpisu cmd.
       if(entry){
@@ -14345,6 +14346,17 @@ function termExecute(rawLine) {
       termPush(`  ${b._script ? '*' : ' '}${b.ctx}  ${b.src} → ${b.dst}  ×${s.toFixed(2)}`, 'ok');
     }
     termPush(act.length ? `✓ ${act.length} aktywnych więzi (* = skryptowa)` : '— brak aktywnych więzi', 'ok');
+    _termDone(); return;
+  }
+
+  // ── BENCH (iter229, AD HOC) — batch-benchmark 12 scenariuszy ≈ 2 min ────
+  if (tokens[0] === 'BENCH' || tokens[0] === 'BENCHMARK') {
+    if(_bench){ termPush('? bench już leci — poczekaj na raport', 'err'); }
+    else {
+      termPush(`▶ BENCH: ${BENCH_SCENARIOS.length} scenariuszy × ~9.5s ≈ 2 min. Scena zostanie ZMIELONA (po benchu odśwież). Raport → TSV + konsola.`, 'ok');
+      _bench = { i: -1, phase: 'settle', t: 0, steps: 0, frames: 0, fpsAcc: 0, results: [] };
+      benchNext();
+    }
     _termDone(); return;
   }
 
@@ -17006,6 +17018,86 @@ function randomizeGas(gi){
   renderOverlay(); updateSensorViz(); renderUI();
 }
 
+// ══ BENCH (iter229, AD HOC — do wycięcia po pomiarach) ══════════════════════
+// Batch-benchmark: komenda BENCH w konsoli → 12 scenariuszy × ~9.5s ≈ 2 min.
+// Każdy: reset do bazy → apply → 3.5s settle (rebuild+debounce) → 6s pomiaru.
+// Metryki: kroki sim/s (throughput przy Prędkość=600), fps wyświetlania,
+// GEval/s = cząstki × czujki × kroki/s (realna praca sensorów = dominanta kosztu).
+// UWAGA: bench MIELI scenę (po zakończeniu odśwież stronę). Nie pisze do Biblii
+// (_fromScript) — pomiar ≠ partytura. Raport: konsola + eksport TSV.
+let _bench = null;
+const BENCH_SCENARIOS = [
+  { id:'baza-200k-d2',        apply(S){} },
+  { id:'czastki-1M-d2',       apply(S){ S('swiat.symulacja.czastkiNaGaz', 1000000); } },
+  { id:'czastki-MAX-API-d2',  apply(S){ S('swiat.symulacja.czastkiNaGaz', getMaxPerLayerByApi(1)); } },
+  { id:'drzewo-d5-63cz-1M',   apply(S){ S('swiat.symulacja.czastkiNaGaz', 1000000); S('gaz0.forma.glebokoscCzucia', 5); } },
+  { id:'drzewo-d4x2-62cz-1M', apply(S){ S('swiat.symulacja.czastkiNaGaz', 1000000); S('gaz0.forma.glebokoscCzucia', 4); S('gaz0.forma.kopie', 2); } },
+  { id:'gazy-8x250k-d2',      apply(S){ S('gaz.lista.ile', 8);  for(let i=0;i<8;i++)  S(`gaz${i}.forma.glebokoscCzucia`, 2); S('swiat.symulacja.czastkiNaGaz', 250000); } },
+  { id:'gazy-32x62k-d2',      apply(S){ S('gaz.lista.ile', 32); for(let i=0;i<32;i++) S(`gaz${i}.forma.glebokoscCzucia`, 2); S('swiat.symulacja.czastkiNaGaz', 62500); } },
+  { id:'mapy-full-1M',        apply(S){ S('swiat.symulacja.czastkiNaGaz', 1000000); S('swiat.mapy.pedZapis', 100); S('swiat.mapy.masaZapis', 1); S('swiat.mapy.glosZapis', 1);
+                                        S('gaz0.mapy.wagaPedu', 150); S('gaz0.mapy.wagaMasy', -100); S('gaz0.mapy.wagaGlosu', 100); S('gaz0.mapy.znoszenie', 20); } },
+  { id:'srodowisko-bity20-slad-1M', apply(S){ S('swiat.symulacja.czastkiNaGaz', 1000000); S('gaz0.pole.bity', 20); S('gaz0.czucie.wagaSladu', 150); } },
+  { id:'amanda-rac-1M',       apply(S){ S('swiat.symulacja.czastkiNaGaz', 1000000); simState.amandaMode = true; } },
+  { id:'reguly+cele-1M',      apply(S){ S('swiat.symulacja.czastkiNaGaz', 1000000); loadFactoryRules(); loadExampleGoals(); } },
+  { id:'combo-4x1M-d4-all',   apply(S){ S('gaz.lista.ile', 4); S('swiat.symulacja.czastkiNaGaz', 1000000); S('swiat.mapy.pedZapis', 100); S('swiat.mapy.masaZapis', 1); S('swiat.mapy.glosZapis', 1);
+                                        for(let i=0;i<4;i++){ S(`gaz${i}.forma.glebokoscCzucia`, 4); S(`gaz${i}.mapy.wagaPedu`, 150); S(`gaz${i}.mapy.wagaMasy`, -100); S(`gaz${i}.mapy.wagaGlosu`, 100); S(`gaz${i}.mapy.znoszenie`, 20); }
+                                        loadFactoryRules(); loadExampleGoals(); simState.amandaMode = true; } },
+];
+function _benchBase(){
+  const S = (id, v) => { const p = REG.params[id]; if(p) p.set(v); };
+  simState.ruleCount = 0; writeRuleData();
+  simState.goals = []; sanitizeGoals(); writeGoalData();
+  simState.amandaMode = false;
+  S('gaz.lista.ile', 1);
+  S('swiat.mapy.pedZapis', 0); S('swiat.mapy.masaZapis', 0); S('swiat.mapy.glosZapis', 0);
+  for(let i = 0; i < simState.layerCount; i++){
+    S(`gaz${i}.forma.glebokoscCzucia`, 2); S(`gaz${i}.forma.kopie`, 1);
+    S(`gaz${i}.pole.bity`, 8); S(`gaz${i}.czucie.wagaSladu`, 50);
+    S(`gaz${i}.mapy.wagaPedu`, 0); S(`gaz${i}.mapy.wagaMasy`, 0); S(`gaz${i}.mapy.wagaGlosu`, 0); S(`gaz${i}.mapy.znoszenie`, 0);
+  }
+  S('swiat.symulacja.czastkiNaGaz', 200000);
+  simState.simFps = 600;   // throughput: silnik próbuje maksa, GPU dyktuje sufit
+  simState.paused = false;
+}
+function benchNext(){
+  const B = _bench; B.i++;
+  if(B.i >= BENCH_SCENARIOS.length){ benchReport(); _bench = null; setStatus('BENCH zakończony — raport wyeksportowany; ODŚWIEŻ stronę (scena zmielona)'); return; }
+  const prevFS = _fromScript; _fromScript = true;   // pomiar ≠ partytura — zero wpisów Biblii
+  try {
+    _benchBase();
+    BENCH_SCENARIOS[B.i].apply((id, v) => { const p = REG.params[id]; if(p) p.set(v); });
+  } finally { _fromScript = prevFS; }
+  B.phase = 'settle'; B.t = 0; B.steps = 0; B.frames = 0; B.fpsAcc = 0;
+  setStatus(`BENCH ${B.i+1}/${BENCH_SCENARIOS.length}: ${BENCH_SCENARIOS[B.i].id}`);
+}
+function benchTick(dt, simSteps){
+  const B = _bench; if(!B) return;
+  B.t += dt;
+  if(B.phase === 'settle'){
+    if(B.t >= 3.5){ B.phase = 'measure'; B.t = 0; B.steps = 0; B.frames = 0; B.fpsAcc = 0; }
+    return;
+  }
+  B.steps += simSteps; B.frames++; B.fpsAcc += 1 / Math.max(1e-6, dt);
+  if(B.t < 6.0) return;
+  const sc = BENCH_SCENARIOS[B.i];
+  const parts = getTotalParticles();
+  const czujki = getActiveSensorSamples(simState.gases[0]).length;   // realnie użyte próbki gazu 0 (drzewo z kopiami)
+  const stepsPs = B.steps / B.t;
+  const fps = B.fpsAcc / Math.max(1, B.frames);
+  B.results.push({ id: sc.id, gazy: simState.layerCount, parts, czujki, stepsPs, fps, geval: parts * czujki * stepsPs / 1e9 });
+  termPush(`✓ ${sc.id} — ${Math.round(stepsPs)} kr/s · ${(parts/1e6).toFixed(2)}M cz · ${czujki} czujek · ${(parts*czujki*stepsPs/1e9).toFixed(2)} GEval/s · ${Math.round(fps)} fps`, 'ok');
+  benchNext();
+}
+function benchReport(){
+  const B = _bench;
+  const head = `# ŚN1E BENCH · ${new Date().toISOString()} · seed #${sessionSeedHex()} · GPU: ${adapterInfo ? (adapterInfo.description || adapterInfo.vendor || '?') : '?'} · WG ${WORKGROUP} · maxAPI ${maxParticlesByApi.toLocaleString()}`;
+  const cols = 'scenariusz\tgazy\tczastki\tczujki\tkroki_s\tfps\tGEval_s';
+  const rows = B.results.map(r => `${r.id}\t${r.gazy}\t${r.parts}\t${r.czujki}\t${r.stepsPs.toFixed(1)}\t${r.fps.toFixed(1)}\t${r.geval.toFixed(3)}`);
+  exportFile([head, cols, ...rows].join('\n'), `sn1e_bench_${Date.now()}.tsv`, 'text/tab-separated-values;charset=utf-8');
+  termPush(`✓ BENCH: ${B.results.length} scenariuszy → sn1e_bench_*.tsv`, 'ok');
+}
+// ══ koniec BENCH (ad hoc) ════════════════════════════════════════════════════
+
 function frame(t){
   // ── GPU frame counter — zawsze rośnie, nie zależy od pauzy ───────────
   _gpuFrameCount++;
@@ -17031,6 +17123,7 @@ function frame(t){
   // Realny rate kroków sim (okno 0,5s) → porównanie z celem simFps
   _simStepsWin += simSteps; _simTimeWin += dt;
   if(_simTimeWin >= 0.5){ _simFpsActual = _simStepsWin / _simTimeWin; _simStepsWin = 0; _simTimeWin = 0; }
+  if(_bench) benchTick(dt, simSteps);   // iter229 AD HOC: benchmark batchowy (komenda BENCH)
 
   if(wasZeroFrames && _frameCount>=1){
     // bibliaGenesis tylko gdy log pusty (wczytana biblia ma już wpisy 0.x)
