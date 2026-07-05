@@ -1772,7 +1772,7 @@ function togglePreviewWindow(prevId){
 let activeUiTouchPointers = new Set();
 let lastUiTouchTs = -1;
 
-const simData = new Float32Array(48);   // iter215: MAPY sloty 44-47 (pedZapis,glosZapis,pamiec,pad) = 192B (12×16); iter070: Antybabajaga 36-43
+const simData = new Float32Array(52);   // iter226: 52 floaty = 208B (13×16); MAPY 44-48 (pedZapis,glosZapis,pamiec,view,masaZapis) + 49-51 reserved; iter070: Antybabajaga 36-43
 const LAYER_FLOATS = 60;  // iter215: +mapy vec4f (56-59: wagaPedu/wagaMasy/wagaGlosu/znoszenie); treeForm2 (52-55)
 const layerData = new Float32Array(MAX_LAYERS * LAYER_FLOATS);
 const presetsData = new Uint32Array(MAX_PRESETS * 4);
@@ -2267,7 +2267,8 @@ const UI_TEXT = {
     // iter198: chrome Biblii
     'Eksport':'Export','Import':'Import',
     // iter215: MAPY ŚWIATA — labelki + noty
-    'Mapy':'Maps','Zapis pędu':'Momentum write','Zapis głosu':'Vote write','Pamięć map':'Map memory',
+    'Mapy':'Maps','Zapis pędu':'Momentum write','Zapis masy':'Mass write','Zapis głosu':'Vote write','Pamięć map':'Map memory',
+    'czy sygnał masy (gęstość tłumu) jest pisany/czytelny — jawny kurek (iter226), wcześniej masa była produktem ubocznym zapisu pędu/głosu':'whether the mass signal (crowd density) is written/readable — explicit valve (iter226); before, mass was a side product of momentum/vote writes',
     'widok map':'map view','Pęd':'Momentum','Masa':'Mass',   // Widok/Głos już wyżej (bez duplikatów)
     'Waga pędu':'Momentum weight','Waga masy':'Mass weight','Waga głosu':'Vote weight','Znoszenie':'Drift',
     'siła depozytu pędu do mapy świata; 0=mapa pędu wyłączona':'momentum deposit strength into the world map; 0=momentum map off',
@@ -4728,6 +4729,7 @@ function writeSimData(dt=1/60){
   simData[45] = Math.max(0, simState.mapyGlosZapis ?? 0);      // iter215 MAPY: zapis głosu (0=off)
   simData[46] = clamp(simState.mapyPamiec ?? 0.9, 0, 0.999);   // iter215 MAPY: pamięć (retencja/klatkę; 168: velDecay)
   simData[47] = _mapyView;                                     // iter216: widok map (hotkey M)
+  simData[48] = (simState.mapyMasaZapis ?? 0) > 0 ? 1 : 0;     // iter226: zapis masy — WŁASNY kurek (koniec bycia produktem ubocznym pędu/głosu)
   // update canvas bg
   const a = simState.bgAlpha ?? 1.0;
   cvWrap.style.background = a < 0.01 ? 'transparent'
@@ -4787,6 +4789,10 @@ struct SimParams {
   mapyGlosZapis: f32,     // slot 45 — MAPY: zapis głosu (0=off)
   mapyPamiec   : f32,     // slot 46 — MAPY: pamięć mapy (retencja/klatkę 0..0.999)
   mapyView     : f32,     // slot 47 — iter216: widok map (0=świat 1=pęd 2=masa 3=głos; hotkey M)
+  mapyMasaZapis: f32,     // slot 48 — iter226: zapis masy (0=off 1=on) — jawny kurek; licznik n = infrastruktura (mianownik pędu), sygnał masy bramkowany TYM
+  _padMapy1    : f32,     // slot 49 — reserved (wyrównanie 16B)
+  _padMapy2    : f32,     // slot 50 — reserved
+  _padMapy3    : f32,     // slot 51 — reserved
 };`;
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -5264,8 +5270,8 @@ fn mapySignal(spos:vec2f, dir:vec2f, layerIndex:u32) -> f32 {
       sig += mp.x * dot(v / vl, dir) * min(1.0, vl / 0.003);
     }
   }
-  if(abs(mp.y) > 0.0001){
-    sig += mp.y * (cn / (cn + 8192.0));              // masa: saturacja ~8 cząstek → 0.5
+  if(abs(mp.y) > 0.0001 && sim.mapyMasaZapis > 0.5){
+    sig += mp.y * (cn / (cn + 8192.0));              // masa: saturacja ~8 cząstek → 0.5; bramka = JAWNY kurek zapisu masy (iter226), nie produkt uboczny pędu/głosu
   }
   if(abs(mp.z) > 0.0001 && cn > 512.0){
     sig += mp.z * (clamp(sv / cn, 0.0, 1.0) * 2.0 - 1.0);   // głos: polaryzacja TAK/NIE
@@ -5648,10 +5654,13 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
   // Indeks po (x, y/A) — aspekt świata poprawny (168 clampował y∈[0,A] do 1 = bug przy A≠1).
   // ZNOSZENIE (advekcja per gaz, lp.mapy.w): surowa pozycja — granicę składa applyTopologyFull
   // (lekcja iter208: twardy wrap tutaj omijałby Odbicie/Ścianę). Gather przed splatem (jak 168).
-  // SPLAT: pęd × sim.mapyPedZapis, licznik zawsze gdy jakikolwiek zapis on, głos × mapyGlosZapis.
+  // SPLAT: pęd × sim.mapyPedZapis, głos × mapyGlosZapis, licznik n gdy KTORYKOLWIEK zapis on.
+  // n = INFRASTRUKTURA (mianownik średniej pędu, normalizator głosu, surowiec masy) — pisze się
+  // przy każdym zapisie; SYGNAŁ masy bramkuje osobny kurek mapyMasaZapis (iter226) w mapySignal.
+  // Dzięki temu masa działa też SOLO (tylko masaZapis on → splat pisze sam licznik).
   {
     let _mzn = lp.mapy.w;
-    let _mw  = sim.mapyPedZapis + sim.mapyGlosZapis;
+    let _mw  = sim.mapyPedZapis + sim.mapyGlosZapis + sim.mapyMasaZapis;
     if(_mw > 0.0001 || _mzn > 0.0001){
       let _mg = ${MAPY_GRID}u;
       let _mA = worldA();
@@ -7232,6 +7241,9 @@ regParam({id:'swiat.mapy.pedZapis',label:'Zapis pędu',type:'number',min:0,max:4
   limits:{ logical:{min:0,max:4}, technical:{min:0,max:4}, note:'siła depozytu pędu do mapy świata; 0=mapa pędu wyłączona' },
   fmt:v=>v===0?'off':(v/100).toFixed(2)+'×',
   get:()=>Math.round((simState.mapyPedZapis??0)*100),set:v=>{simState.mapyPedZapis=Math.max(0,v/100);}});
+regParam({id:'swiat.mapy.masaZapis',label:'Zapis masy',type:'list',opts:['OFF','ON'],unit:'switch',
+  limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'czy sygnał masy (gęstość tłumu) jest pisany/czytelny — jawny kurek (iter226), wcześniej masa była produktem ubocznym zapisu pędu/głosu' },
+  get:()=>(simState.mapyMasaZapis??0)>0?1:0,set:v=>{simState.mapyMasaZapis=v?1:0;}});
 regParam({id:'swiat.mapy.glosZapis',label:'Zapis głosu',type:'list',opts:['OFF','ON'],unit:'switch',
   limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'czy cząstki odciskają swój głos (TAK/NIE) do mapy — polaryzacja przestrzeni' },
   get:()=>(simState.mapyGlosZapis??0)>0?1:0,set:v=>{simState.mapyGlosZapis=v?1:0;}});
@@ -12595,6 +12607,7 @@ function drawSimPanel(ui){
   // MAPY ŚWIATA (iter215) — substancja: zapis+pamięć tu; odczyt per gaz w GAZ→Obserwacja
   if(ui.section('mapy',tx('Mapy'),UI_COLORS.simulator)){
     ui.row('swiat.mapy.pedZapis',  REG.params['swiat.mapy.pedZapis']);
+    ui.row('swiat.mapy.masaZapis', REG.params['swiat.mapy.masaZapis']);   // iter226: jawny kurek masy
     ui.row('swiat.mapy.glosZapis', REG.params['swiat.mapy.glosZapis']);
     ui.row('swiat.mapy.pamiec',    REG.params['swiat.mapy.pamiec']);
   }
@@ -16910,13 +16923,15 @@ function _randomizeGasCore(i){
     // (mapy off = gałki martwe; Losuj gazu nie włącza zapisu świata — to decyzja świata, nie gazu).
     // Większość gazów ignoruje mapy (czystość charakteru + wagi map w sensorze mnożą się przez czujki);
     // reszta dostaje 1-2 mapowe zmysły: ± = surfer/łosoś, tłumolub/klaustrofob, do-TAK/do-NIE.
-    { const pedOn  = (simState.mapyPedZapis  ?? 0) > 0;         // splat pędu pisze też masę (jeden depozyt)
+    { const pedOn  = (simState.mapyPedZapis  ?? 0) > 0;
+      const masaOn = (simState.mapyMasaZapis ?? 0) > 0;         // iter226: masa ma własny kurek (koniec produktu ubocznego pędu)
       const glosOn = (simState.mapyGlosZapis ?? 0) > 0;
       const mp = g.mapy || (g.mapy = { wagaPedu:0, wagaMasy:0, wagaGlosu:0, znoszenie:0 });
       mp.wagaPedu = 0; mp.wagaMasy = 0; mp.wagaGlosu = 0; mp.znoszenie = 0;
-      if((pedOn || glosOn) && _rng() > 0.45){
+      if((pedOn || masaOn || glosOn) && _rng() > 0.45){
         const cand = [];
-        if(pedOn)  cand.push('ped','masa');
+        if(pedOn)  cand.push('ped');
+        if(masaOn) cand.push('masa');
         if(glosOn) cand.push('glos');
         const take = 1 + ((cand.length > 1 && _rng() < 0.35) ? 1 : 0);
         for(let k=0; k<take; k++){
@@ -17057,7 +17072,7 @@ function frame(t){
       const writeTrailIndex = 1 - currentRead;
       const cpass = encoder.beginComputePass();
       // iter215 MAPY: pass pamięci PRZED update (jak velDecay w 168) — tylko gdy mapy w użyciu
-      if(mapyDecayPipeline && ((simState.mapyPedZapis ?? 0) > 0 || (simState.mapyGlosZapis ?? 0) > 0)){
+      if(mapyDecayPipeline && ((simState.mapyPedZapis ?? 0) > 0 || (simState.mapyGlosZapis ?? 0) > 0 || (simState.mapyMasaZapis ?? 0) > 0)){
         cpass.setPipeline(mapyDecayPipeline); cpass.setBindGroup(0, mapyDecayBindGroup);
         cpass.dispatchWorkgroups(Math.ceil(MAPY_GRID/8), Math.ceil(MAPY_GRID/8));
       }
