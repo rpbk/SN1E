@@ -5273,8 +5273,12 @@ fn mapySignal(spos:vec2f, dir:vec2f, layerIndex:u32) -> f32 {
   if(abs(mp.y) > 0.0001 && sim.mapyMasaZapis > 0.5){
     sig += mp.y * (cn / (cn + 8192.0));              // masa: saturacja ~8 cząstek → 0.5; bramka = JAWNY kurek zapisu masy (iter226), nie produkt uboczny pędu/głosu
   }
-  if(abs(mp.z) > 0.0001 && cn > 512.0){
-    sig += mp.z * (clamp(sv / cn, 0.0, 1.0) * 2.0 - 1.0);   // głos: polaryzacja TAK/NIE
+  if(abs(mp.z) > 0.0001 && sim.mapyGlosZapis > 0.5 && cn > 512.0){
+    // głos: polaryzacja TAK/NIE. Bramka = JAWNY kurek zapisu głosu (iter227): formuła sv/cn
+    // czyta „brak głosów" jako „wszyscy NIE", więc mianownik n pisany przez pęd/masę robił
+    // FANTOMOWE NIE przy glosZapis OFF. Symetria kurków: pęd sam-bramkuje się kanałem Σv,
+    // masa (iter226) i głos (tu) — jawnie swoim zapisem.
+    sig += mp.z * (clamp(sv / cn, 0.0, 1.0) * 2.0 - 1.0);
   }
   return sig;
 }
