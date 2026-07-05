@@ -6582,6 +6582,7 @@ function drawSensorVizInto(canvasEl, gi, size=64){
       const colMain = `hsla(${hue},85%,60%,0.55)`;
       const colDim  = `hsla(${hue},60%,45%,0.30)`;
       const colNode = `hsla(${hue},85%,60%,0.9)`;
+      const colMindDim = `hsla(${hue},55%,42%,0.9)`;   // iter224: poza renderem = STONOWANY hue (solid, nie alpha) — wiąże się z cyfrą f w legendzie
       ctx.lineWidth = Math.max(0.7, size/180);
       for(let i=0;i<total;i++){
         const l = 2*i+1, r2 = 2*i+2;
@@ -6612,7 +6613,7 @@ function drawSensorVizInto(canvasEl, gi, size=64){
             ctx.strokeStyle = colNode; ctx.lineWidth = Math.max(1, size/140);
             ctx.beginPath(); ctx.arc(nx, ny, r, 0, Math.PI*2); ctx.stroke();
           } else {
-            ctx.strokeStyle = colNode; ctx.lineWidth = Math.max(1, size/140);
+            ctx.strokeStyle = colMindDim; ctx.lineWidth = Math.max(1, size/140);
             const cr = r * 0.9;
             ctx.beginPath();
             ctx.moveTo(nx-cr, ny-cr); ctx.lineTo(nx+cr, ny+cr);
@@ -6670,9 +6671,13 @@ function drawSensorVizInto(canvasEl, gi, size=64){
     // iter195: info w STOPCE (wspólny system drawPreviewFooter) — same wartości, mono, gradient tła.
     const t = g.sampler.tree || {};
     const tw = t.twist ? ' Twist' : '';
+    // iter224 (Rafał, „kolor i cyfra i glif"): głębokości z literą i kolorem SWOJEGO glifu —
+    // f=forma (stonowany hue krzyżyka) · r=render (pełny hue obrysu) · d=ciało (róż pełnego koła).
+    const _mindFull0 = 'hsla(0,85%,60%,0.9)', _mindDim0 = 'hsla(0,55%,42%,0.9)';
     const lines = useTree ? [
       { text: `${t.copies??1}`,                                          color: relColor },
-      { text: `${t.depth??0} ${t.renderDepth??0}`,                       color: relColor },
+      { segments: [ { text: `f${t.depth??0} `,       color: _mindDim0  },
+                    { text: `r${t.renderDepth??0}`,  color: _mindFull0 } ] },
       { text: `${(t.length??1).toFixed(2)} *${(t.scale??1).toFixed(2)}`, color: absColor },
       { text: `${Math.round(t.rotation??0)}° ${Math.round(t.spread??0)}° *${(t.subAngle??1).toFixed(2)}${tw}`, color: absColor },
       { text: `d${bodyRange|0}`,                                         color: bodyColor },
@@ -6787,8 +6792,19 @@ function drawPreviewFooter(ctx, x0, y0, w, h, lines){
   ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
   let y = top + fs;
   for(const ln of lines){
-    ctx.fillStyle = (ln && ln.color) || 'rgba(232,232,242,0.9)';
-    ctx.fillText((ln && ln.text) || '', x0 + pad, y);
+    // iter224: linia może nieść segmenty [{text,color}] — wiele kolorów w jednej linii
+    // (legenda sensora wiąże kolor cyfry z glifem). Stary format {text,color} działa bez zmian.
+    if(ln && ln.segments){
+      let sx = x0 + pad;
+      for(const seg of ln.segments){
+        ctx.fillStyle = seg.color || 'rgba(232,232,242,0.9)';
+        ctx.fillText(seg.text || '', sx, y);
+        sx += ctx.measureText(seg.text || '').width;
+      }
+    } else {
+      ctx.fillStyle = (ln && ln.color) || 'rgba(232,232,242,0.9)';
+      ctx.fillText((ln && ln.text) || '', x0 + pad, y);
+    }
     y += lh;
   }
   ctx.restore();
@@ -13208,14 +13224,14 @@ function ensureWins(){
     content: drawGasBalls,
   }));
 
-  // Widoki map — mini-dok góra-środek (iter222): Ś/P/M/G, aktywna podświetlona.
-  // Litery zamiast ikon (tymczasowo — ikony rysuje Rafał, IKONY.md). z:1 jak simbar:
-  // przełącznik widoku zawsze pod ręką, nad oknami (Stage lustrzy z iter221).
+  // Widoki map — mini-dok NAD master trackiem, dół-środek (iter222; pozycja: Rafał iter224
+  // „z odstępem nad main bar"). Ś/P/M/G, aktywna podświetlona. Litery zamiast ikon
+  // (tymczasowo — ikony rysuje Rafał, IKONY.md). z:1 jak simbar (Stage lustrzy z iter221).
   const MAPBAR_W = 8 + 4*32 + 3*6 + 8;
   winManager.add(new FloatWin({
     id: '__mapbar__',
     z: 1,
-    x: Math.floor((W - MAPBAR_W)/2), y: 8,
+    x: Math.floor((W - MAPBAR_W)/2), y: H - 120,
     title: '',
     color: UI_COLORS.paperSolid,
     headerVisible: false,
@@ -16353,7 +16369,9 @@ function _constrainWins(){
   const gasbarWin = winManager.get('__gasbar__');
   if(gasbarWin){ gasbarWin.x = W - gasbarWin.totalW - sa.right; gasbarWin.y = sa.top; }  // gazy-kulki: prawy bok
   const mapbarWin = winManager.get('__mapbar__');
-  if(mapbarWin){ mapbarWin.x = Math.floor((W - mapbarWin.totalW)/2); mapbarWin.y = sa.top + 8; }  // widoki map: góra-środek
+  if(mapbarWin){ mapbarWin.x = Math.floor((W - mapbarWin.totalW)/2);
+    const _sbTop = simbarWin ? simbarWin.y : (H - 64);
+    mapbarWin.y = _sbTop - mapbarWin.visibleH - 10; }  // widoki map: nad master trackiem, z oddechem (Rafał iter224)
 }
 
 function onViewportResize(){
