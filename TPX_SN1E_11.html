@@ -2269,9 +2269,9 @@ const UI_TEXT = {
     // iter215: MAPY ŚWIATA — labelki + noty
     'Mapy':'Maps','Zapis pędu':'Momentum write','Zapis masy':'Mass write','Zapis głosu':'Vote write','Pamięć map':'Map memory',
     'Scena':'Scene','Scena JSON':'Scene JSON','Losuj gaz':'Randomize gas','Śmierć (zabij wszystkie)':'Death (kill all)',
-    'Biblia: historia sesji — seed + komendy, odtwarza przebieg 1:1':'Bible: session history — seed + commands, replays the run 1:1',
-    'Parametry: wszystkie ustawienia symulatora i gazów (tekst)':'Parameters: every simulator & gas setting (text)',
-    'Scena: ustawienia + gazy + historia — komplet w jednym JSON':'Scene: settings + gases + history — everything in one JSON',
+    'Historia sesji: seed + komendy':'Session history: seed + commands',
+    'Ustawienia: symulator + gazy':'Settings: simulator + gases',
+    'Scena: ustawienia + historia':'Scene: settings + history',
     'Zapis pełnego stanu ŚN1E jako jedno słowo POLSKIHEX — plan 1.2':'Full ŚN1E state as a single POLSKIHEX word — planned for 1.2',
     'czy sygnał masy (gęstość tłumu) jest pisany/czytelny — jawny kurek (iter226), wcześniej masa była produktem ubocznym zapisu pędu/głosu':'whether the mass signal (crowd density) is written/readable — explicit valve (iter226); before, mass was a side product of momentum/vote writes',
     'widok map':'map view','Pęd':'Momentum','Masa':'Mass',   // Widok/Głos już wyżej (bez duplikatów)
@@ -9891,8 +9891,8 @@ class LabUI {
       ctx.restore();
       if(_rf > 0.7 && typeof _circleGloss === 'function') _circleGloss(ctx, ccx, ccy, Rs, hov);   // gloss tylko dla ~okrągłych
       // OBRYS (na kulkach bez fill): hover+it.color → obrys W KOLORZE KULKI; inaczej delikatny THEME-AWARE.
-      // iter232: opt-out per item/spec (`obrys:false`) — mapbar bez obrysów (Rafał).
-      if(!it.active && !it.bg && (it.obrys ?? spec.obrys) !== false){
+      // (opt-out `obrys:false` z iter232 wycięty w iter233 — chodziło o pastylkę GRUPY, nie kulki)
+      if(!it.active && !it.bg){
         ctx.save();
         if(hov && it.color){ ctx.strokeStyle = it.color; ctx.globalAlpha = 1.0; ctx.lineWidth = 1.5; }
         else { ctx.strokeStyle = fcDark ? 'rgba(255,255,255,0.6)' : 'rgba(0,0,0,0.42)'; ctx.globalAlpha = hov ? 0.5 : 0.22; ctx.lineWidth = 1; }
@@ -12538,10 +12538,10 @@ function drawExportPanel(ui){
     if(dAct === 0 && typeof bibliaExportTxt === 'function') bibliaExportTxt();
     if(dAct === 1) exportParamsTxt();
     if(dAct === 2) exportSceneJson();
-    // iter231/232 (Rafał): metryczka pod eksportami — językiem stanu symulatora, nie lingo
-    ui.exportRow(tx('Biblia: historia sesji — seed + komendy, odtwarza przebieg 1:1'), _sz.biblia);
-    ui.exportRow(tx('Parametry: wszystkie ustawienia symulatora i gazów (tekst)'),     _sz.params);
-    ui.exportRow(tx('Scena: ustawienia + gazy + historia — komplet w jednym JSON'),    _sz.scena);
+    // iter233: metryczki KRÓTKIE — muszą się mieścić w komponencie bez przycinania
+    ui.exportRow(tx('Historia sesji: seed + komendy'),   _sz.biblia);
+    ui.exportRow(tx('Ustawienia: symulator + gazy'),     _sz.params);
+    ui.exportRow(tx('Scena: ustawienia + historia'),     _sz.scena);
   }
 
   // iter232 (decyzja: MÓWIMY) — jawna zapowiedź zamiast mętnego „wkrótce": scena-jako-słowo
@@ -15702,7 +15702,7 @@ function drawSimBar(ui){
 // ── Mapbar (iter222): przełącznik widoku map (iter216) — kulki-litery Ś/P/M/G.
 // Hotkey M cykluje, kulki celują; ta sama zmienna _mapyView (widok ≠ partytura, poza Biblią).
 function drawMapBar(ui){
-  ui.kulki({ id:'__mapbar__', layout:'row', size:32, gap:6, fill:true, obrys:false, area:{ x:8, y:6 },   // iter232: bez obrysów (Rafał)
+  ui.kulki({ id:'__mapbar__', layout:'row', size:32, gap:6, fill:false, area:{ x:8, y:6 },   // iter233: BEZ pastylki grupy (fill=drawGlass za całą grupą — o ten obrys chodziło)
     items: ['Ś','P','M','G'].map((L, i) => ({
       label: L,
       active: _mapyView === i,
