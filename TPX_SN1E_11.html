@@ -1737,6 +1737,9 @@ let mapyGridBuffer = null, mapyDecayPipeline = null, mapyDecayBindGroup = null;
 // iter216: widok map (hotkey M): 0=Świat(normalny) 1=Pęd(HSV kierunku) 2=Masa(heat) 3=Głos(polaryzacja).
 // Stan debug-widoku — NIE param (nie wchodzi do POLSKIHEX/Biblii).
 let _mapyView = 0, mapyViewPipeline = null, mapyViewBindGroup = null;
+// Jedna prawda o nazwach widoków (iter222): hotkey M + mapbar + komenda MAPA + nazwa pliku PNG.
+const MAPY_VIEW_NAMES = ['Świat','Pęd','Masa','Głos'];
+const MAPY_VIEW_SLUGS = ['swiat','ped','masa','glos'];   // ASCII do nazw plików
 let particleCount = 0, perLayerCount = 0, selectedLayer = 0, selectedObserved = 0;
 let lastTime = 0, fpsSmooth = 0, _frameCount = 0;
 let _simFpsActual = 0, _simStepsWin = 0, _simTimeWin = 0;   // realny rate kroków sim (okno 0,5s) — „czy wyrabia"
@@ -8353,7 +8356,7 @@ const HOTKEYS = [
   { keys:['v'],         scope:'global', act:()=>togglePreviewWindow('sensor') },
   { keys:['d'],         scope:'global', act:()=>togglePreviewWindow('dna') },
   { keys:['k'],         scope:'global', act:()=>togglePreviewWindow('karta') },
-  { keys:['m','M'],     scope:'global', act:()=>{ _mapyView = (_mapyView + 1) % 4; setStatus(tx('Widok') + ': ' + tx(['Świat','Pęd','Masa','Głos'][_mapyView])); } },   // iter216: cykl widoków map
+  { keys:['m','M'],     scope:'global', act:()=>{ _mapyView = (_mapyView + 1) % 4; setStatus(tx('Widok') + ': ' + tx(MAPY_VIEW_NAMES[_mapyView])); } },   // iter216: cykl widoków map (nazwy: jedna prawda iter222)
   { keys:['Backspace'], scope:'global', prev:true, act:()=>observed.clear() },
   // Nawigacja / system
   { keys:['h','H'],     scope:'global', act:()=>{ simState.hideHud=!simState.hideHud; applyHudVisibility(); } },
@@ -11578,7 +11581,7 @@ const winManager = {
     const win = this.hitTest(cx, cy);
     if(!win) return false;
     // Bary zostają na dole z-orderu (okna nad bary) — nie wynosimy ich na wierzch.
-    if(win.id !== '__sidebar__' && win.id !== '__simbar__' && win.id !== '__gasbar__') this.bringToFront(win.id);
+    if(win.id !== '__sidebar__' && win.id !== '__simbar__' && win.id !== '__gasbar__' && win.id !== '__mapbar__') this.bringToFront(win.id);
     // Klik w pasek tytułu? (obejmuje action cells min/close oraz pole drag)
     if(win.titleBarHit(cx, cy)){
       this._lastHitTitle = true;
@@ -11837,7 +11840,7 @@ function buildStageWorld(){
   const regById = {};
   for(const win of winManager._wins){
     if(!win.visible) continue;
-    const isBar = win.id==='__sidebar__' || win.id==='__simbar__' || win.id==='__gasbar__';
+    const isBar = win.id==='__sidebar__' || win.id==='__simbar__' || win.id==='__gasbar__' || win.id==='__mapbar__';
     const wz = 2000 + (win.z||0)*1000 + (zi += 10);
     const wReg = Stage.add(root, { id:win.id, z:wz, clip:true, x:win.x, y:win.y, w:win.totalW, h:win.visibleH, data:{kind:isBar?'pasek-dok':'okno',win} });
     regById[win.id] = { reg:wReg, win, n:0 };
@@ -12304,7 +12307,7 @@ function recStart(){
     const wallMs     = recWallClockMs();
     const durationMs = wallMs > 0 ? wallMs : recElapsedMs();
     const seed       = SESSION_SEED.toString(16).toUpperCase();
-    const name       = `latentspace_${seed}_${ts}`;
+    const name       = `sn1e_${seed}_${ts}`;
     const isMP4      = mime.startsWith('video/mp4');
     const ext        = isMP4 ? 'mp4' : 'webm';
     const rawBlob = new Blob(recState.chunks, {type:mime});
@@ -12472,7 +12475,9 @@ function exportPng(){
   const ctx = tmp.getContext('2d', {alpha:true});
   exportDrawComposite(ctx, tmp.width, tmp.height);
   tmp.toBlob(blob => {
-    exportFile(blob, `latentspace_${Date.now()}.png`, 'image/png');
+    // Zdjęcie mapy (nie-główny widok) → nazwa mapy w pliku (iter222); Świat = bez sufiksu.
+    const mapFrag = _mapyView > 0 ? `_mapa-${MAPY_VIEW_SLUGS[_mapyView]}` : '';
+    exportFile(blob, `sn1e${mapFrag}_${Date.now()}.png`, 'image/png');
   }, 'image/png');
 }
 
@@ -13187,6 +13192,22 @@ function ensureWins(){
     content: drawGasBalls,
   }));
 
+  // Widoki map — mini-dok góra-środek (iter222): Ś/P/M/G, aktywna podświetlona.
+  // Litery zamiast ikon (tymczasowo — ikony rysuje Rafał, IKONY.md). z:1 jak simbar:
+  // przełącznik widoku zawsze pod ręką, nad oknami (Stage lustrzy z iter221).
+  const MAPBAR_W = 8 + 4*32 + 3*6 + 8;
+  winManager.add(new FloatWin({
+    id: '__mapbar__',
+    z: 1,
+    x: Math.floor((W - MAPBAR_W)/2), y: 8,
+    title: '',
+    color: UI_COLORS.paperSolid,
+    headerVisible: false,
+    bare: true,
+    w: MAPBAR_W,
+    content: drawMapBar,
+  }));
+
   const WINDOW_Y = 16;
   const LEFT_X   = SIDEBAR_W + 16;
 
@@ -13879,6 +13900,8 @@ const TERM_VERBS = {
   'WYWOŁAJ':'call','CALL':'call','WYWOLAJ':'call',
   'LOSUJ':'action','RANDOMIZE':'action',
   'TASUJ':'action','SHUFFLE':'action',
+  'MAPA':'action','MAP':'action',   // iter222: widok map (ŚWIAT|PĘD|MASA|GŁOS) — poza Biblią
+
   'PRZEBUDUJ':'action','REBUILD':'action',
   'PAUZA':'action','PAUSE':'action',
   'GRAJ':'action','PLAY':'action',
@@ -14113,7 +14136,9 @@ function termExecute(rawLine) {
   if(!_bibliaReplay){
     const norm = line.toUpperCase();
     // ? / ?? / ??? i komendy API ŚN1E — zapytania do systemu, NIE zdarzenia biblii.
-    if(!/^(\?|EKSPORT|EXPORT|SAVE|DUMP|CZYŚĆ|CZYSC|CLEAR)/.test(norm)){
+    // MAPA <widok> = przełącznik widoku (iter216/222: widok ≠ partytura) — też poza Biblią;
+    // dwutokenowe aliasy paramów (MAPA SRODEK / MAPA PRESET) NIE łapią się w ten wzorzec.
+    if(!/^(\?|EKSPORT|EXPORT|SAVE|DUMP|CZYŚĆ|CZYSC|CLEAR|MAP\b|MAPA\s*(ŚWIAT|SWIAT|PĘD|PED|MASA|GŁOS|GLOS|$))/.test(norm)){
       const entry = _logBibliaEvent({ raw: norm, source: 'KONSOLA' });
       // Konsola pokazuje komendę w formacie biblii — przekaż adres+segmenty do wpisu cmd.
       if(entry){
@@ -14271,6 +14296,18 @@ function termExecute(rawLine) {
       termPush(`  ${b._script ? '*' : ' '}${b.ctx}  ${b.src} → ${b.dst}  ×${s.toFixed(2)}`, 'ok');
     }
     termPush(act.length ? `✓ ${act.length} aktywnych więzi (* = skryptowa)` : '— brak aktywnych więzi', 'ok');
+    _termDone(); return;
+  }
+
+  // ── MAPA — widok map (iter222): MAPA ŚWIAT|PĘD|MASA|GŁOS (EN: MAP WORLD|MOMENTUM|MASS|VOTE)
+  // Widok ≠ partytura (iter216) — komenda wykluczona z bramy Biblii (regex wyżej).
+  // Uwaga: MAPA SRODEK/PRESET to aliasy PARAMÓW (bitmap DNA) — tu przepuszczamy dalej.
+  if ((tokens[0] === 'MAPA' || tokens[0] === 'MAP') && tokens[1] !== 'SRODEK' && tokens[1] !== 'PRESET') {
+    const MAP_TOK = { 'ŚWIAT':0,'SWIAT':0,'WORLD':0, 'PĘD':1,'PED':1,'MOMENTUM':1, 'MASA':2,'MASS':2, 'GŁOS':3,'GLOS':3,'VOTE':3 };
+    const t1 = tokens[1] || '';
+    if(t1 in MAP_TOK){ _mapyView = MAP_TOK[t1]; termPush(`✓ ${tx('Widok')}: ${tx(MAPY_VIEW_NAMES[_mapyView])}`, 'ok'); }
+    else if(!t1){ termPush(`${tx('Widok')}: ${tx(MAPY_VIEW_NAMES[_mapyView])} — MAPA ŚWIAT|PĘD|MASA|GŁOS`, 'ok'); }
+    else { termPush(`? nieznany widok „${t1}" — MAPA ŚWIAT|PĘD|MASA|GŁOS`, 'err'); }
     _termDone(); return;
   }
 
@@ -15343,7 +15380,7 @@ function _anchorWin(id){
   if(_isMobile()){
     for(const w of winManager._wins){
       if(!w || w.id === id) continue;
-      if(w.id === '__sidebar__' || w.id === '__simbar__' || w.id === '__gasbar__') continue;
+      if(w.id === '__sidebar__' || w.id === '__simbar__' || w.id === '__gasbar__' || w.id === '__mapbar__') continue;
       w.visible = false;
     }
   }
@@ -15492,6 +15529,18 @@ function drawSimBar(ui){
   const hints = [ paused ? tx('Graj') : tx('Pauza'), tx('Krok'), tx('Zdjęcie'), tx('Eksport'), tx('Import'), tx('Nagrywaj'), tx('Losuj') ];
   ui.kulki({ id:'__simbar__', layout:'row', size:44, gap:6, fill:true, area:{ x:8, y:TOP },
     items: items.map((it, i) => ({ icon:it.icon, bg:it.color, active:it.active, dim:it.dim, onTap:it.act, onRight:it.actR, hint: hints[i] })) });
+}
+
+// ── Mapbar (iter222): przełącznik widoku map (iter216) — kulki-litery Ś/P/M/G.
+// Hotkey M cykluje, kulki celują; ta sama zmienna _mapyView (widok ≠ partytura, poza Biblią).
+function drawMapBar(ui){
+  ui.kulki({ id:'__mapbar__', layout:'row', size:32, gap:6, fill:true, area:{ x:8, y:6 },
+    items: ['Ś','P','M','G'].map((L, i) => ({
+      label: L,
+      active: _mapyView === i,
+      onTap: () => { _mapyView = i; setStatus(tx('Widok') + ': ' + tx(MAPY_VIEW_NAMES[i])); },
+      hint: tx('Widok') + ': ' + tx(MAPY_VIEW_NAMES[i]),
+    })) });
 }
 
 // ── PANELE SCALONE (refactor menusów) ──────────────────────────────────────
@@ -16273,7 +16322,7 @@ function _constrainWins(){
 
   for(const win of winManager._wins){
     if(!win.visible) continue;
-    if(win.id === '__sidebar__' || win.id === '__simbar__' || win.id === '__gasbar__') continue;
+    if(win.id === '__sidebar__' || win.id === '__simbar__' || win.id === '__gasbar__' || win.id === '__mapbar__') continue;
     const ww = win.totalW || 260;
     const wh = win.visibleH || 100;
     win.x = Math.max(minX, Math.min(win.x, maxX - ww));
@@ -16287,6 +16336,8 @@ function _constrainWins(){
   if(simbarWin){ simbarWin.x = Math.floor((W - simbarWin.totalW)/2); simbarWin.y = H - simbarWin.visibleH - 12; }  // master track: dół-środek
   const gasbarWin = winManager.get('__gasbar__');
   if(gasbarWin){ gasbarWin.x = W - gasbarWin.totalW - sa.right; gasbarWin.y = sa.top; }  // gazy-kulki: prawy bok
+  const mapbarWin = winManager.get('__mapbar__');
+  if(mapbarWin){ mapbarWin.x = Math.floor((W - mapbarWin.totalW)/2); mapbarWin.y = sa.top + 8; }  // widoki map: góra-środek
 }
 
 function onViewportResize(){
