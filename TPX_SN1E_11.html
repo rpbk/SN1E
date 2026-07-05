@@ -11827,13 +11827,18 @@ function buildStageWorld(){
       Stage.add(world, { id:'gumka', z:5, shape:'circle', x:cp.x-R, y:cp.y-R, w:R*2, h:R*2, data:{kind:'gumka'} });
     }
   } catch(_){}
-  // ── Okna — z rośnie z kolejnością _wins (last=topmost); okna NAD bary (doki z=8) ──
-  let zi = 10;
+  // ── Okna — Stage LUSTRZY winManager.z (iter221, FIX hover simbara): pasmo = win.z (±1)
+  //    ×1000 + kolejność _wins (last=topmost). Wcześniej wszystkie bary miały sztywne z=8 POD
+  //    oknami, a winManager.hitTest dawał simbarowi z=+1 NAD — klik szedł w kulki, hover/hint
+  //    w rząd okna pod spodem (dwie władze mówiły sprzecznie). Teraz jedna prawda: win.z.
+  //    Pasma: doki (z=−1) → 1010+ (nad światem z=0, pod oknami) · okna (z=0) → 2010+ ·
+  //    simbar (z=+1) → 3010+ (nad oknami) · dropdown 8000 zostaje królem.
+  let zi = 0;
   const regById = {};
   for(const win of winManager._wins){
     if(!win.visible) continue;
     const isBar = win.id==='__sidebar__' || win.id==='__simbar__' || win.id==='__gasbar__';
-    const wz = isBar ? 8 : (zi += 10);
+    const wz = 2000 + (win.z||0)*1000 + (zi += 10);
     const wReg = Stage.add(root, { id:win.id, z:wz, clip:true, x:win.x, y:win.y, w:win.totalW, h:win.visibleH, data:{kind:isBar?'pasek-dok':'okno',win} });
     regById[win.id] = { reg:wReg, win, n:0 };
     if(win.headerVisible){
