@@ -16689,11 +16689,16 @@ fn fsMapy(in:MVOut) -> @location(0) vec4f {
     let val = min(1.0, vl / 0.003);
     return vec4f(mapyHue(hue) * val, 1.0);
   }
+  // iter228: widoki bramkowane SWOIM kurkiem zapisu — jak sensory (226/227). Licznik n pisze
+  // każdy zapis (infrastruktura), więc bez bramki włączenie masy „zapalało" też widok głosu
+  // i odwrotnie. Pęd sam-bramkuje się kanałem Σv (zero → czerń). Kurek OFF = czerń widoku.
   if(mode == 2){   // MASA: heat (czerń → żar → bursztyn) — saturacja jak sensor (~8 cząstek = 0.5)
+    if(sim.mapyMasaZapis < 0.5){ return vec4f(0.0, 0.0, 0.0, 1.0); }
     let m = cn / (cn + 8192.0);
     return vec4f(min(1.0, m * 1.6), m * 0.85, m * 0.2, 1.0);
   }
   // GŁOS: polaryzacja — czerwony=TAK, niebieski=NIE; jasność = masa (puste = czerń)
+  if(sim.mapyGlosZapis < 0.5){ return vec4f(0.0, 0.0, 0.0, 1.0); }
   let m = cn / (cn + 8192.0);
   let p = clamp(select(0.5, sv / cn, cn > 512.0), 0.0, 1.0);
   return vec4f(p * m * 1.6, m * 0.12, (1.0 - p) * m * 1.6, 1.0);
