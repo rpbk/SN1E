@@ -1067,7 +1067,7 @@ const simState = {
   wormholeR: 0.04,       // promień wormhole
   layerCount: 1,
   perLayer: 200000,
-  recSaveMeta: false,   // czy zapisywać plik .json z metadanymi obok eksportu wideo
+  // recSaveMeta WYCIĘTE (iter231) — snapshot sceny = samodzielny eksport „Scena JSON" (exportSceneJson)
   videoFps:    30,      // fps eksportu wideo (niezależne od fps sima)
   videoMbps:   24,      // bitrate wideo w Mbps (przy 1080p; skaluje z rozdzielczością)
   bitmapMidpoint: 0.5,  // punkt neutralny bitmapy (0-1); 0.5 = mid-grey = 0 pola
@@ -2268,6 +2268,10 @@ const UI_TEXT = {
     'Eksport':'Export','Import':'Import',
     // iter215: MAPY ŚWIATA — labelki + noty
     'Mapy':'Maps','Zapis pędu':'Momentum write','Zapis masy':'Mass write','Zapis głosu':'Vote write','Pamięć map':'Map memory',
+    'Scena':'Scene','Scena JSON':'Scene JSON','Losuj gaz':'Randomize gas','Śmierć (zabij wszystkie)':'Death (kill all)',
+    'Biblia: partytura (seed + zdarzenia) — pełny replay':'Bible: score (seed + events) — full replay',
+    'Parametry: cały rejestr (id + wartość)':'Parameters: full registry (id + value)',
+    'Scena: pełny snapshot (simState + Biblia) w JSON':'Scene: full snapshot (simState + Bible) as JSON',
     'czy sygnał masy (gęstość tłumu) jest pisany/czytelny — jawny kurek (iter226), wcześniej masa była produktem ubocznym zapisu pędu/głosu':'whether the mass signal (crowd density) is written/readable — explicit valve (iter226); before, mass was a side product of momentum/vote writes',
     'widok map':'map view','Pęd':'Momentum','Masa':'Mass',   // Widok/Głos już wyżej (bez duplikatów)
     'Waga pędu':'Momentum weight','Waga masy':'Mass weight','Waga głosu':'Vote weight','Znoszenie':'Drift',
@@ -9523,6 +9527,27 @@ class LabUI {
     this.y += boxH + gap;
   }
 
+  // iter231 (Rafał): metryczka eksportu — cicha mono-linijka pod przyciskiem eksportu:
+  // po lewej CO wychodzi, po prawej ILE ~waży. Generyczna — każdy panel eksportu może użyć.
+  exportRow(desc, bytes){
+    const ctx = this.ctx, { p } = this;
+    const w = this.W - p*2, h = 15;
+    ctx.save();
+    ctx.font = '10px "JetBrains Mono",monospace';
+    ctx.fillStyle = this.T.dim; ctx.globalAlpha = 0.8;
+    ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    const sz = _fmtBytes(bytes);
+    const szW = ctx.measureText(sz).width;
+    // opis przycinany, żeby nie najechał na rozmiar
+    let d = String(desc); const maxW = w - 16 - szW - 10;
+    while(d.length > 4 && ctx.measureText(d).width > maxW) d = d.slice(0, -2);
+    if(d !== String(desc)) d += '…';
+    ctx.fillText(d, p + 8, this.y + h/2);
+    ctx.fillText(sz, p + w - 8 - szW, this.y + h/2);
+    ctx.restore();
+    this.y += h + 2;
+  }
+
   section(id, label, color){
     const col = color || this.T.acc;
     const isOpen = this.sectionOpen[id] !== false;
@@ -11123,7 +11148,7 @@ function bibliaExportTxt(){
   }).filter(Boolean);
 
   const txt  = lines.join('\n');
-  exportFile(txt, `snie_biblia_${_frameCount}.txt`, 'text/plain;charset=utf-8');
+  exportFile(txt, `sn1e-biblia-${_frameCount}.txt`, 'text/plain;charset=utf-8');
   setStatus(`Biblia · zapisano ${lines.length} wpisów`);
 }
 
@@ -11594,6 +11619,26 @@ class FloatWin {
 
     // 3. Pasek Tytułu rysowany na WIERZCHU (Content wchodzi pod niego)
     this.drawTitleBar(ctx);
+
+    // 4. OUTLINE aktywnego okna (iter231, Rafał: „gubią się między sobą") — lekki obrys
+    //    w kolorze okna na TOPMOST zwykłym oknie (bary __* i doki bez obrysu).
+    if(!this.bare && !String(this.id||'').startsWith('__')){
+      const _ws = winManager._wins;
+      let _top = null;
+      for(let i = _ws.length - 1; i >= 0; i--){
+        const w = _ws[i];
+        if(w.visible && !String(w.id||'').startsWith('__')){ _top = w; break; }
+      }
+      if(_top === this){
+        ctx.save();
+        ctx.strokeStyle = this.color || UI_COLORS.acc;
+        ctx.globalAlpha = 0.5; ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.roundRect(this.x + 0.75, this.y + 0.75, this.totalW - 1.5, this.visibleH - 1.5, LAYOUT.borderR);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
   }
 }
 
@@ -12361,23 +12406,8 @@ function recStart(){
     const rawBlob = new Blob(recState.chunks, {type:mime});
     const blob    = isMP4 ? rawBlob : await fixWebmDuration(rawBlob, durationMs);
     exportFile(blob, `${name}.${ext}`, mime);
-    if(simState.recSaveMeta){
-      const meta = {
-        name, seed, codec: mime,
-        recordedAt:  new Date(ts).toISOString(),
-        durationMs,
-        wallClockMs: wallMs,
-        captureFps:  recState._fps,
-        capturedFrames: recState._frameCount,
-        duplicatedFrames: recState._dupFrames,
-        resolution:  `${W}×${H}`,
-        particles:   particleCount,
-        layerCount:  simState.layerCount,
-        simState:    JSON.parse(JSON.stringify(simState)),
-        sessionLog:  JSON.parse(JSON.stringify(sessionLog)),
-      };
-      exportFile(JSON.stringify(meta, null, 2), `${name}.json`, 'application/json');
-    }
+    // iter231: meta JSON ODCZEPIONY od wideo (Rafał) — pełny snapshot sceny to samodzielny
+    // eksport „Scena JSON" w panelu EKSPORTY→Dane (exportSceneJson), nie przyczepka do filmu.
     recState._stream.getTracks().forEach(t => t.stop());
     recState.mode='idle'; recState.recorder=null; recState.chunks=[];
     recState._canvas=null; recState._ctx=null; recState._stream=null; recState._track=null;
@@ -12493,29 +12523,74 @@ function drawExportPanel(ui){
     ui.row('exp.mbps', {
       type:'number', label:'Bitrate', min:1, max:120, step:1, unit:'integer',
       fmt:v=>v+' Mbps', get:()=>simState.videoMbps, set:v=>{ if(!recing) simState.videoMbps = v; } });
-    ui.row('exp.meta', {
-      type:'list', label:'Metadane JSON', opts:['Nie','Tak'],
-      get:()=>simState.recSaveMeta?1:0, set:v=>{ simState.recSaveMeta=!!v; } });
+    // 'Metadane JSON' WYCIĘTE (iter231) — snapshot sceny odczepiony od wideo → sekcja Dane niżej.
   }
 
   if(ui.section('exp.grp.dane', 'Dane', UI_COLORS.acc)){
+    const _sz = _exportSizes();   // metryczki (cache co ~45 klatek — stringify sceny nie mieli co klatkę)
     const dAct = ui.buttonGroup([
       { label: tx('Biblia'),    icon: ICONS.zapisz },
       { label: tx('Parametry'), icon: ICONS.zapisz },
+      { label: tx('Scena'),     icon: ICONS.zapisz },
     ]);
     if(dAct === 0 && typeof bibliaExportTxt === 'function') bibliaExportTxt();
-    if(dAct === 1){
-      try {
-        const rows = REG.dump ? REG.dump() : [];
-        const out = rows.map(r => `${r.id}\t${r.formatted ?? r.current}`);
-        exportFile(out.join('\n'), `snie-params-all-${exportSeedFrag()}-${exportStamp()}.txt`, 'text/plain;charset=utf-8');
-      } catch(e){ setStatus('Błąd eksportu params: '+(e.message||e)); }
-    }
+    if(dAct === 1) exportParamsTxt();
+    if(dAct === 2) exportSceneJson();
+    // iter231 (Rafał): metryczka pod eksportami danych — co wychodzi + ile ~waży
+    ui.exportRow(tx('Biblia: partytura (seed + zdarzenia) — pełny replay'), _sz.biblia);
+    ui.exportRow(tx('Parametry: cały rejestr (id + wartość)'),              _sz.params);
+    ui.exportRow(tx('Scena: pełny snapshot (simState + Biblia) w JSON'),    _sz.scena);
   }
 
   if(ui.section('exp.grp.stan', 'Snapshot POLSKIHEX', UI_COLORS.dim)){
     ui.label && ui.label('Zapis pełnego stanu ŚN1E jako POLSKIHEX — wkrótce');
   }
+}
+
+// ── Eksporty danych (iter231): wydzielone funkcje + metryczki rozmiaru ──────
+function exportParamsTxt(){
+  try {
+    const rows = REG.dump ? REG.dump() : [];
+    const out = rows.map(r => `${r.id}\t${r.formatted ?? r.current}`);
+    exportFile(out.join('\n'), `sn1e-params-all-${exportSeedFrag()}-${exportStamp()}.txt`, 'text/plain;charset=utf-8');
+  } catch(e){ setStatus('Błąd eksportu params: '+(e.message||e)); }
+}
+// Scena JSON — pełny snapshot (dawny „meta JSON" wideo, odczepiony iter231):
+// simState (cała konfiguracja) + sessionLog (Biblia) = odtwarzalny wszechświat w jednym pliku.
+function exportSceneJson(){
+  try {
+    const scena = {
+      name: `sn1e-scena-${exportSeedFrag()}`,
+      seed: SESSION_SEED.toString(16).toUpperCase(),
+      exportedAt: new Date().toISOString(),
+      frame: _frameCount,
+      particles: particleCount,
+      layerCount: simState.layerCount,
+      simState:   JSON.parse(JSON.stringify(simState)),
+      sessionLog: JSON.parse(JSON.stringify(sessionLog)),
+    };
+    exportFile(JSON.stringify(scena, null, 2), `sn1e-scena-${exportSeedFrag()}-${exportStamp()}.json`, 'application/json');
+  } catch(e){ setStatus('Błąd eksportu sceny: '+(e.message||e)); }
+}
+function _fmtBytes(n){
+  if(!(n > 0)) return '—';
+  if(n < 1024) return Math.round(n) + ' B';
+  if(n < 1048576) return (n/1024).toFixed(1) + ' KB';
+  return (n/1048576).toFixed(2) + ' MB';
+}
+// Rozmiary liczone leniwie (panel otwarty), cache ~45 klatek — stringify 32 gazów co klatkę = marnacja.
+let _expSizeCache = { f: -999, biblia: 0, params: 0, scena: 0 };
+function _exportSizes(){
+  if(_gpuFrameCount - _expSizeCache.f < 45) return _expSizeCache;
+  try {
+    let b = 0;
+    for(const e of bibliaLog._allEntries()){ if(e && e.addr) b += 10 + (e._raw != null ? String(e._raw).length : 20) + 1; }
+    const rows = REG.dump ? REG.dump() : [];
+    let p = 0; for(const r of rows) p += String(r.id).length + 1 + String(r.formatted ?? r.current).length + 1;
+    const s = JSON.stringify(simState).length + JSON.stringify(sessionLog).length + 256;
+    _expSizeCache = { f: _gpuFrameCount, biblia: b, params: p, scena: s };
+  } catch(_){ _expSizeCache.f = _gpuFrameCount; }
+  return _expSizeCache;
 }
 
 function exportPng(){
@@ -14966,7 +15041,7 @@ qcInput.addEventListener('keydown', (e)=>{
           }
           try {
             const tag = scope.replace(/\?/g,'q');
-            const fname = `snie-params-${tag}-${exportSeedFrag()}-${exportStamp()}.txt`;
+            const fname = `sn1e-params-${tag}-${exportSeedFrag()}-${exportStamp()}.txt`;
             exportFile(out.join('\n'), fname, 'text/plain;charset=utf-8');
             _qcPushDirect(`✓ Wyeksportowano ${scope}: ${fname} (${rows.length} params)`, 'header');
           } catch(err){
@@ -14982,7 +15057,7 @@ qcInput.addEventListener('keydown', (e)=>{
         _qcCmdHistory.push(cmd);
         try {
           const md = generateParamDocMd();
-          const fname = `snie-params-dok-${exportSeedFrag()}-${exportStamp()}.md`;
+          const fname = `sn1e-params-dok-${exportSeedFrag()}-${exportStamp()}.md`;
           exportFile(md, fname, 'text/markdown;charset=utf-8');
           _qcPushDirect(`✓ Dok parametrów (markdown): ${fname}`, 'header');
         } catch(err){ _qcPushDirect(`Błąd DOK: ${err.message||err}`, 'err'); }
@@ -15009,7 +15084,7 @@ qcInput.addEventListener('keydown', (e)=>{
             const txt = child.textContent || '';
             lines.push(txt);
           }
-          const fname = `snie-konsola-${exportSeedFrag()}-${exportStamp()}.txt`;
+          const fname = `sn1e-konsola-${exportSeedFrag()}-${exportStamp()}.txt`;
           exportFile(lines.join('\n'), fname, 'text/plain;charset=utf-8');
           _qcPushDirect(`✓ Wyeksportowano log: ${fname} (${lines.length} linii)`, 'header');
         } catch(err){
@@ -15538,13 +15613,19 @@ function drawSimBar(ui){
     { icon: paused ? ICONS.play : ICONS.pause,
       color: paused ? '#22c55e' : '#f59e0b',   // iter102: special — zielony=graj, bursztyn=gra
       act: () => { simState.paused = !simState.paused; } },
-    { icon: ICONS.step || ICONS.chRight,
+    // iter231 (Rafał): brakujące ikony = litery. Krok = „+1" (dosłownie: jedna klatka).
+    { label: '+1',
       act: () => { if(simState.paused) simState._stepOnce = true; },
       dim: !paused },
     { icon: ICONS.zdjecie || ICONS.camera,
       act: () => exportPng() },
+    // PPM (iter231): pozostałe eksporty danych pod ręką — nie logują (eksport ≠ zdarzenie).
     { icon: ICONS.zapisz,
-      act: () => bibliaExportTxt() },
+      act: () => bibliaExportTxt(),
+      actR: () => _contextMenu.open([
+        { label: tx('Parametry'), action: ()=> exportParamsTxt() },
+        { label: tx('Scena JSON'), action: ()=> exportSceneJson() },
+      ], Input.rightX, Input.rightY) },
     { icon: ICONS.wczytaj,
       act: () => {
         const inp = document.createElement('input');
@@ -15557,20 +15638,32 @@ function drawSimBar(ui){
         };
         inp.click();
       }},
+    // PPM (iter231): Anuluj — jedyna droga poza panelem, żeby porzucić nagranie bez pliku.
     { icon: ICONS.nagraj || ICONS.rec || ICONS.debog,
       active: recState?.mode === 'recording',
-      act: () => { recState?.mode === 'recording' ? recStop() : recStart(); } },
-    // iter230 (test Amandy): PPM-menu Losuja WYCIĘTE — Przebuduj to narzędzie techniczne
-    // (zostaje: hotkey r + komenda PRZEBUDUJ), Losuj dublował LPM, a Tasuj awansował do pilla „R".
-    { icon: ICONS.losuj,
+      act: () => { recState?.mode === 'recording' ? recStop() : recStart(); },
+      actR: () => { if(recState?.mode === 'recording') _contextMenu.open([
+        { label: tx('Anuluj'), action: ()=> recCancel() },
+      ], Input.rightX, Input.rightY); } },
+    // iter230 (test Amandy): stare PPM-menu Losuja wycięte (Przebuduj=hotkey r / komenda).
+    // iter231: Losuj = litera „L" (śmiesznie obok „R"); PPM = losuj TYLKO wybrany gaz
+    // (lustrzy kostkę z Listy gazów; jak tam — bez wpisu Biblii, znana dziura determinizmu).
+    { label: 'L',
       act: () => { writeLayerData(true); randomizeEmitters();
-        _logBibliaEvent({ raw:`LOSUJ #${sessionSeedHex()}`, source:'INTERFACE' }); } },
+        _logBibliaEvent({ raw:`LOSUJ #${sessionSeedHex()}`, source:'INTERFACE' }); },
+      actR: () => _contextMenu.open([
+        { label: tx('Losuj gaz') + ' ' + selectedLayer, action: ()=> randomizeGas(selectedLayer) },
+      ], Input.rightX, Input.rightY) },
     // Pill „R" = soft restart / renarodziny wszystkiego (Rafał: „czasem wszystko umrze i chuj,
     // albo schowa się w jeden piksel"). resetParticles = świeże ŻYWE cząstki na kanonicznych
-    // pozycjach, pipeline i dusze nietknięte. Litera zamiast ikony (jak mapbar — ikony u Rafała).
+    // pozycjach, pipeline i dusze nietknięte. PPM = odwrotność: Śmierć wszystkich (kurki
+    // życia decydują, czy świat się odrodzi) — lustrzy przycisk Zabij z panelu Życie.
     { label: 'R',
       act: () => { resetParticles();
-        _logBibliaEvent({ raw:'TASUJ', source:'INTERFACE' }); } },
+        _logBibliaEvent({ raw:'TASUJ', source:'INTERFACE' }); },
+      actR: () => _contextMenu.open([
+        { label: tx('Śmierć (zabij wszystkie)'), action: ()=> killAllParticles() },
+      ], Input.rightX, Input.rightY) },
   ];
 
   // Master track → komponent KULKI. Same przyciski (logo ŚN1E usunięte iter135), ciaśniejszy odstęp, od lewej.
