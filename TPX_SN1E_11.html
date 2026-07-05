@@ -40,9 +40,8 @@ to go uładnimy. Ważne, że działa. I to jak!
 RPJBW1991
 */
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap');
 /* CSS baseline — canvas i HUD używają tych zmiennych */
-:root{ --bg:#111; --ui-font:'Inter',system-ui,sans-serif; }
+:root{ --bg:#111; --ui-font:system-ui,sans-serif; }
 *,*::before,*::after{box-sizing:border-box}
 body{
   margin:0;
@@ -222,7 +221,7 @@ const statusHint  = { set textContent(v){ debugStats.status=v; } };
 
 const MAX_LAYERS = 32;
 const MAX_SAMPLES = 64;
-const STATIC_PRESET_COUNT = 16;          // sloty 0..15 = statyczne presety (SENSOR_PRESETS)
+const STATIC_PRESET_COUNT = 16;          // sloty 0..15 = RESERVED dla layoutu (legacy SENSOR_PRESETS — tablica wycięta iter218)
 const TREE_PRESET_OFFSET  = STATIC_PRESET_COUNT;   // sloty 16..(16+MAX_LAYERS-1) = per-gaz drzewa
 const MAX_PRESETS = STATIC_PRESET_COUNT + MAX_LAYERS;
 const TREE_MAX_DEPTH = 5;                // 2^(5+1)-1 = 63 ≤ MAX_SAMPLES (64)
@@ -769,51 +768,6 @@ const TRAIL_OPTIONS = [
 ];
 const DEG = Math.PI / 180;
 const SENSOR_UNIT_PX = 12;
-const mkSamples = (arr) => arr.map(s => [s.d * SENSOR_UNIT_PX, s.a * DEG, s.r ? 1 : 0]);
-const SENSOR_PRESETS = [
-  { id:'ortho',      lbl:'ortho · 4×d1 · krzyż',      samples:mkSamples([{d:1,a:0,r:false},{d:1,a:90,r:false},{d:1,a:180,r:false},{d:1,a:270,r:false}]) },
-  { id:'diag',       lbl:'diagonal · 4×d1 · skos',     samples:mkSamples([{d:1,a:45,r:false},{d:1,a:135,r:false},{d:1,a:225,r:false},{d:1,a:315,r:false}]) },
-  { id:'blob8',      lbl:'blob · 8×d1 · kula',         samples:mkSamples(Array.from({length:8},(_,k)=>({d:1,a:k*45,r:false}))) },
-  { id:'fwd1',       lbl:'fwd·solo · 1×d1 · ślepy',    samples:mkSamples([{d:1,a:0,r:true}]) },
-  { id:'v_nrw',      lbl:'v·wąski · 3×d3 · 30°',       samples:mkSamples([{d:3,a:-15,r:true},{d:3,a:0,r:true},{d:3,a:15,r:true}]) },
-  { id:'v_wide',     lbl:'v·szeroki · 3×d3 · 120°',    samples:mkSamples([{d:3,a:-60,r:true},{d:3,a:0,r:true},{d:3,a:60,r:true}]) },
-  { id:'loong',      lbl:'loooong · 3×d24 · 20°',      samples:mkSamples([{d:24,a:-10,r:true},{d:24,a:0,r:true},{d:24,a:10,r:true}]) },
-  { id:'radar',      lbl:'radar · 7×d10 · 180°',       samples:mkSamples([-90,-60,-30,0,30,60,90].map(a=>({d:10,a,r:true}))) },
-  { id:'wasy',       lbl:'wąsy · 2×d8 · boki',         samples:mkSamples([{d:8,a:-90,r:true},{d:8,a:90,r:true}]) },
-  { id:'pelne',      lbl:'pełne · ortho+v·wąski',      samples:mkSamples([{d:1,a:0,r:false},{d:1,a:90,r:false},{d:1,a:180,r:false},{d:1,a:270,r:false},{d:8,a:-15,r:true},{d:8,a:0,r:true},{d:8,a:15,r:true}]) },
-  // fwd→L→R→back: priorytet do przodu, potem boki, potem tył — brownian z omijaniem, bez dryftu
-  { id:'fwd_sides',  lbl:'fwd·sides · 4×d3 · bez dryftu', samples:mkSamples([{d:3,a:0,r:true},{d:3,a:-90,r:true},{d:3,a:90,r:true},{d:3,a:180,r:true}]) },
-  // fwd_wide: szerokie pole widzenia w przód, dobry z threshold jako kierunkowa grawitacja
-  { id:'fwd_wide',   lbl:'fwd·wide · 5×d5 · wachlarz',   samples:mkSamples([{d:5,a:0,r:true},{d:5,a:-45,r:true},{d:5,a:45,r:true},{d:5,a:-90,r:true},{d:5,a:90,r:true}]) },
-
-  // MEGA ZASIĘG — jeden czułek daleko do przodu, żeby "widzieć" cały świat
-  { id:'ultra_fwd',  lbl:'ultra · 3×d128 · przez świat',  samples:mkSamples([{d:128,a:-5,r:true},{d:128,a:0,r:true},{d:128,a:5,r:true}]) },
-
-  // CZŁOWIEK — 9 czułków jak ciało: oczy, uszy, ręce, nogi, serce
-  { id:'human',      lbl:'człowiek · 9 · ciało',           samples:mkSamples([
-    {d:0.4,a:-12,r:true},   // lewe oko — bliskie, względne, lekko w lewo
-    {d:0.4,a:12, r:true},   // prawe oko — bliskie, względne, lekko w prawo
-    {d:0.8,a:-80,r:true},   // lewe ucho — bok, krótkie
-    {d:0.8,a:80, r:true},   // prawe ucho — bok, krótkie
-    {d:2.0,a:-90,r:true},   // lewa ręka — wyciągnięta na bok, eksploruje
-    {d:2.0,a:90, r:true},   // prawa ręka — wyciągnięta na bok, eksploruje
-    {d:2.5,a:-25,r:true},   // lewa noga — przód-dół, gruntuje
-    {d:2.5,a:25, r:true},   // prawa noga — przód-dół, gruntuje
-    {d:1.0,a:0,  r:false},  // serce — absolutne, zawsze na swoje miejsce w świecie
-  ]) },
-
-  // MANDALA SLIM — zachowuje cztery pierścienie, ale ucina koszt prawie o połowę.
-  // ring 1: lokalna prawda · gęste absolutne
-  // ring 2: bliska perspektywa ruchu · względne
-  // ring 3: daleki front · rzadsze względne
-  // ring 4: horyzont · bardzo rzadkie
-  { id:'mandala',    lbl:'mandala · 26 · cztery pierścienie', samples:mkSamples([
-    ...Array.from({length:8}, (_,k) => ({d:1,  a:k*45,      r:false})),
-    ...Array.from({length:8}, (_,k) => ({d:4,  a:k*45,      r:true})),
-    ...Array.from({length:6}, (_,k) => ({d:12, a:-120+k*48, r:true})),
-    ...Array.from({length:4}, (_,k) => ({d:32, a:-36+k*24,  r:true})),
-  ]) },
-];
 
 // ─── DRZEWO SENSORÓW ──────────────────────────────────────────────────
 // Particle as bundle of sensors zorganizowanych w drzewo binarne.
@@ -1838,7 +1792,7 @@ function subHexColor(base, delta){
 function clamp(v,a,b){return Math.min(b,Math.max(a,v));}
 
 // iter115: rodzina fontu UI w JEDNYM miejscu — switch „Font mono" przebija TYLKO ją (ctx.font = '<rozmiar> ' + UI_FONT).
-const _UI_FONT_SANS = '"Inter",system-ui,sans-serif';
+const _UI_FONT_SANS = 'system-ui,sans-serif';
 const _UI_FONT_MONO = 'ui-monospace,"Cascadia Code","SF Mono",Menlo,Consolas,monospace';
 let _uiMono = false;
 let UI_FONT = _UI_FONT_SANS;
@@ -3829,211 +3783,6 @@ function clampToWorld(x, y) {
   return { x: cx, y: cy };
 }
 
-function sampleFieldNormJS(pos, layerIndex){
-  const g = simState.gases[layerIndex];
-  const bits = Math.max(1, g.field.bits|0);
-  const p = 1 << bits;
-  const rx = Math.min(p-1, Math.floor(wrap01js(pos.x) * p));
-  const ry = Math.min(p-1, Math.floor(wrap01js(pos.y) * p));
-  const wx = coordValueForGas(rx, bits, g);
-  const wy = coordValueForGas(ry, bits, g);
-  return spinFromValue(fieldValueForMode(wx, wy, g.field.dna|0, bits), bits, g?.readout??0) / bits;
-}
-function sampleFieldAnyJS(pos, layerIndex){
-  // (zoomBias wycięty iter162 — observerZoom modulował bits, staroć nie-UI; Rafał: wyjeb)
-  const g = simState.gases[layerIndex];
-  const rawBits = Math.max(1, g.field.bits|0);
-  const bits = Math.max(1, Math.min(28, rawBits));
-
-  // bitmap — globalny override (dla wszystkich gazów)
-  if(simState.bitmapEnabled && bitmapTex){
-    // brak CPU-side bitmap sampling — zwróć 0 (bitmap jest tylko na GPU)
-    return 0;
-  }
-
-  // (commonmapa wycięta iter032 — gaz czyta własne źródło)
-
-  // własne DNA gazu
-  const p = 1 << bits;
-  const rx = Math.min(p-1, Math.floor(wrap01js(pos.x) * p));
-  const ry = Math.min(p-1, Math.floor(wrap01js(pos.y) * p));
-  const wx = coordValueForGas(rx, bits, g);
-  const wy = coordValueForGas(ry, bits, g);
-  return spinFromValue(fieldValueForMode(wx, wy, g.field.dna|0, bits), bits, g?.readout??0);
-}
-function evaluateEmitterSamplerJS(gi, pos, heading, seed, timeSec){
-  const g = simState.gases[gi];
-  const samples = getActiveSensorSamples(g);
-  const len = Math.hypot(heading.x, heading.y);
-  const hd = len > 1e-6 ? {x: heading.x/len, y: heading.y/len} : {x:1, y:0};
-  const beh = g.dec.behavior|0;
-  const wDna = (g.sampler.wDna||0)/100;
-  const wTrail = (g.sampler.wTrail||0)/100;
-  const sensorScale = Math.max(0.05, g.sampler.sensorScale||1);
-  // World-space projection — spójne z GPU evalOneSensor
-  const worldW = simState.worldW || Math.max(canvas.width, canvas.height, 1);
-  const worldH = simState.worldH || worldW;
-  
-  if((g.sampler.zeroSense||'raw') === 'inertia' && (Math.abs(wDna) + Math.abs(wTrail)) <= 0.0001){
-    return {bestDir: hd, hasAny: true, fallbackAngle: Math.PI/8};
-  }
-  const own = (beh===3 || beh===5) ? sampleFieldAnyJS(pos, gi) * wDna : 0;
-  let bestMetric = -1e9, bestDir = {x:0,y:0}, hasAny = false, fallbackAngle = 0;
-  
-  for(const ss of samples){
-    const ang = ss[1], rel = ss[2] > 0.5;
-    const aa = Math.abs(ang);
-    if(aa > 1e-4 && (!fallbackAngle || aa < fallbackAngle)) fallbackAngle = aa;
-    const ca = Math.cos(ang), sa = Math.sin(ang);
-    const dir = rel ? {x: hd.x*ca - hd.y*sa, y: hd.x*sa + hd.y*ca} : {x: ca, y: sa};
-    
-    // World-space projection: spójne z GPU evalOneSensor
-    const dist = (ss[0] * sensorScale) / Math.max(worldW, worldH);
-    
-    const _sp = applyTopologyJS(pos.x + dir.x * dist, pos.y + dir.y * dist, dir.x, dir.y); const spos = _sp;
-    const sc = sampleFieldAnyJS(spos, gi) * wDna;
-    let metric = 0, valid = true;
-    if(beh===0){ if(sc > 0){ valid = false; } metric = -sc; }
-    else if(beh===1){ if(sc > 0){ valid = false; } metric = sc + 1000; }
-    else if(beh===2){ let eff=sc; const h=Math.sin((spos.x*97.13 + seed + timeSec)*127.1 + (spos.y*97.13 + timeSec)*311.7)*43758.5453; const tunnel=(h-Math.floor(h))<0.2; if(sc>0){ if(tunnel) eff=-0.01; else valid=false; } metric=-eff; }
-    else if(beh===4){ metric = sc; }
-    else if(beh===5){ if(own < 0){ metric = sc; } else { if(sc > 0) valid = false; metric = -sc; } }
-    else if(beh===6){ metric = -Math.abs(sc); }
-    else { metric = own - sc; }
-    if(valid && metric > bestMetric){ bestMetric = metric; bestDir = dir; hasAny = true; }
-  }
-  if(!fallbackAngle) fallbackAngle = Math.PI/8;
-  return {bestDir, hasAny, fallbackAngle};
-}
-
-// Rysuje mini-symulację gazu gi na podanym canvas (Canvas2D).
-// Używa istniejącej logiki JS: sampleFieldAnyJS + evaluateEmitterSamplerJS.
-// wTrail tymczasowo=0 bo CPU preview nie ma danych trail.
-// Bezpieczne do wywołania w dowolnym momencie — nie dotyka GPU.
-function renderGasPreviewCPU(gi, targetCanvas) {
-  const g = simState.gases[gi];
-  if (!g || !targetCanvas) return;
-
-  const W = targetCanvas.width, H = targetCanvas.height;
-  const ctx = targetCanvas.getContext('2d');
-  const isDark = bgLuma() < 0.5;
-
-  // ── parametry gazu ──────────────────────────────────────────────
-  const N     = 160;
-  const STEPS = 700;
-  const DECAY = 0.988;
-  const SPD   = (g.motion.speed || 100) / 100 * 0.003;
-  const wDna   = (g.sampler.wDna  || 0) / 100;
-  const wTrail = (g.sampler.wTrail || 0) / 100;
-  const bits   = Math.max(1, g.field.bits | 0);
-  const p      = 1 << bits;
-  const dnaMode = g.field.dna | 0;
-  const beh    = g.dec.behavior | 0;
-  const sensorScale = Math.max(0.05, g.sampler.sensorScale || 1);
-  const previewSamples = getActiveSensorSamples(g);
-
-  // ── własny trail buffer (float, rozmiar canvasu) ────────────────
-  const trail = new Float32Array(W * H);
-
-  function sampleTrail(x, y) {
-    const tx = Math.floor(((x % 1 + 1) % 1) * W) | 0;
-    const ty = Math.floor(((y % 1 + 1) % 1) * H) | 0;
-    return trail[ty * W + tx];
-  }
-  function writeSplatTrail(x, y, v) {
-    const tx = Math.floor(((x % 1 + 1) % 1) * W) | 0;
-    const ty = Math.floor(((y % 1 + 1) % 1) * H) | 0;
-    trail[ty * W + tx] = Math.min(1, trail[ty * W + tx] + v);
-  }
-  function sampleDNA(x, y) {
-    const rx = Math.min(p-1, Math.floor(((x%1+1)%1) * p));
-    const ry = Math.min(p-1, Math.floor(((y%1+1)%1) * p));
-    const wx = coordValueForGas(rx, bits, g);
-    const wy = coordValueForGas(ry, bits, g);
-    return spinFromValue(fieldValueForMode(wx, wy, dnaMode, bits), bits, g?.readout??0);
-  }
-
-  // dist scaler: mapy GPU są w world-coords, preview jest w [0,1]
-  // sensory używają pixeli (ss[0]) / worldPx; tu worldPx ~ H pikseli
-  const distScale = sensorScale / Math.max(W, H) * (SENSOR_UNIT_PX);
-
-  // ── inicjalizacja cząstek ───────────────────────────────────────
-  // Lokalny RNG (NIE globalny _rng): podgląd bywa wołany w dowolnym momencie i nie może
-  // konsumować deterministycznego strumienia symulacji. Daje też stabilne miniaturki per gaz.
-  const _prng = makeSeededRNG(SESSION_SEED ^ ((gi + 1) * 0x85ebca6b));
-  const px = new Float32Array(N), py = new Float32Array(N);
-  const hdx = new Float32Array(N), hdy = new Float32Array(N);
-  for (let i = 0; i < N; i++) {
-    px[i] = g.emitter.x + (_prng()-0.5)*0.15;
-    py[i] = g.emitter.y + (_prng()-0.5)*0.15;
-    const a = _prng() * Math.PI * 2;
-    hdx[i] = Math.cos(a); hdy[i] = Math.sin(a);
-  }
-
-  // ── pętla symulacji ─────────────────────────────────────────────
-  for (let step = 0; step < STEPS; step++) {
-    // zanikanie trail
-    for (let j = 0; j < trail.length; j++) trail[j] *= DECAY;
-
-    for (let i = 0; i < N; i++) {
-      const len = Math.hypot(hdx[i], hdy[i]);
-      const hx = len > 1e-6 ? hdx[i]/len : 1;
-      const hy = len > 1e-6 ? hdy[i]/len : 0;
-
-      let bestMetric = -1e9, bx = hx, by = hy;
-
-      for (const ss of previewSamples) {
-        const ang = ss[1], rel = ss[2] > 0.5;
-        const ca = Math.cos(ang), sa = Math.sin(ang);
-        const dx = rel ? hx*ca - hy*sa : ca;
-        const dy = rel ? hx*sa + hy*ca : sa;
-        const dist = ss[0] * distScale;
-        const sx = px[i] + dx * dist;
-        const sy = py[i] + dy * dist;
-
-        const dnaSig   = sampleDNA(sx, sy) * wDna;
-        const trailSig = sampleTrail(sx, sy) * wTrail * bits;
-        const sc = dnaSig + trailSig;
-
-        let metric = 0, valid = true;
-        if      (beh === 0) { if (sc > 0) valid = false; metric = -sc; }
-        else if (beh === 1) { if (sc > 0) valid = false; metric = sc + 1000; }
-        else if (beh === 4) { metric = sc; }
-        else if (beh === 6) { metric = -Math.abs(sc); }
-        else                { metric = -sc; }
-
-        if (valid && metric > bestMetric) { bestMetric = metric; bx = dx; by = dy; }
-      }
-
-      const nx = ((px[i] + bx * SPD) % 1 + 1) % 1;
-      const ny = ((py[i] + by * SPD) % 1 + 1) % 1;
-      writeSplatTrail(nx, ny, 0.25);
-      px[i] = nx; py[i] = ny; hdx[i] = bx; hdy[i] = by;
-    }
-  }
-
-  // ── rysowanie ───────────────────────────────────────────────────
-  const [r, gC, b] = hexToRgb01(g.color);
-  const bgV = isDark ? 17 : 245;
-  const imageData = ctx.createImageData(W, H);
-  const data = imageData.data;
-  for (let j = 0; j < trail.length; j++) {
-    const v = Math.min(1, trail[j] * 4);
-    const idx = j * 4;
-    data[idx]   = Math.round(r  * 255 * v + bgV * (1-v));
-    data[idx+1] = Math.round(gC * 255 * v + bgV * (1-v));
-    data[idx+2] = Math.round(b  * 255 * v + bgV * (1-v));
-    data[idx+3] = 255;
-  }
-  ctx.putImageData(imageData, 0, 0);
-
-  // ramka
-  ctx.strokeStyle = `rgba(${Math.round(r*255)},${Math.round(gC*255)},${Math.round(b*255)},0.5)`;
-  ctx.lineWidth = 1;
-  ctx.strokeRect(0.5, 0.5, W-1, H-1);
-  // Gizmo emitera w podglądzie — reuse tej samej funkcji co overlay (etap 2).
-  drawEmiterGizmo(ctx, g.emitter.x*W, (g.emitter.y/_worldAspectY())*H, { color:g.color, isPoint:true, active:false, dpr:1 });
-}
 
 // COLONY: czułki drzewa sortowane wg headingu EMITERA (wspólny priorytet kolonii) raz/klatkę.
 // D1: realny sort po emiterze (było 1:1 = ≈off). D3: niesiemy nodeDepth. D4: legacy-preset branch wycięty.
@@ -6879,7 +6628,7 @@ function drawSensorVizInto(canvasEl, gi, size=64){
     if(size >= 100){
       ctx.save();
       ctx.fillStyle = lineColor;
-      ctx.font = `${Math.max(6,size/20)}px 'Inter',system-ui,sans-serif`;
+      ctx.font = `${Math.max(6,size/20)}px system-ui,sans-serif`;
       const nx = rawX === 0 ? 3 : rawX > 0 ? 3 : -3 - Math.max(6,size/20)*0.6;
       ctx.fillText(String(si+1), sx+nx, sy-Math.max(3,size/28));
       ctx.restore();
@@ -6997,32 +6746,6 @@ function layerComplexityLabel(gi){
   const {score, sampleCount, commonFactor} = layerComplexityBreakdown(gi);
   const tier = score < 12 ? 'LOW' : score < 28 ? 'MID' : score < 60 ? 'HIGH' : 'WILD';
   return `${tier} · ${score.toFixed(1)} · s${sampleCount}×c${commonFactor}`;
-}
-// Commonmapa — blend pól gazów partOfCommon. Raster przez drawField (sampler = średnia członków).
-function drawCommonVizInto(canvasEl, size=48){
-  const n = simState.layerCount;
-  const members = [];
-  for(let li=0; li<n; li++){
-    const g = simState.gases[li];
-    if(g?.field?.partOfCommon){
-      let fn=null; if((g.field.source??0)===1 && g.field.fnExpr){ try{ fn=fnCompile(g.field.fnExpr); }catch(_){} }
-      members.push({g, gi:li, src:g.field.source??0, fn});
-    }
-  }
-  if(members.length===0){
-    const g = simState.gases[selectedLayer];
-    if(g){ let fn=null; if((g.field.source??0)===1 && g.field.fnExpr){ try{ fn=fnCompile(g.field.fnExpr); }catch(_){} } members.push({g, gi:selectedLayer, src:g.field.source??0, fn}); }
-    else { const ctx=canvasEl.getContext('2d'); ctx.fillStyle='#141414'; ctx.fillRect(0,0,canvasEl.width,canvasEl.height); return; }
-  }
-  drawField(canvasEl, (u,v)=>{
-    let sum=0, cnt=0;
-    for(const m of members){
-      if(m.src===1 && m.fn){ let x=m.fn(u,v); if(!Number.isFinite(x))x=0; sum+=Math.max(-1,Math.min(1,x)); cnt++; }
-      else if(m.src===0){ const lb=Math.max(1,Math.min(12,m.g.field.bits|0)); const p=1<<lb; const ax=(u*p)|0, by=(v*p)|0; sum+=spinFromValue(fieldValueForMode(ax,by,m.g.field.dna|0,lb),lb)/lb; cnt++; }
-      else if(m.src===2){ const bd=dnaSlotPreview[m.gi]; if(bd&&bd.gray){ const r=bd.res; const bx=Math.min(r-1,(u*r)|0), by=Math.min(r-1,(v*r)|0); sum+=Math.max(-1,Math.min(1,(bd.gray[by*r+bx]/255-0.5)*2)); cnt++; } }   // bitmapa z kopii CPU
-    }
-    return cnt? sum/cnt : 0;
-  });
 }
 // ── Karta gazu (iter030, próbna) — złoty podział, bez labelek, kod polskihex + glify, „jak do gry" ──
 // iter195: JEDEN system info dla podglądów — WSZYSTKO W STOPCE (dół-lewo), mono, gradient tła (czytelność nad viz).
@@ -9443,7 +9166,7 @@ const _contextMenu = {
       border:1px solid ${UI_COLORS.line};
       border-radius:6px;
       box-shadow:0 4px 16px rgba(0,0,0,0.3);
-      font-family:'Inter',system-ui,sans-serif; font-size:12px;
+      font-family:system-ui,sans-serif; font-size:12px;
       color:${UI_COLORS.text};
       z-index:100000; min-width:180px; padding:4px 0;
       user-select:none;
@@ -9717,7 +9440,7 @@ class LabUI {
     const fontPx = opts.mono ? 11 : 12;
     const accW = opts.accent ? 3 : 0;
     const innerW = w - padX*2 - accW;
-    const font = opts.mono ? `${fontPx}px "JetBrains Mono",monospace` : `${fontPx}px "Inter",system-ui,sans-serif`;
+    const font = opts.mono ? `${fontPx}px "JetBrains Mono",monospace` : `${fontPx}px system-ui,sans-serif`;
     const lineH = fontPx + 5;
     ctx.font = font;
     // word-wrap
@@ -12860,7 +12583,6 @@ function drawSimPanel(ui){
 }
 
 // ── GAS panel content ─────────────────────────────────────────────────
-// ── FISZKI — wycięte w 1.1 (przemodelowanie na pliki tekstowe w przyszłości) ──
 
 
 // Lista gazów — osobne okno (iter024): zarządzanie + przełączanie gazów, wyjęte z panelu detalu.
@@ -16288,7 +16010,7 @@ function drawGoalsGizmo(env){
     ctx.fill(); ctx.stroke();
     ctx.restore();
     ctx.fillStyle = hasW ? 'rgba(120,230,160,0.95)' : 'rgba(150,150,150,0.6)';
-    ctx.font = `${10*dpr}px "Inter",system-ui,sans-serif`;
+    ctx.font = `${10*dpr}px system-ui,sans-serif`;
     ctx.textAlign = 'center';
     ctx.fillText('G'+gi, gp.x, gp.y - r - 4*dpr);
     ctx.textAlign = 'left';
@@ -16759,11 +16481,6 @@ async function init(){
   try { if(adapter.info) adapterInfo = adapter.info; else if(adapter.requestAdapterInfo) adapterInfo = await adapter.requestAdapterInfo(); } catch(e){ adapterInfo = null; }
   WORKGROUP = Math.max(1, Math.min(TARGET_WORKGROUP, adapterLimits.maxComputeInvocationsPerWorkgroup || TARGET_WORKGROUP));
   maxParticlesByApi = getMaxParticlesByApi();
-  const requiredLimits = {
-    maxStorageBufferBindingSize: adapterLimits.maxStorageBufferBindingSize,
-    maxBufferSize: adapterLimits.maxBufferSize,
-    maxComputeWorkgroupsPerDimension: adapterLimits.maxComputeWorkgroupsPerDimension
-  };
   device = await adapter.requestDevice({
     requiredLimits: {
       maxComputeInvocationsPerWorkgroup: adapterLimits.maxComputeInvocationsPerWorkgroup ?? 256,
