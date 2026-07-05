@@ -16816,6 +16816,32 @@ function _randomizeGasCore(i){
     g.sampler.selfBias = arch.selfBias + (_rng()*0.3-0.15);
     g.sampler.otherBias = arch.otherBias + (_rng()*0.3-0.15);
     g.sampler.emptyBias = arch.emptyBias + (_rng()*0.3-0.15);
+    // ── MAPY (iter220): temperament mapowy — losowany TYLKO gdy świat pisze daną mapę ──
+    // (mapy off = gałki martwe; Losuj gazu nie włącza zapisu świata — to decyzja świata, nie gazu).
+    // Większość gazów ignoruje mapy (czystość charakteru + wagi map w sensorze mnożą się przez czujki);
+    // reszta dostaje 1-2 mapowe zmysły: ± = surfer/łosoś, tłumolub/klaustrofob, do-TAK/do-NIE.
+    { const pedOn  = (simState.mapyPedZapis  ?? 0) > 0;         // splat pędu pisze też masę (jeden depozyt)
+      const glosOn = (simState.mapyGlosZapis ?? 0) > 0;
+      const mp = g.mapy || (g.mapy = { wagaPedu:0, wagaMasy:0, wagaGlosu:0, znoszenie:0 });
+      mp.wagaPedu = 0; mp.wagaMasy = 0; mp.wagaGlosu = 0; mp.znoszenie = 0;
+      if((pedOn || glosOn) && _rng() > 0.45){
+        const cand = [];
+        if(pedOn)  cand.push('ped','masa');
+        if(glosOn) cand.push('glos');
+        const take = 1 + ((cand.length > 1 && _rng() < 0.35) ? 1 : 0);
+        for(let k=0; k<take; k++){
+          const sense = cand.splice((_rng()*cand.length)|0, 1)[0];
+          const mag = [50,100,150,200,250][(_rng()*5)|0] * (_rng() > 0.5 ? 1 : -1);   // ±0.5..2.5× (step 10 ✓)
+          if(sense==='ped')  mp.wagaPedu  = mag;
+          else if(sense==='masa') mp.wagaMasy  = mag;
+          else               mp.wagaGlosu = mag;
+        }
+      }
+      if(pedOn && _rng() > 0.7) mp.znoszenie = Math.round((5 + _rng()*_rng()*45))/100;   // 30%: porwanie 0.05..0.50, bias-low
+    }
+    // OPMAP osie (iter220): porządek i odczyt = część duszy — Losuj eksploruje pełną przestrzeń
+    g.coordOrder = _rng() > 0.5 ? 1 : 0;   // Cartesian / Gray
+    g.readout    = _rng() > 0.5 ? 1 : 0;   // Napięcie / Parzystość
     g.motion.lifespan = _rng() > 0.72 ? 0 : Math.floor(_rng() * 2400);
     applyLifePreset(g, LIFE_PRESETS[(_rng()*LIFE_PRESETS.length)|0].id);
     g.life.spawnRate = Math.round(g.life.spawnRate * 1000) / 1000;
@@ -16849,6 +16875,8 @@ function _randomizeGasCore(i){
 }
 function randomizeEmitters(){
   // Reset RNG deterministycznie — ta sama sesja = te same wyniki LOSUJ
+  // KONTRAKT LOSUJ (2026-07-05): losuje DUSZĘ (pole/zmysły/temperament/mapy/osie), NIE dotyka
+  // OBSADY — particleCount i budżety zostają święte (żadnego rebuilda, żadnej zmiany liczności).
   _rng = makeSeededRNG(SESSION_SEED ^ (_frameCount * 0x45d9f3b));
   for(let i=0; i<simState.layerCount; i++){ _randomizeGasCore(i); }
   writeLayerData(true);
