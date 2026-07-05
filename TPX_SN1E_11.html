@@ -100,15 +100,15 @@ canvas#uiCanvas{
   position:fixed; inset:0; z-index:5000;
   background:#111;
   display:flex; align-items:center; justify-content:center;
-  font-family:var(--ui-font);
+  font-family:ui-monospace,'Courier New',monospace;   /* iter225: mono jak chrome UI (Rafał) */
   transition:opacity .55s ease;
 }
 #splash.gone{ opacity:0; pointer-events:none; }
 #splash-core{ text-align:center; color:#f3f3f0; }
 #splash-mark{ font-size:54px; line-height:1; color:#cfe6ff;
   animation:splashBreath 2.4s ease-in-out infinite; }
-#splash-title{ font-size:30px; font-weight:700; letter-spacing:.14em; margin-top:10px; }
-#splash-sub{ font-size:11px; font-weight:400; letter-spacing:.22em; opacity:.45; margin-top:6px; text-transform:uppercase; }
+#splash-title{ font-size:30px; font-weight:700; letter-spacing:.14em; margin-top:12px; }
+#splash-sub{ font-size:12px; font-weight:400; letter-spacing:.12em; opacity:.5; margin-top:8px; }
 #splash-bar{ width:148px; height:2px; margin:18px auto 0; background:rgba(255,255,255,.08); overflow:hidden; border-radius:2px; }
 #splash-bar i{ display:block; width:40%; height:100%; background:linear-gradient(90deg,transparent,#cfe6ff,transparent);
   animation:splashSlide 1.15s ease-in-out infinite; }
@@ -122,8 +122,8 @@ canvas#uiCanvas{
 <div id="splash">
   <div id="splash-core">
     <div id="splash-mark">&#x2299;</div>
-    <div id="splash-title">&#346;N1E</div>
-    <div id="splash-sub">&#346;wiat&#322;o NOTREAL 1 ENGINE</div>
+    <div id="splash-title">&#346;N1E 1.1</div>
+    <div id="splash-sub">probably the best particle simulator in the world</div>
     <div id="splash-bar"><i></i></div>
     <div id="splash-msg"></div>
   </div>
@@ -7457,16 +7457,16 @@ registerRuleParams();
 function loadFactoryRules(){
   ensureRules();
   const allGases = (simState.layerCount >= 32) ? 0xFFFFFFFF : ((1 << simState.layerCount) - 1);   // wszystkie aktywne gazy
-  // — Cztery przypowieści (Claude w systemie, poza systemem). Niekonfliktowe, każda coś widać. —
-  // R1 · „Kres" — co stare, odchodzi: WIEK > 11 → ZABIJ. Rolling śmierć, populacja zostaje świeża.
-  Object.assign(simState.rules[0], createDefaultRule(), {on:true, gases:allGases, param:1, op:0, rhsMode:0, rhsVal:11.0, action:1});
-  // R2 · „Zaraza paniki" — strach głosuje za siebie: NIEPOKÓJ > 0.7 → GŁOSUJ TAK. Lęk rozlewa się jako zgoda.
-  Object.assign(simState.rules[1], createDefaultRule(), {on:true, gases:allGases, param:4, op:0, rhsMode:0, rhsVal:0.7, action:8, actTarget:1});
-  // R3 · „Tęsknota za źródłem" — zmęczony wraca do domu: ENERGIA < 0.12 → TELEPORT EMITER. Pulsujący powrót do gniazda.
-  Object.assign(simState.rules[2], createDefaultRule(), {on:true, gases:allGases, param:0, op:1, rhsMode:0, rhsVal:0.12, action:4, actTarget:0});
-  // R4 · „Wewnętrzny ogień" — charakterny pędzi: CHARAKTER > 0.6 → USTAW PRĘDKOŚĆ 0.015. Odważni biegną żwawiej.
-  Object.assign(simState.rules[3], createDefaultRule(), {on:true, gases:allGases, param:2, op:0, rhsMode:0, rhsVal:0.6, action:5, actParam:5, actVal:0.015});
-  simState.ruleCount = 4;   // 4 reguły na liście
+  // — Trzy przypowieści (Claude w systemie, poza systemem). Niekonfliktowe, każda coś widać. —
+  // „Kres" (WIEK>11 → ZABIJ) WYJEBANY (iter225, Rafał): potrafił wyczyścić całą planszę —
+  // fabryczny preset do NAUKI nie powinien zabijać świata pierwszym klikiem.
+  // R1 · „Zaraza paniki" — strach głosuje za siebie: NIEPOKÓJ > 0.7 → GŁOSUJ TAK. Lęk rozlewa się jako zgoda.
+  Object.assign(simState.rules[0], createDefaultRule(), {on:true, gases:allGases, param:4, op:0, rhsMode:0, rhsVal:0.7, action:8, actTarget:1});
+  // R2 · „Tęsknota za źródłem" — zmęczony wraca do domu: ENERGIA < 0.12 → TELEPORT EMITER. Pulsujący powrót do gniazda.
+  Object.assign(simState.rules[1], createDefaultRule(), {on:true, gases:allGases, param:0, op:1, rhsMode:0, rhsVal:0.12, action:4, actTarget:0});
+  // R3 · „Wewnętrzny ogień" — charakterny pędzi: CHARAKTER > 0.6 → USTAW PRĘDKOŚĆ 0.015. Odważni biegną żwawiej.
+  Object.assign(simState.rules[2], createDefaultRule(), {on:true, gases:allGases, param:2, op:0, rhsMode:0, rhsVal:0.6, action:5, actParam:5, actVal:0.015});
+  simState.ruleCount = 3;   // 3 reguły na liście
   writeRuleData(); renderUI();
 }
 // Przykładowe cele — „Trójca" (Claude w systemie, poza systemem): trójkąt atraktorów,
