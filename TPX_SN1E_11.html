@@ -589,11 +589,17 @@ function particleName(idx){
 // ═══════════════════════════════════════════════════════════════════════
 function _phResolve(x){ return typeof x === 'function' ? x() : x; }
 const POLSKIHEX_MAX_CZASTKI = 2 ** 34;   // 17 179 869 184 = 2^34 (iter122: było 2^21). Sufit ZAPISU POLSKIHEX/gaz = 1 TiB cząstek przy 64 B (cel 1.1 „~1000 GB"). Stały → deterministyczny, niezależny od karty. Długość stringa rośnie ~+3 litery (nieistotne — „jaka jest taka ma być"). NIE clampuje liczby cząstek na żywo (to robi getMaxParticlesByApi). Krok pola = step paramu (1000/gaz) → index ~25 bitów, bezpiecznie pod 32-bit.
+const POLSKIHEX_MAX_KUREK = 2 ** 30;     // sufit saturacji Wysiewu (step=1 → index = pole 30-bit). NIE 2^34: PRAWO KODEKA — pole ≤ 32 bity (push/read na shiftach JS, mod 32). 2^30 cz/kl przekracza każdy realny budżet GPU; wartość i tak clampuje set() do particleCount.
 function _phCardinality(p){
   if(p.type === 'tozsamosc.kolor') return 1 << 24;            // RGB888
   if(p.opts) return Math.max(1, p.opts.length);
-  // logcount (Cząstki): dyn-max = budżet (zależny od GPU/innych gazów) → przypnij stały sufit dla „ten sam ciąg = ten sam gaz wszędzie"
-  const mx = (p.unit === 'logcount') ? POLSKIHEX_MAX_CZASTKI : (_phResolve(p.max) ?? 0);
+  // SATURACJA (iter219): p.phMax = STAŁY sufit szerokości bitowej dla paramów z funkcyjnym max
+  // (tempoSpawnu, głębokości drzewa). Adres kanoniczny: te same bity niezależnie od kontekstu
+  // (karta GPU, liczba cząstek, głębokość formy) → koniec 347-vs-349. Wartość przy dekodzie
+  // clampuje set() paramu (wszystkie trzy to robią). logcount = ten sam wzorzec sprzed iter122.
+  const mx = (p.phMax != null) ? p.phMax
+           : (p.unit === 'logcount') ? POLSKIHEX_MAX_CZASTKI
+           : (_phResolve(p.max) ?? 0);
   const mn = _phResolve(p.min) ?? 0, st = p.step || 1;
   return Math.max(1, Math.floor((mx - mn) / st) + 1);
 }
@@ -633,7 +639,7 @@ function polskiToRegDump(str, ids){
   for(const id of ids){
     const p = REG.params[id]; if(!p) continue;
     if(p.type === 'string'){ const len = read(8); let s = ''; for(let i = 0; i < len; i++) s += read(1) ? '1' : '0'; p.set(s); continue; }
-    _phSetIndex(p, read(_phBits(p)));   // szerokość liczona PO ustawieniu wcześniejszych (dyn. max np. głębokość → render działa)
+    _phSetIndex(p, read(_phBits(p)));   // szerokości STAŁE po saturacji (iter219); kolejność ważna już tylko dla WARTOŚCI (set() clampuje np. render ≤ głębokość formy ustawionej wcześniej)
   }
   return true;
 }
@@ -7704,7 +7710,7 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     get:()=>Math.round(_ensureTree().spread||0),
     set:v=>{ _ensureTree().spread = clamp(Number(v),0,720); _treeChanged(); }});
   regParam({id:`gaz${gi}.forma.glebokoscRenderu`,label:'Głębokość renderu',type:'number',min:0,max:()=>_ensureTree().depth,step:1,
-    unit:'integer',
+    unit:'integer', phMax:TREE_MAX_DEPTH,   // saturacja POLSKIHEX (iter219) — stała szerokość, wartość clampuje set()
     limits:{ logical:{min:0,max:6}, technical:{min:0,max:6},
              note:'ile poziomów rysujemy (≤ forma); wpływa na vertex budget' },
     fmt:v=>`${v}(${(1<<(v+1))-1})`,
@@ -7793,7 +7799,7 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     get:()=>{ const m=gasLife(g()).birth; return m==='keep'?1:m==='emitter'?2:0; },
     set:v=>{ if(!g().life) g().life={}; g().life.birth=['random','keep','emitter'][v]; layersDirty=true; writeLayerData(false); }});
   regParam({id:`gaz${gi}.zycie.tempoSpawnu`,label:'Wysiew',type:'number',min:1,max:()=>g().particleCount||1,step:1,
-    unit:'logcap',
+    unit:'logcap', phMax:POLSKIHEX_MAX_KUREK,   // saturacja POLSKIHEX (iter219) — stałe 30 bitów (prawo kodeka: pole ≤32); wartość clampuje set()
     limits:{ logical:{min:1,max:()=>g().particleCount||1}, technical:{min:1,max:()=>g().particleCount||1},
              note:'KUREK: cząstek/klatkę ożywianych z martwych slotów (reborn). LOG-suwak (iter150) — zejdź do 1/kl (strumyk) aż do pojemności (wszystkie/kl). 0/off = przycisk Zakręć. Naprawia iter145 gdzie krok=poj/100 dawał podłogę 1%/kl. Wewn. prob=sztuki/pojemność.' },
     fmt:v=>{ if(v<=0) return tx('jednorazowy'); const cap=g().particleCount||1; return v>=cap ? tx('wszystkie/kl') : Math.round(v).toLocaleString()+tx(' cz/kl'); },
@@ -7823,7 +7829,7 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     set:v=>{g().body.opacity=v/100; layersDirty=true; writeLayerData(false);}});
   // BODY / MIND / SOUL
   regParam({id:`gaz${gi}.forma.glebokoscCiala`,label:'Głębokość ciała',type:'number',min:0,max:()=>_ensureTree().depth,step:1,
-    unit:'integer',
+    unit:'integer', phMax:TREE_MAX_DEPTH,   // saturacja POLSKIHEX (iter219) — stała szerokość, wartość clampuje set()
     limits:{ logical:{min:0,max:6}, technical:{min:0,max:6},
              note:'do której głębokości węzły są ciałem/fizyką (≤ forma); głębsze = umysł (percepcja)' },
     fmt:v=>`${v}(${(1<<(v+1))-1})`,
