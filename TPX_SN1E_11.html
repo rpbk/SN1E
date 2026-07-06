@@ -17188,8 +17188,12 @@ function randomizeGas(gi){
 function frame(t){
   // ── GPU frame counter — zawsze rośnie, nie zależy od pauzy ───────────
   _gpuFrameCount++;
-  const dt = Math.min(0.05, lastTime ? (t-lastTime)/1000 : 1/60); lastTime = t;
-  fpsSmooth = fpsSmooth ? fpsSmooth*0.9 + (1/dt)*0.1 : 1/dt;
+  // iter237 (bug FPS): dtRaw = REALNY czas klatki (do POMIARU), dt = ścięty do 50ms (do akumulatora
+  // simu, anty-spirala). Wcześniej WSZYSCY czytali dt ścięte → fps nie schodził poniżej 20 (sufit
+  // 0.05s = podłoga 20fps). Przy 3 realnych fps dtRaw=0.33s pokazuje prawdę; sim dalej dostaje 0.05.
+  const dtRaw = lastTime ? (t-lastTime)/1000 : 1/60;
+  const dt = Math.min(0.05, dtRaw); lastTime = t;
+  fpsSmooth = fpsSmooth ? fpsSmooth*0.9 + (1/dtRaw)*0.1 : 1/dtRaw;   // REALNY dt — uczciwy fps
 
   // ── JEDNA DŹWIGNIA PRĘDKOŚCI ─────────────────────────────────────────
   // simFps = klatki sim na sekundę (czas ludzki). Klatka = STAŁA jednostka czasu sim (SIM_DT).
@@ -17207,8 +17211,9 @@ function frame(t){
   }
   const wasZeroFrames = (_frameCount === 0);
   _frameCount += simSteps;
-  // Realny rate kroków sim (okno 0,5s) → porównanie z celem simFps
-  _simStepsWin += simSteps; _simTimeWin += dt;
+  // Realny rate kroków sim (okno 0,5s). dtRaw (iter237): realny czas — inaczej kroki_s = zawsze cel
+  // (akumulator dobija do simFps w ściętym czasie = tautologia; stąd bench pokazywał 600 wszędzie).
+  _simStepsWin += simSteps; _simTimeWin += dtRaw;
   if(_simTimeWin >= 0.5){ _simFpsActual = _simStepsWin / _simTimeWin; _simStepsWin = 0; _simTimeWin = 0; }
 
   if(wasZeroFrames && _frameCount>=1){
@@ -17232,7 +17237,7 @@ function frame(t){
       'displayBG=',displayBindGroups.length);
   }
   if(_gpuFrameCount===60) console.log('[frame 60] fps=',fpsSmooth.toFixed(1),'canvas=',canvas.width+'×'+canvas.height);
-  fpsEl.textContent = fpsSmooth.toFixed(1); msEl.textContent = (dt*1000).toFixed(2);
+  fpsEl.textContent = fpsSmooth.toFixed(1); msEl.textContent = (dtRaw*1000).toFixed(2);   // iter237: realny ms klatki
   debugStats.seed = SESSION_SEED.toString(16).toUpperCase();
   debugStats.log = sessionLog.events.length;
   debugStats.simFps = _simFpsActual; debugStats.simTarget = Math.round(simState.simFps||60);
