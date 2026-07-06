@@ -12,8 +12,7 @@
 }
 </style>
 <title>ŚN1E: Światło NOTREAL 1 ENGINE</title>
-<!-- (iter230) Licencja w komentarzu HTML — /* */ to komentarz JS, w <head> był gołym
-     tekstem i przeglądarka wypychała go do body (duch-easter-egg na transparentnym tle).
+<!--
 MIT License
 
 Copyright (c) 2026 Rafał Piotr Jakub Borkowski
@@ -2234,6 +2233,7 @@ const UI_TEXT = {
     'Koszt / cząstkę':'Cost / particle','Koszt / klatkę':'Cost / frame','Render / klatkę':'Render / frame','Sufit cząstek':'Particle ceiling',
     'Czujniki max':'Sensors max','Budżet GPU':'GPU budget','węzłów':'nodes','cele':'goals','reguły':'rules','mld':'B','mln':'M','tys':'K',
     'Karta':'Card','Pamięć na 1 raz':'Memory at once','Zmieści cząstek':'Fits particles','Wątki naraz':'Threads at once','ukryta przez przeglądarkę':'hidden by browser',
+    'Binding-limit API':'API binding-limit','Sufit (obserwator)':'Ceiling (observer)','realnie alokowalny':'actually allocatable','Sufit cząstek':'Particle ceiling',
     // iter178: System + Analityka + UI
     'Jasny':'Light','Ciemny':'Dark','Ukryj':'Hide','Pokaż':'Show','Tryb edytowany':'Edited theme',
     'Gaz':'Gas','próbek':'samples','Głos TAK':'Vote yes','Stan':'State','Gra':'Running','Sim cel':'Sim target','Komunikat':'Message',
@@ -4235,7 +4235,17 @@ function getMaxParticlesByApi(){
   const byDispatch = Math.floor((adapterLimits.maxComputeWorkgroupsPerDimension || 65535) * WORKGROUP);
   return Math.max(1, Math.min(byStorage, byDispatch));
 }
-function getMaxPerLayerByApi(layerCount=simState.layerCount){ return Math.max(1, Math.floor(getMaxParticlesByApi() / Math.max(1, layerCount))); }
+// SUFIT OBSERWATORA (iter243, Rafał): getMaxParticlesByApi = binding-limit (największy JEDEN bufor
+// jaki API pozwoli podpiąć) — ale realnie alokowalne jest MNIEJ (ślad/mapy/DNA też chcą VRAM),
+// stąd „max" się sypał przy 100%. SUFIT = ile cząstek obserwator POZWALA sprzętowi trzymać.
+// Domyślnie bezpieczne 85% binding-limitu; regulowalny sliderem + skryptem (SUFIT/CEILING).
+// To jest efektywny limit obsady WSZĘDZIE (clamp), a nie surowy binding-limit.
+function getParticleCeiling(){
+  const api = getMaxParticlesByApi();
+  if(!(simState.ceiling > 0)) simState.ceiling = Math.floor(api * 0.85);   // domyślny sufit obserwatora
+  return Math.max(1, Math.min(api, Math.round(simState.ceiling)));
+}
+function getMaxPerLayerByApi(layerCount=simState.layerCount){ return Math.max(1, Math.floor(getParticleCeiling() / Math.max(1, layerCount))); }
 
 // 2D dispatch (iter123): siatka workgroupów X×Y. 1D capowało na 65535×WG (~67 mln cząstek);
 // 2D → 65535² × WG (praktycznie bez limitu). gy=1 dopóki totalWG ≤ 65535 → zachowanie 1:1 jak 1D.
@@ -4255,7 +4265,7 @@ function getGasParticleCount(index){
 }
 
 function getGasParticleBudget(index){
-  const maxTotal = getMaxParticlesByApi();
+  const maxTotal = getParticleCeiling();   // iter243: sufit obserwatora, nie surowy binding-limit
   let others = 0;
   for(let i=0;i<simState.layerCount;i++) if(i !== index) others += getGasParticleCount(i);
   return Math.max(1, maxTotal - others);
@@ -4280,7 +4290,7 @@ function sanitizeGasParticleCounts(){
   ensureGasStorage();
   for(let i=0;i<simState.layerCount;i++) simState.gases[i].particleCount = getGasParticleCount(i);
   let total = getTotalParticles();
-  const maxTotal = getMaxParticlesByApi();
+  const maxTotal = getParticleCeiling();   // iter243: sufit obserwatora
   if(total > maxTotal){
     let overflow = total - maxTotal;
     for(let i=simState.layerCount-1; i>=0 && overflow>0; i--){
@@ -7247,9 +7257,16 @@ regParam({id:'gaz.lista.ile',label:'Gazy',type:'number',min:1,max:MAX_LAYERS,ste
 regParam({id:'swiat.symulacja.czastkiNaGaz',label:'Cząstki/gaz',type:'number',min:1,max:()=>getMaxPerLayerByApi(simState.layerCount),step:10000,
   unit:'logcount',
   limits:{ logical:{min:1, max:()=>getMaxPerLayerByApi(simState.layerCount)},
-           technical:{min:1, max:()=>getMaxParticlesByApi()},
-           note:'cząstek na gaz; logical max = MAX_GPU/layers, technical = MAX_GPU; mnóż przez sim.layers dla totalu' },
+           technical:{min:1, max:()=>getParticleCeiling()},
+           note:'cząstek na gaz; max = SUFIT obserwatora / liczba gazów; mnóż przez sim.layers dla totalu' },
   get:()=>Math.round(getTotalParticles()/Math.max(1,simState.layerCount)),set:v=>{const next=clamp(Math.round(v),1,getMaxPerLayerByApi(simState.layerCount)); for(let i=0;i<simState.layerCount;i++) simState.gases[i].particleCount=next; sanitizeGasParticleCounts(); rebuildDebounced(180); renderUI();}});
+// SUFIT OBSERWATORA (iter243) — ile cząstek sprzęt ma trzymać. API zgłasza binding-limit, realnie
+// alokowalne jest mniej (ślad/mapy też chcą VRAM); to jest efektywny sufit obsady. Slider log + skrypt SUFIT/CEILING.
+regParam({id:'swiat.symulacja.sufit',label:'Sufit cząstek',type:'number',min:10000,max:()=>getMaxParticlesByApi(),step:100000,
+  unit:'logcount',
+  limits:{ logical:{min:10000, max:()=>getMaxParticlesByApi()}, technical:{min:10000, max:()=>getMaxParticlesByApi()},
+           note:'sufit obserwatora: ile cząstek sprzęt trzyma. API zgłasza binding-limit (2GB/64B), ale realnie alokowalne mniej — ślad/mapy/DNA też chcą VRAM. Domyślnie 85% (bezpieczne). Wyżej = ryzyko „alokacja padła"' },
+  get:()=>getParticleCeiling(),set:v=>{ simState.ceiling=clamp(Math.round(v),10000,getMaxParticlesByApi()); sanitizeGasParticleCounts(); rebuildDebounced(180); renderUI();}});
 regParam({id:'swiat.obraz.zanikSladu',label:'Zanikanie śladu',type:'number',min:0,max:255,step:1,
   unit:'integer',
   limits:{ logical:{min:0,max:120}, technical:{min:0,max:255},
@@ -7653,8 +7670,8 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
   regParam({id:`gaz${gi}.tozsamosc.czastki`,label:'Cząstki',type:'number',min:1,max:()=>getGasParticleBudget(gi),step:1000,
     unit:'logcount',
     limits:{ logical:{min:1, max:()=>getGasParticleBudget(gi)},
-             technical:{min:1, max:()=>getMaxParticlesByApi()},
-             note:'cząstek w tym gazie; logical max = MAX_GPU − cząstki innych gazów; technical = MAX_GPU sam dla siebie' },
+             technical:{min:1, max:()=>getParticleCeiling()},
+             note:'cząstek w tym gazie; logical max = SUFIT − cząstki innych gazów; technical = cały SUFIT sam dla siebie' },
     get:()=>g().particleCount||1,set:v=>{g().particleCount=clamp(Math.round(v)||1,1,getGasParticleBudget(gi)); sanitizeGasParticleCounts(); rebuildDebounced(120); renderUI();}});
   regParam({id:`gaz${gi}.pole.bity`,label:'Głębia bitowa',type:'number',min:1,max:28,step:1,
     unit:'integer',
@@ -8247,7 +8264,7 @@ function buildList(){
   if(ctx.type==='root'){
     push([{type:'title',label:'LATENT SPACE WEBGPU'}]);
     pushSection('root','global','global',[
-      pRow('gaz.lista.ile'), pRow('swiat.symulacja.czastkiNaGaz'), pRow('swiat.obraz.zanikSladu'), pRow('swiat.obraz.kolorTla'), pRow('swiat.obraz.przezroczystoscTla'), pRow('swiat.symulacja.hud'), pRow('swiat.tryby.kierunekCzasu'),
+      pRow('gaz.lista.ile'), pRow('swiat.symulacja.czastkiNaGaz'), pRow('swiat.symulacja.sufit'), pRow('swiat.obraz.zanikSladu'), pRow('swiat.obraz.kolorTla'), pRow('swiat.obraz.przezroczystoscTla'), pRow('swiat.symulacja.hud'), pRow('swiat.tryby.kierunekCzasu'),
       pRow('swiat.swiat.ksztalt'), pRow('swiat.swiat.granicaZewn'), pRow('swiat.swiat.granicaWewn'), pRow('swiat.swiat.promien'), pRow('swiat.swiat.promienWewn'),
       pRow('sim.worldScale'), pRow('swiat.swiat.rozdzielczoscSym')
     ]);
@@ -12754,6 +12771,7 @@ function drawSimPanel(ui){
   // iter169: przegrupowanie Symulator — Symulacja · Świat · Projekcja · Render · Tło · Gumka (zachowanie params nietknięte)
   if(ui.section('sim','Symulacja',UI_COLORS.simulator)){
     ui.row('swiat.symulacja.predkosc',   REG.params['swiat.symulacja.predkosc']);
+    ui.row('swiat.symulacja.sufit',      REG.params['swiat.symulacja.sufit']);   // iter243: sufit obserwatora (ile cząstek sprzęt trzyma)
     ui.row('swiat.symulacja.seed',     REG.params['swiat.symulacja.seed']);
     ui.row('swiat.tryby.kierunekCzasu',  REG.params['swiat.tryby.kierunekCzasu']);
   }
@@ -14111,7 +14129,7 @@ const TERM_VERBS = {
   'LOSUJ':'action','RANDOMIZE':'action',
   'TASUJ':'action','SHUFFLE':'action',
   'MAPA':'action','MAP':'action',   // iter222: widok map (ŚWIAT|PĘD|MASA|GŁOS) — poza Biblią
-  'BENCH':'action','BENCHMARK':'action','GOLDEN':'action','SWEEP':'action',   // iter238/239 AD HOC: benchmark / determinizm / skalowanie — poza Biblią
+  'BENCH':'action','BENCHMARK':'action','DETERMINUJ':'action','DETERMINE':'action','SWEEP':'action',   // iter238/239/243 AD HOC: benchmark / determinizm / skalowanie — poza Biblią
   'ŚMIERĆ':'action','SMIERC':'action','DEATH':'action',   // iter232: zabij wszystkie (kurki życia decydują o odrodzeniu)
 
   'PRZEBUDUJ':'action','REBUILD':'action',
@@ -14156,6 +14174,7 @@ const TERM_GLOBAL = {
   'AUDIO WYGLADZENIE':'audio.glowne.wygladzenie','AUDIO NUTA':'audio.glowne.onsetNuta',
   'POWIĄŻ':'audio.glowne.powiaz','POWIAZ':'audio.glowne.powiaz',
   'CZĄSTKI NA GAZ':'swiat.symulacja.czastkiNaGaz','CZASTKI NA GAZ':'swiat.symulacja.czastkiNaGaz',
+  'SUFIT':'swiat.symulacja.sufit','CEILING':'swiat.symulacja.sufit',   // iter243: sufit obserwatora (USTAW SUFIT n)
   // KAMERA / ŚLAD — zmigrowane z inline do regParam
   'ZOOM':'kamera.zoom','PAN X':'kamera.panX','PAN Y':'kamera.panY','OBRÓT':'kamera.obrot','OBROT':'kamera.obrot',
   'ŚLAD DŁUGOŚĆ':'slad.dlugosc','SLAD DLUGOSC':'slad.dlugosc','ŚLAD GRUBOŚĆ':'slad.grubosc','SLAD GRUBOSC':'slad.grubosc',
@@ -14350,7 +14369,7 @@ function termExecute(rawLine) {
     // ? / ?? / ??? i komendy API ŚN1E — zapytania do systemu, NIE zdarzenia biblii.
     // MAPA <widok> = przełącznik widoku (iter216/222: widok ≠ partytura) — też poza Biblią;
     // dwutokenowe aliasy paramów (MAPA SRODEK / MAPA PRESET) NIE łapią się w ten wzorzec.
-    if(!/^(\?|EKSPORT|EXPORT|SAVE|DUMP|CZYŚĆ|CZYSC|CLEAR|BENCH|GOLDEN|SWEEP|MAP\b|MAPA\s*(ŚWIAT|SWIAT|PĘD|PED|MASA|GŁOS|GLOS|$))/.test(norm)){
+    if(!/^(\?|EKSPORT|EXPORT|SAVE|DUMP|CZYŚĆ|CZYSC|CLEAR|BENCH|DETERMINUJ|DETERMINE|SWEEP|MAP\b|MAPA\s*(ŚWIAT|SWIAT|PĘD|PED|MASA|GŁOS|GLOS|$))/.test(norm)){
       const entry = _logBibliaEvent({ raw: norm, source: 'KONSOLA' });
       // Konsola pokazuje komendę w formacie biblii — przekaż adres+segmenty do wpisu cmd.
       if(entry){
@@ -14545,10 +14564,10 @@ function termExecute(rawLine) {
   }
 
   // ── GOLDEN (iter238, AD HOC) — dowód determinizmu ──────────────────────
-  // GOLDEN [N]: reset ziarna → rebuild → N kroków (1/klatkę) → readback → hash FNV.
-  if (tokens[0] === 'GOLDEN') {
+  // DETERMINUJ/DETERMINE [N]: reset ziarna → rebuild → N kroków (1/klatkę) → readback → hash FNV.
+  if (tokens[0] === 'DETERMINUJ' || tokens[0] === 'DETERMINE') {
     if(_golden){ termPush('? golden już leci', 'err'); }
-    else if(!device || !particleBuffer){ termPush('GOLDEN · sim nie gotowy', 'err'); }
+    else if(!device || !particleBuffer){ termPush('DETERMINUJ · sim nie gotowy', 'err'); }
     else {
       const N = Math.max(0, Math.min(100000, parseInt(tokens[1], 10) ?? 300));   // iter242: N=0 = sam stan startowy (bisektor: czy buildParticles jest deterministyczny)
       const snap = JSON.parse(JSON.stringify(simState));   // iter241: snapshot configu (reguły/Amanda mutują params → restore po teście)
@@ -14563,8 +14582,8 @@ function termExecute(rawLine) {
       // Wyczyść bufor MAP — rebuild go nie rusza; bez tego scena z zapisem map startowałaby brudno
       // (drugi przebieg z mapami po pierwszym → fałszywy rozjazd). Zera = czyste atomiki i32.
       if(mapyGridBuffer) device.queue.writeBuffer(mapyGridBuffer, 0, new Int32Array(MAPY_GRID * MAPY_GRID * 4));
-      termPush(N > 0 ? `▶ GOLDEN N=${N} · seed #${sessionSeedHex()} — ${N} kroków po 1/klatkę, potem hash…`
-                     : `▶ GOLDEN N=0 · seed #${sessionSeedHex()} — hash SAMEGO STARTU (buildParticles)…`, 'ok');
+      termPush(N > 0 ? `▶ DETERMINUJ N=${N} · seed #${sessionSeedHex()} — ${N} kroków po 1/klatkę, potem hash…`
+                     : `▶ DETERMINUJ N=0 · seed #${sessionSeedHex()} — hash SAMEGO STARTU (buildParticles)…`, 'ok');
     }
     _termDone(); return;
   }
@@ -15887,7 +15906,7 @@ function drawCostCalculator(ui){
   const avgALU = total > 0 ? weightedALU/total : 0;
   const totalALU = weightedALU;     // = avgALU × total
   const fmtALU = v => v>=1e9 ? (v/1e9).toFixed(1)+' '+tx('mld') :v>=1e6 ? (v/1e6).toFixed(1)+' '+tx('mln') :v>=1e3 ? (v/1e3).toFixed(0)+' '+tx('tys') :Math.round(v)+'';
-  const maxP = getMaxParticlesByApi();
+  const maxP = getParticleCeiling();   // iter243: % względem SUFITU obserwatora (realny limit), nie binding-limitu
   const partPct = Math.round(total/Math.max(1,maxP)*100);
   const simOk = !simState.paused && (debugStats.simFps||0) >= (debugStats.simTarget||60)*0.9;
 
@@ -15928,7 +15947,8 @@ function drawDeviceLimits(ui){
   ui.display(tx('Pamięć na 1 raz'), fmtB(oneBuffer));
   ui.display(tx('Zmieści cząstek'), '~'+fmtN(perBuffer), UI_COLORS.positive);
   ui.display(tx('Wątki naraz'), `${WORKGROUP}`);
-  ui.display(tx('Sufit cząstek'), '~'+fmtN(liveMax)+' '+(wallMem ? tx('trzyma pamięć') : tx('trzymają wątki')));
+  ui.display(tx('Binding-limit API'), '~'+fmtN(liveMax)+' '+(wallMem ? tx('trzyma pamięć') : tx('trzymają wątki')));
+  ui.display(tx('Sufit (obserwator)'), '~'+fmtN(getParticleCeiling())+' '+tx('realnie alokowalny'), UI_COLORS.positive);   // iter243
   ui.note([
     tx('Sufit = pamięć karty ÷ 64 B na cząstkę; wątki już nie duszą.'),
     tx('Mała pamięć = utkniesz tu; więcej w 1.2 (rozbicie buforów).'),
@@ -17089,7 +17109,7 @@ fn fsMapy(in:MVOut) -> @location(0) vec4f {
 function rebuild(){
   resize();
   sanitizeParticleConfig();
-  particleCount = Math.min(sanitizeGasParticleCounts(), getMaxParticlesByApi());
+  particleCount = Math.min(sanitizeGasParticleCounts(), getParticleCeiling());   // iter243: sufit obserwatora (alokowalny), nie surowy binding-limit
   perLayerCount = Math.round(particleCount / Math.max(1, simState.layerCount));
   particlesEl.textContent = particleCount.toLocaleString();
   setStatus(`Running. Trail RGB sense live · ${particleCount.toLocaleString()} particles · max API ${maxParticlesByApi.toLocaleString()} · WG ${WORKGROUP}`);
@@ -17348,15 +17368,15 @@ function goldenReadback(){
       else { verdict = ` · ✗ ROZJAZD vs ${_goldenLast.hash} = niedeterminizm`; kind = 'err'; }
     }
     _goldenLast = { seed: seedHex, N: G.N, hash };
-    termPush(`GOLDEN N=${G.N} · seed #${seedHex} · cząstek ${n.toLocaleString('en-US')} · HASH ${hash}${verdict}`, kind);
+    termPush(`DETERMINUJ N=${G.N} · seed #${seedHex} · cząstek ${n.toLocaleString('en-US')} · HASH ${hash}${verdict}`, kind);
     if(typeof G.simStep0 === 'number') _simStep = G.simStep0;   // iter242: przywróć zegar sim (test go zerował)
     simState.paused = G.wasPaused;
     _golden = null;
-  }).catch(e=>{ termPush('GOLDEN · błąd readbacku: '+(e.message||e), 'err'); _golden = null; });
+  }).catch(e=>{ termPush('DETERMINUJ · błąd readbacku: '+(e.message||e), 'err'); _golden = null; });
 }
 
 // ══ SWEEP (iter240, AD HOC) — skalowanie: 1,10,20…100% MAX cząstek ═════════
-// Komenda SWEEP: 11 rund, obsada = pct% getMaxParticlesByApi(), config bazowy (1 gaz, d2).
+// Komenda SWEEP: 11 rund, obsada = pct% SUFITU (getParticleCeiling — alokowalny, nie sypie się przy 100%), config bazowy (1 gaz, d2).
 // Mierzy TĘ SAMĄ pętlę frame() (compute + fade + ślad — pełny tryb produkcyjny), tylko z
 // podniesionym capem kroków/klatkę (_stepCapPerFrame). Cel simFps=100000 → akumulator zawsze
 // chce więcej niż cap, więc cap decyduje. kroki/s = REALNY licznik _frameCount / realny czas.
@@ -17375,7 +17395,7 @@ async function runSweep(){
   try {
     _benchBase();                 // 1 gaz, d2, ślad podstawowy
     simState.simFps = 100000;     // akumulator zawsze chce max — o liczbie kroków decyduje cap
-    const maxP = getMaxParticlesByApi();
+    const maxP = getParticleCeiling();   // iter243: sweep do SUFITU (alokowalny) — koniec crasha przy 100%
     const results = [];
     for(const pct of SWEEP_PCTS){
       const p = REG.params['swiat.symulacja.czastkiNaGaz'];
