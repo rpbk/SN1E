@@ -14108,7 +14108,7 @@ const TERM_VERBS = {
   'LOSUJ':'action','RANDOMIZE':'action',
   'TASUJ':'action','SHUFFLE':'action',
   'MAPA':'action','MAP':'action',   // iter222: widok map (ŚWIAT|PĘD|MASA|GŁOS) — poza Biblią
-  'BENCH':'action','BENCHMARK':'action','GOLDEN':'action',   // iter238 AD HOC: benchmark / dowód determinizmu — poza Biblią
+  'BENCH':'action','BENCHMARK':'action','GOLDEN':'action','SWEEP':'action',   // iter238/239 AD HOC: benchmark / determinizm / skalowanie — poza Biblią
   'ŚMIERĆ':'action','SMIERC':'action','DEATH':'action',   // iter232: zabij wszystkie (kurki życia decydują o odrodzeniu)
 
   'PRZEBUDUJ':'action','REBUILD':'action',
@@ -14347,7 +14347,7 @@ function termExecute(rawLine) {
     // ? / ?? / ??? i komendy API ŚN1E — zapytania do systemu, NIE zdarzenia biblii.
     // MAPA <widok> = przełącznik widoku (iter216/222: widok ≠ partytura) — też poza Biblią;
     // dwutokenowe aliasy paramów (MAPA SRODEK / MAPA PRESET) NIE łapią się w ten wzorzec.
-    if(!/^(\?|EKSPORT|EXPORT|SAVE|DUMP|CZYŚĆ|CZYSC|CLEAR|BENCH|GOLDEN|MAP\b|MAPA\s*(ŚWIAT|SWIAT|PĘD|PED|MASA|GŁOS|GLOS|$))/.test(norm)){
+    if(!/^(\?|EKSPORT|EXPORT|SAVE|DUMP|CZYŚĆ|CZYSC|CLEAR|BENCH|GOLDEN|SWEEP|MAP\b|MAPA\s*(ŚWIAT|SWIAT|PĘD|PED|MASA|GŁOS|GLOS|$))/.test(norm)){
       const entry = _logBibliaEvent({ raw: norm, source: 'KONSOLA' });
       // Konsola pokazuje komendę w formacie biblii — przekaż adres+segmenty do wpisu cmd.
       if(entry){
@@ -14527,6 +14527,16 @@ function termExecute(rawLine) {
       termPush(`▶ BENCH: ${BENCH_SCENARIOS.length} scenariuszy × ~9.5s ≈ 2 min. Scena ZMIELONA (po benchu odśwież). Raport → TSV + konsola.`, 'ok');
       _bench = { i: -1, phase: 'settle', t: 0, steps: 0, frames: 0, results: [] };
       benchNext();
+    }
+    _termDone(); return;
+  }
+
+  // ── SWEEP (iter239, AD HOC) — skalowanie obsady 1..100% MAX ────────────
+  if (tokens[0] === 'SWEEP') {
+    if(_sweeping){ termPush('? sweep już leci', 'err'); }
+    else {
+      termPush(`▶ SWEEP: ${SWEEP_PCTS.length} rund (1..100% MAX) · pomiar poza rAF (prawdziwy sufit). Scena ZMIELONA (potem odśwież).`, 'ok');
+      runSweep();
     }
     _termDone(); return;
   }
@@ -17323,7 +17333,67 @@ function goldenReadback(){
     _golden = null;
   }).catch(e=>{ termPush('GOLDEN · błąd readbacku: '+(e.message||e), 'err'); _golden = null; });
 }
-// ══ koniec BENCH/GOLDEN (ad hoc) ═════════════════════════════════════════════
+
+// ══ SWEEP (iter239, AD HOC) — skalowanie: 1,10,20…100% MAX cząstek ═════════
+// Komenda SWEEP: 11 rund, obsada = pct% getMaxParticlesByApi(), config bazowy (1 gaz, d2).
+// Mierzy PRAWDZIWY sufit — poza pętlą rAF: dispatch compute w pętli + onSubmittedWorkDone
+// (realny czas GPU), więc widać np. 5000 kroków/s (bez capa 32/klatkę i celu simFps).
+// Compute-only (dominanta 80-90%); ślad zamrożony. Liniowość: cząstki×kroki/s ≈ STAŁE
+// (koszt O(N) → throughput ∝ 1/N). MIELI scenę (potem odśwież). ⚠ batch dobierany pod ~400ms
+// (anty-TDR: pojedynczy submit nie może przekroczyć limitu drivera ~2s).
+const SWEEP_PCTS = [1, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
+let _sweeping = false;
+function _sleep(ms){ return new Promise(r => setTimeout(r, ms)); }
+async function _measureThroughput(ms){
+  const read = readTrailIndex, d = particleDispatchDims();
+  const oneStep = () => {
+    const e = device.createCommandEncoder(); const c = e.beginComputePass();
+    c.setPipeline(computePipeline); c.setBindGroup(0, computeBindGroups[read]);
+    c.dispatchWorkgroups(d.gx, d.gy); c.end();
+    device.queue.submit([e.finish()]); return device.queue.onSubmittedWorkDone();
+  };
+  let t = performance.now(); await oneStep(); const singleMs = Math.max(0.2, performance.now() - t);
+  const BATCH = Math.max(1, Math.min(128, Math.floor(400 / singleMs)));   // batch ≤ ~400ms (anty-TDR)
+  const t0 = performance.now(); let steps = 1;
+  while(performance.now() - t0 < ms){
+    const e = device.createCommandEncoder(); const c = e.beginComputePass();
+    c.setPipeline(computePipeline); c.setBindGroup(0, computeBindGroups[read]);
+    for(let k = 0; k < BATCH; k++) c.dispatchWorkgroups(d.gx, d.gy);
+    c.end(); device.queue.submit([e.finish()]); await device.queue.onSubmittedWorkDone();
+    steps += BATCH;
+  }
+  return steps / ((performance.now() - t0) / 1000);
+}
+async function runSweep(){
+  if(_sweeping){ termPush('? sweep już leci', 'err'); return; }
+  if(!device || !particleBuffer){ termPush('SWEEP · sim nie gotowy', 'err'); return; }
+  _sweeping = true;
+  const prevFS = _fromScript, prevPaused = simState.paused;
+  _fromScript = true;
+  try {
+    _benchBase();                 // 1 gaz, d2, ślad podstawowy
+    simState.paused = true;       // frame() nie liczy — SWEEP robi własne dispatche
+    const maxP = getMaxParticlesByApi();
+    const results = [];
+    for(const pct of SWEEP_PCTS){
+      const p = REG.params['swiat.symulacja.czastkiNaGaz'];
+      if(p) p.set(Math.max(1000, Math.floor(maxP * pct / 100)));
+      rebuild();
+      await _sleep(600);          // settle (bufory gotowe)
+      const stepsPs = await _measureThroughput(1500);
+      results.push({ pct, parts: particleCount, stepsPs });
+      termPush(`✓ ${pct}% · ${(particleCount/1e6).toFixed(2)}M cz · ${Math.round(stepsPs)} kroków/s · ${(particleCount*stepsPs/1e9).toFixed(2)} Gcz/s`, 'ok');
+      await _sleep(40);
+    }
+    const head = `# ŚN1E SWEEP · seed #${sessionSeedHex()} · GPU ${adapterInfo?(adapterInfo.description||adapterInfo.vendor||'?'):'?'} · WG ${WORKGROUP} · maxAPI ${maxParticlesByApi.toLocaleString()} · compute-only, realny-czas`;
+    const cols = 'pct\tczastki\tkroki_s\tGczastka_s';   // Gczastka_s = cząstki×kroki_s /1e9 — STAŁE jeśli liniowe
+    const rows = results.map(r => `${r.pct}\t${r.parts}\t${r.stepsPs.toFixed(1)}\t${(r.parts*r.stepsPs/1e9).toFixed(3)}`);
+    exportFile([head, cols, ...rows].join('\n'), `sn1e_sweep_${Date.now()}.tsv`, 'text/tab-separated-values;charset=utf-8');
+    termPush(`✓ SWEEP: ${results.length} rund → sn1e_sweep_*.tsv (liniowość: kolumna Gczastka_s ≈ stała)`, 'ok');
+  } catch(e){ termPush('SWEEP · błąd: '+(e.message||e), 'err'); }
+  finally { simState.paused = prevPaused; _fromScript = prevFS; _sweeping = false; setStatus('SWEEP zakończony — ODŚWIEŻ (scena zmielona)'); }
+}
+// ══ koniec BENCH/GOLDEN/SWEEP (ad hoc) ════════════════════════════════════════
 
 function frame(t){
   // ── GPU frame counter — zawsze rośnie, nie zależy od pauzy ───────────
