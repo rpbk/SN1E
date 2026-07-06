@@ -1746,6 +1746,9 @@ let _simFpsActual = 0, _simStepsWin = 0, _simTimeWin = 0;   // realny rate krok�
 let _simReady = false;  // true po klatce 1 — blokuje logowanie przed inicjalizacją
 let _gpuFrameCount = 0;   // zawsze rośnie — niezależny od pauzy i simFps
 let _simAccum = 0;        // akumulator dt dla simFps throttle
+let _stepCapPerFrame = 32; // iter240: max kroków sim/klatkę (anty-spirala/anty-freeze). Domyślnie 32
+                           // = tryb produkcyjny. SWEEP podnosi go per runda (bezpieczny sufit), by
+                           // zmierzyć REALNY throughput TEJ SAMEJ pętli — nie innego trybu.
 let scale=1, panX=0, panY=0, rotation=0, dragMode='none', dragSX=0, dragSY=0, dragEmitGi=-1, dragGoalGi=-1;
 let _dragStartX=0, _dragStartY=0, _dragMoved=false; const DRAG_THRESHOLD=4;   // iter090: próg klik-vs-drag dla uchwytów (klik tylko zaznacza, nie przyciąga)
 let cameraInited=false;
@@ -17334,64 +17337,49 @@ function goldenReadback(){
   }).catch(e=>{ termPush('GOLDEN · błąd readbacku: '+(e.message||e), 'err'); _golden = null; });
 }
 
-// ══ SWEEP (iter239, AD HOC) — skalowanie: 1,10,20…100% MAX cząstek ═════════
+// ══ SWEEP (iter240, AD HOC) — skalowanie: 1,10,20…100% MAX cząstek ═════════
 // Komenda SWEEP: 11 rund, obsada = pct% getMaxParticlesByApi(), config bazowy (1 gaz, d2).
-// Mierzy PRAWDZIWY sufit — poza pętlą rAF: dispatch compute w pętli + onSubmittedWorkDone
-// (realny czas GPU), więc widać np. 5000 kroków/s (bez capa 32/klatkę i celu simFps).
-// Compute-only (dominanta 80-90%); ślad zamrożony. Liniowość: cząstki×kroki/s ≈ STAŁE
-// (koszt O(N) → throughput ∝ 1/N). MIELI scenę (potem odśwież). ⚠ batch dobierany pod ~400ms
-// (anty-TDR: pojedynczy submit nie może przekroczyć limitu drivera ~2s).
+// Mierzy TĘ SAMĄ pętlę frame() (compute + fade + ślad — pełny tryb produkcyjny), tylko z
+// podniesionym capem kroków/klatkę (_stepCapPerFrame). Cel simFps=100000 → akumulator zawsze
+// chce więcej niż cap, więc cap decyduje. kroki/s = REALNY licznik _frameCount / realny czas.
+// Cap dobierany per runda: ~stały budżet updatów/klatkę (anty-TDR: przy 100% MAX cap≈1).
+// Liniowość: kolumna Gczastka_s (cząstki×kroki/s) ≈ STAŁA jeśli koszt O(N). MIELI scenę (odśwież).
 const SWEEP_PCTS = [1, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
+const SWEEP_UPDATE_BUDGET = 20_000_000;   // updatów cząstki/klatkę — sufit pracy (anty-TDR, ~stały load)
 let _sweeping = false;
 function _sleep(ms){ return new Promise(r => setTimeout(r, ms)); }
-async function _measureThroughput(ms){
-  const read = readTrailIndex, d = particleDispatchDims();
-  const oneStep = () => {
-    const e = device.createCommandEncoder(); const c = e.beginComputePass();
-    c.setPipeline(computePipeline); c.setBindGroup(0, computeBindGroups[read]);
-    c.dispatchWorkgroups(d.gx, d.gy); c.end();
-    device.queue.submit([e.finish()]); return device.queue.onSubmittedWorkDone();
-  };
-  let t = performance.now(); await oneStep(); const singleMs = Math.max(0.2, performance.now() - t);
-  const BATCH = Math.max(1, Math.min(128, Math.floor(400 / singleMs)));   // batch ≤ ~400ms (anty-TDR)
-  const t0 = performance.now(); let steps = 1;
-  while(performance.now() - t0 < ms){
-    const e = device.createCommandEncoder(); const c = e.beginComputePass();
-    c.setPipeline(computePipeline); c.setBindGroup(0, computeBindGroups[read]);
-    for(let k = 0; k < BATCH; k++) c.dispatchWorkgroups(d.gx, d.gy);
-    c.end(); device.queue.submit([e.finish()]); await device.queue.onSubmittedWorkDone();
-    steps += BATCH;
-  }
-  return steps / ((performance.now() - t0) / 1000);
-}
 async function runSweep(){
   if(_sweeping){ termPush('? sweep już leci', 'err'); return; }
   if(!device || !particleBuffer){ termPush('SWEEP · sim nie gotowy', 'err'); return; }
   _sweeping = true;
-  const prevFS = _fromScript, prevPaused = simState.paused;
+  const prevFS = _fromScript, prevPaused = simState.paused, prevCap = _stepCapPerFrame, prevFps = simState.simFps;
   _fromScript = true;
   try {
     _benchBase();                 // 1 gaz, d2, ślad podstawowy
-    simState.paused = true;       // frame() nie liczy — SWEEP robi własne dispatche
+    simState.simFps = 100000;     // akumulator zawsze chce max — o liczbie kroków decyduje cap
     const maxP = getMaxParticlesByApi();
     const results = [];
     for(const pct of SWEEP_PCTS){
       const p = REG.params['swiat.symulacja.czastkiNaGaz'];
       if(p) p.set(Math.max(1000, Math.floor(maxP * pct / 100)));
       rebuild();
-      await _sleep(600);          // settle (bufory gotowe)
-      const stepsPs = await _measureThroughput(1500);
-      results.push({ pct, parts: particleCount, stepsPs });
-      termPush(`✓ ${pct}% · ${(particleCount/1e6).toFixed(2)}M cz · ${Math.round(stepsPs)} kroków/s · ${(particleCount*stepsPs/1e9).toFixed(2)} Gcz/s`, 'ok');
+      _stepCapPerFrame = Math.max(1, Math.min(2048, Math.floor(SWEEP_UPDATE_BUDGET / Math.max(1, particleCount))));
+      simState.paused = false;    // REALNA pętla frame() liczy (compute+ślad, pełny tryb)
+      await _sleep(700);          // settle + rozgrzewka
+      const f0 = _frameCount, t0 = performance.now();
+      await _sleep(1500);         // okno pomiaru — frame() na rAF kręci w tym czasie
+      const stepsPs = (_frameCount - f0) / ((performance.now() - t0) / 1000);
+      results.push({ pct, parts: particleCount, cap: _stepCapPerFrame, stepsPs });
+      termPush(`✓ ${pct}% · ${(particleCount/1e6).toFixed(2)}M cz · cap ${_stepCapPerFrame} · ${Math.round(stepsPs)} kroków/s · ${(particleCount*stepsPs/1e9).toFixed(2)} Gcz/s`, 'ok');
       await _sleep(40);
     }
-    const head = `# ŚN1E SWEEP · seed #${sessionSeedHex()} · GPU ${adapterInfo?(adapterInfo.description||adapterInfo.vendor||'?'):'?'} · WG ${WORKGROUP} · maxAPI ${maxParticlesByApi.toLocaleString()} · compute-only, realny-czas`;
-    const cols = 'pct\tczastki\tkroki_s\tGczastka_s';   // Gczastka_s = cząstki×kroki_s /1e9 — STAŁE jeśli liniowe
-    const rows = results.map(r => `${r.pct}\t${r.parts}\t${r.stepsPs.toFixed(1)}\t${(r.parts*r.stepsPs/1e9).toFixed(3)}`);
+    const head = `# ŚN1E SWEEP · seed #${sessionSeedHex()} · GPU ${adapterInfo?(adapterInfo.description||adapterInfo.vendor||'?'):'?'} · WG ${WORKGROUP} · maxAPI ${maxParticlesByApi.toLocaleString()} · realna-petla, cap/runda`;
+    const cols = 'pct\tczastki\tcap_krokow_klatka\tkroki_s\tGczastka_s';   // Gczastka_s = cząstki×kroki_s /1e9 — STAŁE jeśli liniowe
+    const rows = results.map(r => `${r.pct}\t${r.parts}\t${r.cap}\t${r.stepsPs.toFixed(1)}\t${(r.parts*r.stepsPs/1e9).toFixed(3)}`);
     exportFile([head, cols, ...rows].join('\n'), `sn1e_sweep_${Date.now()}.tsv`, 'text/tab-separated-values;charset=utf-8');
     termPush(`✓ SWEEP: ${results.length} rund → sn1e_sweep_*.tsv (liniowość: kolumna Gczastka_s ≈ stała)`, 'ok');
   } catch(e){ termPush('SWEEP · błąd: '+(e.message||e), 'err'); }
-  finally { simState.paused = prevPaused; _fromScript = prevFS; _sweeping = false; setStatus('SWEEP zakończony — ODŚWIEŻ (scena zmielona)'); }
+  finally { _stepCapPerFrame = prevCap; simState.simFps = prevFps; simState.paused = prevPaused; _fromScript = prevFS; _sweeping = false; setStatus('SWEEP zakończony — ODŚWIEŻ (scena zmielona)'); }
 }
 // ══ koniec BENCH/GOLDEN/SWEEP (ad hoc) ════════════════════════════════════════
 
@@ -17419,8 +17407,8 @@ function frame(t){
     _simAccum = 0;
   } else {
     _simAccum = (_simAccum || 0) + dt;
-    while(_simAccum >= stepInterval && simSteps < 32){ _simAccum -= stepInterval; simSteps++; }
-    if(simSteps >= 32) _simAccum = 0;           // anty-spirala: obetnij zaległość
+    while(_simAccum >= stepInterval && simSteps < _stepCapPerFrame){ _simAccum -= stepInterval; simSteps++; }   // iter240: cap = zmienna (SWEEP podnosi)
+    if(simSteps >= _stepCapPerFrame) _simAccum = 0;           // anty-spirala: obetnij zaległość
   }
   const wasZeroFrames = (_frameCount === 0);
   _frameCount += simSteps;
