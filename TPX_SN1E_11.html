@@ -14550,15 +14550,21 @@ function termExecute(rawLine) {
     if(_golden){ termPush('? golden już leci', 'err'); }
     else if(!device || !particleBuffer){ termPush('GOLDEN · sim nie gotowy', 'err'); }
     else {
-      const N = Math.max(1, Math.min(100000, parseInt(tokens[1], 10) || 300));
+      const N = Math.max(0, Math.min(100000, parseInt(tokens[1], 10) ?? 300));   // iter242: N=0 = sam stan startowy (bisektor: czy buildParticles jest deterministyczny)
       const snap = JSON.parse(JSON.stringify(simState));   // iter241: snapshot configu (reguły/Amanda mutują params → restore po teście)
       setSessionSeed(sessionSeedHex());   // przypnij bieżące ziarno (no-op wartościowo, jawność)
+      // iter242 FIX: RESET ZEGARA SIM. sim.time = _simStep×dt karmi hashe w WGSL (tunel/głos/próbki).
+      // Bez resetu 2. przebieg startuje z innego _simStep → inny sim.time → rozjazd (błąd TESTU, nie
+      // silnika: replay Biblii ZAWSZE startuje od _simStep=0). Zapamiętaj i przywróć po teście.
+      _golden = { N, step: 0, phase: N > 0 ? 'step' : 'readpending', wasPaused: simState.paused, snap, simStep0: _simStep };
+      _simStep = 0;
+      simState.paused = true;   // nic nie krokuje poza kontrolą GOLDEN (ważne dla N=0 = sam start)
       rebuild();                          // deterministyczny start: cząstki (buildParticles) + ślady (świeże tekstury)
       // Wyczyść bufor MAP — rebuild go nie rusza; bez tego scena z zapisem map startowałaby brudno
       // (drugi przebieg z mapami po pierwszym → fałszywy rozjazd). Zera = czyste atomiki i32.
       if(mapyGridBuffer) device.queue.writeBuffer(mapyGridBuffer, 0, new Int32Array(MAPY_GRID * MAPY_GRID * 4));
-      _golden = { N, step: 0, phase: 'step', wasPaused: simState.paused, snap };
-      termPush(`▶ GOLDEN N=${N} · seed #${sessionSeedHex()} — ${N} kroków po 1/klatkę, potem hash…`, 'ok');
+      termPush(N > 0 ? `▶ GOLDEN N=${N} · seed #${sessionSeedHex()} — ${N} kroków po 1/klatkę, potem hash…`
+                     : `▶ GOLDEN N=0 · seed #${sessionSeedHex()} — hash SAMEGO STARTU (buildParticles)…`, 'ok');
     }
     _termDone(); return;
   }
@@ -17343,6 +17349,7 @@ function goldenReadback(){
     }
     _goldenLast = { seed: seedHex, N: G.N, hash };
     termPush(`GOLDEN N=${G.N} · seed #${seedHex} · cząstek ${n.toLocaleString('en-US')} · HASH ${hash}${verdict}`, kind);
+    if(typeof G.simStep0 === 'number') _simStep = G.simStep0;   // iter242: przywróć zegar sim (test go zerował)
     simState.paused = G.wasPaused;
     _golden = null;
   }).catch(e=>{ termPush('GOLDEN · błąd readbacku: '+(e.message||e), 'err'); _golden = null; });
