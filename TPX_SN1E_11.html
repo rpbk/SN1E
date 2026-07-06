@@ -14551,12 +14551,13 @@ function termExecute(rawLine) {
     else if(!device || !particleBuffer){ termPush('GOLDEN · sim nie gotowy', 'err'); }
     else {
       const N = Math.max(1, Math.min(100000, parseInt(tokens[1], 10) || 300));
+      const snap = JSON.parse(JSON.stringify(simState));   // iter241: snapshot configu (reguły/Amanda mutują params → restore po teście)
       setSessionSeed(sessionSeedHex());   // przypnij bieżące ziarno (no-op wartościowo, jawność)
       rebuild();                          // deterministyczny start: cząstki (buildParticles) + ślady (świeże tekstury)
       // Wyczyść bufor MAP — rebuild go nie rusza; bez tego scena z zapisem map startowałaby brudno
       // (drugi przebieg z mapami po pierwszym → fałszywy rozjazd). Zera = czyste atomiki i32.
       if(mapyGridBuffer) device.queue.writeBuffer(mapyGridBuffer, 0, new Int32Array(MAPY_GRID * MAPY_GRID * 4));
-      _golden = { N, step: 0, phase: 'step', wasPaused: simState.paused };
+      _golden = { N, step: 0, phase: 'step', wasPaused: simState.paused, snap };
       termPush(`▶ GOLDEN N=${N} · seed #${sessionSeedHex()} — ${N} kroków po 1/klatkę, potem hash…`, 'ok');
     }
     _termDone(); return;
@@ -17309,7 +17310,7 @@ function benchReport(){
 // Zapisz hash, wróć innego dnia po reloadzie, porównaj = „nuta w nutę lata później".
 // Prefiks (≤262144 cząstek) wystarcza: rozjazd dzieli wspólne pole/ślad → widać go wszędzie.
 const GOLDEN_MAX = 262144;   // 16 MB readback (×64 B) — jeden copyBufferToBuffer
-let _golden = null, _goldenBuf = null;
+let _golden = null, _goldenBuf = null, _goldenLast = null;   // _goldenLast = {seed,N,hash} do auto-porównania
 function _goldenHash(u32){    // FNV-1a nad słowami 32-bit (bit-exact — NaN/denormale też się liczą)
   let h = 0x811c9dc5 >>> 0;
   for(let i = 0; i < u32.length; i++){ h ^= u32[i]; h = Math.imul(h, 0x01000193) >>> 0; }
@@ -17330,8 +17331,18 @@ function goldenReadback(){
     _goldenBuf.unmap();
     const hash = _goldenHash(u32);
     const G = _golden;
-    termPush(`✓ GOLDEN N=${G.N} · seed #${sessionSeedHex()} · cząstek ${n.toLocaleString('en-US')} · HASH ${hash}`, 'ok');
-    termPush(`  (puść jeszcze raz — ten sam hash = determinizm; zapisz i porównaj innego dnia)`, 'ok');
+    const seedHex = sessionSeedHex();
+    // iter241: PRZYWRÓĆ config sprzed testu — reguły/Amanda mogły zmutować params przez N kroków;
+    // bez tego drugi GOLDEN startowałby z innej konfiguracji (fałszywy rozjazd, wina testu nie silnika).
+    if(G.snap) for(const k of Object.keys(G.snap)) simState[k] = G.snap[k];
+    // Auto-porównanie z poprzednim GOLDEN o TYM SAMYM seed+N — jednym rzutem oka
+    let verdict = '', kind = 'ok';
+    if(_goldenLast && _goldenLast.seed === seedHex && _goldenLast.N === G.N){
+      if(_goldenLast.hash === hash) verdict = ' · ✓ ZGODNY z poprzednim = DETERMINIZM OK';
+      else { verdict = ` · ✗ ROZJAZD vs ${_goldenLast.hash} = niedeterminizm`; kind = 'err'; }
+    }
+    _goldenLast = { seed: seedHex, N: G.N, hash };
+    termPush(`GOLDEN N=${G.N} · seed #${seedHex} · cząstek ${n.toLocaleString('en-US')} · HASH ${hash}${verdict}`, kind);
     simState.paused = G.wasPaused;
     _golden = null;
   }).catch(e=>{ termPush('GOLDEN · błąd readbacku: '+(e.message||e), 'err'); _golden = null; });
