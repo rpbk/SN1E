@@ -354,6 +354,10 @@ function initDefaultScene(){
   for(let i=0;i<MAX_LAYERS;i++) simState.gases[i] = createDefaultGas(i);
   simState.layerCount = 1;          // minimalna sensowna scena: 1 gaz
   selectedLayer = 0;
+  // MOBILE (iter244): świeży start = lżejsza obsada (20k/gaz) — telefon wyrabia bez zadławienia.
+  // Desktop zostaje przy obecnej scenie (200k domyślne z createDefaultGas). Ustawiamy PRZED
+  // genesis → domyślna Biblia zapisuje 20k jako USTAW (round-trip/replay deterministyczny).
+  if(_isMobile()){ for(let i=0;i<MAX_LAYERS;i++) if(simState.gases[i]) simState.gases[i].particleCount = 20000; }
   sanitizeGasParticleCounts();
 }
 function cloneGas(gas){
