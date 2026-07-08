@@ -12477,10 +12477,15 @@ function recStart(){
     if(!MediaRecorder.isTypeSupported(mime)) mime = 'video/webm;codecs=vp9,opus';
     if(!MediaRecorder.isTypeSupported(mime)) mime = 'video/webm';
   } else {
-    mime = 'video/mp4;codecs=avc1';
-    if(!MediaRecorder.isTypeSupported(mime)) mime = 'video/webm;codecs=vp8';
+    // WebM PREFEROWANE (iter245): `fixWebmDuration` łata duration EBML (proven, obie platformy).
+    // MediaRecorder mp4/avc1 na Android Chrome = fragmented MP4 z ZEPSUTYM/pustym duration w moov
+    // → 400MB gra 3s (player ufa metadanym). Desktop nie umiał mp4 → spadał na webm → działał.
+    // fMP4 duration się nie łata (ryzyko, niepowtarzalne) — więc wybieramy webm ZAWSZE.
+    // mp4 tylko jako ostateczność gdyby webm był niewspierany (praktycznie nie zdarza się w Chrome).
+    mime = 'video/webm;codecs=vp8';
     if(!MediaRecorder.isTypeSupported(mime)) mime = 'video/webm;codecs=vp9';
     if(!MediaRecorder.isTypeSupported(mime)) mime = 'video/webm';
+    if(!MediaRecorder.isTypeSupported(mime)) mime = 'video/mp4;codecs=avc1';   // ostateczność
     if(!MediaRecorder.isTypeSupported(mime)){ alert('Przeglądarka nie wspiera nagrywania wideo.'); return; }
   }
 
