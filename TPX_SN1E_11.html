@@ -4851,11 +4851,20 @@ struct SimParams {
 const SHARED_WGSL = /* wgsl */`
 
 // ── Pseudolosowe generatory ───────────────────────────────────────────────────
-// Klasyczne GPU hash functions. [0,1) dla dowolnego wejścia.
-// hash11: 1D→1D  (tunele kwantowe, rozrzut śmierci)
-// hash21: 2D→1D  (szum pozycyjny, seedy per-cząstka)
-fn hash11(x:f32) -> f32 { return fract(sin(x * 127.1) * 43758.5453123); }
-fn hash21(p:vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453123); }
+// [0,1) dla dowolnego wejścia. hash11: 1D→1D (tunele, rozrzut śmierci); hash21: 2D→1D (szum, seedy).
+//
+// DETERMINIZM (iter247): PCG na u32 zamiast fract(sin(·)*43758). WGSL NIE gwarantuje
+// bit-dokładnego sin() — błąd 1 ULP × 43758 + fract() = inny świat na innej karcie (ty vs Amanda
+// z tego samego pliku). PCG to same +,*,>>,^ na u32 — bit-exact w każdej implementacji z definicji spec.
+// Wejście przez bitcast<u32>(f32): seed liczony z +,-,* (WGSL zaokrągla je dokładnie) → też bit-exact.
+// ⚠ Zmienia WARTOŚCI losowań → stare zapisy POLSKIHEX/Biblii odtworzą INNY (ale już deterministyczny) świat.
+fn pcg(v:u32) -> u32 {
+  var s = v * 747796405u + 2891336453u;
+  let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+  return (w >> 22u) ^ w;
+}
+fn hash11(x:f32) -> f32 { return f32(pcg(bitcast<u32>(x))) * (1.0/4294967296.0); }
+fn hash21(p:vec2f) -> f32 { return f32(pcg(bitcast<u32>(p.x) ^ pcg(bitcast<u32>(p.y)))) * (1.0/4294967296.0); }
 
 // ── Logika bitowa — serce pola DNA ────────────────────────────────────────────
 // applyLogicTurbo: jedna z 16 operacji logicznych (AND, OR, XOR, NOR…)
@@ -17029,6 +17038,13 @@ fn fsMapy(in:MVOut) -> @location(0) vec4f {
   // WHITE mode: normal alpha blend on white trail texture — "akwarela na papierze"
   // src*alpha + dst*(1-alpha) → kolor atramentu zastępuje biel stopniowo
   // Fade-to-white = "papier wysucha"
+  //
+  // ⚠ DETERMINIZM (iter247): alpha-over NIE jest przemienne — over(over(d,a),b) ≠ over(over(d,b),a).
+  // Przy setkach tysięcy cząstek kolizje pikseli są ciągłe, a kolejność rasteryzacji nie jest gwarantowana
+  // → tryb biały (i drzewo Alpha/Multiply niżej) jest MALARSKI, nie badawczy. Gwarancję powtarzalności
+  // (checksum cross-GPU) ogłaszamy TYLKO dla ADDITIVE (tryb ciemny / drzewo Additive) — additive sumuje,
+  // więc kolejność nie ma znaczenia. Pełna naprawa trybu białego = ślad na atomikach jak mapyGrid + osobny
+  // pass koloryzujący (nie na teraz). Patrz ZDROWIE.md.
   pointPipelineWhite = device.createRenderPipeline({
     layout: renderLayout,
     vertex:{module:renderModule, entryPoint:'vsParticles'},
