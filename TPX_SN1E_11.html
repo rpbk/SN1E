@@ -1255,8 +1255,12 @@ const BINDING_CTX = {
   },
 };
 
-// Jeden przebieg po wszystkich więziach: kontekst daje params/gating → applyWiez.
-// Onset audio (gate eventowy) liczony raz na klatkę (mutuje cooldown).
+// iter258 — więzi synchroniczne: SNAPSHOT → AKUMULATOR → COMMIT.
+// Kolejność tablicy `bindings` nie ma wpływu na wynik. Każde źródło i każdy cel
+// czytamy ze stanu z początku taktu; więzi dokładają CAŁKOWITĄ deltę do skarbonki,
+// a każdy cel dostaje jeden set w stabilnej kolejności ID. Q=1e9 zamienia sumowanie
+// na dokładne dodawanie liczb całkowitych (w typowej liczbie więzi daleko od 2^53).
+const BINDING_Q = 1_000_000_000;
 function applyBindings(){
   const lc = simState.layerCount;
   let onsetReady = false;
@@ -1269,16 +1273,57 @@ function applyBindings(){
     }
   }
   const env = { onsetReady };
-  let any = false;
+  const eligible = [];
   for(const w of bindings){
     if(!w.on) continue;
     const cx = BINDING_CTX[w.ctx] || BINDING_CTX.general;
     if(!cx.enabled()) continue;
     if(cx.gate && cx.gate(w, env)) continue;
-    applyWiez(w, cx.sila(w), cx.targetGas(w), lc);
-    any = true;
+    eligible.push({w, sila:cx.sila(w), targetGas:cx.targetGas(w)});
   }
-  if(any) layersDirty = true;
+  // Faza 1: wszystkie odczyty PRZED pierwszym setterem.
+  const srcSnap = new Map(), dstSnap = new Map();
+  for(const e of eligible){
+    const sp=REG.params[e.w.src];
+    if(sp&&typeof sp.get==='function'&&!srcSnap.has(e.w.src)){
+      const n=_paramNorm(sp); if(Number.isFinite(n)) srcSnap.set(e.w.src,n);
+    }
+    for(const id of _wiezExpandDst(e.w.dst,e.targetGas,lc)){
+      if(dstSnap.has(id)) continue;
+      const p=REG.params[id]; if(!p||typeof p.set!=='function'||typeof p.get!=='function') continue;
+      const range=_paramRange(p),raw=p.get(),baseN=clamp((raw-range.mn)/Math.max(1e-9,range.mx-range.mn),0,1);
+      dstSnap.set(id,{p,range,baseN:Number.isFinite(baseN)?baseN:0,raw,step:p.step});
+    }
+  }
+  // Faza 2: tylko przemienne dodawanie całkowitych delt / liczby triggerów.
+  const bank = new Map();
+  for(const e of eligible){
+    const srcN=srcSnap.get(e.w.src); if(!Number.isFinite(srcN)) continue;
+    const proposed=clamp(srcN*clamp(e.w.gain??1,0,1)*e.sila,0,1);
+    for(const id of _wiezExpandDst(e.w.dst,e.targetGas,lc)){
+      const d=dstSnap.get(id); if(!d) continue;
+      let a=bank.get(id); if(!a){a={deltaQ:0,cycles:0};bank.set(id,a);}
+      if(e.w.mode==='cycle'){
+        if(srcN>(e.w.prog??0.35)&&Array.isArray(d.p.opts)&&d.p.opts.length)a.cycles++;
+      }else if(_wiezTargetableValue(d.p)){
+        // Jedna więź zachowuje starą semantykę dokładnie: base + (proposed-base)=proposed.
+        // Wiele więzi sumuje swoje intencje; duplikat jest świadomie drugim głosem.
+        a.deltaQ += Math.round((proposed-d.baseN)*BINDING_Q);
+      }
+    }
+  }
+  // Faza 3: jeden commit per cel. Sortowanie izoluje setterowe efekty uboczne od listy więzi.
+  let any=false;
+  for(const id of [...bank.keys()].sort()){
+    const d=dstSnap.get(id),a=bank.get(id); if(!d) continue;
+    if(a.cycles&&Array.isArray(d.p.opts)&&d.p.opts.length){d.p.set(((d.raw|0)+a.cycles)%d.p.opts.length);any=true;continue;}
+    if(a.deltaQ!==0){
+      const n=clamp(d.baseN+a.deltaQ/BINDING_Q,0,1);
+      let v=d.range.mn+n*(d.range.mx-d.range.mn); if(d.step&&d.step>=1)v=Math.round(v);
+      d.p.set(v);any=true;
+    }
+  }
+  if(any) layersDirty=true;
 }
 
 // (racApplyToSim USUNIĘTY iter144 — martwy kod, nigdy wołany; RAC idzie przez applyBindings/BINDING_CTX.rac)
@@ -18045,7 +18090,7 @@ async function goldenReadback(){
     if(mapyGridBuffer)c.maps=await _detHashBuffer('maps',mapyGridBuffer,mapyGridBuffer.size);
     c.trail=await _detHashTrail();
     if(trailAccumBuffer)c.trailAccum=await _detHashBuffer('trailAccum',trailAccumBuffer,trailAccumBuffer.size);
-    const warnings=_detWarnings(G.snap),model={iteration:257,seed:seedHex,steps:G.N,particleCount,particleStride:PARTICLE_FLOATS*4,
+    const warnings=_detWarnings(G.snap),model={iteration:258,seed:seedHex,steps:G.N,particleCount,particleStride:PARTICLE_FLOATS*4,
       mapRes:_mapyResAlloc,trail:[trailTextures[0].width,trailTextures[0].height,TRAIL_FORMAT],trailMode:(G.snap.sladAtomiki|0)===1?'atomics-requested':'blend',config:c.config,bitmapInput:c.bitmapInput||null,dnaInputs:c.dnaInputs};
     const environment={userAgent:navigator.userAgent,workgroup:WORKGROUP,gpu:adapterInfo?{vendor:adapterInfo.vendor||'',architecture:adapterInfo.architecture||'',device:adapterInfo.device||'',description:adapterInfo.description||''}:null};
     const modelKey=_detHashText(_detCanonical(model)),fingerprint=_detHashText(_detCanonical({modelKey,components:c}));
