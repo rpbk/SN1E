@@ -18098,7 +18098,7 @@ function goldenReadbackLegacy(){
 // a nie jeszcze dowodem przenośnym. Pełny raport zostaje w window._determinujLast.
 const DET_CHUNK_BYTES = 8 * 1024 * 1024;
 const DET_AUDIT_SCHEMA = 257;
-const SNIE_ITERATION = 262;
+const SNIE_ITERATION = 263;
 function _detModelConfig(s){
   const c=JSON.parse(JSON.stringify(s));
   // Pauza i jednorazowe flagi sterują harmonogramem UI, nie modelem N-krokowego eksperymentu.
@@ -18167,6 +18167,73 @@ function _detWarnings(s){
   if((s.sladAtomiki|0)!==1||!s.treeRender)out.push('TRAIL_BLEND: brak gwarancji kolejności fragmentów');
   return out;
 }
+function _detReportTxt(r){
+  const L=[],line=(s='')=>L.push(s),m=r.model||{},ctl=r.controls||{};
+  const repeatOK=String(ctl.positiveRepeat||'').startsWith('PASS'),canaryOK=ctl.negativeOneBitCanary==='PASS';
+  const verdict=repeatOK&&canaryOK?(r.warnings.length?'PASS OBSERWACYJNY':'PASS — PROFIL PRZENOŚNY'):'FAIL';
+  line('ŚN1E — RAPORT DETERMINUJ');
+  line('════════════════════════════════════════════════════════════════');
+  line(`WERDYKT     ${verdict}`);
+  line(`FULL        ${r.fingerprint}`);
+  line(`MODEL KEY   ${r.modelKey}`);
+  line();
+  line('PRÓBA');
+  line('────────────────────────────────────────────────────────────────');
+  line(`Implementacja     iter ${m.iteration}`);
+  line(`Protokół audytu   v${m.auditSchema} (${r.schema})`);
+  line(`Seed              #${m.seed}`);
+  line(`Kroki             ${m.steps}`);
+  line(`Cząstki           ${m.particleCount} × ${m.particleStride} B`);
+  line(`Numeryka          ${m.numericProfile}`);
+  line(`Mapy              ${m.mapPhase}; ${m.mapRes}²`);
+  line(`Ślad              ${m.trailMode}; ${Array.isArray(m.trail)?m.trail.join(' × '):m.trail}`);
+  line(`Czas audytu       ${r.elapsedMs} ms`);
+  line(`Utworzono         ${r.createdAt}`);
+  line();
+  line('KONTROLE');
+  line('────────────────────────────────────────────────────────────────');
+  line(`Dodatnia          ${ctl.positiveRepeat}`);
+  line(`Ujemna / 1 bit    ${ctl.negativeOneBitCanary}`);
+  line(`Poprzedni raport  ${ctl.historicalRepeat}`);
+  if(r.fingerprints){line(`Runda 1           ${r.fingerprints.round1}`);line(`Runda 2           ${r.fingerprints.round2}`);}
+  line();
+  line('ZAKRES ROSZCZENIA');
+  line('────────────────────────────────────────────────────────────────');
+  if(r.warnings.length){for(const w of r.warnings)line(`! ${w}`);}
+  else line('Bez ostrzeżeń profilu — wynik jest kandydatem do porównania między urządzeniami.');
+  line(r.interpretation.scope);
+  line();
+  line('SKŁADNIKI STANU');
+  line('────────────────────────────────────────────────────────────────');
+  line('Składnik          Runda 1                           Runda 2                           Zgodność');
+  const a=r.componentsRound1||{},b=r.componentsRound2||{};
+  for(const k of [...new Set([...Object.keys(a),...Object.keys(b)])].sort()){
+    const av=String(a[k]??'—'),bv=String(b[k]??'—');
+    line(`${k.padEnd(18)}${av.padEnd(34)}${bv.padEnd(34)}${av===bv?'TAK':'NIE'}`);
+  }
+  line();
+  line('ŚRODOWISKO');
+  line('────────────────────────────────────────────────────────────────');
+  const gpu=r.environment?.gpu||{};
+  line(`GPU               ${[gpu.vendor,gpu.architecture,gpu.device,gpu.description].filter(Boolean).join(' · ')||'brak danych'}`);
+  line(`Workgroup         ${r.environment?.workgroup??'—'}`);
+  line(`Przeglądarka      ${r.environment?.userAgent??'—'}`);
+  line();
+  line('JAK PORÓWNAĆ Z INNYM URZĄDZENIEM');
+  line('────────────────────────────────────────────────────────────────');
+  line('1. Użyj tego samego pliku, konfiguracji, seedu i liczby kroków.');
+  line('2. modelKey musi być identyczny — inaczej porównujesz inne próby.');
+  line('3. Przy identycznym modelKey porównaj FULL/fingerprint.');
+  line('4. Identyczny FULL oznacza bitową zgodność dla zakresu tej próby.');
+  line();
+  line('Raport maszynowy pozostaje w window._determinujLast.');
+  return L.join('\n');
+}
+function _detExportTxt(r){
+  const seed=String(r.model?.seed||'seed').replace(/[^0-9a-z_-]/gi,'');
+  const filename=`sn1e-determinuj-iter${r.model?.iteration}-N${r.model?.steps}-seed${seed}-${exportStamp()}.txt`;
+  return exportFile('\uFEFF'+_detReportTxt(r),filename,'text/plain;charset=utf-8');
+}
 async function goldenReadback(){
   const G=_golden,seedHex=sessionSeedHex();
   let nextRound=false;
@@ -18203,6 +18270,7 @@ async function goldenReadback(){
     let repeat=G.firstFingerprint===fingerprint?'PASS: dwie rundy bitowo zgodne':`FAIL: runda 1 ${G.firstFingerprint} ≠ runda 2 ${fingerprint}`,kind=G.firstFingerprint===fingerprint?'ok':'err';
     const historical=_goldenLast&&_goldenLast.modelKey===modelKey?(_goldenLast.fingerprint===fingerprint?'PASS':'FAIL'):'BRAK';
     const report={schema:`SN1E-DETERMINUJ-${DET_AUDIT_SCHEMA}`,createdAt:new Date().toISOString(),modelKey,fingerprint,
+      fingerprints:{round1:G.firstFingerprint,round2:fingerprint},
       controls:{positiveRepeat:repeat,negativeOneBitCanary:canaryPass?'PASS':'FAIL',historicalRepeat:historical},model,environment,componentsRound1:G.firstComponents,componentsRound2:c,warnings,
       interpretation:{sameDevice:'Ten sam modelKey i fingerprint w powtórce = dodatni wynik tej implementacji.',crossDevice:'Ten sam modelKey i fingerprint na innym urządzeniu = zgodność urządzeń dla tej próby.',lockstep:'If you want to build a multiplayer game without a server: wymieniaj seed, modelKey i komendy, a fingerprinty traktuj jako checkpointy zgodności — dopiero po usunięciu ostrzeżeń profilu.',scope:warnings.length?'PASS jest obserwacją; ostrzeżenia nie mają jeszcze gwarancji przenośnej.':'Profil kwalifikuje się do mocniejszego roszczenia.'},elapsedMs:Math.round((performance.now()-G.startedAt)*10)/10};
     window._determinujLast=report;_goldenLast={modelKey,fingerprint};
@@ -18210,6 +18278,8 @@ async function goldenReadback(){
     termPush(`↳ numeryka ${SNIE_NUMERIC_PROFILE}`,kind);
     termPush(`↳ ${repeat} · modelKey ${modelKey} · ${report.elapsedMs} ms`,kind);
     termPush(`↳ zakres: ${warnings.length?warnings.join(' | '):'profil przenośny'} · raport: window._determinujLast`,warnings.length?'err':'ok');
+    const txt=_detExportTxt(report);report.txtExport={ok:txt.ok,filename:txt.filename};
+    termPush(`↳ TXT: ${txt.ok?'zapisano':'błąd zapisu'} · ${txt.filename}`,txt.ok?'ok':'err');
   }catch(e){termPush('DETERMINUJ · błąd pełnego audytu: '+(e.message||e),'err');}
   finally{if(!nextRound)_detRestore(G);}
 }
