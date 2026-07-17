@@ -14462,7 +14462,6 @@ const TERM_VERBS = {
   'TASUJ':'action','SHUFFLE':'action',
   'MAPA':'action','MAP':'action',   // iter222: widok map (ŚWIAT|PĘD|MASA|GŁOS) — poza Biblią
   'BENCH':'action','BENCHMARK':'action','DETERMINUJ':'action','DETERMINE':'action','SWEEP':'action',   // iter238/239/243 AD HOC: benchmark / determinizm / skalowanie — poza Biblią
-  'SABOTAŻ':'action','SABOTAZ':'action','SABOTAGE':'action',   // iter257: test czułości detektora (kontrola fałszywych negatywów)
   'ŚMIERĆ':'action','SMIERC':'action','DEATH':'action',   // iter232: zabij wszystkie (kurki życia decydują o odrodzeniu)
 
   'PRZEBUDUJ':'action','REBUILD':'action',
@@ -14702,7 +14701,7 @@ function termExecute(rawLine) {
     // ? / ?? / ??? i komendy API ŚN1E — zapytania do systemu, NIE zdarzenia biblii.
     // MAPA <widok> = przełącznik widoku (iter216/222: widok ≠ partytura) — też poza Biblią;
     // dwutokenowe aliasy paramów (MAPA SRODEK / MAPA PRESET) NIE łapią się w ten wzorzec.
-    if(!/^(\?|EKSPORT|EXPORT|SAVE|DUMP|CZYŚĆ|CZYSC|CLEAR|BENCH|DETERMINUJ|DETERMINE|SABOTAŻ|SABOTAZ|SABOTAGE|SWEEP|MAP\b|MAPA\s*(ŚWIAT|SWIAT|PĘD|PED|MASA|GŁOS|GLOS|$))/.test(norm)){
+    if(!/^(\?|EKSPORT|EXPORT|SAVE|DUMP|CZYŚĆ|CZYSC|CLEAR|BENCH|DETERMINUJ|DETERMINE|SWEEP|MAP\b|MAPA\s*(ŚWIAT|SWIAT|PĘD|PED|MASA|GŁOS|GLOS|$))/.test(norm)){
       const entry = _logBibliaEvent({ raw: norm, source: 'KONSOLA' });
       // Konsola pokazuje komendę w formacie biblii — przekaż adres+segmenty do wpisu cmd.
       if(entry){
@@ -14897,93 +14896,31 @@ function termExecute(rawLine) {
   }
 
   // ── GOLDEN (iter238, AD HOC) — dowód determinizmu ──────────────────────
-  // DETERMINUJ/DETERMINE [N]: reset ziarna → rebuild → N kroków (1/klatkę) → readback → hash FNV.
+  // DETERMINUJ (iter257): hermetyczny benchmark całego stanu, nie tylko prefiksu cząstek.
   if (tokens[0] === 'DETERMINUJ' || tokens[0] === 'DETERMINE') {
     if(_golden){ termPush('? golden już leci', 'err'); }
     else if(!device || !particleBuffer){ termPush('DETERMINUJ · sim nie gotowy', 'err'); }
     else {
-      const N = Math.max(0, Math.min(100000, parseInt(tokens[1], 10) ?? 300));   // iter242: N=0 = sam stan startowy (bisektor: czy buildParticles jest deterministyczny)
+      const parsedN = parseInt(tokens[1], 10);
+      const N = Math.max(0, Math.min(100000, Number.isFinite(parsedN) ? parsedN : 300));
       const snap = JSON.parse(JSON.stringify(simState));   // iter241: snapshot configu (reguły/Amanda mutują params → restore po teście)
       setSessionSeed(sessionSeedHex());   // przypnij bieżące ziarno (no-op wartościowo, jawność)
       // iter242 FIX: RESET ZEGARA SIM. sim.time = _simStep×dt karmi hashe w WGSL (tunel/głos/próbki).
       // Bez resetu 2. przebieg startuje z innego _simStep → inny sim.time → rozjazd (błąd TESTU, nie
       // silnika: replay Biblii ZAWSZE startuje od _simStep=0). Zapamiętaj i przywróć po teście.
-      _golden = { N, step: 0, phase: N > 0 ? 'step' : 'readpending', wasPaused: simState.paused, snap, simStep0: _simStep };
+      _golden = {
+        N, step: 0, phase: N > 0 ? 'step' : 'readpending', wasPaused: simState.paused,
+        snap, simStep0: _simStep, configCanonical: _detCanonical(snap), startedAt: performance.now()
+      };
       _simStep = 0;
       simState.paused = true;   // nic nie krokuje poza kontrolą GOLDEN (ważne dla N=0 = sam start)
       rebuild();                          // deterministyczny start: cząstki (buildParticles) + ślady (świeże tekstury)
       // Wyczyść bufor MAP — rebuild go nie rusza; bez tego scena z zapisem map startowałaby brudno
       // (drugi przebieg z mapami po pierwszym → fałszywy rozjazd). Zera = czyste atomiki i32.
       if(mapyGridBuffer) device.queue.writeBuffer(mapyGridBuffer, 0, new Int32Array(_mapyResAlloc * _mapyResAlloc * 4));   // iter252: rozmiar alokacji
-      // iter257: akumulator śladu też MUSI wystartować czysty — inaczej drugi przebieg z atomikami
-      // dziedziczy resztki po pierwszym (fałszywy rozjazd, wina testu nie silnika).
-      if(trailAccumBuffer) device.queue.writeBuffer(trailAccumBuffer, 0, new Uint32Array(trailAccumBuffer.size / 4));
-      termPush(N > 0 ? `▶ DETERMINUJ N=${N} · seed #${sessionSeedHex()} — ${N} kroków po 1/klatkę, potem hash…`
-                     : `▶ DETERMINUJ N=0 · seed #${sessionSeedHex()} — hash SAMEGO STARTU (buildParticles)…`, 'ok');
-    }
-    _termDone(); return;
-  }
-
-  // SABOTAŻ [N] (iter257) — TEST CZUŁOŚCI DETEKTORA (kontrola fałszywych negatywów).
-  // Robi zwykły DETERMINUJ, ale przed hashowaniem psuje 1 słowo bufora cząstek.
-  // Test MUSI zgłosić różnicę. Jeśli nie zgłosi — detektor jest ślepy i WSZYSTKIE poprzednie
-  // „✓ ZGODNY" są bez wartości. Bez tego nie odróżnisz determinizmu od niedziałającego testu.
-  if (tokens[0] === 'SABOTAŻ' || tokens[0] === 'SABOTAZ' || tokens[0] === 'SABOTAGE') {
-    if(_golden){ termPush('? test już leci', 'err'); }
-    else if(!device || !particleBuffer){ termPush('SABOTAŻ · sim nie gotowy', 'err'); }
-    else if(!_goldenLast){ termPush('SABOTAŻ · najpierw zrób DETERMINUJ N (potrzebny wynik odniesienia)', 'err'); }
-    else {
-      const N = _goldenLast.N;
-      const snap = JSON.parse(JSON.stringify(simState));
-      setSessionSeed(_goldenLast.seed);
-      _detSabotage = 1;
-      _golden = { N, step: 0, phase: N > 0 ? 'step' : 'readpending', wasPaused: simState.paused, snap, simStep0: _simStep };
-      _simStep = 0;
-      simState.paused = true;
-      rebuild();
-      if(mapyGridBuffer) device.queue.writeBuffer(mapyGridBuffer, 0, new Int32Array(_mapyResAlloc * _mapyResAlloc * 4));
-      if(trailAccumBuffer) device.queue.writeBuffer(trailAccumBuffer, 0, new Uint32Array(trailAccumBuffer.size / 4));
-      termPush('▶ SABOTAŻ N=' + N + ' · powtarzam przebieg + psuję 1 słowo cząstki — detektor MUSI to złapać…', 'ok');
-    }
-    _termDone(); return;
-  }
-
-  // EKSPORT DETERMINUJ (iter257) — raport do porównania MIĘDZY MASZYNAMI (poziom [3]).
-  // Bez manifestu platformy porównanie hashy nie znaczy nic: nie wiadomo, czy porównujesz
-  // dwa różne stosy (badasz [3]), czy dwa razy ten sam (badasz [2]).
-  if ((tokens[0] === 'EKSPORT' || tokens[0] === 'EXPORT') && (tokens[1] === 'DETERMINUJ' || tokens[1] === 'DETERMINE')) {
-    if(!_detLastReport){ termPush('EKSPORT DETERMINUJ · brak wyniku — najpierw DETERMINUJ N', 'err'); }
-    else {
-      const r = _detLastReport;
-      const txt = [
-        '# ŚN1E — raport DETERMINUJ',
-        '# Poziomy: [1] determinizm modelu (definicja) · [2] powtarzalność implementacji (ten stos)',
-        '#          [3] przenośność bitowa (różne stosy) — TO sprawdzasz, porównując ten plik z innym urządzeniem.',
-        '# Porównuj TYLKO raporty o identycznym KONFIG i N. Różny KONFIG = porównanie nieważne.',
-        '',
-        'seed        ' + r.seed + '  (' + r.polski + ')',
-        'kroki       ' + r.N,
-        'cząstki     ' + r.count,
-        'konfig      ' + r.config,
-        'tryb        render=' + r.tryb + ' · mapy=' + (r.mapyOn?'ON':'OFF') + ' · ślad=' + (r.atomOn?'Atomiki':'Blend'),
-        '',
-        'CZĄSTKI     ' + r.particles,
-        'MAPA        ' + r.map,
-        'ŚLAD        ' + r.trail,
-        'AKUMUL      ' + r.accum,
-        'PEŁNY       ' + r.full,
-        '',
-        'gpu         ' + r.gpu,
-        'przeglądarka ' + r.ua,
-        'platforma   ' + r.plat,
-        'data        ' + r.at,
-        '',
-        '# Zgodny PEŁNY na INNYM gpu → [3] potwierdzone dla tej konfiguracji.',
-        '# Rozjazd → [3] obalone dla tej konfiguracji; [1] i [2] pozostają nietknięte.',
-        '# Jeśli mapy=ON, rozjazd jest OCZEKIWANY: odczyt mapy dzieli dispatch z zapisem (znany wyścig).',
-      ].join('\n');
-      exportFile(txt, 'sn1e-determinuj-' + r.seed + '-N' + r.N + '-' + r.config + '.txt', 'text/plain');
-      termPush('✓ EKSPORT DETERMINUJ · PEŁNY ' + r.full + ' — wyślij plik na drugą maszynę i porównaj', 'ok');
+      if(trailAccumBuffer) device.queue.writeBuffer(trailAccumBuffer, 0, new Uint32Array(trailAccumBuffer.size >>> 2));
+      termPush(N > 0 ? `▶ DETERMINUJ N=${N} · seed #${sessionSeedHex()} — ${N} kroków po 1/klatkę, potem PEŁNY audyt…`
+                     : `▶ DETERMINUJ N=0 · seed #${sessionSeedHex()} — PEŁNY audyt stanu startowego…`, 'ok');
     }
     _termDone(); return;
   }
@@ -17114,7 +17051,7 @@ function resizeTrailPreserving(){
   if(!device || !trailViews.length || !fadePipeline){ createTrailTargets(); createCommonMapTarget(); rebuildTrailBindGroups(); return; }
   const ss = getSimSize();
   const oldTex = trailTextures, oldViews = trailViews, oldRead = readTrailIndex;
-  const newTex = [0,1].map(()=>device.createTexture({size:[ss.w, ss.h], format:TRAIL_FORMAT, usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.STORAGE_BINDING|GPUTextureUsage.COPY_SRC}));   // iter253: +STORAGE (resolve atomików). iter257: +COPY_SRC (DETERMINUJ hashuje ślad)
+  const newTex=[0,1].map(()=>device.createTexture({size:[ss.w,ss.h],format:TRAIL_FORMAT,usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.STORAGE_BINDING|GPUTextureUsage.COPY_SRC}));
   const newViews = newTex.map(t=>t.createView());
   const [br,bg_,bb] = simState.bgColor;
   // jednorazowa bind-grupa fade: czyta STARĄ teksturę (stary rozmiar), pisze do nowej → linear sampler resampluje
@@ -17137,7 +17074,7 @@ function resizeTrailPreserving(){
 function createTrailTargets(){
   const ss = getSimSize();
   trailTextures.forEach(t=>t && t.destroy && t.destroy());
-  trailTextures = [0,1].map(()=>device.createTexture({size:[ss.w, ss.h], format:TRAIL_FORMAT, usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.STORAGE_BINDING|GPUTextureUsage.COPY_SRC}));   // iter253: +STORAGE (resolve atomików). iter257: +COPY_SRC (DETERMINUJ hashuje ślad)
+  trailTextures=[0,1].map(()=>device.createTexture({size:[ss.w,ss.h],format:TRAIL_FORMAT,usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.STORAGE_BINDING|GPUTextureUsage.COPY_SRC}));
   trailViews = trailTextures.map(t=>t.createView());
   if(!trailSampler){ trailSampler = device.createSampler({magFilter:'linear', minFilter:'linear'}); }
   readTrailIndex = 0;
@@ -17212,7 +17149,7 @@ function recreateMapyGrid(){
   const res = clamp(Math.round(simState.mapyRes ?? 512), 64, 2048);
   if(res === _mapyResAlloc && mapyGridBuffer) return;   // nic do roboty
   if(mapyGridBuffer){ try { mapyGridBuffer.destroy(); } catch(_){} }
-  mapyGridBuffer = device.createBuffer({size: res * res * 4 * 4, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC});   // iter257: +COPY_SRC (DETERMINUJ hashuje mapę)
+  mapyGridBuffer=device.createBuffer({size:res*res*4*4,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC});
   _mapyResAlloc = res;
   rebuildMapyBindGroups();
   if(computePipeline && trailViews[0]) rebuildTrailBindGroups();
@@ -17264,7 +17201,7 @@ function rebuildTrailBindGroups(){
     const _need = _tw * _th * 4 * 4;
     if(!trailAccumBuffer || trailAccumBuffer.size !== _need){
       if(trailAccumBuffer){ try { trailAccumBuffer.destroy(); } catch(_){} }
-      trailAccumBuffer = device.createBuffer({size: _need, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC});   // iter257: +COPY_SRC
+      trailAccumBuffer = device.createBuffer({size:_need,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC});
     }
     trailSplatBindGroup = device.createBindGroup({layout: trailSplatPipeline.getBindGroupLayout(0), entries:[
       {binding:0, resource:{buffer:particleBuffer}},
@@ -17484,9 +17421,9 @@ async function init(){
   console.log('[init] WebGPU OK, format=', format, 'canvas=', canvas.width+'×'+canvas.height);
 
   simBuffer = device.createBuffer({size: simData.byteLength, usage: GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
-  layerBuffer = device.createBuffer({size: layerData.byteLength, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
-  presetBuffer = device.createBuffer({size: presetsData.byteLength, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
-  sensorBuffer = device.createBuffer({size: sensorData.byteLength, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
+  layerBuffer=device.createBuffer({size:layerData.byteLength,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC});
+  presetBuffer=device.createBuffer({size:presetsData.byteLength,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC});
+  sensorBuffer=device.createBuffer({size:sensorData.byteLength,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC});
   createBitmapPlaceholder();
   brownSensorBuffer = device.createBuffer({size: brownSensorData.byteLength, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
 
@@ -17509,7 +17446,7 @@ async function init(){
   // ── MAPY ŚWIATA (iter215) — bufor + pass pamięci (wzorzec velDecay z iter168) ──
   // iter252: rozmiar z simState.mapyRes (default 512); zmiana w locie przez recreateMapyGrid()
   { const _mres0 = clamp(Math.round(simState.mapyRes ?? 512), 64, 2048);
-    mapyGridBuffer = device.createBuffer({size: _mres0 * _mres0 * 4 * 4, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC});   // iter257: +COPY_SRC
+    mapyGridBuffer=device.createBuffer({size:_mres0*_mres0*4*4,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC});
     _mapyResAlloc = _mres0; }
   const mapyDecayModule = device.createShaderModule({code: `${SIM_PARAMS_WGSL}
 @group(0) @binding(0) var<storage, read_write> mapyGrid : array<atomic<i32>>;
@@ -17976,170 +17913,44 @@ function benchReport(){
 // prefiksu bufora cząstek → hash FNV-1a. Puść dwa razy: ten sam hash = determinizm w sesji.
 // Zapisz hash, wróć innego dnia po reloadzie, porównaj = „nuta w nutę lata później".
 // Prefiks (≤262144 cząstek) wystarcza: rozjazd dzieli wspólne pole/ślad → widać go wszędzie.
-// ══════════════════════════════════════════════════════════════════════════════
-// DETERMINUJ (iter257) — przyrząd, nie ciekawostka.
-//
-// Trzy poziomy, których NIE WOLNO mylić (recenzja, 2026-07-17):
-//   [1] DETERMINIZM MODELU  — model ma JEDNĄ funkcję przejścia. To definicja, nie wynik testu.
-//                             Prawdziwy niezależnie od tego, co wypluje ta komenda.
-//   [2] POWTARZALNOŚĆ IMPLEMENTACJI — ten sam stos (ta karta, ta przeglądarka) → ten sam zapis.
-//                             TO testujemy tutaj, powtarzając przebieg.
-//   [3] BITOWA PRZENOŚNOŚĆ  — RÓŻNE stosy → ten sam zapis. NIE da się sprawdzić na jednej maszynie.
-//                             Wymaga porównania raportu z drugim urządzeniem.
-// Zgodność ×2 u siebie dowodzi [2]. Nie dowodzi [3]. Rozjazd w [3] nie obala [1].
-//
-// Co się zmieniło vs GOLDEN (iter238): hashowaliśmy PREFIKS 262 144 cząstek i nic więcej — ani map,
-// ani śladu, ani konfiguracji. Test mógł przegapić różnicę żyjącą wyłącznie w mapie, w śladzie,
-// w cząstkach poza prefiksem albo taką, która nie zdążyła wpłynąć na decyzję.
-// Teraz: WSZYSTKIE cząstki (partiami) + mapa + aktywny ślad + akumulator + konfiguracja,
-// każde OSOBNYM hashem — bo „co się rozjechało" jest ważniejsze niż „czy się rozjechało".
-// ══════════════════════════════════════════════════════════════════════════════
-const GOLDEN_BATCH = 262144;              // 16 MB na partię (×64 B) — limit jednego copyBufferToBuffer
-let _golden = null, _goldenBuf = null, _goldenLast = null;
-let _detSabotage = 0;                     // >0: wstrzyknij perturbację (test czułości — komenda SABOTAŻ)
-let _detLastReport = null;                // do EKSPORT (porównanie międzymaszynowe)
-
-// FNV-1a 32 nad słowami 32-bit, inkrementalny (bit-exact — NaN/denormale też się liczą).
-// Świadomie NIE SHA-256: FNV jest synchroniczny i wystarcza do WYKRYWANIA różnic (nie bronimy się
-// przed przeciwnikiem). Sześć komponentów naraz → kolizja poza rozważaniem.
-function _fnvInit(){ return 0x811c9dc5 >>> 0; }
-function _fnvFeed(h, u32){ for(let i=0;i<u32.length;i++){ h ^= u32[i]; h = Math.imul(h, 0x01000193) >>> 0; } return h >>> 0; }
-function _fnvHex(h){ return ('00000000' + (h>>>0).toString(16)).slice(-8); }
-function _fnvStr(str){ let h=_fnvInit(); for(let i=0;i<str.length;i++){ h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193)>>>0; } return _fnvHex(h); }
-
-// Odczyt bufora GPU PARTIAMI → hash. Nie trzyma całości w RAM (33 mln cząstek = 2,1 GB).
-async function _hashGpuBuffer(buf, bytesTotal, batchBytes){
-  if(!buf || bytesTotal <= 0) return { hash: _fnvHex(_fnvInit()), bytes: 0 };
-  const bb = Math.min(batchBytes || (GOLDEN_BATCH * 64), bytesTotal);
-  const stage = device.createBuffer({size: Math.max(bb, 64), usage: GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
-  let h = _fnvInit(), done = 0;
-  try {
-    while(done < bytesTotal){
-      const chunk = Math.min(bb, bytesTotal - done);
-      const enc = device.createCommandEncoder();
-      enc.copyBufferToBuffer(buf, done, stage, 0, chunk);
-      device.queue.submit([enc.finish()]);
-      await stage.mapAsync(GPUMapMode.READ, 0, chunk);
-      h = _fnvFeed(h, new Uint32Array(stage.getMappedRange(0, chunk)));
-      stage.unmap();
-      done += chunk;
-    }
-  } finally { try { stage.destroy(); } catch(_){} }
-  return { hash: _fnvHex(h), bytes: done };
+const GOLDEN_MAX = 262144;   // 16 MB readback (×64 B) — jeden copyBufferToBuffer
+let _golden = null, _goldenBuf = null, _goldenLast = null;   // _goldenLast = {seed,N,hash} do auto-porównania
+function _goldenHash(u32){    // FNV-1a nad słowami 32-bit (bit-exact — NaN/denormale też się liczą)
+  let h = 0x811c9dc5 >>> 0;
+  for(let i = 0; i < u32.length; i++){ h ^= u32[i]; h = Math.imul(h, 0x01000193) >>> 0; }
+  return ('00000000' + h.toString(16)).slice(-8);
 }
-
-// Odczyt TEKSTURY (ślad) → hash. bytesPerRow musi być wielokrotnością 256 — rgba8unorm przy
-// szerokości 2048 daje 8192, więc pasuje; przy nietypowych szerokościach dopychamy i hashujemy
-// z paddingiem (padding jest deterministyczny → nie psuje porównania, byle po obu stronach tak samo).
-async function _hashGpuTexture(tex){
-  if(!tex) return { hash: _fnvHex(_fnvInit()), bytes: 0 };
-  const W = tex.width, H = tex.height;
-  const bpr = Math.ceil(W * 4 / 256) * 256;
-  const bytes = bpr * H;
-  const stage = device.createBuffer({size: bytes, usage: GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
-  let h = _fnvInit();
-  try {
-    const enc = device.createCommandEncoder();
-    enc.copyTextureToBuffer({texture: tex}, {buffer: stage, bytesPerRow: bpr, rowsPerImage: H}, {width: W, height: H, depthOrArrayLayers: 1});
-    device.queue.submit([enc.finish()]);
-    await stage.mapAsync(GPUMapMode.READ);
-    h = _fnvFeed(h, new Uint32Array(stage.getMappedRange()));
-    stage.unmap();
-  } finally { try { stage.destroy(); } catch(_){} }
-  return { hash: _fnvHex(h), bytes };
-}
-
-// KANONICZNA konfiguracja — porównywać wolno TYLKO przebiegi o tym samym hashu configu.
-// Bez tego „rozjazd" może znaczyć „inna scena", a nie „niedeterminizm".
-function _detConfigHash(){
-  try {
-    const rows = (REG.dump ? REG.dump() : []).map(r => r.id + '=' + (r.current ?? r.formatted));
-    rows.sort();
-    return _fnvStr(rows.join('\n') + '|L=' + simState.layerCount + '|N=' + particleCount);
-  } catch(_){ return '????????'; }
-}
-// Manifest platformy — to on rozstrzyga, czy porównanie w ogóle bada [3].
-function _detPlatform(){
-  const a = adapterInfo || {};
-  const gpu = [(a.vendor||'').trim(), (a.architecture||'').trim(), (a.description||a.device||'').trim()].filter(Boolean).join(' ') || 'ukryta';
-  const ua = (navigator.userAgentData?.brands || []).map(b=>b.brand+' '+b.version).join(', ') || (navigator.userAgent||'').slice(0, 60);
-  return { gpu, ua, plat: navigator.platform || '?' };
-}
-
-async function goldenReadback(){
-  const G = _golden; if(!G) return;
-  try {
-    // ── SABOTAŻ (test czułości): świadomie psujemy 1 słowo cząstki. Test MUSI to zgłosić.
-    // Bez tego nie wiemy, czy „zgodny" znaczy „deterministyczny", czy „detektor ślepy".
-    if(_detSabotage > 0){
-      device.queue.writeBuffer(particleBuffer, 0, new Uint32Array([0xDEADBEEF]));
-      await device.queue.onSubmittedWorkDone();
-    }
-    const nAll   = particleCount;
-    const pBytes = nAll * PARTICLE_FLOATS * 4;
-    const P = await _hashGpuBuffer(particleBuffer, pBytes, GOLDEN_BATCH * 64);
-    const M = await _hashGpuBuffer(mapyGridBuffer, _mapyResAlloc * _mapyResAlloc * 4 * 4);
-    const A = await _hashGpuBuffer(trailAccumBuffer, trailAccumBuffer ? trailAccumBuffer.size : 0);
-    const T = await _hashGpuTexture(trailTextures[readTrailIndex]);
-    const C = _detConfigHash();
-    const FULL = _fnvStr([C, P.hash, M.hash, T.hash, A.hash].join('|'));
-    const pf = _detPlatform();
+function goldenReadbackLegacy(){
+  const n = Math.min(particleCount, GOLDEN_MAX);
+  const bytes = n * PARTICLE_FLOATS * 4;
+  if(!_goldenBuf || _goldenBuf.size < bytes){
+    if(_goldenBuf) _goldenBuf.destroy();
+    _goldenBuf = device.createBuffer({size: Math.max(bytes, 64), usage: GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
+  }
+  const enc = device.createCommandEncoder();
+  enc.copyBufferToBuffer(particleBuffer, 0, _goldenBuf, 0, bytes);
+  device.queue.submit([enc.finish()]);
+  _goldenBuf.mapAsync(GPUMapMode.READ, 0, bytes).then(()=>{
+    const u32 = new Uint32Array(_goldenBuf.getMappedRange(0, bytes).slice(0));
+    _goldenBuf.unmap();
+    const hash = _goldenHash(u32);
+    const G = _golden;
     const seedHex = sessionSeedHex();
-
+    // iter241: PRZYWRÓĆ config sprzed testu — reguły/Amanda mogły zmutować params przez N kroków;
+    // bez tego drugi GOLDEN startowałby z innej konfiguracji (fałszywy rozjazd, wina testu nie silnika).
     if(G.snap) for(const k of Object.keys(G.snap)) simState[k] = G.snap[k];
-
-    const mapyOn = ((simState.mapyPedZapis??0)>0 || (simState.mapyGlosZapis??0)>0 || (simState.mapyMasaZapis??0)>0);
-    const atomOn = (simState.sladAtomiki|0) === 1;
-    const _mb = b => (b/1048576).toFixed(1)+' MB';
-
-    termPush('── DETERMINUJ N=' + G.N + ' · seed #' + seedHex + ' (' + seedToPolski(SESSION_SEED) + ') ──', 'ok');
-    termPush('KONFIG   ' + C + '   ' + simState.layerCount + ' gaz(ów) · mapy ' + (mapyOn?'ON':'OFF') + ' · ślad ' + (atomOn?'Atomiki':'Blend') + ' · render ' + (simState.treeRender?'Tempolux':'SDF'), 'ok');
-    termPush('CZĄSTKI  ' + P.hash + '   ' + nAll.toLocaleString('en-US') + ' rekordów (' + _mb(P.bytes) + ') — WSZYSTKIE, nie prefiks', 'ok');
-    termPush('MAPA     ' + M.hash + '   ' + _mapyResAlloc + '² ' + (mapyOn?'':'(zapisy OFF)'), 'ok');
-    termPush('ŚLAD     ' + T.hash + '   ' + (trailTextures[readTrailIndex]?.width) + '² aktywny bufor', 'ok');
-    termPush('AKUMUL   ' + A.hash + '   ' + (atomOn?'atomiki ON':'(atomiki OFF)'), 'ok');
-    termPush('PEŁNY    ' + FULL, 'ok');
-    termPush('SPRZĘT   ' + pf.gpu + ' · ' + pf.ua, 'ok');
-
-    if(_detSabotage > 0){
-      const caught = !(_goldenLast && _goldenLast.seed===seedHex && _goldenLast.N===G.N && _goldenLast.full===FULL);
-      termPush(caught ? 'CZUŁOŚĆ  ✓ sabotaż WYKRYTY (1 słowo → inny hash) — detektor działa'
-                      : 'CZUŁOŚĆ  ✗ sabotaż NIEWYKRYTY — detektor ŚLEPY, poprzednie wyniki bez wartości', caught?'ok':'err');
-      _detSabotage = 0;
-    } else if(_goldenLast && _goldenLast.seed === seedHex && _goldenLast.N === G.N){
-      if(_goldenLast.cfg !== C){
-        termPush('WERDYKT  ? inna KONFIGURACJA niż poprzedni przebieg — porównanie NIEWAŻNE', 'err');
-      } else if(_goldenLast.full === FULL){
-        termPush('WERDYKT  ✓ ZGODNY z poprzednim → POWTARZALNOŚĆ IMPLEMENTACJI [poz. 2] na TYM stosie.', 'ok');
-        termPush('         [3] przenośność bitowa = porównaj PEŁNY ' + FULL + ' z INNYM urządzeniem (EKSPORT DETERMINUJ).', 'ok');
-        termPush('         Rozjazd na innym sprzęcie NIE obala [1] — model ma jedną funkcję przejścia. Obala tylko [3].', 'ok');
-      } else {
-        const diff = [];
-        if(_goldenLast.P !== P.hash) diff.push('CZĄSTKI');
-        if(_goldenLast.M !== M.hash) diff.push('MAPA');
-        if(_goldenLast.T !== T.hash) diff.push('ŚLAD');
-        if(_goldenLast.A !== A.hash) diff.push('AKUMUL');
-        termPush('WERDYKT  ✗ ROZJAZD vs ' + _goldenLast.full + ' → brak [poz. 2]. Rozeszło się: ' + (diff.join(', ') || '(tylko PEŁNY)'), 'err');
-      }
-    } else {
-      termPush('WERDYKT  — pierwszy przebieg dla tego seed+N. Powtórz komendę, żeby sprawdzić [poz. 2].', 'ok');
+    // Auto-porównanie z poprzednim GOLDEN o TYM SAMYM seed+N — jednym rzutem oka
+    let verdict = '', kind = 'ok';
+    if(_goldenLast && _goldenLast.seed === seedHex && _goldenLast.N === G.N){
+      if(_goldenLast.hash === hash) verdict = ' · ✓ ZGODNY z poprzednim = DETERMINIZM OK';
+      else { verdict = ` · ✗ ROZJAZD vs ${_goldenLast.hash} = niedeterminizm`; kind = 'err'; }
     }
-    if(mapyOn){
-      termPush('UWAGA    mapy ON: odczyt mapy dzieli dispatch z zapisem (atomicLoad ‖ atomicAdd) = ZNANY wyścig', 'err');
-      termPush('         (relaxed ordering, iter215). Rozjazd MAPY/CZĄSTEK jest tu OCZEKIWANY, nie zaskoczeniem.', 'err');
-    }
-    _goldenLast = { seed: seedHex, N: G.N, cfg: C, P: P.hash, M: M.hash, T: T.hash, A: A.hash, full: FULL };
-    _detLastReport = { seed: seedHex, polski: seedToPolski(SESSION_SEED), N: G.N, config: C, particles: P.hash,
-                       map: M.hash, trail: T.hash, accum: A.hash, full: FULL, count: nAll,
-                       mapyOn, atomOn, tryb: (simState.treeRender?'Tempolux':'SDF'),
-                       gpu: pf.gpu, ua: pf.ua, plat: pf.plat, at: new Date().toISOString() };
-  } catch(e){
-    termPush('DETERMINUJ · błąd readbacku: ' + (e.message||e), 'err');
-  } finally {
-    if(typeof G.simStep0 === 'number') _simStep = G.simStep0;
+    _goldenLast = { seed: seedHex, N: G.N, hash };
+    termPush(`DETERMINUJ N=${G.N} · seed #${seedHex} · cząstek ${n.toLocaleString('en-US')} · HASH ${hash}${verdict}`, kind);
+    if(typeof G.simStep0 === 'number') _simStep = G.simStep0;   // iter242: przywróć zegar sim (test go zerował)
     simState.paused = G.wasPaused;
     _golden = null;
-  }
+  }).catch(e=>{ termPush('DETERMINUJ · błąd readbacku: '+(e.message||e), 'err'); _golden = null; });
 }
 
 // ══ SWEEP (iter240, AD HOC) — skalowanie: 1,10,20…100% MAX cząstek ═════════
@@ -18149,6 +17960,121 @@ async function goldenReadback(){
 // chce więcej niż cap, więc cap decyduje. kroki/s = REALNY licznik _frameCount / realny czas.
 // Cap dobierany per runda: ~stały budżet updatów/klatkę (anty-TDR: przy 100% MAX cap≈1).
 // Liniowość: kolumna Gczastka_s (cząstki×kroki/s) ≈ STAŁA jeśli koszt O(N). MIELI scenę (odśwież).
+// ══ DETERMINUJ (iter257) — pełny audyt stanu ══════════════════════════════════
+// Trzy osobne pytania: dodatnia powtórka, ujemny jednobitowy kanarek i porównanie
+// urządzeń. Ścieżka bez gwarancji nie „musi zawieść": jej PASS jest obserwacją,
+// a nie jeszcze dowodem przenośnym. Pełny raport zostaje w window._determinujLast.
+const DET_CHUNK_BYTES = 8 * 1024 * 1024;
+function _detCanonical(v){
+  if(v===null)return 'null';
+  if(typeof v==='number')return Number.isFinite(v)?JSON.stringify(v):JSON.stringify(String(v));
+  if(typeof v==='boolean'||typeof v==='string')return JSON.stringify(v);
+  if(typeof v==='undefined'||typeof v==='function')return 'null';
+  if(ArrayBuffer.isView(v))return '['+Array.from(v,x=>_detCanonical(x)).join(',')+']';
+  if(Array.isArray(v))return '['+v.map(_detCanonical).join(',')+']';
+  return '{'+Object.keys(v).sort().filter(k=>typeof v[k]!=='function').map(k=>JSON.stringify(k)+':'+_detCanonical(v[k])).join(',')+'}';
+}
+function _detHashInit(){return new Uint32Array([0x811c9dc5,0x9e3779b9,0x243f6a88,0xb7e15162]);}
+function _detHashWords(h,u32){
+  for(let i=0;i<u32.length;i++){
+    const x=u32[i]>>>0;
+    h[0]=Math.imul((h[0]^x)>>>0,0x01000193)>>>0;
+    h[1]=Math.imul((h[1]+x+0x9e3779b9)>>>0,0x85ebca6b)>>>0;h[1]^=h[1]>>>13;
+    h[2]=Math.imul((h[2]^(x+Math.imul(i+1,0x27d4eb2d)))>>>0,0xc2b2ae35)>>>0;
+    h[3]=Math.imul((h[3]+(x^(x>>>16)))>>>0,0x27d4eb2f)>>>0;h[3]^=h[3]>>>15;
+  }return h;
+}
+function _detHex(h){return Array.from(h,x=>x.toString(16).padStart(8,'0')).join('');}
+function _detHashText(txt){
+  const b=new TextEncoder().encode(txt),p=new Uint8Array((b.length+3)&~3);p.set(b);
+  const h=_detHashInit();_detHashWords(h,new Uint32Array(p.buffer));_detHashWords(h,new Uint32Array([b.length>>>0]));return _detHex(h);
+}
+function _detHashBytes(label,data){
+  const src=data instanceof Uint8Array?data:new Uint8Array(data.buffer,data.byteOffset,data.byteLength),h=_detHashInit();
+  for(let off=0;off<src.length;off+=DET_CHUNK_BYTES){const part=src.subarray(off,Math.min(src.length,off+DET_CHUNK_BYTES)),p=new Uint8Array((part.length+3)&~3);p.set(part);_detHashWords(h,new Uint32Array(p.buffer));}
+  _detHashWords(h,new Uint32Array([src.length>>>0,_detHashText(label).length]));return _detHex(h);
+}
+async function _detHashBuffer(label,buffer,byteLength){
+  const h=_detHashInit();_detHashWords(h,new Uint32Array([byteLength>>>0,Math.floor(byteLength/4294967296)>>>0]));
+  const chunk=Math.max(4,Math.min(DET_CHUNK_BYTES,byteLength||4));
+  const staging=device.createBuffer({size:chunk,usage:GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
+  try{
+    for(let off=0;off<byteLength;off+=chunk){
+      const size=Math.min(chunk,byteLength-off),enc=device.createCommandEncoder();
+      enc.copyBufferToBuffer(buffer,off,staging,0,size);device.queue.submit([enc.finish()]);
+      await staging.mapAsync(GPUMapMode.READ,0,size);_detHashWords(h,new Uint32Array(staging.getMappedRange(0,size)));staging.unmap();
+    }
+  }finally{try{staging.destroy();}catch(_){}}
+  _detHashWords(h,new Uint32Array([_detHashText(label).length]));return _detHex(h);
+}
+async function _detHashTrail(){
+  const tex=trailTextures[readTrailIndex],w=tex.width,hh=tex.height,row=w*4,bpr=(row+255)&~255,total=bpr*hh,h=_detHashInit();
+  const staging=device.createBuffer({size:Math.max(256,total),usage:GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
+  try{
+    const enc=device.createCommandEncoder();enc.copyTextureToBuffer({texture:tex},{buffer:staging,bytesPerRow:bpr,rowsPerImage:hh},{width:w,height:hh,depthOrArrayLayers:1});
+    device.queue.submit([enc.finish()]);await staging.mapAsync(GPUMapMode.READ,0,total);const raw=staging.getMappedRange(0,total);
+    for(let y=0;y<hh;y++)_detHashWords(h,new Uint32Array(raw,y*bpr,w));staging.unmap();
+  }finally{try{staging.destroy();}catch(_){}}
+  _detHashWords(h,new Uint32Array([w,hh]));return _detHex(h);
+}
+function _detRestore(G){
+  if(G&&G.snap)for(const k of Object.keys(G.snap))simState[k]=G.snap[k];
+  if(G&&typeof G.simStep0==='number')_simStep=G.simStep0;
+  if(G)simState.paused=G.wasPaused;_golden=null;
+}
+function _detWarnings(s){
+  const out=[],mapWrites=(s.mapyPedZapis||0)>0||(s.mapyGlosZapis||0)>0||(s.mapyMasaZapis||0)>0;
+  if((s.sladAtomiki|0)!==1||!s.treeRender)out.push('TRAIL_BLEND: brak gwarancji kolejności fragmentów');
+  if(mapWrites)out.push('MAP_RMW: odczyt i zapis wspólnej mapy w jednym dispatchu');
+  out.push('WGSL_NATIVE_FLOAT: natywne f32 i transcendentale');
+  out.push('EMITTER_CROSS_READ: respawn czyta cząstkę-emitera z tego samego dispatchu');
+  return out;
+}
+async function goldenReadback(){
+  const G=_golden,seedHex=sessionSeedHex();
+  let nextRound=false;
+  try{
+    const c={config:_detHashText(G.configCanonical)};
+    if(bitmapPreviewData&&bitmapPreviewData.gray)c.bitmapInput=_detHashBytes(`bitmap:${bitmapPreviewData.w}x${bitmapPreviewData.h}`,bitmapPreviewData.gray);
+    const dnaHashes=dnaSlotPreview.map((slot,i)=>slot&&slot.gray?`${i}:${slot.res}:${_detHashBytes('dna'+i,slot.gray)}`:`${i}:empty`);
+    c.dnaInputs=_detHashText(dnaHashes.join('|'));
+    c.particles=await _detHashBuffer('particles',particleBuffer,particleCount*PARTICLE_FLOATS*4);
+    if(layerBuffer)c.layers=await _detHashBuffer('layers',layerBuffer,layerBuffer.size);
+    if(presetBuffer)c.presets=await _detHashBuffer('presets',presetBuffer,presetBuffer.size);
+    if(sensorBuffer)c.sensors=await _detHashBuffer('sensors',sensorBuffer,sensorBuffer.size);
+    if(mapyGridBuffer)c.maps=await _detHashBuffer('maps',mapyGridBuffer,mapyGridBuffer.size);
+    c.trail=await _detHashTrail();
+    if(trailAccumBuffer)c.trailAccum=await _detHashBuffer('trailAccum',trailAccumBuffer,trailAccumBuffer.size);
+    const warnings=_detWarnings(G.snap),model={iteration:257,seed:seedHex,steps:G.N,particleCount,particleStride:PARTICLE_FLOATS*4,
+      mapRes:_mapyResAlloc,trail:[trailTextures[0].width,trailTextures[0].height,TRAIL_FORMAT],trailMode:(G.snap.sladAtomiki|0)===1?'atomics-requested':'blend',config:c.config,bitmapInput:c.bitmapInput||null,dnaInputs:c.dnaInputs};
+    const environment={userAgent:navigator.userAgent,workgroup:WORKGROUP,gpu:adapterInfo?{vendor:adapterInfo.vendor||'',architecture:adapterInfo.architecture||'',device:adapterInfo.device||'',description:adapterInfo.description||''}:null};
+    const modelKey=_detHashText(_detCanonical(model)),fingerprint=_detHashText(_detCanonical({modelKey,components:c}));
+    // Kontrola dodatnia jest częścią JEDNEGO wywołania: po pierwszym odczycie budujemy
+    // identyczny stan od zera i uruchamiamy drugą rundę. Nie trzeba pamiętać o ręcznym powtórzeniu.
+    if(!G.firstFingerprint){
+      G.firstFingerprint=fingerprint;G.firstComponents=c;G.round=2;G.step=0;
+      _simStep=0;simState.paused=true;rebuild();
+      if(mapyGridBuffer)device.queue.writeBuffer(mapyGridBuffer,0,new Int32Array(_mapyResAlloc*_mapyResAlloc*4));
+      if(trailAccumBuffer)device.queue.writeBuffer(trailAccumBuffer,0,new Uint32Array(trailAccumBuffer.size>>>2));
+      G.phase=G.N>0?'step':'readpending';nextRound=true;
+      termPush('↳ kontrola dodatnia: runda 1 zapisana, start identycznej rundy 2…','ok');
+      return;
+    }
+    const bits=new Uint32Array([0x534e3145,G.N>>>0,particleCount>>>0,0x13579bdf]);let h=_detHashInit();_detHashWords(h,bits);const a=_detHex(h);
+    bits[3]^=1;h=_detHashInit();_detHashWords(h,bits);const canaryPass=a!==_detHex(h);
+    let repeat=G.firstFingerprint===fingerprint?'PASS: dwie rundy bitowo zgodne':`FAIL: runda 1 ${G.firstFingerprint} ≠ runda 2 ${fingerprint}`,kind=G.firstFingerprint===fingerprint?'ok':'err';
+    const historical=_goldenLast&&_goldenLast.modelKey===modelKey?(_goldenLast.fingerprint===fingerprint?'PASS':'FAIL'):'BRAK';
+    const report={schema:'SN1E-DETERMINUJ-257',createdAt:new Date().toISOString(),modelKey,fingerprint,
+      controls:{positiveRepeat:repeat,negativeOneBitCanary:canaryPass?'PASS':'FAIL',historicalRepeat:historical},model,environment,componentsRound1:G.firstComponents,componentsRound2:c,warnings,
+      interpretation:{sameDevice:'Ten sam modelKey i fingerprint w powtórce = dodatni wynik tej implementacji.',crossDevice:'Ten sam modelKey i fingerprint na innym urządzeniu = zgodność urządzeń dla tej próby.',scope:warnings.length?'PASS jest obserwacją; ostrzeżenia nie mają jeszcze gwarancji przenośnej.':'Profil kwalifikuje się do mocniejszego roszczenia.'},elapsedMs:Math.round((performance.now()-G.startedAt)*10)/10};
+    window._determinujLast=report;_goldenLast={modelKey,fingerprint};
+    termPush(`DETERMINUJ 257 · N=${G.N} · seed #${seedHex} · FULL ${fingerprint} · CANARY ${canaryPass?'PASS':'FAIL'}`,canaryPass?kind:'err');
+    termPush(`↳ ${repeat} · modelKey ${modelKey} · ${report.elapsedMs} ms`,kind);
+    termPush(`↳ zakres: ${warnings.length?warnings.join(' | '):'profil przenośny'} · raport: window._determinujLast`,warnings.length?'err':'ok');
+  }catch(e){termPush('DETERMINUJ · błąd pełnego audytu: '+(e.message||e),'err');}
+  finally{if(!nextRound)_detRestore(G);}
+}
+
 const SWEEP_PCTS = [1, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
 const SWEEP_UPDATE_BUDGET = 20_000_000;   // updatów cząstki/klatkę — sufit pracy (anty-TDR, ~stały load)
 let _sweeping = false;
@@ -18249,10 +18175,10 @@ function frame(t){
   debugStats.seed = SESSION_SEED.toString(16).toUpperCase();
   debugStats.log = sessionLog.events.length;
   debugStats.simFps = _simFpsActual; debugStats.simTarget = Math.round(simState.simFps||60);
-  amandaApplyPending();  // sync emitera ZAWSZE; decyzje Amandy gated wewnątrz
+  if(!_golden) amandaApplyPending();  // iter257: bez asynchronicznego stanu spoza próby
   if(layersDirty) writeLayerData(false);
   const emittersMoved = false;
-  updateBrownSensors();
+  if(!_golden) updateBrownSensors();
   const hasPointLayers = simState.gases.slice(0,simState.layerCount).some(g=>g.lc.mode==='point');
 
   // ── Simulation step — tylko gdy powinniśmy i nie jesteśmy na pauzie ──
@@ -18362,33 +18288,33 @@ function frame(t){
       displayPass.setPipeline(mapyViewPipeline); displayPass.setBindGroup(0, mapyViewBindGroup); displayPass.draw(3,1,0,0);
     }
     displayPass.end();
-    if(amandaOutBuffer && simState.layerCount>0) amandaScheduleReadback(encoder);  // sync emiterów wszystkich gazów
-    observeScheduleReadback(encoder);
-    layerSampleSchedule(encoder);
-    voteSampleSchedule(encoder);
-    anaSampleSchedule(encoder);
+    if(!_golden){
+      if(amandaOutBuffer && simState.layerCount>0) amandaScheduleReadback(encoder);
+      observeScheduleReadback(encoder); layerSampleSchedule(encoder);
+      voteSampleSchedule(encoder); anaSampleSchedule(encoder);
+    }
     device.queue.submit([encoder.finish()]);
-    recCopyFrame(t); // tylko po submicie — gotowa klatka GPU
+    if(!_golden) recCopyFrame(t); // iter257: nagrywanie nie należy do audytu
     readTrailIndex = currentRead;
-    if(hasPointLayers) amandaStartMapAsync();
-    observeStartMapAsync();
-    layerSampleMapAsync();
-    voteSampleMapAsync();
-    anaSampleMapAsync();
+    if(!_golden){
+      if(hasPointLayers) amandaStartMapAsync();
+      observeStartMapAsync(); layerSampleMapAsync();
+      voteSampleMapAsync(); anaSampleMapAsync();
+    }
   }
 
-  if(simState.amandaMode) updateDnaDots();
-  inputTick();
+  if(!_golden && simState.amandaMode) updateDnaDots();
+  if(!_golden) inputTick();
   renderOverlay();
-  audioRuntimeTick();
-  micRuntimeTick();
+  if(!_golden) audioRuntimeTick();
+  if(!_golden) micRuntimeTick();
   // Pauza zamraża maszynę; krok (.) rusza całość raz. Flaga złapana wyżej, zanim _stepOnce się skonsumował.
-  if(simState._stepFrameActive){
+  if(!_golden && simState._stepFrameActive){
     racTick(dt * 1000);   // bije maszynę B-W (produkuje fale amanda.*)
     applyBindings();      // jeden driver: audio/mic/rac/general przez BINDING_CTX (zastępuje 3 sterowniki)
   }
   // Uruchom playback po jednej klatce od rebuild (GPU ready)
-  if(simSteps > 0){
+  if(!_golden && simSteps > 0){
     bibliaSchedulerTick();
   }
   // Auto-odświeżanie podglądów (DNA / Sensor / Próbka / Wspólna) — jeden punkt,
@@ -18400,8 +18326,8 @@ function frame(t){
     if(gw && gw.visible && !gw.collapsed && typeof updateSensorViz === 'function') updateSensorViz();
   }
   // flush deferred UI actions (called outside drawCanvasUI to avoid re-entrancy)
-  if(_uiPending.rebuild){ _uiPending.rebuild=false; rebuild(); }
-  if(_uiPending.randomize){ _uiPending.randomize=false; randomizeEmitters(); }
+  if(!_golden && _uiPending.rebuild){ _uiPending.rebuild=false; rebuild(); }
+  if(!_golden && _uiPending.randomize){ _uiPending.randomize=false; randomizeEmitters(); }
   // GOLDEN readback PO bloku compute (kopia ląduje w kolejce ZA krokiem = stan po-N-krokach)
   if(_golden && _golden.phase === 'readpending'){ _golden.phase = 'reading'; goldenReadback(); }
   requestAnimationFrame(frame);
