@@ -4858,8 +4858,15 @@ const SHARED_WGSL = /* wgsl */`
 // z tego samego pliku). PCG to same +,*,>>,^ na u32 — bit-exact w każdej implementacji z definicji spec.
 // Wejście przez bitcast<u32>(f32): seed liczony z +,-,* (WGSL zaokrągla je dokładnie) → też bit-exact.
 // ⚠ Zmienia WARTOŚCI losowań → stare zapisy POLSKIHEX/Biblii odtworzą INNY (ale już deterministyczny) świat.
+// GLEBA (iter248): increment = 2823280361u = POLSKIHEX „PĄCZKULM" (rdzeń PĄCZKU — rytuał wersjonowania
+// tego silnika). To LEGALNE słowo-seed: polskiToSeed('PĄCZKULM')===2823280361, round-trip ✓, checksum ✓.
+// Ogon „LM" nie jest szumem — format POLSKIHEX z definicji rezerwuje końcówkę na sumę kontrolną,
+// każde słowo-seed taki ogon ma. Warunek PCG (increment NIEPARZYSTY = pełny okres) spełniony:
+// seed LSB siedzi na bicie 3 SIÓDMEJ litery → 7. litera ∈ {F,G,H,I,J,K,L,Ł}; tu L(14) ✓.
+// Mnożniki zostają KANONICZNE (747796405/277803737) — one niosą jakość statystyczną hasha,
+// increment jest wolny. iter247 = ten sam PCG ze stałą kanoniczną (wzorzec do bisectu).
 fn pcg(v:u32) -> u32 {
-  var s = v * 747796405u + 2891336453u;
+  var s = v * 747796405u + 2823280361u;
   let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
   return (w >> 22u) ^ w;
 }
