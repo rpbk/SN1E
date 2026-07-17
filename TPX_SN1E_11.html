@@ -1323,20 +1323,23 @@ function applyBindings(){
       dstSnap.set(id,{p,range,baseN:Number.isFinite(baseN)?baseN:0,raw,step:p.step});
     }
   }
-  // Faza 2: tylko przemienne dodawanie całkowitych delt / liczby triggerów.
+  // Faza 2 (iter261): przemienne dodawanie całkowitych delt ORAZ liczby głosów.
+  // Commit używa średniej delty. Algebraicznie to średnia propozycji, więc dwie
+  // więzi do jednego celu nie tworzą już oscylatora x[t+1]=p1+p2-x[t].
   const bank = new Map();
   for(const e of eligible){
     const srcN=srcSnap.get(e.w.src); if(!Number.isFinite(srcN)) continue;
     const proposed=clamp(srcN*clamp(e.w.gain??1,0,1)*e.sila,0,1);
     for(const id of _wiezExpandDst(e.w.dst,e.targetGas,lc)){
       const d=dstSnap.get(id); if(!d) continue;
-      let a=bank.get(id); if(!a){a={deltaQ:0,cycles:0};bank.set(id,a);}
+      let a=bank.get(id); if(!a){a={deltaQ:0,valueVotes:0,cycles:0};bank.set(id,a);}
       if(e.w.mode==='cycle'){
         if(srcN>(e.w.prog??0.35)&&Array.isArray(d.p.opts)&&d.p.opts.length)a.cycles++;
       }else if(_wiezTargetableValue(d.p)){
-        // Jedna więź zachowuje starą semantykę dokładnie: base + (proposed-base)=proposed.
-        // Wiele więzi sumuje swoje intencje; duplikat jest świadomie drugim głosem.
+        // Jedna więź: base+(proposed-base)/1 = proposed (stara semantyka).
+        // Wiele więzi: base+średnia(proposed-base) = średnia propozycji.
         a.deltaQ += Math.round((proposed-d.baseN)*BINDING_Q);
+        a.valueVotes++;
       }
     }
   }
@@ -1345,8 +1348,8 @@ function applyBindings(){
   for(const id of [...bank.keys()].sort()){
     const d=dstSnap.get(id),a=bank.get(id); if(!d) continue;
     if(a.cycles&&Array.isArray(d.p.opts)&&d.p.opts.length){d.p.set(((d.raw|0)+a.cycles)%d.p.opts.length);any=true;continue;}
-    if(a.deltaQ!==0){
-      const n=clamp(d.baseN+a.deltaQ/BINDING_Q,0,1);
+    if(a.valueVotes>0){
+      const n=clamp(d.baseN+a.deltaQ/(BINDING_Q*a.valueVotes),0,1);
       let v=d.range.mn+n*(d.range.mx-d.range.mn); if(d.step&&d.step>=1)v=Math.round(v);
       d.p.set(v);any=true;
     }
@@ -1357,7 +1360,7 @@ function applyBindings(){
 // (racApplyToSim USUNIĘTY iter144 — martwy kod, nigdy wołany; RAC idzie przez applyBindings/BINDING_CTX.rac)
 
 let device, context, format;
-let simBuffer, layerBuffer, particleBuffer, sensorBuffer, presetBuffer, brownSensorBuffer;
+let simBuffer, simMapBuffers=[null,null], layerBuffer, particleBuffer, sensorBuffer, presetBuffer, brownSensorBuffer;
 let goalPosBuffer, goalWeightBuffer;
 let ruleBuffer;   // MAX_LAYERS × RULES_PER_GAS × 8 floats (2× vec4f per rule)
 const goalPosData    = new Float32Array(MAX_GOALS * 4);
@@ -1788,7 +1791,7 @@ const TRAIL_FORMAT = 'rgba8unorm';
 // + Znoszenie per gaz (advekcja ciałem). Indeks po (x, y/A) — aspekt świata poprawny (≠168).
 const MAPY_GRID = 512;          // DEFAULT rozdzielczości map (iter252: realna = simState.mapyRes, bufor wymienialny)
 let _mapyResAlloc = 512;        // iter252: rozmiar FAKTYCZNEJ alokacji bufora (clear/dispatch muszą pasować do niej, nie do param)
-let mapyGridBuffers = [null,null], mapyGridBuffer = null, mapyReadIndex = 0;
+let mapyGridBuffer = null, mapyReadIndex = 0;
 let mapyDecayPipeline = null, mapyDecayBindGroups = [];
 // iter216: widok map (hotkey M): 0=Świat(normalny) 1=Pęd(HSV kierunku) 2=Masa(heat) 3=Głos(polaryzacja).
 // Stan debug-widoku — NIE param (nie wchodzi do POLSKIHEX/Biblii).
@@ -1831,7 +1834,7 @@ function togglePreviewWindow(prevId){
 let activeUiTouchPointers = new Set();
 let lastUiTouchTs = -1;
 
-const simData = new Float32Array(52);   // iter226: 52 floaty = 208B (13×16); MAPY 44-48 (pedZapis,glosZapis,pamiec,view,masaZapis) + 49-51 reserved; iter070: Antybabajaga 36-43
+const simData = new Float32Array(56);   // iter261: 56 floatów; 52=aktywny bank map, 53-55 padding vec4
 const LAYER_FLOATS = 60;  // iter215: +mapy vec4f (56-59: wagaPedu/wagaMasy/wagaGlosu/znoszenie); treeForm2 (52-55)
 const layerData = new Float32Array(MAX_LAYERS * LAYER_FLOATS);
 const presetsData = new Uint32Array(MAX_PRESETS * 4);
@@ -4835,11 +4838,16 @@ function writeSimData(dt=1/60){
   simData[49] = clamp(Math.round(simState.mapyGlebZapisu ?? 6), 0, 6);   // iter249: globalny sufit głębokości splatu (6=pełna forma gazu)
   simData[50] = _mapyResAlloc;    // iter252: rozdzielczość siatki map — ZAWSZE faktyczna alokacja bufora (nie param; rozjazd = OOB w shaderze), WGSL czyta z uniformu
   simData[51] = (simState.blendMode|0) % 3;   // iter253: lustro blendu dla resolve śladu ATOMIKI
+  simData[52] = mapyReadIndex;          // iter261: bank M[t] we wspólnym fizycznym buforze
+  simData[53] = simData[54] = simData[55] = 0;
   // update canvas bg
   const a = simState.bgAlpha ?? 1.0;
   cvWrap.style.background = a < 0.01 ? 'transparent'
     : `rgba(${Math.round(br*255)},${Math.round(bg*255)},${Math.round(bb*255)},${a})`;
   device.queue.writeBuffer(simBuffer, 0, simData);
+  // Dwa immutable dla command buffera warianty tego samego uniformu; dzięki temu kilka
+  // kroków w jednym submit nie widzi wyłącznie ostatniej wartości mapyReadBank.
+  for(let r=0;r<2;r++)if(simMapBuffers[r]){const d=new Float32Array(simData);d[52]=r;device.queue.writeBuffer(simMapBuffers[r],0,d);}
 }
 
 // ── Canonical SimParams WGSL struct — single source of truth ─────────────
@@ -4898,6 +4906,8 @@ struct SimParams {
   mapyGlebZapisu: f32,    // slot 49 — iter249: GLOBALNY sufit głębokości zapisu MAP (0-6; ścina per-gaz głębokość formy; 6=nie ścina)
   mapyRes      : f32,     // slot 50 — iter252: rozdzielczość siatki map (px boku; było sztywne MAPY_GRID=512)
   trailBlend   : f32,     // slot 51 — iter253: tryb blendu śladu dla resolve ATOMIKÓW (0=Alpha 1=Additive 2=Multiply; lustro simState.blendMode)
+  mapyReadBank : f32,     // slot 52 — iter261: 0/1, logiczny bank M[t] we wspólnym storage buffer
+  mapyPad      : vec3f,   // slots 53-55 — wyrównanie struktury
 };`;
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -5378,7 +5388,8 @@ fn mapySignal(spos:vec2f, dir:vec2f, layerIndex:u32) -> f32 {
   if(abs(mp.x) + abs(mp.y) + abs(mp.z) < 0.0001){ return 0.0; }
   let g  = u32(sim.mapyRes + 0.5);   // iter252: rozdzielczość z uniformu (była stała wpieczona)
   let c  = vec2u(clamp(vec2f(spos.x, spos.y / worldA()), vec2f(0.0), vec2f(0.99999)) * f32(g));
-  let i  = (c.y * g + c.x) * 4u;
+  let bankStride = g * g * 4u;
+  let i  = u32(sim.mapyReadBank + 0.5) * bankStride + (c.y * g + c.x) * 4u;
   let sx = f32(atomicLoad(&mapyGrid[i + 0u]));
   let sy = f32(atomicLoad(&mapyGrid[i + 1u]));
   let cn = f32(atomicLoad(&mapyGrid[i + 2u]));
@@ -5567,8 +5578,7 @@ struct SensorSample { dist:f32, angle:f32, maska:f32, nodeDepth:f32, };   // ite
 @group(0) @binding(3) var<storage, read> presets : array<PresetMeta>;
 @group(0) @binding(4) var<storage, read> sensorSamples : array<SensorSample>;
 @group(0) @binding(5) var trailTex : texture_2d<f32>;
-@group(0) @binding(6) var<storage, read_write> mapyGrid : array<atomic<i32>>;   // iter215 MAPY: 512²×4 (Σvx,Σvy,masa,Σgłos) fixed-point ×1024 (slot po Brownie, iter062)
-@group(0) @binding(7) var<storage, read_write> mapyGridWrite : array<atomic<i32>>; // iter260: wyłącznie M[t+1]
+@group(0) @binding(6) var<storage, read_write> mapyGrid : array<atomic<i32>>;   // iter261: oba logiczne banki M[t]/M[t+1] w jednym storage bindingu
 @group(0) @binding(8) var<storage, read> goalPos : array<vec4f>;        // MAX_GOALS × (x,y,_,_)
 @group(0) @binding(9) var<storage, read> goalWeights : array<f32>;      // MAX_GOALS × MAX_LAYERS
 @group(0) @binding(10) var<storage, read> rules : array<vec4f>;         // MAX_LAYERS × RULES_PER_GAS × 2 vec4f
@@ -5876,7 +5886,10 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
       let _mg = u32(sim.mapyRes + 0.5);   // iter252: rozdzielczość z uniformu
       let _mA = worldA();
       let _mc = vec2u(clamp(vec2f(p.pos.x, p.pos.y / _mA), vec2f(0.0), vec2f(0.99999)) * f32(_mg));
-      let _mi = (_mc.y * _mg + _mc.x) * 4u;
+      let _bankStride = _mg * _mg * 4u;
+      let _readBase = u32(sim.mapyReadBank + 0.5) * _bankStride;
+      let _writeBase = (1u - u32(sim.mapyReadBank + 0.5)) * _bankStride;
+      let _mi = _readBase + (_mc.y * _mg + _mc.x) * 4u;
       if(_mzn > 0.0001){
         let _sx = f32(atomicLoad(&mapyGrid[_mi + 0u]));
         let _sy = f32(atomicLoad(&mapyGrid[_mi + 1u]));
@@ -5916,14 +5929,14 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
             let _off = _tn.off;
             let _np = p.pos + _off;
             let _ncl = vec2u(clamp(vec2f(_np.x, _np.y / _mA), vec2f(0.0), vec2f(0.99999)) * f32(_mg));
-            let _nix = (_ncl.y * _mg + _ncl.x) * 4u;
+            let _nix = _writeBase + (_ncl.y * _mg + _ncl.x) * 4u;
             if(sim.mapyPedZapis > 0.0001){
               let _vn = p.vel + _dAng * vec2f(-_off.y, _off.x);   // v + ω×r
-              atomicAdd(&mapyGridWrite[_nix + 0u], i32(_vn.x * sim.mapyPedZapis * 1024.0));
-              atomicAdd(&mapyGridWrite[_nix + 1u], i32(_vn.y * sim.mapyPedZapis * 1024.0));
+              atomicAdd(&mapyGrid[_nix + 0u], i32(_vn.x * sim.mapyPedZapis * 1024.0));
+              atomicAdd(&mapyGrid[_nix + 1u], i32(_vn.y * sim.mapyPedZapis * 1024.0));
             }
-            atomicAdd(&mapyGridWrite[_nix + 2u], 1024);
-            if(sim.mapyGlosZapis > 0.0001){ atomicAdd(&mapyGridWrite[_nix + 3u], i32(clamp(p.vote, 0.0, 1.0) * 1024.0)); }
+            atomicAdd(&mapyGrid[_nix + 2u], 1024);
+            if(sim.mapyGlosZapis > 0.0001){ atomicAdd(&mapyGrid[_nix + 3u], i32(clamp(p.vote, 0.0, 1.0) * 1024.0)); }
             _ni = _ni + 1u;
           }
           _ci = _ci + 1u;
@@ -15024,14 +15037,14 @@ function termExecute(rawLine) {
       // silnika: replay Biblii ZAWSZE startuje od _simStep=0). Zapamiętaj i przywróć po teście.
       _golden = {
         N, step: 0, phase: N > 0 ? 'step' : 'readpending', wasPaused: simState.paused,
-        snap, simStep0: _simStep, configCanonical: _detCanonical(snap), startedAt: performance.now()
+        snap, simStep0: _simStep, configCanonical: _detCanonical(_detModelConfig(snap)), startedAt: performance.now()
       };
       _simStep = 0;
       simState.paused = true;   // nic nie krokuje poza kontrolą GOLDEN (ważne dla N=0 = sam start)
       rebuild();                          // deterministyczny start: cząstki (buildParticles) + ślady (świeże tekstury)
       // Wyczyść bufor MAP — rebuild go nie rusza; bez tego scena z zapisem map startowałaby brudno
       // (drugi przebieg z mapami po pierwszym → fałszywy rozjazd). Zera = czyste atomiki i32.
-      if(mapyGridBuffers[0]&&mapyGridBuffers[1]){const z=new Int32Array(_mapyResAlloc*_mapyResAlloc*4);mapyGridBuffers.forEach(b=>device.queue.writeBuffer(b,0,z));mapyReadIndex=0;mapyGridBuffer=mapyGridBuffers[0];}
+      if(mapyGridBuffer){device.queue.writeBuffer(mapyGridBuffer,0,new Int32Array(_mapyResAlloc*_mapyResAlloc*8));mapyReadIndex=0;}
       if(trailAccumBuffer) device.queue.writeBuffer(trailAccumBuffer, 0, new Uint32Array(trailAccumBuffer.size >>> 2));
       termPush(N > 0 ? `▶ DETERMINUJ N=${N} · seed #${sessionSeedHex()} — ${N} kroków po 1/klatkę, potem PEŁNY audyt…`
                      : `▶ DETERMINUJ N=0 · seed #${sessionSeedHex()} — PEŁNY audyt stanu startowego…`, 'ok');
@@ -17248,10 +17261,10 @@ function ensureCommonMapCache(encoder){
 // ── MAPY (iter252): bind groupy + wymiana bufora przy zmianie rozdzielczości ─
 function rebuildMapyBindGroups(){
   if(mapyDecayPipeline) mapyDecayBindGroups=[0,1].map(r=>device.createBindGroup({layout:mapyDecayPipeline.getBindGroupLayout(0),entries:[
-    {binding:0,resource:{buffer:mapyGridBuffers[r]}},{binding:1,resource:{buffer:mapyGridBuffers[1-r]}},{binding:2,resource:{buffer:simBuffer}},
+    {binding:0,resource:{buffer:mapyGridBuffer}},{binding:1,resource:{buffer:simMapBuffers[r]}},
   ]}));
   if(mapyViewPipeline) mapyViewBindGroups=[0,1].map(r=>device.createBindGroup({layout:mapyViewPipeline.getBindGroupLayout(0),entries:[
-    {binding:0,resource:{buffer:mapyGridBuffers[r]}},{binding:1,resource:{buffer:simBuffer}},
+    {binding:0,resource:{buffer:mapyGridBuffer,offset:r*_mapyResAlloc*_mapyResAlloc*16,size:_mapyResAlloc*_mapyResAlloc*16}},{binding:1,resource:{buffer:simBuffer}},
   ]}));
 }
 // Nowa rozdzielczość = nowy bufor (świeże zera — mapa i tak żyje na decay'u) + wszystkie
@@ -17259,10 +17272,10 @@ function rebuildMapyBindGroups(){
 function recreateMapyGrid(){
   if(!device) return;
   const res = clamp(Math.round(simState.mapyRes ?? 512), 64, 2048);
-  if(res===_mapyResAlloc&&mapyGridBuffers[0]&&mapyGridBuffers[1])return;
-  mapyGridBuffers.forEach(b=>{if(b)try{b.destroy();}catch(_){}});
-  const desc={size:res*res*4*4,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC};
-  mapyGridBuffers=[device.createBuffer(desc),device.createBuffer(desc)];mapyReadIndex=0;mapyGridBuffer=mapyGridBuffers[0];
+  if(res===_mapyResAlloc&&mapyGridBuffer)return;
+  if(mapyGridBuffer)try{mapyGridBuffer.destroy();}catch(_){}
+  const desc={size:2*res*res*4*4,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC};
+  mapyGridBuffer=device.createBuffer(desc);mapyReadIndex=0;
   _mapyResAlloc = res;
   rebuildMapyBindGroups();
   if(computePipeline && trailViews[0]) rebuildTrailBindGroups();
@@ -17272,27 +17285,26 @@ function recreateMapyGrid(){
 function rebuildAmandaBindGroups(){
   if(!amandaPipeline || !trailViews[0] || !bitmapView) return;
   amandaBindGroups = [0,1].flatMap(i=>[0,1].map(r=>device.createBindGroup({layout: amandaPipeline.getBindGroupLayout(0), entries:[
-    {binding:0, resource:{buffer:simBuffer}},
+    {binding:0, resource:{buffer:simMapBuffers[r]}},
     {binding:1, resource:{buffer:layerBuffer}},
     {binding:2, resource:{buffer:presetBuffer}},
     {binding:3, resource:{buffer:sensorBuffer}},
     {binding:4, resource: trailViews[i]},
     {binding:5, resource:{buffer:particleBuffer}},
     {binding:6, resource:{buffer:amandaOutBuffer}},
-    {binding:7, resource:{buffer:mapyGridBuffers[r]}},
+    {binding:7, resource:{buffer:mapyGridBuffer}},
     {binding:8, resource: dnaArrayView},
   ]})));
 }
 function rebuildTrailBindGroups(){
   computeBindGroups = [0,1].flatMap(i=>[0,1].map(r=>device.createBindGroup({layout: computePipeline.getBindGroupLayout(0), entries:[
     {binding:0, resource:{buffer:particleBuffer}},
-    {binding:1, resource:{buffer:simBuffer}},
+    {binding:1, resource:{buffer:simMapBuffers[r]}},
     {binding:2, resource:{buffer:layerBuffer}},
     {binding:3, resource:{buffer:presetBuffer}},
     {binding:4, resource:{buffer:sensorBuffer}},
     {binding:5, resource: trailViews[i]},
-    {binding:6, resource:{buffer:mapyGridBuffers[r]}},
-    {binding:7, resource:{buffer:mapyGridBuffers[1-r]}},
+    {binding:6, resource:{buffer:mapyGridBuffer}},
     {binding:8, resource:{buffer:goalPosBuffer}},
     {binding:9, resource:{buffer:goalWeightBuffer}},
     {binding:10, resource:{buffer:ruleBuffer}},
@@ -17535,6 +17547,7 @@ async function init(){
   console.log('[init] WebGPU OK, format=', format, 'canvas=', canvas.width+'×'+canvas.height);
 
   simBuffer = device.createBuffer({size: simData.byteLength, usage: GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+  simMapBuffers=[0,1].map(()=>device.createBuffer({size:simData.byteLength,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST}));
   layerBuffer=device.createBuffer({size:layerData.byteLength,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC});
   presetBuffer=device.createBuffer({size:presetsData.byteLength,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC});
   sensorBuffer=device.createBuffer({size:sensorData.byteLength,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC});
@@ -17560,25 +17573,27 @@ async function init(){
   // ── MAPY ŚWIATA (iter215) — bufor + pass pamięci (wzorzec velDecay z iter168) ──
   // iter252: rozmiar z simState.mapyRes (default 512); zmiana w locie przez recreateMapyGrid()
   { const _mres0 = clamp(Math.round(simState.mapyRes ?? 512), 64, 2048);
-    const _md={size:_mres0*_mres0*4*4,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC};
-    mapyGridBuffers=[device.createBuffer(_md),device.createBuffer(_md)];mapyReadIndex=0;mapyGridBuffer=mapyGridBuffers[0];
+    const _md={size:2*_mres0*_mres0*4*4,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC};
+    mapyGridBuffer=device.createBuffer(_md);mapyReadIndex=0;
     _mapyResAlloc = _mres0; }
   const mapyDecayModule = device.createShaderModule({code: `${SIM_PARAMS_WGSL}
-@group(0) @binding(0) var<storage, read_write> mapRead : array<atomic<i32>>;
-@group(0) @binding(1) var<storage, read_write> mapWrite : array<atomic<i32>>;
-@group(0) @binding(2) var<uniform> sim : SimParams;
+@group(0) @binding(0) var<storage, read_write> mapBanks : array<atomic<i32>>;
+@group(0) @binding(1) var<uniform> sim : SimParams;
 @compute @workgroup_size(8,8)
 fn mapyDecay(@builtin(global_invocation_id) gid:vec3u){
   let _mg = u32(sim.mapyRes + 0.5);   // iter252: rozdzielczość z uniformu
   if(gid.x >= _mg || gid.y >= _mg){ return; }
+  let stride = _mg * _mg * 4u;
+  let rbase = u32(sim.mapyReadBank + 0.5) * stride;
+  let wbase = (1u-u32(sim.mapyReadBank + 0.5)) * stride;
   let base = (gid.y * _mg + gid.x) * 4u;
   // JEDNA pamięć dla wszystkich kanałów — średnie (Σv/licznik, Σgłos/licznik) zostają niestronnicze.
   let dq=clamp(i32(round(sim.mapyPamiec*256.0)),0,256);
   // v*dq/256 bez przepełnienia i bez f32: q*dq + r*dq/256, v=q*256+r.
-  let v0=atomicLoad(&mapRead[base+0u]);let q0=v0/256;let r0=v0-q0*256;atomicStore(&mapWrite[base+0u],q0*dq+(r0*dq)/256);
-  let v1=atomicLoad(&mapRead[base+1u]);let q1=v1/256;let r1=v1-q1*256;atomicStore(&mapWrite[base+1u],q1*dq+(r1*dq)/256);
-  let v2=atomicLoad(&mapRead[base+2u]);let q2=v2/256;let r2=v2-q2*256;atomicStore(&mapWrite[base+2u],q2*dq+(r2*dq)/256);
-  let v3=atomicLoad(&mapRead[base+3u]);let q3=v3/256;let r3=v3-q3*256;atomicStore(&mapWrite[base+3u],q3*dq+(r3*dq)/256);
+  let v0=atomicLoad(&mapBanks[rbase+base+0u]);let q0=v0/256;let r0=v0-q0*256;atomicStore(&mapBanks[wbase+base+0u],q0*dq+(r0*dq)/256);
+  let v1=atomicLoad(&mapBanks[rbase+base+1u]);let q1=v1/256;let r1=v1-q1*256;atomicStore(&mapBanks[wbase+base+1u],q1*dq+(r1*dq)/256);
+  let v2=atomicLoad(&mapBanks[rbase+base+2u]);let q2=v2/256;let r2=v2-q2*256;atomicStore(&mapBanks[wbase+base+2u],q2*dq+(r2*dq)/256);
+  let v3=atomicLoad(&mapBanks[rbase+base+3u]);let q3=v3/256;let r3=v3-q3*256;atomicStore(&mapBanks[wbase+base+3u],q3*dq+(r3*dq)/256);
 }`});
   mapyDecayModule.getCompilationInfo().then(info=>{const e=info.messages.filter(m=>m.type==='error'); if(e.length) console.error('[shader mapyDecay ERRORS]', e.map(x=>x.lineNum+': '+x.message)); else console.log('[shader mapyDecay] OK');});
   mapyDecayPipeline = device.createComputePipeline({layout:'auto', compute:{module:mapyDecayModule, entryPoint:'mapyDecay'}});
@@ -18082,6 +18097,14 @@ function goldenReadbackLegacy(){
 // urządzeń. Ścieżka bez gwarancji nie „musi zawieść": jej PASS jest obserwacją,
 // a nie jeszcze dowodem przenośnym. Pełny raport zostaje w window._determinujLast.
 const DET_CHUNK_BYTES = 8 * 1024 * 1024;
+const DET_AUDIT_SCHEMA = 257;
+const SNIE_ITERATION = 261;
+function _detModelConfig(s){
+  const c=JSON.parse(JSON.stringify(s));
+  // Pauza i jednorazowe flagi sterują harmonogramem UI, nie modelem N-krokowego eksperymentu.
+  delete c.paused; delete c._stepOnce; delete c._stepFrameActive;
+  return c;
+}
 function _detCanonical(v){
   if(v===null)return 'null';
   if(typeof v==='number')return Number.isFinite(v)?JSON.stringify(v):JSON.stringify(String(v));
@@ -18111,14 +18134,14 @@ function _detHashBytes(label,data){
   for(let off=0;off<src.length;off+=DET_CHUNK_BYTES){const part=src.subarray(off,Math.min(src.length,off+DET_CHUNK_BYTES)),p=new Uint8Array((part.length+3)&~3);p.set(part);_detHashWords(h,new Uint32Array(p.buffer));}
   _detHashWords(h,new Uint32Array([src.length>>>0,_detHashText(label).length]));return _detHex(h);
 }
-async function _detHashBuffer(label,buffer,byteLength){
+async function _detHashBuffer(label,buffer,byteLength,sourceOffset=0){
   const h=_detHashInit();_detHashWords(h,new Uint32Array([byteLength>>>0,Math.floor(byteLength/4294967296)>>>0]));
   const chunk=Math.max(4,Math.min(DET_CHUNK_BYTES,byteLength||4));
   const staging=device.createBuffer({size:chunk,usage:GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
   try{
     for(let off=0;off<byteLength;off+=chunk){
       const size=Math.min(chunk,byteLength-off),enc=device.createCommandEncoder();
-      enc.copyBufferToBuffer(buffer,off,staging,0,size);device.queue.submit([enc.finish()]);
+      enc.copyBufferToBuffer(buffer,sourceOffset+off,staging,0,size);device.queue.submit([enc.finish()]);
       await staging.mapAsync(GPUMapMode.READ,0,size);_detHashWords(h,new Uint32Array(staging.getMappedRange(0,size)));staging.unmap();
     }
   }finally{try{staging.destroy();}catch(_){}}
@@ -18156,10 +18179,10 @@ async function goldenReadback(){
     if(layerBuffer)c.layers=await _detHashBuffer('layers',layerBuffer,layerBuffer.size);
     if(presetBuffer)c.presets=await _detHashBuffer('presets',presetBuffer,presetBuffer.size);
     if(sensorBuffer)c.sensors=await _detHashBuffer('sensors',sensorBuffer,sensorBuffer.size);
-    if(mapyGridBuffers[mapyReadIndex])c.maps=await _detHashBuffer('maps',mapyGridBuffers[mapyReadIndex],mapyGridBuffers[mapyReadIndex].size);
+    if(mapyGridBuffer){const bankBytes=_mapyResAlloc*_mapyResAlloc*16;c.maps=await _detHashBuffer('maps',mapyGridBuffer,bankBytes,mapyReadIndex*bankBytes);}
     c.trail=await _detHashTrail();
     if(trailAccumBuffer)c.trailAccum=await _detHashBuffer('trailAccum',trailAccumBuffer,trailAccumBuffer.size);
-    const warnings=_detWarnings(G.snap),model={iteration:260,numericProfile:SNIE_NUMERIC_PROFILE,mapPhase:'READ_Mt__WRITE_Mt1__SWAP',seed:seedHex,steps:G.N,particleCount,particleStride:PARTICLE_FLOATS*4,
+    const warnings=_detWarnings(G.snap),model={iteration:SNIE_ITERATION,auditSchema:DET_AUDIT_SCHEMA,numericProfile:SNIE_NUMERIC_PROFILE,mapPhase:'READ_Mt__WRITE_Mt1__SWAP_ONE_PHYSICAL_BUFFER',seed:seedHex,steps:G.N,particleCount,particleStride:PARTICLE_FLOATS*4,
       mapRes:_mapyResAlloc,trail:[trailTextures[0].width,trailTextures[0].height,TRAIL_FORMAT],trailMode:(G.snap.sladAtomiki|0)===1?'atomics-requested':'blend',
       config:c.config,bitmapInput:c.bitmapInput||null,dnaInputs:c.dnaInputs};
     const environment={userAgent:navigator.userAgent,workgroup:WORKGROUP,gpu:adapterInfo?{vendor:adapterInfo.vendor||'',architecture:adapterInfo.architecture||'',device:adapterInfo.device||'',description:adapterInfo.description||''}:null};
@@ -18169,7 +18192,7 @@ async function goldenReadback(){
     if(!G.firstFingerprint){
       G.firstFingerprint=fingerprint;G.firstComponents=c;G.round=2;G.step=0;
       _simStep=0;simState.paused=true;rebuild();
-      if(mapyGridBuffers[0]&&mapyGridBuffers[1]){const z=new Int32Array(_mapyResAlloc*_mapyResAlloc*4);mapyGridBuffers.forEach(b=>device.queue.writeBuffer(b,0,z));mapyReadIndex=0;mapyGridBuffer=mapyGridBuffers[0];}
+      if(mapyGridBuffer){device.queue.writeBuffer(mapyGridBuffer,0,new Int32Array(_mapyResAlloc*_mapyResAlloc*8));mapyReadIndex=0;}
       if(trailAccumBuffer)device.queue.writeBuffer(trailAccumBuffer,0,new Uint32Array(trailAccumBuffer.size>>>2));
       G.phase=G.N>0?'step':'readpending';nextRound=true;
       termPush('↳ kontrola dodatnia: runda 1 zapisana, start identycznej rundy 2…','ok');
@@ -18179,11 +18202,12 @@ async function goldenReadback(){
     bits[3]^=1;h=_detHashInit();_detHashWords(h,bits);const canaryPass=a!==_detHex(h);
     let repeat=G.firstFingerprint===fingerprint?'PASS: dwie rundy bitowo zgodne':`FAIL: runda 1 ${G.firstFingerprint} ≠ runda 2 ${fingerprint}`,kind=G.firstFingerprint===fingerprint?'ok':'err';
     const historical=_goldenLast&&_goldenLast.modelKey===modelKey?(_goldenLast.fingerprint===fingerprint?'PASS':'FAIL'):'BRAK';
-    const report={schema:'SN1E-DETERMINUJ-257',createdAt:new Date().toISOString(),modelKey,fingerprint,
+    const report={schema:`SN1E-DETERMINUJ-${DET_AUDIT_SCHEMA}`,createdAt:new Date().toISOString(),modelKey,fingerprint,
       controls:{positiveRepeat:repeat,negativeOneBitCanary:canaryPass?'PASS':'FAIL',historicalRepeat:historical},model,environment,componentsRound1:G.firstComponents,componentsRound2:c,warnings,
       interpretation:{sameDevice:'Ten sam modelKey i fingerprint w powtórce = dodatni wynik tej implementacji.',crossDevice:'Ten sam modelKey i fingerprint na innym urządzeniu = zgodność urządzeń dla tej próby.',lockstep:'If you want to build a multiplayer game without a server: wymieniaj seed, modelKey i komendy, a fingerprinty traktuj jako checkpointy zgodności — dopiero po usunięciu ostrzeżeń profilu.',scope:warnings.length?'PASS jest obserwacją; ostrzeżenia nie mają jeszcze gwarancji przenośnej.':'Profil kwalifikuje się do mocniejszego roszczenia.'},elapsedMs:Math.round((performance.now()-G.startedAt)*10)/10};
     window._determinujLast=report;_goldenLast={modelKey,fingerprint};
-    termPush(`DETERMINUJ 257 · N=${G.N} · seed #${seedHex} · FULL ${fingerprint} · CANARY ${canaryPass?'PASS':'FAIL'}`,canaryPass?kind:'err');
+    termPush(`DETERMINUJ · iter ${SNIE_ITERATION} · audyt v${DET_AUDIT_SCHEMA} · N=${G.N} · seed #${seedHex} · FULL ${fingerprint} · CANARY ${canaryPass?'PASS':'FAIL'}`,canaryPass?kind:'err');
+    termPush(`↳ numeryka ${SNIE_NUMERIC_PROFILE}`,kind);
     termPush(`↳ ${repeat} · modelKey ${modelKey} · ${report.elapsedMs} ms`,kind);
     termPush(`↳ zakres: ${warnings.length?warnings.join(' | '):'profil przenośny'} · raport: window._determinujLast`,warnings.length?'err':'ok');
   }catch(e){termPush('DETERMINUJ · błąd pełnego audytu: '+(e.message||e),'err');}
@@ -18313,6 +18337,7 @@ function frame(t){
     // ensureCommonMapCache wycięte — commonMapTex już nie jest czytany w sampleFieldAny
     for(let si=0; si<simSteps; si++){
       _simStep++;
+      mapyReadIndex=currentMapRead; // uniform tej tury wskazuje M[t]; swap następuje dopiero po dispatchach
       writeSimData(SIM_DT);
       const writeTrailIndex = 1 - currentRead;
       // iter260: osobny pass zamyka turę M[t]→M[t+1] przed startem cząstek.
@@ -18416,7 +18441,7 @@ function frame(t){
     device.queue.submit([encoder.finish()]);
     if(!_golden) recCopyFrame(t); // iter257: nagrywanie nie należy do audytu
     readTrailIndex = currentRead;
-    mapyReadIndex=currentMapRead;mapyGridBuffer=mapyGridBuffers[mapyReadIndex];
+    mapyReadIndex=currentMapRead;
     if(!_golden){
       if(hasPointLayers) amandaStartMapAsync();
       observeStartMapAsync(); layerSampleMapAsync();
