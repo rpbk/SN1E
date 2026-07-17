@@ -1834,7 +1834,7 @@ function togglePreviewWindow(prevId){
 let activeUiTouchPointers = new Set();
 let lastUiTouchTs = -1;
 
-const simData = new Float32Array(56);   // iter261: 56 floatów; 52=aktywny bank map, 53-55 padding vec4
+const simData = new Float32Array(60);   // iter262: 240 B; jawny vec3 w WGSL zaczyna się dopiero na slocie 56
 const LAYER_FLOATS = 60;  // iter215: +mapy vec4f (56-59: wagaPedu/wagaMasy/wagaGlosu/znoszenie); treeForm2 (52-55)
 const layerData = new Float32Array(MAX_LAYERS * LAYER_FLOATS);
 const presetsData = new Uint32Array(MAX_PRESETS * 4);
@@ -4839,7 +4839,7 @@ function writeSimData(dt=1/60){
   simData[50] = _mapyResAlloc;    // iter252: rozdzielczość siatki map — ZAWSZE faktyczna alokacja bufora (nie param; rozjazd = OOB w shaderze), WGSL czyta z uniformu
   simData[51] = (simState.blendMode|0) % 3;   // iter253: lustro blendu dla resolve śladu ATOMIKI
   simData[52] = mapyReadIndex;          // iter261: bank M[t] we wspólnym fizycznym buforze
-  simData[53] = simData[54] = simData[55] = 0;
+  simData[53] = simData[54] = simData[55] = simData[56] = simData[57] = simData[58] = simData[59] = 0;
   // update canvas bg
   const a = simState.bgAlpha ?? 1.0;
   cvWrap.style.background = a < 0.01 ? 'transparent'
@@ -4907,7 +4907,7 @@ struct SimParams {
   mapyRes      : f32,     // slot 50 — iter252: rozdzielczość siatki map (px boku; było sztywne MAPY_GRID=512)
   trailBlend   : f32,     // slot 51 — iter253: tryb blendu śladu dla resolve ATOMIKÓW (0=Alpha 1=Additive 2=Multiply; lustro simState.blendMode)
   mapyReadBank : f32,     // slot 52 — iter261: 0/1, logiczny bank M[t] we wspólnym storage buffer
-  mapyPad      : vec3f,   // slots 53-55 — wyrównanie struktury
+  mapyPad      : vec3f,   // slots 56-58; WGSL wstawia implicit padding 53-55, całość domyka do 240 B
 };`;
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -18098,7 +18098,7 @@ function goldenReadbackLegacy(){
 // a nie jeszcze dowodem przenośnym. Pełny raport zostaje w window._determinujLast.
 const DET_CHUNK_BYTES = 8 * 1024 * 1024;
 const DET_AUDIT_SCHEMA = 257;
-const SNIE_ITERATION = 261;
+const SNIE_ITERATION = 262;
 function _detModelConfig(s){
   const c=JSON.parse(JSON.stringify(s));
   // Pauza i jednorazowe flagi sterują harmonogramem UI, nie modelem N-krokowego eksperymentu.
