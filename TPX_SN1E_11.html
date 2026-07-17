@@ -4594,8 +4594,8 @@ function buildParticles(count, layers) {
       out[base+3] = snQ(snSin(a) * 0.0015 * speedMult);
       
       if (k === 0) { 
-        g.emitter.vx = out[base+2]; 
-        g.emitter.vy = out[base+3]; 
+        // iter264: buildParticles nie mutuje deklarowanej prędkości emitera.
+        // Kierunek cząstki nr 0 należy wyłącznie do bufora cząstek.
       }
       
       out[base+4]  = (_faucet && k > 0) ? 0.0 : 1.0;  // life — faucet-gaz: limbo (poza emiterem k=0), kurek napełni (iter152)
@@ -18098,7 +18098,7 @@ function goldenReadbackLegacy(){
 // a nie jeszcze dowodem przenośnym. Pełny raport zostaje w window._determinujLast.
 const DET_CHUNK_BYTES = 8 * 1024 * 1024;
 const DET_AUDIT_SCHEMA = 257;
-const SNIE_ITERATION = 263;
+const SNIE_ITERATION = 264;
 function _detModelConfig(s){
   const c=JSON.parse(JSON.stringify(s));
   // Pauza i jednorazowe flagi sterują harmonogramem UI, nie modelem N-krokowego eksperymentu.
@@ -18157,8 +18157,13 @@ async function _detHashTrail(){
   }finally{try{staging.destroy();}catch(_){}}
   _detHashWords(h,new Uint32Array([w,hh]));return _detHex(h);
 }
+function _detApplySnapshot(snap){
+  const fresh=JSON.parse(JSON.stringify(snap));
+  for(const k of Object.keys(simState))if(!(k in fresh))delete simState[k];
+  for(const k of Object.keys(fresh))simState[k]=fresh[k];
+}
 function _detRestore(G){
-  if(G&&G.snap)for(const k of Object.keys(G.snap))simState[k]=G.snap[k];
+  if(G&&G.snap)_detApplySnapshot(G.snap);
   if(G&&typeof G.simStep0==='number')_simStep=G.simStep0;
   if(G)simState.paused=G.wasPaused;_golden=null;
 }
@@ -18258,7 +18263,7 @@ async function goldenReadback(){
     // identyczny stan od zera i uruchamiamy drugą rundę. Nie trzeba pamiętać o ręcznym powtórzeniu.
     if(!G.firstFingerprint){
       G.firstFingerprint=fingerprint;G.firstComponents=c;G.round=2;G.step=0;
-      _simStep=0;simState.paused=true;rebuild();
+      _detApplySnapshot(G.snap);_simStep=0;simState.paused=true;rebuild();
       if(mapyGridBuffer){device.queue.writeBuffer(mapyGridBuffer,0,new Int32Array(_mapyResAlloc*_mapyResAlloc*8));mapyReadIndex=0;}
       if(trailAccumBuffer)device.queue.writeBuffer(trailAccumBuffer,0,new Uint32Array(trailAccumBuffer.size>>>2));
       G.phase=G.N>0?'step':'readpending';nextRound=true;
