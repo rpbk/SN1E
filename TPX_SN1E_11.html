@@ -1073,6 +1073,7 @@ const simState = {
   // recSaveMeta WYCIĘTE (iter231) — snapshot sceny = samodzielny eksport „Scena JSON" (exportSceneJson)
   videoFps:    30,      // fps eksportu wideo (niezależne od fps sima)
   videoMbps:   24,      // bitrate wideo w Mbps (przy 1080p; skaluje z rozdzielczością)
+  videoFormat: 'auto',  // iter250: 'auto' (mp4 gdy wspierany, inaczej webm) | 'mp4' | 'webm'
   bitmapMidpoint: 0.5,  // punkt neutralny bitmapy (0-1); 0.5 = mid-grey = 0 pola
   startupPreset: 0,
   goalStrength: 1.0,     // globalny mnożnik wpływu celów na decyzję sensora
@@ -12422,6 +12423,88 @@ async function fixWebmDuration(blob, durationMs){
   return new Blob([out], { type: blob.type });
 }
 
+// ── fixMp4Duration — łatka czasu trwania dla MediaRecorder MP4 (iter250) ─────
+// MediaRecorder produkuje FRAGMENTED MP4 z duration=0 w nagłówku moov → odtwarzacze
+// pokazują kilka sekund / crashują przy przewijaniu, choć dane są całe (bug „400MB
+// gra 3s", zdiagnozowany iter245 — wtedy uciekliśmy na webm; teraz naprawa u źródła,
+// bo MP4 jest jedynym formatem, który łykają Threads/IG i telefonowe odtwarzacze).
+// Filozofia jak fixWebmDuration: znamy REALNY czas z recordera → wpisujemy go we
+// wszystkie pola duration nagłówka. Box ISO-BMFF: [size u32 BE][type 4B][payload];
+// FullBox: +version(1B)+flags(3B). Duration w jednostkach timescale WŁAŚCIWEGO boxu:
+// mvhd/tkhd/mehd = movie timescale; mdhd = media timescale (per trak).
+async function fixMp4Duration(blob, durationMs){
+  const buf = await blob.arrayBuffer();
+  const dv  = new DataView(buf);
+  const u8  = new Uint8Array(buf);
+  const typeAt = off => String.fromCharCode(u8[off+4], u8[off+5], u8[off+6], u8[off+7]);
+  // Iterator dzieci-boxów w zakresie [start, end). Obsługuje largesize (size==1) i size==0 (do końca).
+  function* boxes(start, end){
+    let off = start;
+    while(off + 8 <= end){
+      let size = dv.getUint32(off);
+      const type = typeAt(off);
+      let hdr = 8;
+      if(size === 1){
+        if(off + 16 > end) return;
+        size = dv.getUint32(off + 8) * 4294967296 + dv.getUint32(off + 12);
+        hdr = 16;
+      } else if(size === 0){ size = end - off; }
+      if(size < hdr || off + size > end) return;   // uszkodzony box — stop, nie zgaduj
+      yield { off, size, type, payload: off + hdr };
+      off += size;
+    }
+  }
+  const set64 = (o, val) => { dv.setUint32(o, Math.floor(val / 4294967296)); dv.setUint32(o + 4, val >>> 0); };
+  let moov = null;
+  for(const b of boxes(0, u8.length)){ if(b.type === 'moov'){ moov = b; break; } }
+  if(!moov){ console.warn('[rec] mp4: brak moov — zostawiam bez łatki'); return blob; }
+  const secs = durationMs / 1000;
+  // Przebieg 1: movie timescale z mvhd (kolejność dzieci moov nie jest gwarantowana)
+  let movieTs = 0;
+  for(const b of boxes(moov.payload, moov.off + moov.size)){
+    if(b.type === 'mvhd'){ movieTs = dv.getUint32(b.payload + (u8[b.payload] === 1 ? 20 : 12)); break; }
+  }
+  if(movieTs <= 0){ console.warn('[rec] mp4: brak mvhd/timescale — zostawiam bez łatki'); return blob; }
+  const movieDur = Math.round(secs * movieTs);
+  // Przebieg 2: patch mvhd + mvex/mehd + per-trak tkhd/mdhd
+  let patched = 0;
+  for(const b of boxes(moov.payload, moov.off + moov.size)){
+    if(b.type === 'mvhd'){
+      if(u8[b.payload] === 1){ set64(b.payload + 24, movieDur); } else { dv.setUint32(b.payload + 16, Math.min(0xFFFFFFFF, movieDur)); }
+      patched++;
+    }
+    if(b.type === 'mvex'){
+      for(const m of boxes(b.payload, b.off + b.size)){
+        if(m.type === 'mehd'){
+          if(u8[m.payload] === 1){ set64(m.payload + 4, movieDur); } else { dv.setUint32(m.payload + 4, Math.min(0xFFFFFFFF, movieDur)); }
+          patched++;
+        }
+      }
+    }
+    if(b.type === 'trak'){
+      for(const t of boxes(b.payload, b.off + b.size)){
+        if(t.type === 'tkhd'){
+          if(u8[t.payload] === 1){ set64(t.payload + 28, movieDur); } else { dv.setUint32(t.payload + 20, Math.min(0xFFFFFFFF, movieDur)); }
+          patched++;
+        }
+        if(t.type === 'mdia'){
+          for(const md of boxes(t.payload, t.off + t.size)){
+            if(md.type === 'mdhd'){
+              const v1 = u8[md.payload] === 1;
+              const ts = dv.getUint32(md.payload + (v1 ? 20 : 12));
+              const d  = Math.round(secs * ts);
+              if(v1){ set64(md.payload + 24, d); } else { dv.setUint32(md.payload + 16, Math.min(0xFFFFFFFF, d)); }
+              patched++;
+            }
+          }
+        }
+      }
+    }
+  }
+  console.log(`[rec] mp4 duration patched: ${patched} boxów → ${(secs).toFixed(3)}s (movieTs=${movieTs})`);
+  return new Blob([buf], { type: blob.type });
+}
+
 // ── Stan nagrywania WebM ──────────────────────────────────────────────
 // First-class export path: jedna ścieżka compositingu dla WebM i PNG.
 // Kluczowe zasady:
@@ -12512,7 +12595,10 @@ function recStart(){
   // ── Audio capture — graf już zbudowany (ensureFileGraph/ensureMicGraph).
   //    Rec tylko podłącza recDest do masterMixera. ──
   recState._hasAudio = false;
-  const wantFile = audioState.audioEl && audioState.isAnalyzed;
+  // iter250 FIX „film bez dźwięku": o wpięciu audio do nagrania decyduje ZAŁADOWANY plik,
+  // nie analiza. audioPlay() gra przez graf bez analizy (analiza = drivery/BPM) → było:
+  // muzyka słyszalna, a rec jej nie łapał, bo warunek żądał isAnalyzed.
+  const wantFile = !!audioState.audioEl;
   const wantMic  = micState.active && micState.source;
   if(wantFile || wantMic){
     try {
@@ -12534,24 +12620,23 @@ function recStart(){
     }
   }
 
-  // MIME — z opus gdy jest audio
-  let mime;
-  if(recState._hasAudio){
-    mime = 'video/webm;codecs=vp8,opus';
-    if(!MediaRecorder.isTypeSupported(mime)) mime = 'video/webm;codecs=vp9,opus';
-    if(!MediaRecorder.isTypeSupported(mime)) mime = 'video/webm';
-  } else {
-    // WebM PREFEROWANE (iter245): `fixWebmDuration` łata duration EBML (proven, obie platformy).
-    // MediaRecorder mp4/avc1 na Android Chrome = fragmented MP4 z ZEPSUTYM/pustym duration w moov
-    // → 400MB gra 3s (player ufa metadanym). Desktop nie umiał mp4 → spadał na webm → działał.
-    // fMP4 duration się nie łata (ryzyko, niepowtarzalne) — więc wybieramy webm ZAWSZE.
-    // mp4 tylko jako ostateczność gdyby webm był niewspierany (praktycznie nie zdarza się w Chrome).
-    mime = 'video/webm;codecs=vp8';
-    if(!MediaRecorder.isTypeSupported(mime)) mime = 'video/webm;codecs=vp9';
-    if(!MediaRecorder.isTypeSupported(mime)) mime = 'video/webm';
-    if(!MediaRecorder.isTypeSupported(mime)) mime = 'video/mp4;codecs=avc1';   // ostateczność
-    if(!MediaRecorder.isTypeSupported(mime)){ alert('Przeglądarka nie wspiera nagrywania wideo.'); return; }
-  }
+  // MIME (iter250): MP4 DOMYŚLNIE gdy wspierany — Threads/IG i telefonowe odtwarzacze
+  // łykają TYLKO mp4 (H.264+AAC); webm bez indeksu Cues dławi mobilne playery przy
+  // przewijaniu. iter245 uciekał na webm, bo fMP4 miał zepsuty duration — teraz łatamy
+  // u źródła (fixMp4Duration), więc mp4 wraca jako format pierwszego wyboru.
+  // WebM zostaje wyborem/fallbackiem (YouTube łyka oba). Duration łatane w OBU ścieżkach.
+  const fmtPref  = simState.videoFormat || 'auto';   // 'auto' | 'mp4' | 'webm' (EKSPORTY→Film→Format)
+  const mp4Mime  = recState._hasAudio ? 'video/mp4;codecs=avc1,mp4a.40.2' : 'video/mp4;codecs=avc1';
+  const webmList = recState._hasAudio
+    ? ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm']
+    : ['video/webm;codecs=vp8', 'video/webm;codecs=vp9', 'video/webm'];
+  const mp4Ok = MediaRecorder.isTypeSupported(mp4Mime);
+  let mime = '';
+  if(fmtPref !== 'webm' && mp4Ok) mime = mp4Mime;
+  if(!mime){ for(const m of webmList){ if(MediaRecorder.isTypeSupported(m)){ mime = m; break; } } }
+  if(!mime && mp4Ok) mime = mp4Mime;
+  if(!mime){ alert('Przeglądarka nie wspiera nagrywania wideo.'); return; }
+  if(fmtPref === 'mp4' && !mp4Ok) setStatus('MP4 niewspierany w tej przeglądarce — nagrywam WebM');
 
   recState.recorder = new MediaRecorder(recState._stream, {mimeType:mime, videoBitsPerSecond:bitrate});
   recState.recorder.ondataavailable = e => {
@@ -12579,7 +12664,7 @@ function recStart(){
     const isMP4      = mime.startsWith('video/mp4');
     const ext        = isMP4 ? 'mp4' : 'webm';
     const rawBlob = new Blob(recState.chunks, {type:mime});
-    const blob    = isMP4 ? rawBlob : await fixWebmDuration(rawBlob, durationMs);
+    const blob    = isMP4 ? await fixMp4Duration(rawBlob, durationMs) : await fixWebmDuration(rawBlob, durationMs);   // iter250: OBA kontenery łatane
     exportFile(blob, `${name}.${ext}`, mime);
     // iter231: meta JSON ODCZEPIONY od wideo (Rafał) — pełny snapshot sceny to samodzielny
     // eksport „Scena JSON" w panelu EKSPORTY→Dane (exportSceneJson), nie przyczepka do filmu.
@@ -12698,6 +12783,11 @@ function drawExportPanel(ui){
     ui.row('exp.mbps', {
       type:'number', label:'Bitrate', min:1, max:120, step:1, unit:'integer',
       fmt:v=>v+' Mbps', get:()=>simState.videoMbps, set:v=>{ if(!recing) simState.videoMbps = v; } });
+    // iter250: format kontenera. Auto = MP4 gdy przeglądarka wspiera (Threads/telefony), inaczej WebM.
+    ui.row('exp.format', {
+      type:'list', label:'Format', opts:['Auto','MP4','WebM'], unit:'list',
+      get:()=>({auto:0, mp4:1, webm:2}[simState.videoFormat || 'auto'] ?? 0),
+      set:v=>{ if(!recing) simState.videoFormat = ['auto','mp4','webm'][v|0] || 'auto'; } });
     // 'Metadane JSON' WYCIĘTE (iter231) — snapshot sceny odczepiony od wideo → sekcja Dane niżej.
   }
 
