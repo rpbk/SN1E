@@ -303,7 +303,7 @@ function createDefaultGas(index){
       tree: {
         depth: 3,            // czujemy 15 węzłów (głębiej niż widzimy — to się opłaca)
         spread: 90,          // deg, rozpiętość L/R poziomu 1
-        length: 1.0,         // multiplier of SENSOR_UNIT_PX dla gałęzi poziomu 1
+        length: 1.0,         // mnożnik TREE_UNIT (jednostki ŚWIATA) dla gałęzi poziomu 1
         scale: 1.0,          // mnożnik długości per kolejny poziom
         subAngle: 1.0,       // mnożnik kąta per kolejny poziom
         rotation: 0,         // deg, dodatkowy obrót drzewa
@@ -776,7 +776,13 @@ const TRAIL_OPTIONS = [
   {v:'cosine',    lbl:'Cosinus'},
 ];
 const DEG = Math.PI / 180;
-const SENSOR_UNIT_PX = 12;
+// TREE_UNIT — długość gałęzi poziomu 1 przy length=1.0, w jednostkach ŚWIATA (iter254).
+// Było `SENSOR_UNIT_PX = 12` = piksele RASTRA → drzewo było jedyną rzeczą w silniku mierzoną
+// rastrem, więc zmiana rozdzielczości po cichu zmieniała ZASIĘG CZUCIA. Raster to wybór
+// pamięci (jak mapyRes), nie fakt o świecie — nie ma prawa dotykać fizyki.
+// Kotwica wartości: baseStep = 0.0015, więc 0.012 = 8 × krok cząstki. Gałąź jednostkowa
+// = osiem kroków właściciela. Drzewo mierzy świat krokiem tego, kto je nosi.
+const TREE_UNIT = 0.012;
 
 // ─── DRZEWO SENSORÓW ──────────────────────────────────────────────────
 // Particle as bundle of sensors zorganizowanych w drzewo binarne.
@@ -790,7 +796,7 @@ const SENSOR_UNIT_PX = 12;
 //   enabled       — czy drzewo nadpisuje preset (bool)
 //   depth         — głębokość 0..TREE_MAX_DEPTH (0 = sam root)
 //   spread        — kąt rozpiętości między L/R poziomu 1 (deg, 0..360)
-//   length        — długość gałęzi poziomu 1 (w SENSOR_UNIT_PX × tej wartości)
+//   length        — długość gałęzi poziomu 1 (TREE_UNIT × ta wartość, w jednostkach ŚWIATA)
 //   scale         — mnożnik długości per zejście poziom niżej (default 1.0)
 //   subAngle      — mnożnik kąta per zejście poziom niżej (default 1.0)
 //   rotation      — dodatkowy obrót całego drzewa wzgl. headingu (deg)
@@ -818,10 +824,20 @@ function getTreeTotalNodes(depth){
   return (1 << (d+1)) - 1;
 }
 
-// Zwraca próbki sensorów w postaci [distPx, angleRad, relativeFlag]
-// w kolejności BFS, z pominięciem węzłów wyłączonych maską.
-// Wspólny walker: zwraca pozycje WSZYSTKICH węzłów + krawędzie (do overlay/preview).
-// Używa identycznej logiki co generateTreeSamples. Pozycje w lokalnym układzie (heading=+X).
+// ═══════════════════════════════════════════════════════════════════════════
+// buildTreeWalk — JEDYNY BUILD DRZEWA (iter254). Wszystko inne z niego wynika.
+//
+// Do iter253 to samo drzewo liczyły CZTERY implementacje: ta, generateTreeSamples,
+// `treeNode` w WGSL i inline w podglądzie. Trzy z nich miały w komentarzu „identyczna
+// logika co generateTreeSamples" — czyli nadzieję zamiast struktury. Efekt: cztery
+// rozjazdy naraz (skala 2.05× przy rastrze 2K, maska ignorowana przez render,
+// nodeDepth gubiony przy pełnym zapisie presetów, kopie >1 przepełniające bufor 64).
+//
+// Teraz: TU liczymy raz, w jednostkach ŚWIATA, bazowe drzewo BEZ kopii.
+// Czytają to: generateTreeSamples (→ bufor GPU → percepcja+render+splat), podgląd, overlay.
+// Kopie NIE są pieczone — konsument dodaje phi = 2π·k/N do kąta. Dzięki temu bufor
+// mieści bazowe drzewo (≤63 węzły) niezależnie od liczby kopii.
+// Pozycje w lokalnym układzie (heading=+X), kolejność indeksu (0=korzeń, dzieci 2n+1/2n+2).
 function buildTreeWalk(tree){
   if(!tree) return null;
   const depth = Math.max(0, Math.min(TREE_MAX_DEPTH, tree.depth|0));
@@ -829,7 +845,7 @@ function buildTreeWalk(tree){
   const mask  = expandTreeMask(tree.mask, total);
   const spreadRad = ((tree.spread ?? 90) || 0) * DEG;
   const rotRad    = ((tree.rotation ?? 0) || 0) * DEG;
-  const baseLen   = Math.max(0, (tree.length ?? 1)) * SENSOR_UNIT_PX;
+  const baseLen   = Math.max(0, (tree.length ?? 1)) * TREE_UNIT;   // iter254: ŚWIAT (było ×SENSOR_UNIT_PX = piksele rastra)
   const scale     = (tree.scale ?? 1);
   const subA      = (tree.subAngle ?? 1);
   const twist     = !!tree.twist;
@@ -859,68 +875,25 @@ function buildTreeWalk(tree){
   return { total, mask, px, py, copies, depth, renderDepth:Math.max(0,Math.min(6,tree.renderDepth??4)) };
 }
 
+// generateTreeSamples — WYPROWADZENIE z jedynego builda (iter254), nie drugi build.
+// Zamienia kartezjańskie pozycje węzłów na biegunowe (dist, angle) — bo konsument
+// obraca drzewo o heading cząstki i o kąt kopii, a to w biegunowych jest dodawaniem.
+//
+// Sample: [dist, angle, active, nodeDepth]
+//   dist      — ŚWIAT (nie piksele rastra: raster to wybór pamięci, nie fakt o świecie)
+//   angle     — radiany, układ heading-aligned; konsument dodaje phi kopii
+//   maska     — 1=czułek (percepcja czyta), 0=sama geometria (render rysuje dalej)
+//   nodeDepth — poziom węzła (0=korzeń)
+// WSZYSTKIE węzły, w kolejności indeksu — render potrzebuje topologii (rodzic=(i−1)/2),
+// więc kompaktowanie listy po masce zabiłoby mu indeksowanie. Filtruje percepcja.
 function generateTreeSamples(tree){
-  if(!tree) return [];
-  const depth = Math.max(0, Math.min(TREE_MAX_DEPTH, tree.depth|0));
-  const total = (1 << (depth+1)) - 1;
-  const mask  = expandTreeMask(tree.mask, total);
-  const spreadRad = ((tree.spread ?? 90) || 0) * DEG;
-  const rotRad    = ((tree.rotation ?? 0) || 0) * DEG;
-  const baseLen   = Math.max(0, (tree.length ?? 1)) * SENSOR_UNIT_PX;
-  const scale     = (tree.scale    ?? 1);
-  const subA      = (tree.subAngle ?? 1);
-  const twist     = !!tree.twist;
-  const copies    = Math.max(1, Math.min(16, (tree.copies|0) || 1));
-
-  // Pozycje w układzie heading-aligned + kąt branchu (na potrzeby dzieci)
-  // SKRĘT symetryczny: każda gałąź akumuluje MAGNITUDĘ spinu, kierunek z bitu.
-  const posX = new Float64Array(total);
-  const posY = new Float64Array(total);
-  const branchAng = new Float64Array(total);
-  const spinAcc   = new Float64Array(total);
-  posX[0] = 0; posY[0] = 0;
-  branchAng[0] = rotRad;
-  spinAcc[0] = 0;
-
-  for(let i=0;i<total;i++){
-    const left  = 2*i + 1;
-    const right = 2*i + 2;
-    if(left >= total) continue;
-    const myDepth = Math.floor(Math.log2(i+1));
-    const childLen    = baseLen   * Math.pow(scale, myDepth);
-    const childSpread = spreadRad * Math.pow(subA,  myDepth);
-    const absTurn = childSpread * 0.5;
-    let aL, aR, spinL, spinR;
-    if(twist){
-      const mag = Math.abs(spinAcc[i]) + absTurn;
-      aL = branchAng[i] - mag; spinL = -mag;
-      aR = branchAng[i] + mag; spinR =  mag;
-    } else {
-      aL = branchAng[i] - absTurn; spinL = 0;
-      aR = branchAng[i] + absTurn; spinR = 0;
-    }
-    posX[left]  = posX[i] + Math.cos(aL) * childLen;
-    posY[left]  = posY[i] + Math.sin(aL) * childLen;
-    branchAng[left] = aL; spinAcc[left] = spinL;
-    posX[right] = posX[i] + Math.cos(aR) * childLen;
-    posY[right] = posY[i] + Math.sin(aR) * childLen;
-    branchAng[right] = aR; spinAcc[right] = spinR;
-  }
-
-  const samples = [];
-  // Każda z N kopii: rotuj pozycje o (2π·k / N)
-  for(let k=0; k<copies; k++){
-    const phi = (copies > 1) ? (2 * Math.PI * k / copies) : 0;
-    const cphi = Math.cos(phi), sphi = Math.sin(phi);
-    for(let i=0;i<total;i++){
-      if(!mask[i]) continue;
-      const px = posX[i]*cphi - posY[i]*sphi;
-      const py = posX[i]*sphi + posY[i]*cphi;
-      const d = Math.hypot(px, py);
-      const a = (d < 1e-9) ? 0 : Math.atan2(py, px);
-      const nodeDepth = Math.floor(Math.log2(i+1));
-      samples.push([d, a, 1, nodeDepth]);
-    }
+  const w = buildTreeWalk(tree);
+  if(!w) return [];
+  const samples = new Array(w.total);
+  for(let i=0;i<w.total;i++){
+    const d = Math.hypot(w.px[i], w.py[i]);
+    const a = (d < 1e-9) ? 0 : Math.atan2(w.py[i], w.px[i]);
+    samples[i] = [d, a, w.mask[i] ? 1 : 0, Math.floor(Math.log2(i+1))];
   }
   return samples;
 }
@@ -2367,7 +2340,7 @@ const UI_TEXT = {
     'cząstek w tym gazie; logical max = MAX_GPU − cząstki innych gazów; technical = MAX_GPU sam dla siebie':'particles in this gas; logical max = MAX_GPU − other gases, technical = MAX_GPU alone',
     'do której głębokości węzły są ciałem/fizyką (≤ forma); głębsze = umysł (percepcja)':'down to which depth nodes are body/physics (≤ form); deeper = mind (perception)',
     'docelowy gaz dla akcji MIGRUJ (1..32)':'target gas for MIGRATE action (1..32)',
-    'długość bazowa gałęzi (×); 1.00=1 jednostka SENSOR_UNIT_PX':'base branch length (×); 1.00=1 SENSOR_UNIT_PX unit',
+    'długość bazowa gałęzi (×); 1.00=1 jednostka TREE_UNIT (0.012 świata = 8 kroków cząstki)':'base branch length (×); 1.00=1 TREE_UNIT (0.012 world = 8 particle steps)',
     'długość taśmy lokalnej (tętno + max rozdzielczość)':'local tape length (heartbeat + max resolution)',
     'fala operacji (0-15 / 15, sterowana ręcznie/skryptem)':'operation wave (0-15 / 15, driven manually/by script)',
     'fala taśmy buforowej (zmienna długość, rytm jazzowy)':'buffer tape wave (variable length, jazz rhythm)',
@@ -4383,6 +4356,20 @@ function resize(){
 }
 function setStatus(msg){statusHint.textContent = msg;}
 
+// JEDEN pisarz próbek do slotu (iter254). Był DWA: pełny `writePresetBuffers` wpisywał
+// `sensorData[base+3] = 0`, czyli GUBIŁ nodeDepth, a lekki `writeTreePresetSlot` pisał go
+// poprawnie. Skutek: po każdym rebuildzie podział ciało/umysł i próg głębokości działały
+// na dystansie zamiast na poziomie węzła — aż do pierwszego ruszenia suwaka drzewa.
+function _writeSamplesToSlot(samples, sensorOffset){
+  for(let i=0;i<MAX_SAMPLES;i++){
+    const s = (samples && samples[i]) || null;
+    const base = (sensorOffset + i) * 4;
+    sensorData[base+0] = s ? (s[0] || 0) : 0;              // dist (ŚWIAT)
+    sensorData[base+1] = s ? (s[1] || 0) : 0;              // angle (heading-aligned)
+    sensorData[base+2] = s ? (s[2] || 0) : 0;              // maska (1=czułek)
+    sensorData[base+3] = s ? ((s[3] ?? -1) + 1) : 0;       // nodeDepth+1 (0 = pusty slot)
+  }
+}
 function writePresetBuffers(){
   let sensorOffset = 0;
   for(let p=0;p<MAX_PRESETS;p++){
@@ -4398,14 +4385,7 @@ function writePresetBuffers(){
     presetsData[p*4+1] = len;
     presetsData[p*4+2] = 0;
     presetsData[p*4+3] = 0;
-    for(let i=0;i<MAX_SAMPLES;i++){
-      const s = (samples && samples[i]) || [0,0,0];
-      const base = (sensorOffset + i) * 4;
-      sensorData[base+0] = s[0] || 0;
-      sensorData[base+1] = s[1] || 0;
-      sensorData[base+2] = s[2] || 0;
-      sensorData[base+3] = 0;
-    }
+    _writeSamplesToSlot(samples, sensorOffset);   // iter254: JEDEN pisarz (był drugi, gubił nodeDepth)
     sensorOffset += MAX_SAMPLES;
   }
   if(device){
@@ -4425,14 +4405,7 @@ function writeTreePresetSlot(gi){
   const samples = gasUsesTree(g) ? generateTreeSamples(g.sampler.tree) : [];
   presetsData[p*4+0] = sensorOffset;
   presetsData[p*4+1] = samples.length;
-  for(let i=0;i<MAX_SAMPLES;i++){
-    const s = samples[i] || [0,0,0];
-    const base = (sensorOffset + i) * 4;
-    sensorData[base+0] = s[0] || 0;
-    sensorData[base+1] = s[1] || 0;
-    sensorData[base+2] = s[2] || 0;
-    sensorData[base+3] = (s[3] !== undefined) ? (s[3] + 1) : 0;  // głębokość+1 (0=brak, użyj dystansu)
-  }
+  _writeSamplesToSlot(samples, sensorOffset);   // iter254: ten sam pisarz co pełny zapis
   if(device && presetBuffer && sensorBuffer){
     // wpisujemy tylko zmieniony fragment, dla oszczędności
     device.queue.writeBuffer(
@@ -4510,13 +4483,8 @@ function buildParticles(count, layers) {
           const dx = rel ? hdx * ca - hdy * sa : ca;
           const dy = rel ? hdx * sa + hdy * ca : sa;
 
-          //Przeliczanie pixeli na znormalizowane wartości
-          const ss = getSimSize();
-          const worldW = simState.worldW || ss.w;
-          const worldH = simState.worldH || ss.h;
-          const ws = Math.max(0.05, simState.worldScale || 1.0);
-          const scaledDist = (rawDistPx * sensorScale) / (Math.max(worldW, worldH));
-
+          // iter254: próbka jest już w ŚWIECIE — zero przeliczania z pikseli rastra
+          const scaledDist = rawDistPx * sensorScale;
           ex += dx * scaledDist;
           ey += dy * scaledDist;
 
@@ -5376,11 +5344,13 @@ fn mapySignal(spos:vec2f, dir:vec2f, layerIndex:u32) -> f32 {
 //   4 Odwrócony   — max sc (negacja Doliniarz)
 //   5 Rudy&Pumeks — own<0(spokój)→idź w górę; own≥0(alarm)→uciekaj
 //   6 Claude      — −|sc|; zawsze valid; zatrzymuje się na granicy sc=0
-fn evalOneSensor(pos:vec2f, hd:vec2f, dir:vec2f, scaledDist:f32,
+fn evalOneSensor(pos:vec2f, hd:vec2f, dir:vec2f, worldDist:f32,
                  wDna:f32, wTrail:f32, rel:vec3f, selfColor:vec3f, beh:i32, own:f32,
                  layerIndex:u32, seed:f32, trailMode:i32) -> vec4f {
-  // scaledDist(px) / max(worldW,worldH) = frakcja świata — niezależna od rozdzielczości ekranu
-  let spos_raw = pos + dir * (scaledDist / max(sim.worldW, sim.worldH));
+  // iter254: dystans jest już w ŚWIECIE (bufor próbek), więc żadnego dzielenia przez raster.
+  // Wcześniej: dist w pikselach rastra ÷ max(worldW,worldH) → zmiana rozdzielczości po cichu
+  // zmieniała ZASIĘG CZUCIA (a render liczył swoje 0.012 i się rozjeżdżał).
+  let spos_raw = pos + dir * worldDist;
   let spos     = applyTopologyPos(spos_raw);
   let trailVec = trailDecisionVec(spos);
   let trailSig = trailDecisionSignal(trailVec, selfColor, rel, wTrail, trailMode);
@@ -5424,57 +5394,37 @@ const PARTICLE_STRUCT_WGSL = /* wgsl */`struct Particle {
   _pad      : f32,   // zapas (align 8B i tak dopchałby 15→16 → slot gratis)
 };`;
 
-// ── TREE_WGSL — Silnik Geometrii Form Binarnych (iter249: JEDNA PRAWDA) ──────
-// Był prywatną funkcją renderShadera → drzewo było czymś, co render MÓWI,
-// a compute nie WIE. Teraz wstrzykiwany do render (ślad) I compute (splat map):
-// mapa dostaje TĘ SAMĄ formę co ślad. Percepcja/ruch/forma — jeden głos.
-//
-// treeNode(idx): pozycja węzła idx (offset względem cząstki, jednostki świata).
-// Drzewo binarne: korzeń=0, dzieci węzła n to 2n+1 (lewo) i 2n+2 (prawo).
-// Walk po ścieżce bitowej korzeń→idx: skręt ±childSpread/2, krok baseLen·lenMult^lvl.
-// Modyfikatory TPX: twist (akumulacja spinu). copy_idx/copies = mandala N kopii
-// obrócona o 2π·copy_idx/copies. Czysta funkcja — bit-exact (tylko +,*,cos,sin gładkie).
+// ── TREE_WGSL — wspólny ODCZYT drzewa (iter254) ──────────────────────────────
+// iter249 wyciągnął tu `treeNode` z renderShadera, żeby compute i render liczyły z
+// jednego kodu. Ale to wciąż był DRUGI build — obok tego z CPU (buildTreeWalk), który
+// karmi percepcję. Dwa buildy = rozjazd. Teraz drzewo buduje się RAZ, na CPU, a ten
+// chunk tylko je CZYTA z bufora próbek. Wstrzykiwany do compute (percepcja+splat map),
+// renderu (gałęzie+owoce) i splatu atomików — wszyscy czytają ten sam bufor.
 const TREE_WGSL = /* wgsl */`
-fn treeNode(idx:u32, hd:vec2f, reach:f32, spread:f32, lenMult:f32, subAngle:f32,
-            baseLenU:f32, rotation:f32, flags:u32, totalWords:u32,
-            copy_idx:u32, copies:u32) -> vec2f {
-  let baseLen = 0.012 * reach * baseLenU;
-  if(idx == 0u){ return vec2f(0.0, 0.0); }
-  let twist  = (flags & 1u) != 0u;
-  // ścieżka bitowa korzeń→idx (0=lewo, 1=prawo), od korzenia
-  var path = idx + 1u;
-  var bits = array<u32,6>(0u,0u,0u,0u,0u,0u);
-  var depth = 0u;
-  loop {
-    if(path <= 1u || depth >= 6u){ break; }
-    bits[depth] = path & 1u;
-    path = path >> 1u;
-    depth = depth + 1u;
-  }
-  // Mandala: każda kopia obrócona o 2π·copy_idx / copies
-  var dir0 = atan2(hd.y, hd.x) + rotation;
-  if(copies > 1u){ dir0 = dir0 + 6.2831853 * f32(copy_idx) / f32(copies); }
-  var pos = vec2f(0.0, 0.0);
-  var branchAng = dir0;
-  var spin = 0.0;
-  var lvl = 0u;
-  loop {
-    if(lvl >= depth){ break; }
-    let b = bits[depth - 1u - lvl];
-    let childLen    = baseLen * pow(lenMult,  f32(lvl));
-    let childSpread = spread  * pow(subAngle, f32(lvl));
-    let absTurn = childSpread * 0.5;
-    let sideSign = select(-1.0, 1.0, b == 1u);
-    if(twist){
-      spin = spin + absTurn;
-      branchAng = branchAng + sideSign * spin;
-    } else {
-      branchAng = branchAng + sideSign * absTurn;
-    }
-    pos = pos + vec2f(cos(branchAng), sin(branchAng)) * childLen;
-    lvl = lvl + 1u;
-  }
-  return pos;
+// ── DRZEWO W SHADERZE: ODCZYT, NIE BUDOWA (iter254) ──────────────────────────
+// Było treeNode(...) — drugi build tej samej geometrii, liczony od zera na każdy
+// węzeł, spacerem po ścieżce bitowej. Rozjeżdżał się z buildem CPU (skala, maska,
+// głębokość, kopie). Teraz drzewo buduje się RAZ na CPU (buildTreeWalk) i ląduje
+// w buforze próbek; shader je tylko CZYTA. Rozjazd nie ma gdzie powstać.
+// Przy okazji taniej: odczyt zamiast spaceru po drzewie na każdy węzeł.
+//
+// Próbka jest w układzie heading-aligned i biegunowym, bo obrót o heading cząstki
+// i o kąt kopii to wtedy jedno dodawanie kąta.
+struct TreeNode { off:vec2f, maska:f32, depth:f32 };   // uwaga: active = slowo zarezerwowane WGSL
+fn treeRead(presetOff:u32, k:u32, hd:vec2f, phi:f32) -> TreeNode {
+  let ss = sensorSamples[presetOff + k];
+  let a  = ss.angle + phi;                       // + obrót kopii (mandala)
+  let ca = cos(a); let sa = sin(a);
+  let dir = vec2f(hd.x*ca - hd.y*sa, hd.x*sa + hd.y*ca);   // obrót o heading
+  var o : TreeNode;
+  o.off    = dir * ss.dist;                      // ŚWIAT — bufor już jest w świecie
+  o.maska  = ss.maska;
+  o.depth  = ss.nodeDepth;                       // poziom+1 (0 = pusty slot)
+  return o;
+}
+fn treeCopyPhi(copy_idx:u32, copies:u32) -> f32 {
+  if(copies <= 1u){ return 0.0; }
+  return 6.2831853 * f32(copy_idx) / f32(copies);
 }
 `;
 
@@ -5504,7 +5454,7 @@ struct LayerParams {
 };
 ${PARTICLE_STRUCT_WGSL}
 struct PresetMeta { offset:u32, count:u32, _a:u32, _b:u32, };
-struct SensorSample { dist:f32, angle:f32, relative:f32, nodeDepth:f32, };  // nodeDepth: 0=brak(dystans), N=poziom+1
+struct SensorSample { dist:f32, angle:f32, maska:f32, nodeDepth:f32, };   // iter254: relative→maska (active = reserved w WGSL). dist w ŚWIECIE. nodeDepth: 0=pusty slot, N=poziom+1
 @group(0) @binding(0) var<storage, read_write> particles : array<Particle>;
 @group(0) @binding(1) var<uniform> sim : SimParams;
 @group(0) @binding(2) var<storage, read> layers : array<LayerParams>;
@@ -5583,21 +5533,30 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32)->vec4f{
   // (Brown był reliktem po dowolnych czułkach — drzewo rośnie już w kolejności kąta i jest ustawione w heading.)
   {
     let depthCap = lp.migrate.x;                       // PRÓG GŁĘBOKOŚCI (iter059) — czuj tylko górne poziomy
-    for(var k:u32=0u; k<n; k=k+1u){
-      let ss = sensorSamples[preset.offset+k];
-      if(depthCap > 0.5 && ss.nodeDepth > 0.5 && (ss.nodeDepth - 1.0) >= depthCap){ continue; }
-      let ang=ss.angle; let aa=abs(ang);
-      if(aa>0.0001&&aa<fallbackAngle){ fallbackAngle=aa; }
-      let ca=cos(ang); let sa=sin(ang);
-      let dir=select(vec2f(ca,sa), vec2f(hd.x*ca-hd.y*sa,hd.x*sa+hd.y*ca), ss.relative>0.5);
-      let signedAng = atan2(hd.x*dir.y - hd.y*dir.x, dot(hd,dir));   // kąt czułka względem headingu
-      let rawDist=ss.dist;
-      let isBody = select(rawDist <= bodyRange, (ss.nodeDepth - 1.0) <= bodyRange, ss.nodeDepth > 0.5);
-      let ev=evalOneSensor(pos,hd,dir,rawDist*sensorScale,wDna,wTrail,rel,lp.color.rgb,beh,own,layerIndex,seed,trailMode);
-      if(ev.w > 0.5){
-        let biased = ev.z - forwardBias * abs(signedAng);   // premia za bycie przed nosem
-        if(isBody && biased > bestBodyMetric){ bestBodyMetric=biased; bestBodyPos=ev.xy; hasBody=true; }
-        else if(!isBody && biased > bestMindMetric){ bestMindMetric=biased; bestMindDir=dir; hasMind=true; }
+    // iter254: KOPIE to pętla, nie pieczenie. Bufor niesie bazowe drzewo (≤63 węzły), a mandala
+    // powstaje z obrotu o phi. Wcześniej kopie były pieczone → 8 kopii × 63 węzły = 504 próbek
+    // w buforze na 64 → percepcja czuła ~jedną kopię, a render rysował wszystkie. Kolejny rozjazd.
+    let copies = max(1u, u32(lp.treeForm2.w + 0.5));
+    for(var ci:u32=0u; ci<copies; ci=ci+1u){
+      let phi = treeCopyPhi(ci, copies);
+      for(var k:u32=0u; k<n; k=k+1u){
+        let tn = treeRead(preset.offset, k, hd, phi);
+        if(tn.depth < 0.5){ continue; }                                            // pusty slot
+        if(tn.maska < 0.5){ continue; }                                            // maska: nie czułek (render dalej rysuje)
+        if(depthCap > 0.5 && (tn.depth - 1.0) >= depthCap){ continue; }            // próg głębokości
+        let wd = length(tn.off);
+        if(wd < 1e-9){ continue; }                                                 // korzeń w (0,0) — brak kierunku
+        let dir = tn.off / wd;
+        let signedAng = atan2(hd.x*dir.y - hd.y*dir.x, dot(hd,dir));   // kąt czułka względem headingu
+        let aa = abs(signedAng);
+        if(aa>0.0001&&aa<fallbackAngle){ fallbackAngle=aa; }
+        let isBody = (tn.depth - 1.0) <= bodyRange;
+        let ev=evalOneSensor(pos,hd,dir,wd*sensorScale,wDna,wTrail,rel,lp.color.rgb,beh,own,layerIndex,seed,trailMode);
+        if(ev.w > 0.5){
+          let biased = ev.z - forwardBias * aa;   // premia za bycie przed nosem
+          if(isBody && biased > bestBodyMetric){ bestBodyMetric=biased; bestBodyPos=ev.xy; hasBody=true; }
+          else if(!isBody && biased > bestMindMetric){ bestMindMetric=biased; bestMindDir=dir; hasMind=true; }
+        }
       }
     }
   }
@@ -5611,13 +5570,19 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32)->vec4f{
     var bestAlign = -2.0;
     var goalDir = hd;
     let depthCapG = lp.migrate.x;   // PRÓG GŁĘBOKOŚCI (iter059) — spójnie z czuciem: odcięte czujniki nie konkurują o cel
-    for(var k:u32=0u; k<n; k=k+1u){
-      let ss = sensorSamples[preset.offset + k];
-      if(depthCapG > 0.5 && ss.nodeDepth > 0.5 && (ss.nodeDepth - 1.0) >= depthCapG){ continue; }
-      let ca = cos(ss.angle); let sa = sin(ss.angle);
-      let dir = select(vec2f(ca,sa), vec2f(hd.x*ca-hd.y*sa, hd.x*sa+hd.y*ca), ss.relative>0.5);
-      let align = dot(dir, gdir);
-      if(align > bestAlign){ bestAlign = align; goalDir = dir; }
+    let copiesG = max(1u, u32(lp.treeForm2.w + 0.5));
+    for(var ci:u32=0u; ci<copiesG; ci=ci+1u){
+      let phiG = treeCopyPhi(ci, copiesG);
+      for(var k:u32=0u; k<n; k=k+1u){
+        let tn = treeRead(preset.offset, k, hd, phiG);
+        if(tn.depth < 0.5 || tn.maska < 0.5){ continue; }
+        if(depthCapG > 0.5 && (tn.depth - 1.0) >= depthCapG){ continue; }
+        let wl = length(tn.off);
+        if(wl < 1e-9){ continue; }
+        let dir = tn.off / wl;
+        let align = dot(dir, gdir);
+        if(align > bestAlign){ bestAlign = align; goalDir = dir; }
+      }
     }
     let goalMetric = gvl * sim.goalStrength;
     if(goalMetric > bestMindMetric){ bestMindMetric = goalMetric; bestMindDir = goalDir; hasMind = true; }
@@ -5822,22 +5787,26 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
       // w (0,0) = dokładnie stara kropka. Koszt: nodes×copies komórek/cząstkę — sterowalny
       // sufit (suwak ŚRODOWISKO/MAPY + głębokość formy), nie bug.
       if(_mw > 0.0001){
+        // iter254: węzły z JEDYNEGO builda (bufor próbek), nie liczone drugi raz.
+        // Sufit głębokości tnie po nodeDepth próbki; kopie to pętla + phi.
+        let _pm  = presets[u32(lp.fieldInfo.w)];
+        let _pN  = min(_pm.count, ${MAX_SAMPLES}u);
         let _fD = min(u32(lp.migrate.y + 0.5), u32(sim.mapyGlebZapisu + 0.5));
-        let _fN = (1u << (_fD + 1u)) - 1u;
         let _fC = max(1u, u32(lp.treeForm2.w + 0.5));
         let _vl = length(p.vel);
         let _hd = select(vec2f(1.0,0.0), p.vel / _vl, _vl > 1e-6);
         let _ol = length(_oldVel);
         let _oh = select(_hd, _oldVel / _ol, _ol > 1e-6);
         let _dAng = atan2(_oh.x*_hd.y - _oh.y*_hd.x, dot(_oh, _hd));   // kąt old→new (ω per krok)
-        let _reach = max(lp.senseInfo.w, 0.05);
-        let _tfF = u32(lp.treeForm.w + 0.5);
         var _ci = 0u;
         loop { if(_ci >= _fC){ break; }
+          let _phi = treeCopyPhi(_ci, _fC);
           var _ni = 0u;
-          loop { if(_ni >= _fN){ break; }
-            let _off = treeNode(_ni, _hd, _reach, lp.treeForm.y, lp.treeForm.z, lp.treeForm2.y,
-                                lp.treeForm2.x, lp.treeForm2.z, _tfF, _fN, _ci, _fC);
+          loop { if(_ni >= _pN){ break; }
+            let _tn = treeRead(_pm.offset, _ni, _hd, _phi);
+            if(_tn.depth < 0.5){ _ni = _ni + 1u; continue; }              // pusty slot
+            if((_tn.depth - 1.0) > f32(_fD)){ _ni = _ni + 1u; continue; } // ponad sufit głębokości
+            let _off = _tn.off;
             let _np = p.pos + _off;
             let _ncl = vec2u(clamp(vec2f(_np.x, _np.y / _mA), vec2f(0.0), vec2f(0.99999)) * f32(_mg));
             let _nix = (_ncl.y * _mg + _ncl.x) * 4u;
@@ -6049,7 +6018,7 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
                let dy = select(sa, hdx*sa + hdy*ca, rel);
                
                let sensorScale = max(lp.senseInfo.w, 0.05);
-               let scaledDist = (dist * sensorScale) / max(sim.worldW, sim.worldH);
+               let scaledDist = dist * sensorScale;   // iter254: próbka już w ŚWIECIE
                
                let posRaw = vec2f(ex + dx * scaledDist, ey + dy * scaledDist);
                let tpw = applyTopologyPos(posRaw);
@@ -6224,7 +6193,7 @@ struct LayerParams {
   mapy       : vec4f,  // iter215 MAPY: x=wagaPedu y=wagaMasy z=wagaGlosu (sensor) w=znoszenie (advekcja)
 };
 struct PresetMeta { offset:u32, count:u32, _a:u32, _b:u32, };
-struct SensorSample { dist:f32, angle:f32, relative:f32, nodeDepth:f32, };  // nodeDepth: 0=brak(dystans), N=poziom+1
+struct SensorSample { dist:f32, angle:f32, maska:f32, nodeDepth:f32, };   // iter254: relative→maska (active = reserved w WGSL). dist w ŚWIECIE. nodeDepth: 0=pusty slot, N=poziom+1
 ${PARTICLE_STRUCT_WGSL}
 
 @group(0) @binding(0) var<uniform>           sim          : SimParams;
@@ -6263,7 +6232,7 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32) -> vec4f 
     let aa = abs(ss.angle);
     if(aa>0.0001&&aa<fallback){ fallback=aa; }
     let ca=cos(ss.angle); let sa=sin(ss.angle);
-    let dir=select(vec2f(ca,sa), vec2f(hd.x*ca-hd.y*sa,hd.x*sa+hd.y*ca), ss.relative>0.5);
+    let dir = vec2f(hd.x*ca-hd.y*sa, hd.x*sa+hd.y*ca);   // iter254: drzewo zawsze heading-aligned (relative→active)
     let rawDist=ss.dist; let isBody=rawDist<=bodyRange;
     let ev=evalOneSensor(pos,hd,dir,rawDist*sensorScale,wDna,wTrail,rel,lp.color.rgb,beh,own,layerIndex,seed,trailMode);
     if(ev.w > 0.5){
@@ -6327,6 +6296,12 @@ ${PARTICLE_STRUCT_WGSL}
 @group(0) @binding(1) var<uniform> sim : SimParams;
 @group(0) @binding(2) var<storage, read> layers : array<LayerParams>;
 @group(0) @binding(3) var trailTex  : texture_2d<f32>;
+// iter254: render CZYTA drzewo z jedynego builda (bufor próbek) zamiast liczyć własne
+@group(0) @binding(4) var<storage, read> presets : array<PresetMeta>;
+@group(0) @binding(5) var<storage, read> sensorSamples : array<SensorSample>;
+struct PresetMeta { offset:u32, count:u32, _a:u32, _b:u32, };
+struct SensorSample { dist:f32, angle:f32, maska:f32, nodeDepth:f32, };
+${TREE_WGSL}
 struct VSOut { @builtin(position) pos:vec4f, @location(0) color:vec4f, @location(1) local:vec2f, @location(2) sel:f32, @location(3) energy:f32, @location(4) character:f32, @location(5) ageFactor:f32, @location(6) shape:f32 };
 
 // ── ŚN1E TPX: render linii drzewa ──────────────────────────────────────────
@@ -6334,10 +6309,6 @@ struct VSOut { @builtin(position) pos:vec4f, @location(0) color:vec4f, @location
 // rysowany przez line-list (vid%2 = koniec). Bez quada, bez SDF — zero overdrawu.
 // treeWalk (P-drzewiaste) podmieni endp na pozycję węzła drzewa; tu placeholder.
 struct LVSOut { @builtin(position) pos:vec4f, @location(0) color:vec4f, @location(1) energy:f32 };
-
-// ── Silnik Geometrii Form Binarnych: treeNode żyje w TREE_WGSL (iter249) ────
-// Jedna prawda wstrzykiwana tu (ślad) i do compute (splat map) — patrz const TREE_WGSL.
-${TREE_WGSL}
 
 const TREE_MAX_EDGES = 62u;   // głębokość 6 = 63 węzły, 62 krawędzie (górny limit draw)
 
@@ -6389,10 +6360,14 @@ fn vsTreeLine(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) -
   let nodeIdx = select(parentIdx, childIdx, segEnd == 1u);
   let vlen = length(p.vel);
   let hd = select(vec2f(1.0,0.0), p.vel / vlen, vlen > 1e-6);
-  let reach = max(lp.senseInfo.w, 0.05);
-  let offs = treeNode(nodeIdx, hd, reach, spread, lenMult, lp.treeForm2.y,
-                      lp.treeForm2.x, lp.treeForm2.z, flags, nodeCount, copy_idx, copies);
-  let world = p.pos + offs;
+  // iter254: węzeł z JEDYNEGO builda (bufor próbek). Topologia po indeksie (rodzic=(i−1)/2)
+  // działa, bo bufor niesie WSZYSTKIE węzły w kolejności indeksu — maska nie kompaktuje listy.
+  let pm = presets[u32(lp.fieldInfo.w)];
+  if(nodeIdx >= min(pm.count, ${MAX_SAMPLES}u)){
+    out.pos=vec4f(2.0,2.0,0.0,1.0); out.color=vec4f(0.0); out.energy=0.0; return out;
+  }
+  let tn = treeRead(pm.offset, nodeIdx, hd, treeCopyPhi(copy_idx, copies));
+  let world = p.pos + tn.off;
   out.pos = vec4f((world.x * 2.0 - 1.0), (1.0 - (world.y/_A) * 2.0), 0.0, 1.0);
   out.color = lp.color;
   out.energy = clamp(p.energy, 0.0, 1.0);
@@ -6426,9 +6401,11 @@ fn vsTreePoint(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) 
   if(localV >= nodeCount){ out.pos = vec4f(2.0,2.0,0.0,1.0); out.color=vec4f(0.0); out.energy=0.0; return out; }
   let vlen = length(p.vel);
   let hd = select(vec2f(1.0,0.0), p.vel / vlen, vlen > 1e-6);
-  let reach = max(lp.senseInfo.w, 0.05);
-  let offs = treeNode(localV, hd, reach, spread, lenMult, lp.treeForm2.y, lp.treeForm2.x, lp.treeForm2.z, flags, nodeCount, copy_idx, copies);
-  let world = p.pos + offs;
+  // iter254: węzeł z JEDYNEGO builda (bufor próbek), nie liczony drugi raz
+  let pm = presets[u32(lp.fieldInfo.w)];
+  if(localV >= min(pm.count, ${MAX_SAMPLES}u)){ out.pos=vec4f(2.0,2.0,0.0,1.0); out.color=vec4f(0.0); out.energy=0.0; return out; }
+  let tn = treeRead(pm.offset, localV, hd, treeCopyPhi(copy_idx, copies));
+  let world = p.pos + tn.off;
   let _A = sim.canvasSize.y / max(1.0, sim.canvasSize.x);   // [0,A] świat wypełnia canvas izotropowo (zamiast contain)
   out.pos = vec4f((world.x*2.0-1.0), (1.0-(world.y/_A)*2.0), 0.0, 1.0);
   out.color = lp.color; out.energy = clamp(p.energy,0.0,1.0);
@@ -6616,7 +6593,7 @@ function drawSensorVizInto(canvasEl, gi, size=64){
   const wT = Math.max(0, g.sampler.wTrail || 0) / 100;
   const totalWeight = Math.max(0.0001, wD + wT);
   const maxSensorDist = Math.max(...(samples.length?samples:[[1,0,0]]).map(s => s[0] * sensorScale), 1);
-  const domainMax = Math.max(maxSensorDist, 1);   // iter191: bodyRange to GŁĘBOKOŚĆ drzewa (nie dystans) → poza skalą przestrzenną
+  const domainMax = Math.max(maxSensorDist, 1e-6);   // iter254: podłoga 1 była z czasów pikseli rastra — w jednostkach ŚWIATA (~0.012) zjadałaby całą skalę podglądu
   const sc = outerR * 0.92 / domainMax;
   const hasRel = samples.some(s=>s[2] > 0.5);
   const hasAbs = samples.some(s=>!(s[2] > 0.5));
@@ -6658,43 +6635,15 @@ function drawSensorVizInto(canvasEl, gi, size=64){
     ctx.beginPath(); ctx.moveTo(CX+outerR,CY); ctx.lineTo(CX+outerR-ar, CY-ar*0.5); ctx.lineTo(CX+outerR-ar, CY+ar*0.5); ctx.closePath(); ctx.fill();
   }
 
-  // ── DRZEWO: podgląd prima — ten sam walk co generateTreeSamples ───────
+  // ── DRZEWO: podgląd — z JEDYNEGO builda (iter254) ─────────────────────
+  // Był tu czwarty build tej samej geometrii („ten sam walk co generateTreeSamples" —
+  // czyli nadzieja, nie struktura). Teraz czyta buildTreeWalk jak wszyscy.
   if(useTree){
     const tree = g.sampler.tree;
-    const depth = Math.max(0, Math.min(TREE_MAX_DEPTH, tree.depth|0));
-    const total = (1 << (depth+1)) - 1;
-    const mask = expandTreeMask(tree.mask, total);
-    const spreadRad = ((tree.spread ?? 90) || 0) * DEG;
-    const rotRad    = ((tree.rotation ?? 0) || 0) * DEG;
-    const baseLen   = Math.max(0, (tree.length ?? 1)) * SENSOR_UNIT_PX;
-    const treeScale = (tree.scale    ?? 1);
-    const subA      = (tree.subAngle ?? 1);
-    const twist  = !!tree.twist;
-    const copies = Math.max(1, Math.min(16, (tree.copies|0) || 1));
+    const _w = buildTreeWalk(tree);
+    const total = _w.total, mask = _w.mask, tx = _w.px, ty = _w.py;
+    const copies = _w.copies;
     const rdepth = Math.max(0, Math.min(6, tree.renderDepth ?? 4));
-    // pozycje: SKRĘT symetryczny (akumulacja magnitudy spinu)
-    const tx = new Float64Array(total), ty = new Float64Array(total);
-    const bA = new Float64Array(total), spinA = new Float64Array(total);
-    bA[0] = rotRad;
-    for(let i=0;i<total;i++){
-      const l = 2*i+1, r2 = 2*i+2;
-      if(l >= total) continue;
-      const md = Math.floor(Math.log2(i+1));
-      const cl = baseLen   * Math.pow(treeScale, md);
-      const cs = spreadRad * Math.pow(subA,     md);
-      const absT = cs * 0.5;
-      let aL, aR, sL, sR;
-      if(twist){
-        const mag = Math.abs(spinA[i]) + absT;
-        aL = bA[i] - mag; sL = -mag;
-        aR = bA[i] + mag; sR =  mag;
-      } else {
-        aL = bA[i] - absT; sL = 0;
-        aR = bA[i] + absT; sR = 0;
-      }
-      tx[l]=tx[i]+Math.cos(aL)*cl; ty[l]=ty[i]+Math.sin(aL)*cl; bA[l]=aL; spinA[l]=sL;
-      tx[r2]=tx[i]+Math.cos(aR)*cl; ty[r2]=ty[i]+Math.sin(aR)*cl; bA[r2]=aR; spinA[r2]=sR;
-    }
     // N kopii: każda rotowana o 2π·k/N
     for(let k=0; k<copies; k++){
       const phi = (copies > 1) ? (2 * Math.PI * k / copies) : 0;
@@ -7928,7 +7877,7 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
   regParam({id:`gaz${gi}.forma.dlugosc`,label:'Długość',type:'number',min:5,max:300,step:5,
     unit:'multiplier',
     limits:{ logical:{min:0.1,max:5.0}, technical:{min:0.05,max:20.0},
-             note:'długość bazowa gałęzi (×); 1.00=1 jednostka SENSOR_UNIT_PX' },
+             note:'długość bazowa gałęzi (×); 1.00=1 jednostka TREE_UNIT (0.012 świata = 8 kroków cząstki)' },
     fmt:v=>(v/100).toFixed(2)+'×',
     get:()=>Math.round((_ensureTree().length??1)*100),
     set:v=>{ _ensureTree().length = Math.max(0.05, v/100); _treeChanged(); }});
@@ -8644,13 +8593,7 @@ function projectionCssToWorld(px, py){
   const dpr = getDpr();
   return screenToWorld(px * dpr, py * dpr);
 }
-// worldDist: odległość w world units z odległości sensorowej (rawDist w SENSOR_UNIT_PX)
-// Spójna z GPU evalOneSensor: scaledDist / max(worldW, worldH)
-function worldDist(rawDistPx, sensorScale){
-  const worldW = simState.worldW || Math.max(overlayCanvas.width, overlayCanvas.height, 1);
-  const worldH = simState.worldH || worldW;
-  return (rawDistPx * sensorScale) / Math.max(worldW, worldH);
-}
+// worldDist WYCIĘTE (iter254): martwe (zero wywołań) + relikt jednostek rastra — próbki są już w ŚWIECIE.
 function emitterScreenPos(gi){
   const g = simState.gases[gi];
   const pp = worldToProjectionCss(g.emitter.x, g.emitter.y);
@@ -17260,6 +17203,8 @@ function rebuildTrailBindGroups(){
       {binding:1, resource:{buffer:simBuffer}},
       {binding:2, resource:{buffer:layerBuffer}},
       {binding:3, resource:{buffer:trailAccumBuffer}},
+      {binding:4, resource:{buffer:presetBuffer}},        // iter254: drzewo z jedynego builda
+      {binding:5, resource:{buffer:sensorBuffer}},
     ]});
     trailResolveBindGroups = [0,1].map(i=>device.createBindGroup({layout: trailResolvePipeline.getBindGroupLayout(0), entries:[
       {binding:0, resource:{buffer:simBuffer}},
@@ -17327,6 +17272,11 @@ ${PARTICLE_STRUCT_WGSL}
 @group(0) @binding(1) var<uniform> sim : SimParams;
 @group(0) @binding(2) var<storage, read> layers : array<LayerParams>;
 @group(0) @binding(3) var<storage, read_write> accum : array<atomic<u32>>;
+// iter254: splat CZYTA drzewo z jedynego builda
+@group(0) @binding(4) var<storage, read> presets : array<PresetMeta>;
+@group(0) @binding(5) var<storage, read> sensorSamples : array<SensorSample>;
+struct PresetMeta { offset:u32, count:u32, _a:u32, _b:u32, };
+struct SensorSample { dist:f32, angle:f32, maska:f32, nodeDepth:f32, };
 ${TREE_WGSL}
 fn _splatPx(q:vec2f, W:i32, H:i32, c:vec3f, a:f32){
   let ix = i32(q.x); let iy = i32(q.y);
@@ -17364,7 +17314,8 @@ fn splatTrail(@builtin(global_invocation_id) gid:vec3u){
   let copies = max(1u, u32(lp.treeForm2.w + 0.5));
   let vlen = length(p.vel);
   let hd = select(vec2f(1.0, 0.0), p.vel / vlen, vlen > 1e-6);
-  let reach = max(lp.senseInfo.w, 0.05);
+  let pm = presets[u32(lp.fieldInfo.w)];
+  let pN = min(pm.count, ${MAX_SAMPLES}u);
   var ci = 0u;
   loop { if(ci >= copies){ break; }
     if(dm != 0u){                                           // GAŁĘZIE — linie DDA parent→child (1px, jak line-list)
@@ -17372,8 +17323,9 @@ fn splatTrail(@builtin(global_invocation_id) gid:vec3u){
       loop { if(e >= edgeCount){ break; }
         let childIdx  = e + 1u;
         let parentIdx = (childIdx - 1u) / 2u;
-        let w0 = p.pos + treeNode(parentIdx, hd, reach, lp.treeForm.y, lp.treeForm.z, lp.treeForm2.y, lp.treeForm2.x, lp.treeForm2.z, flags, nodeCount, ci, copies);
-        let w1 = p.pos + treeNode(childIdx,  hd, reach, lp.treeForm.y, lp.treeForm.z, lp.treeForm2.y, lp.treeForm2.x, lp.treeForm2.z, flags, nodeCount, ci, copies);
+        if(parentIdx >= pN || childIdx >= pN){ e = e + 1u; continue; }
+        let w0 = p.pos + treeRead(pm.offset, parentIdx, hd, treeCopyPhi(ci, copies)).off;
+        let w1 = p.pos + treeRead(pm.offset, childIdx,  hd, treeCopyPhi(ci, copies)).off;
         let q0 = vec2f(w0.x, w0.y / A) * toPx;
         let q1 = vec2f(w1.x, w1.y / A) * toPx;
         let d  = q1 - q0;
@@ -17389,7 +17341,8 @@ fn splatTrail(@builtin(global_invocation_id) gid:vec3u){
     if(dm != 1u){                                           // OWOCE — węzły jako 1px punkty
       var n = 0u;
       loop { if(n >= nodeCount){ break; }
-        let wn = p.pos + treeNode(n, hd, reach, lp.treeForm.y, lp.treeForm.z, lp.treeForm2.y, lp.treeForm2.x, lp.treeForm2.z, flags, nodeCount, ci, copies);
+        if(n >= pN){ n = n + 1u; continue; }
+        let wn = p.pos + treeRead(pm.offset, n, hd, treeCopyPhi(ci, copies)).off;
         _splatPx(vec2f(wn.x, wn.y / A) * toPx, W, H, col, a);
         n = n + 1u;
       }
@@ -17742,6 +17695,8 @@ function rebuild(){
     {binding:1, resource:{buffer:simBuffer}},
     {binding:2, resource:{buffer:layerBuffer}},
     {binding:3, resource:trailViews[0]},
+    {binding:4, resource:{buffer:presetBuffer}},        // iter254: drzewo z jedynego builda
+    {binding:5, resource:{buffer:sensorBuffer}},
   ]});
   createTrailTargets();
   rebuildTrailBindGroups();
@@ -18155,6 +18110,8 @@ function frame(t){
         {binding:1, resource:{buffer:simBuffer}},
         {binding:2, resource:{buffer:layerBuffer}},
         {binding:3, resource:trailViews[currentRead]},
+        {binding:4, resource:{buffer:presetBuffer}},        // iter254: drzewo z jedynego builda
+        {binding:5, resource:{buffer:sensorBuffer}},
       ]});
       trailPass.setBindGroup(0, rbg);
       if(useTree){
