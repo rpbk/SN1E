@@ -415,8 +415,8 @@ function addGasFromMenu(sourceIndex=null){
   if(!sourceGas){
     const angle = (newIndex / Math.max(1, newIndex + 1)) * Math.PI * 2;
     const radius = 0.22;
-    newGas.emitter.x = 0.5 + Math.cos(angle) * radius;
-    newGas.emitter.y = 0.5 + Math.sin(angle) * radius;
+    newGas.emitter.x = snQ(0.5 + snCos(angle) * radius);
+    newGas.emitter.y = snQ(0.5 + snSin(angle) * radius);
   } else {
     newGas.emitter.x = clamp(newGas.emitter.x + 0.03, 0.02, 0.98);
     newGas.emitter.y = clamp(newGas.emitter.y + 0.03, 0.02, 0.98);
@@ -784,6 +784,34 @@ const DEG = Math.PI / 180;
 // = osiem kroków właściciela. Drzewo mierzy świat krokiem tego, kto je nosi.
 const TREE_UNIT = 0.012;
 
+// iter259 — jawny profil matematyczny ŚN1E. Trygonometria modelu nie deleguje już
+// decyzji do Math.sin/cos/atan2 ani natywnych transcendentali WGSL. CORDIC pracuje
+// na i32 Q20 z jawną tabelą; wynik zawsze wraca na siatkę 2^-20.
+const SNIE_NUMERIC_PROFILE = 'SNIE-CORDIC-Q20-V1';
+const SN_Q = 1048576, SN_PI_Q = 3294199;
+const SN_ATAN_Q = new Int32Array([823550,486170,256879,130396,65451,32757,16383,8192,4096,2048,1024,512,256,128,64,32,16,8,4,2]);
+function snQ(x){ return Math.round(Math.max(-2047,Math.min(2047,Number(x)||0))*SN_Q)/SN_Q; }
+function snSinCos(a){
+  const tau=2*Math.PI,turn=Math.floor(Number(a)/tau+0.5);let z=Math.round((Number(a)-turn*tau)*SN_Q),x=636751,y=0;
+  if(z>SN_PI_Q/2){z-=SN_PI_Q;x=-x;y=-y;}else if(z<-SN_PI_Q/2){z+=SN_PI_Q;x=-x;y=-y;}
+  for(let i=0;i<SN_ATAN_Q.length;i++){const ox=x,oy=y;if(z>=0){x=ox-(oy>>i);y=oy+(ox>>i);z-=SN_ATAN_Q[i];}else{x=ox+(oy>>i);y=oy-(ox>>i);z+=SN_ATAN_Q[i];}}
+  return [y/SN_Q,x/SN_Q]; // [sin, cos]
+}
+function snSin(a){return snSinCos(a)[0];} function snCos(a){return snSinCos(a)[1];}
+function snTan(a){const q=snSinCos(a);return snQ(q[0]/Math.max(1/SN_Q,Math.abs(q[1]))*Math.sign(q[1]||1));}
+function snAtan2(y,x){
+  const oy=Number(y)||0;let xi=Math.round(Math.max(-1023,Math.min(1023,Number(x)||0))*SN_Q),yi=Math.round(Math.max(-1023,Math.min(1023,oy))*SN_Q),z=0;
+  if(xi===0&&yi===0)return 0;if(xi<0){xi=-xi;yi=-yi;z=oy>=0?SN_PI_Q:-SN_PI_Q;}
+  for(let i=0;i<SN_ATAN_Q.length;i++){if(yi===0)break;const ox=xi,oyq=yi;if(yi>0){xi=ox+(oyq>>i);yi=oyq-(ox>>i);z+=SN_ATAN_Q[i];}else{xi=ox-(oyq>>i);yi=oyq+(ox>>i);z-=SN_ATAN_Q[i];}}
+  return z/SN_Q;
+}
+function snSqrt(x){x=snQ(Math.max(0,Number(x)||0));if(x===0)return 0;let r=x>=1?x:1;for(let i=0;i<12;i++)r=snQ((r+x/r)*0.5);return r;}
+function snHypot(x,y){return snSqrt(snQ(snQ(x)*snQ(x)+snQ(y)*snQ(y)));}
+function snPowInt(x,n){let r=1,b=snQ(x),e=Math.max(0,n|0);while(e){if(e&1)r=snQ(r*b);b=snQ(b*b);e>>=1;}return r;}
+function snExp(x){x=Math.max(-16,Math.min(16,Number(x)||0));const ln2=0.6931471805599453,k=Math.floor(x/ln2),r=snQ(x-k*ln2);let s=1,t=1;for(let i=1;i<=12;i++){t=snQ(t*r/i);s=snQ(s+t);}return snQ(s*Math.pow(2,k));}
+function snLog(x){x=Number(x);if(!(x>0))return NaN;let k=0;while(x>=2){x*=0.5;k++;}while(x<1){x*=2;k--;}const y=snQ((x-1)/(x+1)),y2=snQ(y*y);let t=y,s=0;for(let n=1;n<=19;n+=2){s=snQ(s+t/n);t=snQ(t*y2);}return snQ(2*s+k*0.6931471805599453);}
+function snPow(x,y){if(Number.isInteger(y))return y<0?snQ(1/snPowInt(x,-y)):snPowInt(x,y);if(x<0)return NaN;return snExp(snQ(y*snLog(x)));}
+
 // ─── DRZEWO SENSORÓW ──────────────────────────────────────────────────
 // Particle as bundle of sensors zorganizowanych w drzewo binarne.
 // Geometria liczona w układzie heading-aligned cząstki, próbki potem
@@ -857,8 +885,8 @@ function buildTreeWalk(tree){
     const L=2*i+1, R=2*i+2;
     if(L>=total) continue;
     const md = Math.floor(Math.log2(i+1));
-    const cl = baseLen   * Math.pow(scale, md);
-    const cs = spreadRad * Math.pow(subA,  md);
+    const cl = snQ(baseLen   * snPowInt(scale, md));
+    const cs = snQ(spreadRad * snPowInt(subA,  md));
     const absT = cs * 0.5;
     let aL, aR, sL, sR;
     if(twist){
@@ -869,8 +897,8 @@ function buildTreeWalk(tree){
       aL = bA[i] - absT; sL = 0;
       aR = bA[i] + absT; sR = 0;
     }
-    px[L]=px[i]+Math.cos(aL)*cl; py[L]=py[i]+Math.sin(aL)*cl; bA[L]=aL; spinA[L]=sL;
-    px[R]=px[i]+Math.cos(aR)*cl; py[R]=py[i]+Math.sin(aR)*cl; bA[R]=aR; spinA[R]=sR;
+    px[L]=snQ(px[i]+snCos(aL)*cl); py[L]=snQ(py[i]+snSin(aL)*cl); bA[L]=snQ(aL); spinA[L]=snQ(sL);
+    px[R]=snQ(px[i]+snCos(aR)*cl); py[R]=snQ(py[i]+snSin(aR)*cl); bA[R]=snQ(aR); spinA[R]=snQ(sR);
   }
   return { total, mask, px, py, copies, depth, renderDepth:Math.max(0,Math.min(6,tree.renderDepth??4)) };
 }
@@ -891,8 +919,8 @@ function generateTreeSamples(tree){
   if(!w) return [];
   const samples = new Array(w.total);
   for(let i=0;i<w.total;i++){
-    const d = Math.hypot(w.px[i], w.py[i]);
-    const a = (d < 1e-9) ? 0 : Math.atan2(w.py[i], w.px[i]);
+    const d = snHypot(w.px[i], w.py[i]);
+    const a = (d < 1e-9) ? 0 : snAtan2(w.py[i], w.px[i]);
     samples[i] = [d, a, w.mask[i] ? 1 : 0, Math.floor(Math.log2(i+1))];
   }
   return samples;
@@ -1592,10 +1620,10 @@ function clearBitmap(){
 // z biblioteki Math które już znamy ze skryptu.
 // ═══════════════════════════════════════════════════════════════════════
 const FN_DNA_FUNCS = {
-  sin:Math.sin, cos:Math.cos, tan:Math.tan, abs:Math.abs, sqrt:Math.sqrt,
-  exp:Math.exp, log:Math.log, sign:Math.sign, floor:Math.floor, ceil:Math.ceil,
+  sin:snSin, cos:snCos, tan:snTan, abs:Math.abs, sqrt:snSqrt,
+  exp:snExp, log:snLog, sign:Math.sign, floor:Math.floor, ceil:Math.ceil,
   round:Math.round, atan:Math.atan, asin:Math.asin, acos:Math.acos,
-  min:Math.min, max:Math.max, pow:Math.pow, atan2:Math.atan2,
+  min:Math.min, max:Math.max, pow:snPow, atan2:snAtan2,
   mod:(a,b)=>((a%b)+b)%b, frac:x=>x-Math.floor(x), clamp:(v,a,b)=>Math.min(b,Math.max(a,v)),
   step:(edge,x)=>x<edge?0:1, smooth:(e0,e1,x)=>{const t=Math.min(1,Math.max(0,(x-e0)/(e1-e0)));return t*t*(3-2*t);},
 };
@@ -1668,7 +1696,7 @@ function fnCompile(src){
   const arity={'u-':1}; // operatory binarne domyślnie 2
   const funcArity={atan2:2,pow:2,min:2,max:2,mod:2,clamp:3,step:2,smooth:3};
   return function(x,y){
-    const r=Math.hypot(x-0.5,y-0.5)*2, a=Math.atan2(y-0.5,x-0.5);
+    const r=snHypot(x-0.5,y-0.5)*2, a=snAtan2(y-0.5,x-0.5);
     const st=[];
     for(const tk of rpn){
       if(tk.t==='num'){ st.push(tk.v); }
@@ -1679,7 +1707,7 @@ function fnCompile(src){
         switch(tk.v){
           case '+':st.push(aa+b);break; case '-':st.push(aa-b);break;
           case '*':st.push(aa*b);break; case '/':st.push(b!==0?aa/b:0);break;
-          case '%':st.push(b!==0?((aa%b)+b)%b:0);break; case '^':st.push(Math.pow(aa,b));break;
+          case '%':st.push(b!==0?((aa%b)+b)%b:0);break; case '^':st.push(snPow(aa,b));break;
         }
       }
       else if(tk.t==='func'){
@@ -3741,7 +3769,7 @@ function applyTopologyJS(x, y, vx, vy, _unused) {
   if (shape === 1) {
     // ── KOŁO ──────────────────────────────────────────────────────
     const dx = x - 0.5, dy = y - 0.5;
-    const dist = Math.hypot(dx, dy);
+    const dist = snHypot(dx, dy);
     if (dist < 0.0001) return { x, y };
     const ndx = dx/dist, ndy = dy/dist;
 
@@ -3832,7 +3860,7 @@ function clampToWorld(x, y) {
 
   if (shape === 1) {
     const dx = x - 0.5, dy = y - 0.5;
-    const dist = Math.hypot(dx, dy);
+    const dist = snHypot(dx, dy);
     if (dist > cr && dist > 0.0001)
       return { x: 0.5 + dx/dist*(cr-0.002), y: 0.5 + dy/dist*(cr-0.002) };
     if (inner >= 1 && dist < wr && dist > 0.0001) {
@@ -3872,12 +3900,12 @@ function updateBrownSensors(){
     const samples = generateTreeSamples(g.sampler.tree);
     // heading emitera (czułki relative obracają się z nim)
     const hx = g.emitter.vx||0.001, hy = g.emitter.vy||0;
-    const hlen = Math.hypot(hx,hy)||1; const hdx=hx/hlen, hdy=hy/hlen;
+    const hlen = snHypot(hx,hy)||1; const hdx=snQ(hx/hlen), hdy=snQ(hy/hlen);
     const ordered = samples.map(s=>{
-      const ca=Math.cos(s[1]), sa=Math.sin(s[1]); const rel=s[2]>0.5;
+      const ca=snCos(s[1]), sa=snSin(s[1]); const rel=s[2]>0.5;
       const dx = rel ? hdx*ca-hdy*sa : ca;
       const dy = rel ? hdx*sa+hdy*ca : sa;
-      return {s, key: Math.atan2(hdx*dy-hdy*dx, hdx*dx+hdy*dy)};
+      return {s, key: snAtan2(hdx*dy-hdy*dx, hdx*dx+hdy*dy)};
     }).sort((a,b)=>{
       const da=Math.abs(a.key), db=Math.abs(b.key);
       if(Math.abs(da-db)<1e-6) return firstSign*(a.key-b.key);   // pierwsza noga rozstrzyga remis
@@ -4491,9 +4519,9 @@ function buildParticles(count, layers) {
         // circular world: spawn w kole żeby uniknąć rogowych artefaktów
         if ((simState.worldShape||0) >= 1) {
           const cr = simState.circleRadius ?? 0.45;
-          const r2 = Math.sqrt(_rng()) * cr * 0.98;
-          out[base+0] = 0.5 + Math.cos(a) * r2;
-          out[base+1] = 0.5 + Math.sin(a) * r2;
+          const r2 = snSqrt(_rng()) * cr * 0.98;
+          out[base+0] = snQ(0.5 + snCos(a) * r2);
+          out[base+1] = snQ(0.5 + snSin(a) * r2);
         } else {
           out[base+0] = _rng() * 0.9999;
           out[base+1] = _rng() * _A * 0.9999;
@@ -4519,12 +4547,12 @@ function buildParticles(count, layers) {
 
           const hdX = g.emitter.vx || 0.001;
           const hdY = g.emitter.vy || 0;
-          const hlen = Math.hypot(hdX, hdY) || 1;
+          const hlen = snHypot(hdX, hdY) || 1;
           const hdx = hdX / hlen;
           const hdy = hdY / hlen;
 
-          const ca = Math.cos(ang);
-          const sa = Math.sin(ang);
+          const ca = snCos(ang);
+          const sa = snSin(ang);
           const dx = rel ? hdx * ca - hdy * sa : ca;
           const dy = rel ? hdx * sa + hdy * ca : sa;
 
@@ -4535,7 +4563,7 @@ function buildParticles(count, layers) {
 
           // Tree + 'branch': kierunek nowej cząstki = kierunek gałęzi tego sensora
           if (useTree && g.sampler.tree.spawnHeading === 'branch') {
-            spawnAng = Math.atan2(dy, dx);
+            spawnAng = snAtan2(dy, dx);
           }
         }
 
@@ -4558,8 +4586,8 @@ function buildParticles(count, layers) {
       
       // -- Reszta parametrów cząstki --
       const speedMult = Math.max(0.01, (g.motion.speed ?? 100) / 100);
-      out[base+2] = Math.cos(a) * 0.0015 * speedMult;
-      out[base+3] = Math.sin(a) * 0.0015 * speedMult;
+      out[base+2] = snQ(snCos(a) * 0.0015 * speedMult);
+      out[base+3] = snQ(snSin(a) * 0.0015 * speedMult);
       
       if (k === 0) { 
         g.emitter.vx = out[base+2]; 
@@ -4616,8 +4644,8 @@ function writeLayerData(randomize=false){
     if(randomize && i < simState.layerCount){
       const t=(i+0.5)/Math.max(1,simState.layerCount); const a=t*Math.PI*2; const rad=0.18 + (i%3)*0.08;
       const _rrad1 = (simState.worldShape||0)>=1 ? Math.min(rad, (simState.circleRadius??0.45)*0.9) : rad;
-      g.emitter.x = 0.5 + Math.cos(a + _rng()*0.8)*_rrad1;
-      g.emitter.y = 0.5 + Math.sin(a + _rng()*0.8)*_rrad1;
+      g.emitter.x = snQ(0.5 + snCos(a + _rng()*0.8)*_rrad1);
+      g.emitter.y = snQ(0.5 + snSin(a + _rng()*0.8)*_rrad1);
     }
     const [r,gc,b]=hexToRgb01(g.color);
     layerData[base+0]=g.emitter.x; layerData[base+1]=g.emitter.y;
@@ -4653,8 +4681,8 @@ function writeLayerData(randomize=false){
     layerData[base+33] = (g.lc.mode === 'inplace') ? 1.0 : 0.0;   // perGas.y: flaga „W miejscu śmierci" — kurek nie rusza pozycji (iter158)
     layerData[base+34] = Math.max(0.5, g.particleSize  ?? 1.0);
     layerData[base+35] = Math.max(0, g.particleShape ?? 0);
-    layerData[base+36] = 0;   // sizeInfo.x WOLNE (był energySizeScale, wycięty iter063)
-    layerData[base+37] = 0;   // sizeInfo.y WOLNE (był ageSizeScale, wycięty iter063)
+    layerData[base+36] = snQ(g.emitter.vx||0.001); // iter259: snapshot emitera, bez cross-read particles[]
+    layerData[base+37] = snQ(g.emitter.vy||0);
     layerData[base+38] = Math.max(0, g.sampler.forwardBias||0);  // sizeInfo.z = „trzymaj przód" (iter062; był brownMode)
     layerData[base+39] = 0;                                       // sizeInfo.w wolne (był brownFirst)
     // migrate vec4f (40-43): .x repurpose = PRÓG GŁĘBOKOŚCI czucia (iter059); .yzw RESERVED (po migracji→Reguły)
@@ -4965,9 +4993,9 @@ fn applyTopologyPosN(pos:vec2f) -> vec2f {
     let cr = sim.circleRadius;
     let _Acirc = worldA();
     let d = (pos - vec2f(0.5)) * vec2f(1.0, _Acirc);   // metryka świata: koło izotropowe (pos znormalizowany)
-    let dist = length(d);
+    let dist=snLength(d);
     if (dist < 0.0001) { return pos; }
-    let ndw = normalize(d);
+    let ndw=snNormalize(d);
     let nd = vec2f(ndw.x, ndw.y / _Acirc);             // kierunek z powrotem do przestrzeni znormalizowanej
 
     // Granica zewnętrzna
@@ -5106,9 +5134,9 @@ fn applyTopologyFull(pos:vec2f, vel:vec2f) -> vec2f {
     let cr = sim.circleRadius;
     let _Acirc = worldA();
     let d = (pos - vec2f(0.5)) * vec2f(1.0, _Acirc);   // metryka świata: koło izotropowe (pos znormalizowany)
-    let dist = length(d);
+    let dist=snLength(d);
     if (dist < 0.0001) { return pos; }
-    let ndw = normalize(d);
+    let ndw=snNormalize(d);
     let nd = vec2f(ndw.x, ndw.y / _Acirc);             // kierunek z powrotem do przestrzeni znormalizowanej
 
     if (dist > cr) {
@@ -5308,7 +5336,7 @@ fn trailDecisionSignal(trailVec:vec3f, selfColor:vec3f, rel:vec3f, wTrail:f32, t
   if(trailMode == 1){
     // TERYTORIUM · własny — patrzę TYLKO na siebie. NIE JA i NIC ignorowane.
     // selfShare jak w SUROWY ale otherAmt zerujemy, emptyAmt zerujemy.
-    let selfDir    = normalize(max(selfColor, vec3f(0.0001)));
+    let selfDir    = snNormalize3(max(selfColor, vec3f(0.0001)));
     let selfShare  = clamp(dot(trailAbs, selfDir) / (totalTrail + 0.001), 0.0, 1.0);
     selfAmt        = selfShare * totalNorm;
     // otherAmt i emptyAmt zostają 0 → tylko rel.x (JA) działa
@@ -5322,15 +5350,15 @@ fn trailDecisionSignal(trailVec:vec3f, selfColor:vec3f, rel:vec3f, wTrail:f32, t
   }
   if(trailMode == 3){
     // COSINUS · kąt — geometryczny kosinus. Czuje swój odcień nawet przy słabym śladzie.
-    let selfDir = normalize(max(selfColor, vec3f(0.0001)));
-    let trailDir = normalize(max(trailAbs, vec3f(0.0001)));
+    let selfDir = snNormalize3(max(selfColor, vec3f(0.0001)));
+    let trailDir = snNormalize3(max(trailAbs, vec3f(0.0001)));
     let cosA = clamp(dot(trailDir, selfDir), 0.0, 1.0);   // 0..1: jak bardzo odcień pasuje
     selfAmt  = cosA * totalNorm;
     otherAmt = (1.0 - cosA) * totalNorm;
     return (rel.x * selfAmt + rel.y * otherAmt + rel.z * emptyAmt) * wTrail;
   }
   // SUROWY · absolutny — terytorialne (jasność ma znaczenie). Domyślny, ZACHOWANIE NIE-RUSZAMY.
-  let selfDir    = normalize(max(selfColor, vec3f(0.0001)));
+  let selfDir    = snNormalize3(max(selfColor, vec3f(0.0001)));
   let selfShare  = clamp(dot(trailAbs, selfDir) / (totalTrail + 0.001), 0.0, 1.0);
   selfAmt        = selfShare * totalNorm;
   otherAmt       = (1.0 - selfShare) * totalNorm;
@@ -5357,7 +5385,7 @@ fn mapySignal(spos:vec2f, dir:vec2f, layerIndex:u32) -> f32 {
   var sig = 0.0;
   if(abs(mp.x) > 0.0001){
     let v  = vec2f(sx, sy) / (cn + 1024.0);          // średni pęd ośrodka (fixed-point skraca się)
-    let vl = length(v);
+    let vl = snLength(v);
     if(vl > 0.000001){
       sig += mp.x * dot(v / vl, dir) * min(1.0, vl / 0.003);
     }
@@ -5439,6 +5467,37 @@ const PARTICLE_STRUCT_WGSL = /* wgsl */`struct Particle {
   _pad      : f32,   // zapas (align 8B i tak dopchałby 15→16 → slot gratis)
 };`;
 
+// iter259: odpowiednik profilu JS po stronie WGSL. Transcendentale stanu przechodzą
+// przez CORDIC i siatkę Q20; render również może go używać, ale jego piksele nie są
+// częścią dynamiki. Dzielenie przez 2^20 jest dokładną operacją binarną.
+const SNIE_NUMERIC_WGSL = /* wgsl */`
+const SN_QF : f32 = 1048576.0;
+const SN_PI_Q : i32 = 3294199;
+const SN_ATAN_Q : array<i32,20> = array<i32,20>(823550,486170,256879,130396,65451,32757,16383,8192,4096,2048,1024,512,256,128,64,32,16,8,4,2);
+fn snQ(x:f32)->f32 { return f32(i32(round(clamp(x,-2047.0,2047.0)*SN_QF)))/SN_QF; }
+fn snQWide(x:f32)->f32 { return f32(i32(round(clamp(x,-32767.0,32767.0)*65536.0)))/65536.0; }
+fn snQ2(v:vec2f)->vec2f { return vec2f(snQ(v.x),snQ(v.y)); }
+fn snQ3(v:vec3f)->vec3f { return vec3f(snQ(v.x),snQ(v.y),snQ(v.z)); }
+fn snSinCos(a:f32)->vec2f {
+  let tau=6.283185307179586;let turn=floor(a/tau+0.5);var z=i32(round((a-turn*tau)*SN_QF));var x:i32=636751;var y:i32=0;
+  if(z>SN_PI_Q/2){z=z-SN_PI_Q;x=-x;y=-y;}else if(z<-(SN_PI_Q/2)){z=z+SN_PI_Q;x=-x;y=-y;}
+  var i:u32=0u;loop{if(i>=20u){break;}let ox=x;let oy=y;if(z>=0){x=ox-(oy>>i);y=oy+(ox>>i);z=z-SN_ATAN_Q[i];}else{x=ox+(oy>>i);y=oy-(ox>>i);z=z+SN_ATAN_Q[i];}i=i+1u;}
+  return vec2f(f32(y)/SN_QF,f32(x)/SN_QF); // sin, cos
+}
+fn snAtan2(y0:f32,x0:f32)->f32 {
+  let oy=y0;var x=i32(round(clamp(x0,-1023.0,1023.0)*SN_QF));var y=i32(round(clamp(y0,-1023.0,1023.0)*SN_QF));var z:i32=0;
+  if(x==0&&y==0){return 0.0;}if(x<0){x=-x;y=-y;z=select(-SN_PI_Q,SN_PI_Q,oy>=0.0);}
+  var i:u32=0u;loop{if(i>=20u||y==0){break;}let ox=x;let oyq=y;if(y>0){x=ox+(oyq>>i);y=oyq-(ox>>i);z=z+SN_ATAN_Q[i];}else{x=ox-(oyq>>i);y=oyq+(ox>>i);z=z-SN_ATAN_Q[i];}i=i+1u;}
+  return f32(z)/SN_QF;
+}
+fn snSqrt(x0:f32)->f32 { let x=snQ(max(0.0,x0));if(x==0.0){return 0.0;}var r=select(1.0,x,x>=1.0);var i=0;loop{if(i>=12){break;}r=snQ((r+x/r)*0.5);i=i+1;}return r; }
+fn snLength(v:vec2f)->f32 { return snSqrt(snQ(dot(snQ2(v),snQ2(v)))); }
+fn snNormalize(v:vec2f)->vec2f { let l=snLength(v);if(l<=0.0000001){return vec2f(0.0);}return snQ2(v/l); }
+fn snLength3(v:vec3f)->f32 { return snSqrt(snQ(dot(snQ3(v),snQ3(v)))); }
+fn snNormalize3(v:vec3f)->vec3f { let l=snLength3(v);if(l<=0.0000001){return vec3f(0.0);}return snQ3(v/l); }
+fn snExp(x0:f32)->f32 { let x=clamp(x0,-16.0,16.0);let k=i32(floor(x/0.6931471805599453));let r=snQ(x-f32(k)*0.6931471805599453);var s=1.0;var t=1.0;var i=1;loop{if(i>12){break;}t=snQ(t*r/f32(i));s=snQ(s+t);i=i+1;}var scale=1.0;var j=k;loop{if(j==0){break;}if(j>0){scale=scale*2.0;j=j-1;}else{scale=scale*0.5;j=j+1;}}return snQ(s*scale); }
+`;
+
 // ── TREE_WGSL — wspólny ODCZYT drzewa (iter254) ──────────────────────────────
 // iter249 wyciągnął tu `treeNode` z renderShadera, żeby compute i render liczyły z
 // jednego kodu. Ale to wciąż był DRUGI build — obok tego z CPU (buildTreeWalk), który
@@ -5446,6 +5505,7 @@ const PARTICLE_STRUCT_WGSL = /* wgsl */`struct Particle {
 // chunk tylko je CZYTA z bufora próbek. Wstrzykiwany do compute (percepcja+splat map),
 // renderu (gałęzie+owoce) i splatu atomików — wszyscy czytają ten sam bufor.
 const TREE_WGSL = /* wgsl */`
+${SNIE_NUMERIC_WGSL}
 // ── DRZEWO W SHADERZE: ODCZYT, NIE BUDOWA (iter254) ──────────────────────────
 // Było treeNode(...) — drugi build tej samej geometrii, liczony od zera na każdy
 // węzeł, spacerem po ścieżce bitowej. Rozjeżdżał się z buildem CPU (skala, maska,
@@ -5459,7 +5519,7 @@ struct TreeNode { off:vec2f, maska:f32, depth:f32 };   // uwaga: active = slowo 
 fn treeRead(presetOff:u32, k:u32, hd:vec2f, phi:f32) -> TreeNode {
   let ss = sensorSamples[presetOff + k];
   let a  = ss.angle + phi;                       // + obrót kopii (mandala)
-  let ca = cos(a); let sa = sin(a);
+  let sc = snSinCos(a); let sa=sc.x; let ca=sc.y;
   let dir = vec2f(hd.x*ca - hd.y*sa, hd.x*sa + hd.y*ca);   // obrót o heading
   var o : TreeNode;
   o.off    = dir * ss.dist;                      // ŚWIAT — bufor już jest w świecie
@@ -5490,7 +5550,7 @@ struct LayerParams {
   zeroSense  : f32,    // 0=raw 1=inertia
   extra      : vec4f,  // x=baseSpeed y=ageFade z=normalizeDna w=sensorsMode
   perGas     : vec4f,  // x=reversed(0/1) y=wspolnota(0/1) z=particleSize w=particleShape
-  sizeInfo   : vec4f,  // x=wolne y=wolne z=forwardBias(„trzymaj przód", iter062) w=wolne — per-gaz (energy/ageSize wycięte iter063)
+  sizeInfo   : vec4f,  // xy=emitterVel snapshot (iter259) z=forwardBias w=wolne
   migrate    : vec4f,  // x=param(0=energia 1=wiek 2=charakter) y=próg z=op(0=< 1=>) w=targetGas(-1=off)
   coord      : vec4f,  // x=porzadek (0=Cartesian 1=Gray) y=treeSpawnHeading (0=emitter 1=branch) z=source w=odczyt (0=napiecie 1=parzystosc)
   treeForm   : vec4f,  // TPX: x=renderDepth y=spread(rad) z=lenMult w=flags(twist|pulsar<<1|rekat<<2)
@@ -5525,7 +5585,7 @@ fn computeGoalVec(pos:vec2f, layerIndex:u32) -> vec2f {
     if(abs(w) < 0.0001){ continue; }
     let gd = goalPos[g];
     let d = gd.xy - pos;
-    let dl = length(d);
+    let dl = snLength(d);
     if(dl < 0.0001){ continue; }
     let radius  = max(0.01, gd.z);
     let falloff = i32(gd.w + 0.5);
@@ -5536,7 +5596,7 @@ fn computeGoalVec(pos:vec2f, layerIndex:u32) -> vec2f {
     } else if(falloff == 2){     // kwadratowy
       let m = max(0.0, 1.0 - t); mult = m * m;
     } else if(falloff == 3){     // gauss
-      mult = exp(-t * t * 4.0);
+      mult = snExp(-t * t * 4.0);
     } else if(falloff == 4){     // 1/d (asymptota, nie zeruje)
       mult = 1.0 / (1.0 + t);
     } else if(falloff == 5){     // 1/d² (jak grawitacja)
@@ -5560,7 +5620,7 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32)->vec4f{
   let rel    = lp.rel.rgb;
   let zeroSenseMode = lp.zeroSense;
   let trailMode     = i32(lp.trailMode + 0.5);
-  let hd = normalize(select(vec2f(1.0,0.0), heading, length(heading) > 0.00001));
+  let hd = snNormalize(select(vec2f(1.0,0.0),heading,snLength(heading)>0.00001));
   if(zeroSenseMode > 0.5 && (abs(wDna) + abs(wTrail)) <= 0.0001){
     return vec4f(hd, 0.0, 2.3926991);
   }
@@ -5589,10 +5649,10 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32)->vec4f{
         if(tn.depth < 0.5){ continue; }                                            // pusty slot
         if(tn.maska < 0.5){ continue; }                                            // maska: nie czułek (render dalej rysuje)
         if(depthCap > 0.5 && (tn.depth - 1.0) >= depthCap){ continue; }            // próg głębokości
-        let wd = length(tn.off);
+        let wd = snLength(tn.off);
         if(wd < 1e-9){ continue; }                                                 // korzeń w (0,0) — brak kierunku
         let dir = tn.off / wd;
-        let signedAng = atan2(hd.x*dir.y - hd.y*dir.x, dot(hd,dir));   // kąt czułka względem headingu
+        let signedAng = snAtan2(hd.x*dir.y - hd.y*dir.x, dot(hd,dir));
         let aa = abs(signedAng);
         if(aa>0.0001&&aa<fallbackAngle){ fallbackAngle=aa; }
         let isBody = (tn.depth - 1.0) <= bodyRange;
@@ -5609,7 +5669,7 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32)->vec4f{
   // gvl×goalStrength to "metryka ciągnięcia"; jeśli przebije najlepszy sygnał
   // pola, cząstka idzie wzdłuż tego sensora. Tie-break: wcześniejszy sensor (>).
   let gv = computeGoalVec(pos, layerIndex);
-  let gvl = length(gv);
+  let gvl = snLength(gv);
   if(gvl > 0.0001 && sim.goalStrength > 0.0001){
     let gdir = gv / gvl;
     var bestAlign = -2.0;
@@ -5622,7 +5682,7 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32)->vec4f{
         let tn = treeRead(preset.offset, k, hd, phiG);
         if(tn.depth < 0.5 || tn.maska < 0.5){ continue; }
         if(depthCapG > 0.5 && (tn.depth - 1.0) >= depthCapG){ continue; }
-        let wl = length(tn.off);
+        let wl = snLength(tn.off);
         if(wl < 1e-9){ continue; }
         let dir = tn.off / wl;
         let align = dot(dir, gdir);
@@ -5652,7 +5712,7 @@ fn ruleGetParam(p: ptr<function, Particle>, idx: i32) -> f32 {
     case 2: { return (*p).character; }
     case 3: { return (*p).memory; }
     case 4: { return (*p).anxiety; }
-    case 5: { return length((*p).vel); }
+    case 5: { return snLength((*p).vel); }
     case 6: { return (*p).vote; }
     case 7: { return (*p).pos.x; }
     case 8: { return (*p).pos.y; }
@@ -5669,7 +5729,7 @@ fn ruleSetParam(p: ptr<function, Particle>, idx: i32, v: f32) {
     case 2: { (*p).character = clamp(v, -1.0, 1.0); }
     case 3: { (*p).memory = v; }
     case 4: { (*p).anxiety = clamp(v, 0.0, 1.0); }
-    case 5: { let l = length((*p).vel); if(l > 0.000001){ (*p).vel = (*p).vel / l * v; } else { (*p).vel = vec2f(v, 0.0); } }
+    case 5: { let l=snLength((*p).vel);if(l>0.000001){(*p).vel=snQ2((*p).vel/l*v);}else{(*p).vel=vec2f(v,0.0);} }
     case 6: { (*p).vote = select(0.0, 1.0, v > 0.5); }
     case 7: { (*p).pos.x = v; }
     case 8: { (*p).pos.y = v; }
@@ -5715,7 +5775,7 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
   // Charakter moduluje decyzję — agresywny (+1) preferuje silniejszy sygnał, pasywny (-1) słabszy
   let charBias = p.character * 0.3;   // ±30% wpływ na próg decyzji
   let evalMode = eval.z;
-  let dir = normalize(select(vec2f(1.0,0.0), p.vel, length(p.vel) > 0.00001));
+  let dir=snNormalize(select(vec2f(1.0,0.0),p.vel,snLength(p.vel)>0.00001));
 
   // Energia moduluje stepFraction — głodna cząstka (niska energia) porusza się wolniej
   let energyScale = 0.4 + p.energy * 0.6;   // 0.4–1.0
@@ -5741,10 +5801,10 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
       // → tłumimy skok (cząstka zostaje przy krawędzi, nie teleportuje przez środek).
       if(_om == 0){
         let cr = sim.circleRadius;
-        let dStart = length(p.pos - vec2f(0.5));
-        let dEnd   = length(jumpPos - vec2f(0.5));
+        let dStart=snLength(p.pos-vec2f(0.5));
+        let dEnd=snLength(jumpPos-vec2f(0.5));
         // oba końce blisko krawędzi a skok długi = przeskok antypodalny
-        let longJump = length(fullMove) > cr;
+        let longJump=snLength(fullMove)>cr;
         if(longJump && dStart > cr * 0.7){
           fullMove = vec2f(0.0, 0.0);   // nie skacz przez dysk; zostań, percepcja styczna pokieruje
         }
@@ -5761,11 +5821,11 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
     // Teraz jak gałąź normalnego ruchu: surowa pozycja, granicę składa applyTopologyFull.
     // Bonus spójności: przy outer==5 (śmierć za granicą) skok też podlega śmierci.
     p.pos = p.pos + fullMove * mult * energyScale * moveSign;
-    p.vel = select(dir * baseStep, normalize(fullMove) * (length(fullMove) * mult * energyScale), length(fullMove) > 0.00001);   // heading ZAWSZE w przód (moonwalk: twarz w przód, ruch w tył)
+    p.vel=select(dir*baseStep,snNormalize(fullMove)*(snLength(fullMove)*mult*energyScale),snLength(fullMove)>0.00001);
     // Skok do dobrego miejsca = mały zysk energii
     p.energy = min(1.0, p.energy + 0.002);
   } else if(evalMode > -0.5){
-    let mindDir = normalize(select(vec2f(1.0,0.0), eval.xy, length(eval.xy) > 0.00001));
+    let mindDir=snNormalize(select(vec2f(1.0,0.0),eval.xy,snLength(eval.xy)>0.00001));
     p.pos += mindDir * baseStep * energyScale * moveSign;
     p.vel  = mindDir * baseStep * energyScale;   // heading w przód (moonwalk)
   } else {
@@ -5773,8 +5833,8 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
     let hungerSpin = 0.3926991 * (1.0 + (1.0 - p.energy) * abs(p.character));
     let side  = select(-1.0, 1.0, hash11(p.seed * 1.913 + sim.time * 0.07 + f32(layerIndex) * 0.17) > 0.5);
     let rot   = hungerSpin * side;
-    let cs = cos(rot); let sn = sin(rot);
-    let newDir = normalize(vec2f(dir.x*cs - dir.y*sn, dir.x*sn + dir.y*cs));
+    let _scRot=snSinCos(rot);let sn=_scRot.x;let cs=_scRot.y;
+    let newDir=snNormalize(vec2f(dir.x*cs-dir.y*sn,dir.x*sn+dir.y*cs));
     p.vel = newDir * baseStep * energyScale;
     // Brak decyzji = utrata energii
     p.energy = max(0.0, p.energy - 0.001);
@@ -5788,8 +5848,8 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
   // Bez aktywnych celów: decay do 0 (spokój).
   {
     let gv2 = computeGoalVec(p.pos, layerIndex);
-    let gvl2 = length(gv2);
-    let velLen = length(p.vel);
+    let gvl2=snLength(gv2);
+    let velLen=snLength(p.vel);
     if(gvl2 > 0.0001 && velLen > 0.000001){
       let align = dot(p.vel / velLen, gv2 / gvl2);   // [-1,1]
       let alignTarget = (1.0 - align) * 0.5;          // [0,1]
@@ -5838,11 +5898,11 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
         let _pN  = min(_pm.count, ${MAX_SAMPLES}u);
         let _fD = min(u32(lp.migrate.y + 0.5), u32(sim.mapyGlebZapisu + 0.5));
         let _fC = max(1u, u32(lp.treeForm2.w + 0.5));
-        let _vl = length(p.vel);
+        let _vl=snLength(p.vel);
         let _hd = select(vec2f(1.0,0.0), p.vel / _vl, _vl > 1e-6);
-        let _ol = length(_oldVel);
+        let _ol=snLength(_oldVel);
         let _oh = select(_hd, _oldVel / _ol, _ol > 1e-6);
-        let _dAng = atan2(_oh.x*_hd.y - _oh.y*_hd.x, dot(_oh, _hd));   // kąt old→new (ω per krok)
+        let _dAng = snAtan2(_oh.x*_hd.y - _oh.y*_hd.x, dot(_oh, _hd));
         var _ci = 0u;
         loop { if(_ci >= _fC){ break; }
           let _phi = treeCopyPhi(_ci, _fC);
@@ -5958,12 +6018,12 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
     let _Ad = worldA();
     if (outerMode == 5) {
       let outsideRect   = p.pos.x < 0.0 || p.pos.x > 1.0 || p.pos.y < 0.0 || p.pos.y > _Ad;
-      let outsideCircle = (worldShp == 1) && (length(p.pos - vec2f(0.5, 0.5 * _Ad)) > sim.circleRadius);
+      let outsideCircle=(worldShp==1)&&(snLength(p.pos-vec2f(0.5,0.5*_Ad))>sim.circleRadius);
       if (outsideRect || outsideCircle) { p.life = -1.0; isDead = true; }
     }
     if (!isDead && innerMode == 5 && sim.wormholeR > 0.0) {
       let dn = vec2f(p.pos.x, p.pos.y / _Ad) - vec2f(0.5);   // przestrzeń znormalizowana — jak inner w applyTopologyFull
-      let insideInnerCircle = (worldShp == 1) && (length(dn * vec2f(1.0, _Ad)) < sim.wormholeR);
+      let insideInnerCircle=(worldShp==1)&&(snLength(dn*vec2f(1.0,_Ad))<sim.wormholeR);
       let insideInnerRect   = (worldShp != 1) && abs(dn.x) < sim.wormholeR && abs(dn.y) < sim.wormholeR;
       if (insideInnerCircle || insideInnerRect) { p.life = -1.0; isDead = true; }
     }
@@ -5977,7 +6037,7 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
   if (needsOuterReflect && any(p.pos != prevPos)) {
     if (worldShp == 1) {
       // Koło: odbij składową radialną
-      let nd = normalize(p.pos - vec2f(0.5));
+      let nd=snNormalize(p.pos-vec2f(0.5));
       let vDotN = dot(p.vel, nd);
       if (vDotN > 0.0) { p.vel = (p.vel - 2.0 * vDotN * nd) * outerVelScale; }
     } else {
@@ -5995,7 +6055,7 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
     let d_inner = p.pos - vec2f(0.5);
     if (worldShp == 1) {
       // Koło: odbij składową radialną OD środka (chcemy żeby vel "uciekała na zewnątrz")
-      let nd = normalize(d_inner);
+      let nd=snNormalize(d_inner);
       let vDotN = dot(p.vel, nd);
       if (vDotN < 0.0) { p.vel = (p.vel - 2.0 * vDotN * nd) * innerVelScale; }
     } else {
@@ -6034,7 +6094,7 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
     if (((_localIdx + _step) % _K) == 0u) {
       let li = u32(p.layer);
         let lp = layers[li];
-        let emPos = particles[emitterIndex].pos;
+        let emPos=lp.emitter; // iter259: niezmienny snapshot warstwy, nie sąsiad z tego dispatchu
         var ex = emPos.x;
         var ey = emPos.y;
         var branchAng: f32 = 0.0;
@@ -6053,12 +6113,12 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
                let sInfo = sensorSamples[presetMeta.offset + sIdx];
                let dist = sInfo.dist; let ang = sInfo.angle;   // iter254: relative→maska; drzewo ZAWSZE heading-aligned
                
-               let ev = particles[emitterIndex].vel;
+               let ev=lp.sizeInfo.xy;
                var hdx = ev.x; var hdy = ev.y;
-               let hlen = length(vec2f(hdx, hdy));
+               let hlen=snLength(vec2f(hdx,hdy));
                if (hlen > 0.0001) { hdx /= hlen; hdy /= hlen; } else { hdx = 0.001; hdy = 0.0; }
                
-               let ca = cos(ang); let sa = sin(ang);
+               let _scSpawn=snSinCos(ang);let sa=_scSpawn.x;let ca=_scSpawn.y;
                let dx = hdx*ca - hdy*sa;
                let dy = hdx*sa + hdy*ca;
                
@@ -6070,7 +6130,7 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
                ex = tpw.x;
                ey = tpw.y;
                // Tree + branch heading: zapamiętaj kierunek gałęzi na potrzeby velocity
-               branchAng = atan2(dy, dx);
+               branchAng = snAtan2(dy, dx);
                useBranchHeading = lp.coord.y > 0.5;
            }
         }
@@ -6086,9 +6146,10 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
           let _ry = hash11(p.seed + 53.0);
           if (i32(sim.worldShape + 0.5) == 1) {
             let _ang = _rx * 6.2831853;
-            let _rad = sqrt(_ry) * sim.circleRadius * 0.98;
-            ex = 0.5 + cos(_ang) * _rad;
-            ey = 0.5 + sin(_ang) * _rad;
+            let _rad = snSqrt(_ry) * sim.circleRadius * 0.98;
+            let _scCircle=snSinCos(_ang);
+            ex = snQ(0.5 + _scCircle.y * _rad);
+            ey = snQ(0.5 + _scCircle.x * _rad);
           } else {
             ex = _rx * 0.9999;
             ey = _ry * worldA() * 0.9999;
@@ -6099,10 +6160,10 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
       let a = select(aRand, branchAng + aJit, useBranchHeading);
       p.pos = vec2f(ex, ey);   // iter160: BEZ jittera — punkt spawnu to punkt (Rafał). Stackują się i rozchodzą zachowaniem.
       if (velocityMode == 2) {
-        let ev = particles[emitterIndex].vel;
-        p.vel = select(vec2f(cos(a), sin(a)) * 0.0015, normalize(ev) * 0.0015, length(ev) > 0.00001);
+        let ev=lp.sizeInfo.xy;
+        let _scBirth=snSinCos(a);p.vel = select(vec2f(_scBirth.y,_scBirth.x)*0.0015,snNormalize(ev)*0.0015,snLength(ev)>0.00001);
       } else {
-        p.vel = vec2f(cos(a), sin(a)) * 0.0015;
+        let _scBirth2=snSinCos(a);p.vel=vec2f(_scBirth2.y,_scBirth2.x)*0.0015;
       }
       p.life = 1.0;
       p.energy    = 0.5 + hash11(p.seed + 13.0) * 0.5;
@@ -6114,7 +6175,12 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
     }
   }
   // (auto-migracja usunięta — Reguła Migruj→gaz to robi per-cząstka)
-    p.state = select(0.0, 1.0, p.life > 0.0);   // iter156: STAN wyprowadzony z life — zawsze spójny (death→0, narodziny→1)
+    p.state = select(0.0, 1.0, p.life > 0.0);
+    // iter259: granica kroku jest częścią definicji modelu. Stan następnej klatki
+    // leży na jawnej siatce; niewidoczne ULP nie mogą akumulować się przez tysiące kroków.
+    p.pos=snQ2(p.pos);p.vel=snQ2(p.vel);p.life=snQWide(p.life);p.anxiety=snQ(p.anxiety);
+    p.energy=snQ(p.energy);p.age=snQWide(p.age);p.character=snQ(p.character);
+    p.memory=snQ(p.memory);p.vote=snQ(p.vote);p.znacznik=snQ(p.znacznik);p.state=snQ(p.state);p._pad=0.0;
     particles[i] = p;
 }`; }
 
@@ -6251,6 +6317,7 @@ ${PARTICLE_STRUCT_WGSL}
 @group(0) @binding(7) var<storage, read_write> mapyGrid : array<atomic<i32>>;   // iter215 MAPY (SHARED_WGSL mapySignal — Amanda czuje ten sam świat)
 @group(0) @binding(8) var dnaArrayTex : texture_2d_array<f32>;
 
+${SNIE_NUMERIC_WGSL}
 ${SHARED_WGSL}
 fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32) -> vec4f {
   let lp = layers[layerIndex];
@@ -6264,7 +6331,7 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32) -> vec4f 
   let rel        = lp.rel.rgb;
   let trailMode  = i32(lp.trailMode + 0.5);
   let zeroSense  = lp.zeroSense;
-  let hd = normalize(select(vec2f(1.0,0.0), heading, length(heading) > 0.00001));
+  let hd=snNormalize(select(vec2f(1.0,0.0),heading,snLength(heading)>0.00001));
   if(zeroSense > 0.5 && (abs(wDna)+abs(wTrail)) <= 0.0001){ return vec4f(hd, 0.0, 2.3926991); }
   let ownTrail = trailDecisionSignal(trailDecisionVec(pos), lp.color.rgb, rel, wTrail, trailMode);
   let own      = select(0.0, sampleFieldAny(pos,layerIndex)*wDna + ownTrail, beh==3 || beh==5);
@@ -6276,7 +6343,7 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32) -> vec4f 
     let ss = sensorSamples[preset.offset + k];
     let aa = abs(ss.angle);
     if(aa>0.0001&&aa<fallback){ fallback=aa; }
-    let ca=cos(ss.angle); let sa=sin(ss.angle);
+    let _scA=snSinCos(ss.angle);let sa=_scA.x;let ca=_scA.y;
     let dir = vec2f(hd.x*ca-hd.y*sa, hd.x*sa+hd.y*ca);   // iter254: drzewo zawsze heading-aligned (relative→active)
     let rawDist=ss.dist; let isBody=rawDist<=bodyRange;
     let ev=evalOneSensor(pos,hd,dir,rawDist*sensorScale,wDna,wTrail,rel,lp.color.rgb,beh,own,layerIndex,seed,trailMode);
@@ -17854,8 +17921,8 @@ function _randomizeGasCore(i){
     const a = (i / Math.max(1, simState.layerCount)) * Math.PI * 2;
     const rad = 0.18 + _rng() * 0.2;
     const _rrad2 = (simState.worldShape||0)>=1 ? Math.min(rad, (simState.circleRadius??0.45)*0.9) : rad;
-    g.emitter.x = 0.5 + Math.cos(a + _rng()*1.2)*_rrad2;
-    g.emitter.y = 0.5 + Math.sin(a + _rng()*1.2)*_rrad2;
+    g.emitter.x = snQ(0.5 + snCos(a + _rng()*1.2)*_rrad2);
+    g.emitter.y = snQ(0.5 + snSin(a + _rng()*1.2)*_rrad2);
     g.emitter.vx = (_rng()*2-1) * 0.004;
     g.emitter.vy = (_rng()*2-1) * 0.004;
 }
@@ -18071,8 +18138,6 @@ function _detWarnings(s){
   const out=[],mapWrites=(s.mapyPedZapis||0)>0||(s.mapyGlosZapis||0)>0||(s.mapyMasaZapis||0)>0;
   if((s.sladAtomiki|0)!==1||!s.treeRender)out.push('TRAIL_BLEND: brak gwarancji kolejności fragmentów');
   if(mapWrites)out.push('MAP_RMW: odczyt i zapis wspólnej mapy w jednym dispatchu');
-  out.push('WGSL_NATIVE_FLOAT: natywne f32 i transcendentale');
-  out.push('EMITTER_CROSS_READ: respawn czyta cząstkę-emitera z tego samego dispatchu');
   return out;
 }
 async function goldenReadback(){
@@ -18090,8 +18155,9 @@ async function goldenReadback(){
     if(mapyGridBuffer)c.maps=await _detHashBuffer('maps',mapyGridBuffer,mapyGridBuffer.size);
     c.trail=await _detHashTrail();
     if(trailAccumBuffer)c.trailAccum=await _detHashBuffer('trailAccum',trailAccumBuffer,trailAccumBuffer.size);
-    const warnings=_detWarnings(G.snap),model={iteration:258,seed:seedHex,steps:G.N,particleCount,particleStride:PARTICLE_FLOATS*4,
-      mapRes:_mapyResAlloc,trail:[trailTextures[0].width,trailTextures[0].height,TRAIL_FORMAT],trailMode:(G.snap.sladAtomiki|0)===1?'atomics-requested':'blend',config:c.config,bitmapInput:c.bitmapInput||null,dnaInputs:c.dnaInputs};
+    const warnings=_detWarnings(G.snap),model={iteration:259,numericProfile:SNIE_NUMERIC_PROFILE,seed:seedHex,steps:G.N,particleCount,particleStride:PARTICLE_FLOATS*4,
+      mapRes:_mapyResAlloc,trail:[trailTextures[0].width,trailTextures[0].height,TRAIL_FORMAT],trailMode:(G.snap.sladAtomiki|0)===1?'atomics-requested':'blend',
+      config:c.config,bitmapInput:c.bitmapInput||null,dnaInputs:c.dnaInputs};
     const environment={userAgent:navigator.userAgent,workgroup:WORKGROUP,gpu:adapterInfo?{vendor:adapterInfo.vendor||'',architecture:adapterInfo.architecture||'',device:adapterInfo.device||'',description:adapterInfo.description||''}:null};
     const modelKey=_detHashText(_detCanonical(model)),fingerprint=_detHashText(_detCanonical({modelKey,components:c}));
     // Kontrola dodatnia jest częścią JEDNEGO wywołania: po pierwszym odczycie budujemy
@@ -18111,7 +18177,7 @@ async function goldenReadback(){
     const historical=_goldenLast&&_goldenLast.modelKey===modelKey?(_goldenLast.fingerprint===fingerprint?'PASS':'FAIL'):'BRAK';
     const report={schema:'SN1E-DETERMINUJ-257',createdAt:new Date().toISOString(),modelKey,fingerprint,
       controls:{positiveRepeat:repeat,negativeOneBitCanary:canaryPass?'PASS':'FAIL',historicalRepeat:historical},model,environment,componentsRound1:G.firstComponents,componentsRound2:c,warnings,
-      interpretation:{sameDevice:'Ten sam modelKey i fingerprint w powtórce = dodatni wynik tej implementacji.',crossDevice:'Ten sam modelKey i fingerprint na innym urządzeniu = zgodność urządzeń dla tej próby.',scope:warnings.length?'PASS jest obserwacją; ostrzeżenia nie mają jeszcze gwarancji przenośnej.':'Profil kwalifikuje się do mocniejszego roszczenia.'},elapsedMs:Math.round((performance.now()-G.startedAt)*10)/10};
+      interpretation:{sameDevice:'Ten sam modelKey i fingerprint w powtórce = dodatni wynik tej implementacji.',crossDevice:'Ten sam modelKey i fingerprint na innym urządzeniu = zgodność urządzeń dla tej próby.',lockstep:'If you want to build a multiplayer game without a server: wymieniaj seed, modelKey i komendy, a fingerprinty traktuj jako checkpointy zgodności — dopiero po usunięciu ostrzeżeń profilu.',scope:warnings.length?'PASS jest obserwacją; ostrzeżenia nie mają jeszcze gwarancji przenośnej.':'Profil kwalifikuje się do mocniejszego roszczenia.'},elapsedMs:Math.round((performance.now()-G.startedAt)*10)/10};
     window._determinujLast=report;_goldenLast={modelKey,fingerprint};
     termPush(`DETERMINUJ 257 · N=${G.N} · seed #${seedHex} · FULL ${fingerprint} · CANARY ${canaryPass?'PASS':'FAIL'}`,canaryPass?kind:'err');
     termPush(`↳ ${repeat} · modelKey ${modelKey} · ${report.elapsedMs} ms`,kind);
