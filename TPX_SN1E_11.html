@@ -6006,7 +6006,7 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
            
            if (sIdx < sampleCount) {
                let sInfo = sensorSamples[presetMeta.offset + sIdx];
-               let dist = sInfo.dist; let ang = sInfo.angle; let rel = sInfo.relative > 0.5;
+               let dist = sInfo.dist; let ang = sInfo.angle;   // iter254: relative→maska; drzewo ZAWSZE heading-aligned
                
                let ev = particles[emitterIndex].vel;
                var hdx = ev.x; var hdy = ev.y;
@@ -6014,8 +6014,8 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
                if (hlen > 0.0001) { hdx /= hlen; hdy /= hlen; } else { hdx = 0.001; hdy = 0.0; }
                
                let ca = cos(ang); let sa = sin(ang);
-               let dx = select(ca, hdx*ca - hdy*sa, rel);
-               let dy = select(sa, hdx*sa + hdy*ca, rel);
+               let dx = hdx*ca - hdy*sa;
+               let dy = hdx*sa + hdy*ca;
                
                let sensorScale = max(lp.senseInfo.w, 0.05);
                let scaledDist = dist * sensorScale;   // iter254: próbka już w ŚWIECIE
@@ -17559,6 +17559,9 @@ fn fsMapy(in:MVOut) -> @location(0) vec4f {
     {binding:1, visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT, buffer:{type:'uniform'}},
     {binding:2, visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT, buffer:{type:'read-only-storage'}},
     {binding:3, visibility:GPUShaderStage.VERTEX,                       texture:{sampleType:'float'}},
+    // iter254: render czyta drzewo z jedynego builda (bufor próbek) — JAWNY layout musi je znać
+    {binding:4, visibility:GPUShaderStage.VERTEX,                       buffer:{type:'read-only-storage'}},
+    {binding:5, visibility:GPUShaderStage.VERTEX,                       buffer:{type:'read-only-storage'}},
   ]});
   const fullscreenBGL = device.createBindGroupLayout({entries:[
     {binding:0, visibility:GPUShaderStage.FRAGMENT, sampler:{type:'filtering'}},
