@@ -1736,7 +1736,8 @@ const TRAIL_FORMAT = 'rgba8unorm';
 // JEDEN bufor u32-atomics 512²×4: Σvx, Σvy, licznik(masa), Σgłos — fixed-point ×1024.
 // Substancja na poziomie SIMA (zapis/pamięć), odczyt per gaz przez SENSOR (wagi w Obserwacji)
 // + Znoszenie per gaz (advekcja ciałem). Indeks po (x, y/A) — aspekt świata poprawny (≠168).
-const MAPY_GRID = 512;
+const MAPY_GRID = 512;          // DEFAULT rozdzielczości map (iter252: realna = simState.mapyRes, bufor wymienialny)
+let _mapyResAlloc = 512;        // iter252: rozmiar FAKTYCZNEJ alokacji bufora (clear/dispatch muszą pasować do niej, nie do param)
 let mapyGridBuffer = null, mapyDecayPipeline = null, mapyDecayBindGroup = null;
 // iter216: widok map (hotkey M): 0=Świat(normalny) 1=Pęd(HSV kierunku) 2=Masa(heat) 3=Głos(polaryzacja).
 // Stan debug-widoku — NIE param (nie wchodzi do POLSKIHEX/Biblii).
@@ -2295,6 +2296,8 @@ const UI_TEXT = {
     'Pokazuje: OSIE OPMAP — dwa gazy z IDENTYCZNYM polem XOR, różni je TYLKO Porządek współrzędnej (OŚ 1): Gray (sąsiedzi różnią się bitem) vs Cartesian (naturalny). Ta sama logika, inna geometria świata.':'Shows: OPMAP AXES — two gases with an IDENTICAL XOR field, differing ONLY in coordinate Order (AXIS 1): Gray (neighbors differ by one bit) vs Cartesian (natural). Same logic, different world geometry.',
     'Pokazuje: NARODZINY Z PUNKTU (tryb point zamiast chaosu) — trzy fontanny cząstek z emiterów, heading po gałęzi · prędkości 60/100/160% · to jest tryb pod GPU-Amandę (pilot emiterów).':'Shows: BIRTH FROM A POINT (point mode instead of chaos) — three particle fountains from emitters, heading along the branch · speeds 60/100/160% · this is the mode behind GPU-Amanda (emitter pilot).',
     'Głębokość zapisu':'Write depth',
+    'Rozdzielczość map':'Map resolution',
+    'bok siatki map pędu/masy/głosu (iter252); RAM: 256=1MB 512=4MB 1024=17MB 2048=67MB; zmiana czyści mapy (żyją na decayu); drobniejsza siatka = ostrzejsze wiry, mniej cząstek na komórkę':'side of the momentum/mass/vote map grid (iter252); RAM: 256=1MB 512=4MB 1024=17MB 2048=67MB; changing clears the maps (they live on decay); finer grid = sharper vortices, fewer particles per cell',
     'globalny sufit głębokości splatu form do map (iter249); per gaz zapis idzie z głębokości formy, ten suwak ścina wszystkich; 0=kropki (stare zachowanie), 6=pełne formy':'global cap on form-splat depth into maps (iter249); per gas the write uses its form depth, this slider caps everyone; 0=dots (old behavior), 6=full forms',
     'Scena':'Scene','Scena JSON':'Scene JSON','Losuj gaz':'Randomize gas','Śmierć (zabij wszystkie)':'Death (kill all)',
     'Historia sesji: seed + komendy':'Session history: seed + commands',
@@ -4782,6 +4785,7 @@ function writeSimData(dt=1/60){
   simData[47] = _mapyView;                                     // iter216: widok map (hotkey M)
   simData[48] = (simState.mapyMasaZapis ?? 0) > 0 ? 1 : 0;     // iter226: zapis masy — WŁASNY kurek (koniec bycia produktem ubocznym pędu/głosu)
   simData[49] = clamp(Math.round(simState.mapyGlebZapisu ?? 6), 0, 6);   // iter249: globalny sufit głębokości splatu (6=pełna forma gazu)
+  simData[50] = _mapyResAlloc;    // iter252: rozdzielczość siatki map — ZAWSZE faktyczna alokacja bufora (nie param; rozjazd = OOB w shaderze), WGSL czyta z uniformu
   // update canvas bg
   const a = simState.bgAlpha ?? 1.0;
   cvWrap.style.background = a < 0.01 ? 'transparent'
@@ -4843,7 +4847,7 @@ struct SimParams {
   mapyView     : f32,     // slot 47 — iter216: widok map (0=świat 1=pęd 2=masa 3=głos; hotkey M)
   mapyMasaZapis: f32,     // slot 48 — iter226: zapis masy (0=off 1=on) — jawny kurek; licznik n = infrastruktura (mianownik pędu), sygnał masy bramkowany TYM
   mapyGlebZapisu: f32,    // slot 49 — iter249: GLOBALNY sufit głębokości zapisu MAP (0-6; ścina per-gaz głębokość formy; 6=nie ścina)
-  _padMapy2    : f32,     // slot 50 — reserved
+  mapyRes      : f32,     // slot 50 — iter252: rozdzielczość siatki map (px boku; było sztywne MAPY_GRID=512)
   _padMapy3    : f32,     // slot 51 — reserved
 };`;
 
@@ -5323,7 +5327,7 @@ fn trailDecisionSignal(trailVec:vec3f, selfColor:vec3f, rel:vec3f, wTrail:f32, t
 fn mapySignal(spos:vec2f, dir:vec2f, layerIndex:u32) -> f32 {
   let mp = layers[layerIndex].mapy;
   if(abs(mp.x) + abs(mp.y) + abs(mp.z) < 0.0001){ return 0.0; }
-  let g  = ${MAPY_GRID}u;
+  let g  = u32(sim.mapyRes + 0.5);   // iter252: rozdzielczość z uniformu (była stała wpieczona)
   let c  = vec2u(clamp(vec2f(spos.x, spos.y / worldA()), vec2f(0.0), vec2f(0.99999)) * f32(g));
   let i  = (c.y * g + c.x) * 4u;
   let sx = f32(atomicLoad(&mapyGrid[i + 0u]));
@@ -5790,7 +5794,7 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
     let _mzn = lp.mapy.w;
     let _mw  = sim.mapyPedZapis + sim.mapyGlosZapis + sim.mapyMasaZapis;
     if(_mw > 0.0001 || _mzn > 0.0001){
-      let _mg = ${MAPY_GRID}u;
+      let _mg = u32(sim.mapyRes + 0.5);   // iter252: rozdzielczość z uniformu
       let _mA = worldA();
       let _mc = vec2u(clamp(vec2f(p.pos.x, p.pos.y / _mA), vec2f(0.0), vec2f(0.99999)) * f32(_mg));
       let _mi = (_mc.y * _mg + _mc.x) * 4u;
@@ -7367,6 +7371,12 @@ regParam({id:'swiat.mapy.pamiec',label:'Pamięć map',type:'number',min:0,max:99
   limits:{ logical:{min:0,max:999}, technical:{min:0,max:999}, note:'retencja map na klatkę (/1000); 900=mapa pamięta ~1s, 0=natychmiast znika, 999=prawie trwała' },
   fmt:v=>(v/1000).toFixed(3),
   get:()=>Math.round((simState.mapyPamiec??0.9)*1000),set:v=>{simState.mapyPamiec=clamp(v/1000,0,0.999);}});
+regParam({id:'swiat.mapy.rozdzielczosc',label:'Rozdzielczość map',type:'list',opts:['256','512','1024','2048'],
+  unit:'list',
+  limits:{ logical:{min:0,max:3}, technical:{min:0,max:3},
+           note:'bok siatki map pędu/masy/głosu (iter252); RAM: 256=1MB 512=4MB 1024=17MB 2048=67MB; zmiana czyści mapy (żyją na decayu); drobniejsza siatka = ostrzejsze wiry, mniej cząstek na komórkę' },
+  get:()=>({256:0, 512:1, 1024:2, 2048:3}[Math.round(simState.mapyRes ?? 512)] ?? 1),
+  set:v=>{ simState.mapyRes = [256, 512, 1024, 2048][v|0] ?? 512; if(typeof recreateMapyGrid === 'function') recreateMapyGrid(); }});
 regParam({id:'swiat.mapy.glebokoscZapisu',label:'Głębokość zapisu',type:'number',min:0,max:6,step:1,
   unit:'integer',
   limits:{ logical:{min:0,max:6}, technical:{min:0,max:6},
@@ -11506,6 +11516,7 @@ function importSceneJson(obj){
   // Podmień CAŁĄ konfigurację (simState był w całości serializowany przy eksporcie).
   // Object.assign zachowuje referencję simState (trzymają ją domknięcia), podmienia pola.
   for(const k of Object.keys(s)) simState[k] = s[k];
+  if(typeof recreateMapyGrid === 'function') recreateMapyGrid();   // iter252: scena może nieść inną rozdzielczość map (no-op gdy bez zmian)
   ensureGasStorage();
   if(typeof sanitizeGasParticleCounts === 'function') sanitizeGasParticleCounts();
   if(typeof sanitizeGoals === 'function') sanitizeGoals();
@@ -13140,6 +13151,7 @@ function drawSimPanel(ui){
     ui.row('swiat.mapy.glosZapis', REG.params['swiat.mapy.glosZapis']);
     ui.row('swiat.mapy.pamiec',    REG.params['swiat.mapy.pamiec']);
     ui.row('swiat.mapy.glebokoscZapisu', REG.params['swiat.mapy.glebokoscZapisu']);   // iter249: sufit splatu form
+    ui.row('swiat.mapy.rozdzielczosc',   REG.params['swiat.mapy.rozdzielczosc']);     // iter252: bok siatki map
   }
   if(ui.section('proj','Projekcja',UI_COLORS.simulator)){
     ui.row('swiat.projekcja.szerokosc',      REG.params['swiat.projekcja.szerokosc']);
@@ -14943,7 +14955,7 @@ function termExecute(rawLine) {
       rebuild();                          // deterministyczny start: cząstki (buildParticles) + ślady (świeże tekstury)
       // Wyczyść bufor MAP — rebuild go nie rusza; bez tego scena z zapisem map startowałaby brudno
       // (drugi przebieg z mapami po pierwszym → fałszywy rozjazd). Zera = czyste atomiki i32.
-      if(mapyGridBuffer) device.queue.writeBuffer(mapyGridBuffer, 0, new Int32Array(MAPY_GRID * MAPY_GRID * 4));
+      if(mapyGridBuffer) device.queue.writeBuffer(mapyGridBuffer, 0, new Int32Array(_mapyResAlloc * _mapyResAlloc * 4));   // iter252: rozmiar alokacji
       termPush(N > 0 ? `▶ DETERMINUJ N=${N} · seed #${sessionSeedHex()} — ${N} kroków po 1/klatkę, potem hash…`
                      : `▶ DETERMINUJ N=0 · seed #${sessionSeedHex()} — hash SAMEGO STARTU (buildParticles)…`, 'ok');
     }
@@ -17156,6 +17168,31 @@ function ensureCommonMapCache(encoder){
   pass.end();
   commonMapDirty = false;
 }
+// ── MAPY (iter252): bind groupy + wymiana bufora przy zmianie rozdzielczości ─
+function rebuildMapyBindGroups(){
+  if(mapyDecayPipeline) mapyDecayBindGroup = device.createBindGroup({layout: mapyDecayPipeline.getBindGroupLayout(0), entries:[
+    {binding:0, resource:{buffer:mapyGridBuffer}},
+    {binding:1, resource:{buffer:simBuffer}},
+  ]});
+  if(mapyViewPipeline) mapyViewBindGroup = device.createBindGroup({layout: mapyViewPipeline.getBindGroupLayout(0), entries:[
+    {binding:0, resource:{buffer:mapyGridBuffer}},
+    {binding:1, resource:{buffer:simBuffer}},
+  ]});
+}
+// Nowa rozdzielczość = nowy bufor (świeże zera — mapa i tak żyje na decay'u) + wszystkie
+// bind groupy, które go trzymają: decay/view (tu), compute binding 6 i amanda binding 7.
+function recreateMapyGrid(){
+  if(!device) return;
+  const res = clamp(Math.round(simState.mapyRes ?? 512), 64, 2048);
+  if(res === _mapyResAlloc && mapyGridBuffer) return;   // nic do roboty
+  if(mapyGridBuffer){ try { mapyGridBuffer.destroy(); } catch(_){} }
+  mapyGridBuffer = device.createBuffer({size: res * res * 4 * 4, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
+  _mapyResAlloc = res;
+  rebuildMapyBindGroups();
+  if(computePipeline && trailViews[0]) rebuildTrailBindGroups();
+  rebuildAmandaBindGroups();
+  writeSimData();
+}
 function rebuildAmandaBindGroups(){
   if(!amandaPipeline || !trailViews[0] || !bitmapView) return;
   amandaBindGroups = [0,1].map(i=>device.createBindGroup({layout: amandaPipeline.getBindGroupLayout(0), entries:[
@@ -17260,14 +17297,18 @@ async function init(){
   layerSampleBuf    = device.createBuffer({size: LAYER_SAMPLE_N * 2 * 4, usage: GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});   // iter210: layer + life
 
   // ── MAPY ŚWIATA (iter215) — bufor + pass pamięci (wzorzec velDecay z iter168) ──
-  mapyGridBuffer = device.createBuffer({size: MAPY_GRID * MAPY_GRID * 4 * 4, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});   // 512²×4 kanały = 4MB
+  // iter252: rozmiar z simState.mapyRes (default 512); zmiana w locie przez recreateMapyGrid()
+  { const _mres0 = clamp(Math.round(simState.mapyRes ?? 512), 64, 2048);
+    mapyGridBuffer = device.createBuffer({size: _mres0 * _mres0 * 4 * 4, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
+    _mapyResAlloc = _mres0; }
   const mapyDecayModule = device.createShaderModule({code: `${SIM_PARAMS_WGSL}
 @group(0) @binding(0) var<storage, read_write> mapyGrid : array<atomic<i32>>;
 @group(0) @binding(1) var<uniform> sim : SimParams;
 @compute @workgroup_size(8,8)
 fn mapyDecay(@builtin(global_invocation_id) gid:vec3u){
-  if(gid.x >= ${MAPY_GRID}u || gid.y >= ${MAPY_GRID}u){ return; }
-  let base = (gid.y * ${MAPY_GRID}u + gid.x) * 4u;
+  let _mg = u32(sim.mapyRes + 0.5);   // iter252: rozdzielczość z uniformu
+  if(gid.x >= _mg || gid.y >= _mg){ return; }
+  let base = (gid.y * _mg + gid.x) * 4u;
   // JEDNA pamięć dla wszystkich kanałów — średnie (Σv/licznik, Σgłos/licznik) zostają niestronnicze.
   let d = sim.mapyPamiec;
   atomicStore(&mapyGrid[base+0u], i32(f32(atomicLoad(&mapyGrid[base+0u]))*d));
@@ -17277,10 +17318,7 @@ fn mapyDecay(@builtin(global_invocation_id) gid:vec3u){
 }`});
   mapyDecayModule.getCompilationInfo().then(info=>{const e=info.messages.filter(m=>m.type==='error'); if(e.length) console.error('[shader mapyDecay ERRORS]', e.map(x=>x.lineNum+': '+x.message)); else console.log('[shader mapyDecay] OK');});
   mapyDecayPipeline = device.createComputePipeline({layout:'auto', compute:{module:mapyDecayModule, entryPoint:'mapyDecay'}});
-  mapyDecayBindGroup = device.createBindGroup({layout: mapyDecayPipeline.getBindGroupLayout(0), entries:[
-    {binding:0, resource:{buffer:mapyGridBuffer}},
-    {binding:1, resource:{buffer:simBuffer}},
-  ]});
+  // bind groupy map budowane w rebuildMapyBindGroups() (iter252) — wołane niżej po view pipeline
   // ── iter216: WIDOK MAP (hotkey M) — fullscreen pass zamiast trail-display ──
   // Ten sam bufor co atomics, tu widziany jako zwykłe i32 (read-only w fragmencie — legalne aliasowanie między pipeline'ami).
   // UV = konwencja vsFullscreen (0,0 lewy-góra) = (x, y/A) świata — 1:1 z indeksowaniem map.
@@ -17301,7 +17339,7 @@ fn mapyHue(h:f32) -> vec3f {   // hue → RGB (pełne nasycenie)
 @fragment
 fn fsMapy(in:MVOut) -> @location(0) vec4f {
   let mode = i32(sim.mapyView + 0.5);
-  let g  = ${MAPY_GRID}u;
+  let g  = u32(sim.mapyRes + 0.5);   // iter252: rozdzielczość z uniformu
   let c  = vec2u(clamp(in.uv, vec2f(0.0), vec2f(0.99999)) * f32(g));
   let i  = (c.y * g + c.x) * 4u;
   let sx = f32(mapyGridR[i + 0u]);
@@ -17336,10 +17374,7 @@ fn fsMapy(in:MVOut) -> @location(0) vec4f {
     fragment:{module:mapyViewModule, entryPoint:'fsMapy', targets:[{format}]},
     primitive:{topology:'triangle-list'}
   });
-  mapyViewBindGroup = device.createBindGroup({layout: mapyViewPipeline.getBindGroupLayout(0), entries:[
-    {binding:0, resource:{buffer:mapyGridBuffer}},
-    {binding:1, resource:{buffer:simBuffer}},
-  ]});
+  rebuildMapyBindGroups();   // iter252: decay + view (wspólna funkcja — używa jej też recreateMapyGrid)
 
   const computeModule = device.createShaderModule({code: makeComputeShader(WORKGROUP)});
   computeModule.getCompilationInfo().then(info=>{
@@ -17892,7 +17927,7 @@ function frame(t){
       // iter215 MAPY: pass pamięci PRZED update (jak velDecay w 168) — tylko gdy mapy w użyciu
       if(mapyDecayPipeline && ((simState.mapyPedZapis ?? 0) > 0 || (simState.mapyGlosZapis ?? 0) > 0 || (simState.mapyMasaZapis ?? 0) > 0)){
         cpass.setPipeline(mapyDecayPipeline); cpass.setBindGroup(0, mapyDecayBindGroup);
-        cpass.dispatchWorkgroups(Math.ceil(MAPY_GRID/8), Math.ceil(MAPY_GRID/8));
+        cpass.dispatchWorkgroups(Math.ceil(_mapyResAlloc/8), Math.ceil(_mapyResAlloc/8));   // iter252: rozmiar alokacji
       }
       cpass.setPipeline(computePipeline); cpass.setBindGroup(0, computeBindGroups[currentRead]); const _pdd = particleDispatchDims(); cpass.dispatchWorkgroups(_pdd.gx, _pdd.gy);
       if(hasPointLayers && amandaBindGroups[currentRead]){
