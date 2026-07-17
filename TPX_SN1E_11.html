@@ -1757,7 +1757,7 @@ let scale=1, panX=0, panY=0, rotation=0, dragMode='none', dragSX=0, dragSY=0, dr
 let _dragStartX=0, _dragStartY=0, _dragMoved=false; const DRAG_THRESHOLD=4;   // iter090: próg klik-vs-drag dla uchwytów (klik tylko zaznacza, nie przyciąga)
 let cameraInited=false;
 // iter185: kolejność wg układu sidebara (iter132 grupy). sim/gas zostają na 1/2 (rdzeń), reszta = G1 reszta → G2 → G3.
-const WINDOW_TOGGLE_ORDER = ['sim','gas','export','audio','goals','rules','terminal','analytics','controls','ui'];
+const WINDOW_TOGGLE_ORDER = ['sim','gas','export','audio','goals','rules','terminal','analytics','controls','ui','examples'];
 function toggleWindowBySlot(slot){
   const id = WINDOW_TOGGLE_ORDER[slot-1];
   if(!id) return;
@@ -2279,6 +2279,21 @@ const UI_TEXT = {
     'Eksport':'Export','Import':'Import',
     // iter215: MAPY ŚWIATA — labelki + noty
     'Mapy':'Maps','Zapis pędu':'Momentum write','Zapis masy':'Mass write','Zapis głosu':'Vote write','Pamięć map':'Map memory',
+    // iter251: Przykłady
+    'Przykłady':'Examples','Przykład':'Example',
+    'Sceny startowe (partytury + stały seed). LOW/MED/HIGH = ilość obliczeń: cząstki i głębokości — nigdy zestaw funkcji sceny.':'Starter scenes (scores + fixed seed). LOW/MED/HIGH = compute amount: particles and depths — never the scene\'s feature set.',
+    'Pokazuje: BAZĘ. 1 gaz, pole logiczne XOR (OPMAP), czucie drzewem, ślad, mapy OFF. Punkt odniesienia dla reszty scen.':'Shows: the BASE. 1 gas, XOR logic field (OPMAP), tree sensing, trail, maps OFF. Reference point for the other scenes.',
+    'Pokazuje: 3 gazy · własne kolory · RÓŻNE pola (XOR/NOR-owate/OR) · różne prędkości (70/100/150%) · różne głębokości renderu (1/2/3) · mocny ślad.':'Shows: 3 gases · custom colors · DIFFERENT fields (XOR/NOR-ish/OR) · different speeds (70/100/150%) · different render depths (1/2/3) · strong trail.',
+    'Pokazuje: blend MULTIPLY na JASNYM tle (tryb malarski) · kopie 6/8 (mandala) · skręt · rysowanie GAŁĘZI · głęboka forma (5) vs płytsza (4) · długi zanik.':'Shows: MULTIPLY blend on a LIGHT background (painterly mode) · copies 6/8 (mandala) · twist · BRANCH drawing · deep form (5) vs shallower (4) · long fade.',
+    'Pokazuje: mapę PĘDU (2.5×) i MASY ON · splat z formy z rotacją ω×r (iter249) · znoszenie (advekcja) · wagę pędu DODATNIĄ vs UJEMNĄ (gaz B płynie POD prąd). Hotkey M = widoki map.':'Shows: MOMENTUM map (2.5×) and MASS ON · form splat with ω×r rotation (iter249) · drift (advection) · POSITIVE vs NEGATIVE momentum weight (gas B swims AGAINST the current). Hotkey M = map views.',
+    'Pokazuje: pole z FUNKCJI f(x,y) zamiast logiki · gaz A = KROPKI (render 0) i ZERO śladu (czysta geometria pola) · gaz B = drzewa na pierścieniach · różne amplitudy (bits 8 vs 4).':'Shows: a field from a FUNCTION f(x,y) instead of logic · gas A = DOTS (render 0) and ZERO trail (pure field geometry) · gas B = trees on rings · different amplitudes (bits 8 vs 4).',
+    'Pokazuje: 4 gazy · 3 cele-baseny (gauss) z wagami per gaz · regułę MIGRUJ (energia<0.35 → zmęczone cząstki przechodzą do 4. plemienia) · siłę celów 1.5×.':'Shows: 4 gases · 3 goal basins (gauss) with per-gas weights · a MIGRATE rule (energy<0.35 → tired particles join the 4th tribe) · goal strength 1.5×.',
+    'Pokazuje: mapę GŁOSU i MASY ON · regułę GŁOSUJ (niepokój>0.5 → ZMIEŃ głos) · wagę głosu +150 vs −150 (przyciąganie/odpychanie polaryzacji) · odczyt pola Napięcie vs PARZYSTOŚĆ (OŚ 2).':'Shows: VOTE and MASS maps ON · a VOTE rule (anxiety>0.5 → FLIP vote) · vote weight +150 vs −150 (attraction/repulsion of polarization) · field readout Voltage vs PARITY (AXIS 2).',
+    'Pokazuje: OKRĄGŁĄ topologię (fold radialny) · gaz B z CZASEM WSTECZ (rewers per gaz) · CYKL ŻYCIA gazu B: śmiertelne, znikają, rodzą się z emitera (spawnRate) · gaz A wieczny dla kontrastu.':'Shows: CIRCULAR topology (radial fold) · gas B with TIME REVERSED (per-gas reverse) · gas B LIFE CYCLE: mortal, vanish, born from the emitter (spawnRate) · gas A eternal for contrast.',
+    'Pokazuje: pole z OBRAZKA (Bitmapa DNA) — spirala i koło wpieczone jako mapy napięć per gaz · trzecie źródło pola obok OPMAP i Funkcji · własne pliki tą samą drogą (GAZY→Pole→Bitmapa).':'Shows: a field from an IMAGE (Bitmap DNA) — spiral and circle baked as voltage maps per gas · the third field source next to OPMAP and Function · your own files go the same way (GASES→Field→Bitmap).',
+    'Pokazuje: ANTYBABAJAGĘ — gumkę śladu (efekt obserwatora à rebours): w kole pośrodku ślad znika, gazy ślado-zależne tracą tam pamięć zbiorową · mocny ślad, słabe pole (odwrotność bazy).':'Shows: ANTYBABAJAGA — the trail eraser (observer effect à rebours): inside the central circle the trail vanishes, trail-driven gases lose their collective memory there · strong trail, weak field (inverse of the base).',
+    'Pokazuje: OSIE OPMAP — dwa gazy z IDENTYCZNYM polem XOR, różni je TYLKO Porządek współrzędnej (OŚ 1): Gray (sąsiedzi różnią się bitem) vs Cartesian (naturalny). Ta sama logika, inna geometria świata.':'Shows: OPMAP AXES — two gases with an IDENTICAL XOR field, differing ONLY in coordinate Order (AXIS 1): Gray (neighbors differ by one bit) vs Cartesian (natural). Same logic, different world geometry.',
+    'Pokazuje: NARODZINY Z PUNKTU (tryb point zamiast chaosu) — trzy fontanny cząstek z emiterów, heading po gałęzi · prędkości 60/100/160% · to jest tryb pod GPU-Amandę (pilot emiterów).':'Shows: BIRTH FROM A POINT (point mode instead of chaos) — three particle fountains from emitters, heading along the branch · speeds 60/100/160% · this is the mode behind GPU-Amanda (emitter pilot).',
     'Głębokość zapisu':'Write depth',
     'globalny sufit głębokości splatu form do map (iter249); per gaz zapis idzie z głębokości formy, ten suwak ścina wszystkich; 0=kropki (stare zachowanie), 6=pełne formy':'global cap on form-splat depth into maps (iter249); per gas the write uses its form depth, this slider caps everyone; 0=dots (old behavior), 6=full forms',
     'Scena':'Scene','Scena JSON':'Scene JSON','Losuj gaz':'Randomize gas','Śmierć (zabij wszystkie)':'Death (kill all)',
@@ -11498,6 +11513,12 @@ function importSceneJson(obj){
   writeLayerData(true);
   if(typeof writeGoalData === 'function') writeGoalData();
   if(typeof writeRuleData === 'function') writeRuleData();
+  // iter251 FIX (latentny): przepiecz Funkcję DNA — rebuild tego nie robi (robił to tylko init),
+  // więc scena z pliku z field.source=1 wczytywała się z NEUTRALNYM slotem. Dotyczy też Przykładów.
+  for(let gi = 0; gi < simState.layerCount; gi++){
+    const g = simState.gases[gi];
+    if(g && g.field && g.field.source === 1 && g.field.fnExpr){ try { applyFunctionDNA(g.field.fnExpr, gi); } catch(_){} }
+  }
   renderUI(); if(typeof renderOverlay === 'function') renderOverlay(); if(typeof updateSensorViz === 'function') updateSensorViz();
   simState.paused = false;
   setStatus(`Scena wczytana · ${simState.layerCount} gaz(ów) · SEED #${sessionSeedHex()}`);
@@ -11530,6 +11551,169 @@ function importFilePick(){   // otwórz picker → dispatcher
     const r = new FileReader(); r.onload = ev => importAnyText(ev.target.result, f.name);
     r.readAsText(f, 'utf-8'); };
   inp.click();
+}
+
+// ══════════════════════════════════════════════════════════════════════
+// PRZYKŁADY (iter251) — hardcodowane sceny startowe jako PARTYTURY-DELTY.
+// Filozofia POLSKIHEX („partytura, nie nagranie") na poziomie JS: przykład
+// deklaruje TYLKO to, co go definiuje; bazę daje initDefaultScene() +
+// createDefaultGas() (jedna prawda defaults), migracje ensureGasStorage()
+// chronią przed dryfem schematu. Seed = legalne słowo POLSKIHEX (skan GLEBY,
+// iter248) → scena deterministyczna, u każdego identyczna.
+// LOW/MED/HIGH skaluje WYŁĄCZNIE ilości (cząstki ×, głębokości ±1) —
+// nigdy zestaw funkcji: LOW to ta sama scena, tylko lżejsza.
+// ══════════════════════════════════════════════════════════════════════
+// MACIERZ POKRYCIA (feedback Rafała): sceny dobrane tak, żeby RAZEM obracały wszystkimi
+// głównymi suwakami modelu — gazy 1-4, kolory własne, pola OPMAP/Funkcja, głębokości
+// form/renderu 0-5, mapy pęd/masa/głos ON/OFF ±wagi, ślad vs czyste pole, cele, reguły
+// (migruj/głosuj), blend Multiply+jasne tło, topologia koła, czas wstecz, cykl życia.
+// Nota każdej sceny = sucho „Pokazuje: …" (które suwaki ta scena demonstruje).
+let DEFAULT_SIM_STATE = null;   // fabryczny klon simState z bootu (init) — baza pakietów
+const EXAMPLES = [
+  { name:'Czerwony Krzyż XOR', seed:'PĄCZKULM',
+    note:'Pokazuje: BAZĘ. 1 gaz, pole logiczne XOR (OPMAP), czucie drzewem, ślad, mapy OFF. Punkt odniesienia dla reszty scen.',
+    gases:[ {} ] },
+  { name:'Żywioły', seed:'ZIARENFK',
+    note:'Pokazuje: 3 gazy · własne kolory · RÓŻNE pola (XOR/NOR-owate/OR) · różne prędkości (70/100/150%) · różne głębokości renderu (1/2/3) · mocny ślad.',
+    gases:[
+      { color:'#e14b4b', field:{ dna:6 },  motion:{ speed:70 },  sampler:{ wTrail:320, tree:{ renderDepth:1 } }, emitter:{x:0.50, y:0.28} },
+      { color:'#3f7fd6', field:{ dna:1 },  motion:{ speed:100 }, sampler:{ wTrail:320, tree:{ renderDepth:2 } }, emitter:{x:0.30, y:0.68} },
+      { color:'#e6b23c', field:{ dna:14 }, motion:{ speed:150 }, sampler:{ wTrail:320, tree:{ renderDepth:3 } }, emitter:{x:0.70, y:0.68} },
+    ] },
+  { name:'Atrament Mandali', seed:'KRĄŻENHŚ',
+    note:'Pokazuje: blend MULTIPLY na JASNYM tle (tryb malarski) · kopie 6/8 (mandala) · skręt · rysowanie GAŁĘZI · głęboka forma (5) vs płytsza (4) · długi zanik.',
+    world:{ blendMode: 2, bgColor:[0.94, 0.92, 0.87], blurDecay: 18 },
+    gases:[
+      { color:'#3a2f80', sampler:{ tree:{ depth:5, renderDepth:4, copies:6, twist:true, spread:140, drawMode:1 } } },
+      { color:'#8a2f4f', sampler:{ tree:{ depth:4, renderDepth:3, copies:8, spread:60, rotation:22, drawMode:1 } }, emitter:{x:0.3, y:0.35} },
+    ] },
+  { name:'Wiry Pędu', seed:'LISTOWŁG',
+    note:'Pokazuje: mapę PĘDU (2.5×) i MASY ON · splat z formy z rotacją ω×r (iter249) · znoszenie (advekcja) · wagę pędu DODATNIĄ vs UJEMNĄ (gaz B płynie POD prąd). Hotkey M = widoki map.',
+    world:{ mapyPedZapis: 2.5, mapyMasaZapis: 1, mapyPamiec: 0.96 },
+    gases:[
+      { color:'#39d1c0', sampler:{ tree:{ depth:4, renderDepth:2, copies:3, twist:true, rotation:30 } }, mapy:{ wagaPedu: 250, znoszenie:0.4 } },
+      { color:'#d14bc4', sampler:{ tree:{ depth:3, renderDepth:2, copies:2, twist:true } },              mapy:{ wagaPedu:-200, znoszenie:0.2 }, emitter:{x:0.28, y:0.3} },
+    ] },
+  { name:'Interferencja', seed:'NASIENHM',
+    note:'Pokazuje: pole z FUNKCJI f(x,y) zamiast logiki · gaz A = KROPKI (render 0) i ZERO śladu (czysta geometria pola) · gaz B = drzewa na pierścieniach · różne amplitudy (bits 8 vs 4).',
+    gases:[
+      { color:'#f2f2f2', field:{ source:1, fnExpr:'sin(x*pi*10) + sin(y*pi*10)', bits:8 }, sampler:{ wTrail:0, tree:{ renderDepth:0 } } },
+      { color:'#59c96a', field:{ source:1, fnExpr:'sin(r*pi*8)', bits:4 }, emitter:{x:0.35, y:0.5} },
+    ] },
+  { name:'Wędrówka do Celów', seed:'OGRODNFA',
+    note:'Pokazuje: 4 gazy · 3 cele-baseny (gauss) z wagami per gaz · regułę MIGRUJ (energia<0.35 → zmęczone cząstki przechodzą do 4. plemienia) · siłę celów 1.5×.',
+    world:{ goalStrength: 1.5 },
+    goals:[
+      { x:0.50, y:0.24, radius:0.45, falloff:3, w:[0.85, 0.18, 0.18, 0.3] },
+      { x:0.25, y:0.72, radius:0.45, falloff:3, w:[0.18, 0.85, 0.18, 0.3] },
+      { x:0.75, y:0.72, radius:0.45, falloff:3, w:[0.18, 0.18, 0.85, 0.3] },
+    ],
+    rules:[ { on:true, gases:7, param:0, op:1, rhsMode:0, rhsVal:0.35, action:2, actTarget:3 } ],
+    gases:[
+      { color:'#e05252', emitter:{x:0.5, y:0.3} },
+      { color:'#52a8e0', emitter:{x:0.3, y:0.6} },
+      { color:'#68c964', emitter:{x:0.7, y:0.6} },
+      { color:'#e8e8e8', particleCount: 20000, emitter:{x:0.5, y:0.5} },
+    ] },
+  { name:'Republika Głosu', seed:'SADZONKŁ',
+    note:'Pokazuje: mapę GŁOSU i MASY ON · regułę GŁOSUJ (niepokój>0.5 → ZMIEŃ głos) · wagę głosu +150 vs −150 (przyciąganie/odpychanie polaryzacji) · odczyt pola Napięcie vs PARZYSTOŚĆ (OŚ 2).',
+    world:{ mapyGlosZapis: 1, mapyMasaZapis: 1 },
+    rules:[ { on:true, gases:3, param:4, op:0, rhsMode:0, rhsVal:0.5, action:8, actTarget:2 } ],
+    gases:[
+      { color:'#e04848', mapy:{ wagaGlosu: 150 }, motion:{ speed:120 }, readout:0 },
+      { color:'#4878e0', mapy:{ wagaGlosu:-150 }, motion:{ speed:80  }, readout:1, emitter:{x:0.3, y:0.4} },
+    ] },
+  { name:'Koło Czasu i Życia', seed:'KORZENFS',
+    note:'Pokazuje: OKRĄGŁĄ topologię (fold radialny) · gaz B z CZASEM WSTECZ (rewers per gaz) · CYKL ŻYCIA gazu B: śmiertelne, znikają, rodzą się z emitera (spawnRate) · gaz A wieczny dla kontrastu.',
+    world:{ worldShape: 1 },
+    gases:[
+      { color:'#7fd1ff' },
+      { color:'#ff9d5c', reversed:true, life:{ mode:'mortal', onDeath:'vanish', birth:'emitter', spawnRate:0.015 }, motion:{ lifespan:8 }, emitter:{x:0.35, y:0.5} },
+    ] },
+  { name:'Pieczęć Bitmapy', seed:'PIECZĄŹŻ',
+    note:'Pokazuje: pole z OBRAZKA (Bitmapa DNA) — spirala i koło wpieczone jako mapy napięć per gaz · trzecie źródło pola obok OPMAP i Funkcji · własne pliki tą samą drogą (GAZY→Pole→Bitmapa).',
+    bake:[ { gas:0, icon:'rec', name:'Spirala' }, { gas:1, icon:'symulator', name:'Koło' } ],
+    gases:[
+      { color:'#d9a441', sampler:{ wDna:350 } },
+      { color:'#41b0d9', sampler:{ wDna:350 }, emitter:{x:0.3, y:0.4} },
+    ] },
+  { name:'Oko Antybabajagi', seed:'OBSERWĄN',
+    note:'Pokazuje: ANTYBABAJAGĘ — gumkę śladu (efekt obserwatora à rebours): w kole pośrodku ślad znika, gazy ślado-zależne tracą tam pamięć zbiorową · mocny ślad, słabe pole (odwrotność bazy).',
+    world:{ antybaba:{ on:true, radius:0.18, x:0.5, y:0.5, softness:0.4, opacity:1.0, shape:0 } },
+    gases:[
+      { color:'#c9e265', sampler:{ wDna:80, wTrail:420 } },
+      { color:'#e26580', sampler:{ wDna:80, wTrail:420 }, emitter:{x:0.32, y:0.6} },
+    ] },
+  { name:'Osie Świata', seed:'OSIEDLĆN',
+    note:'Pokazuje: OSIE OPMAP — dwa gazy z IDENTYCZNYM polem XOR, różni je TYLKO Porządek współrzędnej (OŚ 1): Gray (sąsiedzi różnią się bitem) vs Cartesian (naturalny). Ta sama logika, inna geometria świata.',
+    gases:[
+      { color:'#8fd3a8', coordOrder:1 },
+      { color:'#d38fba', coordOrder:0, emitter:{x:0.34, y:0.5} },
+    ] },
+  { name:'Źródła', seed:'ŹRÓDEŁGO',
+    note:'Pokazuje: NARODZINY Z PUNKTU (tryb point zamiast chaosu) — trzy fontanny cząstek z emiterów, heading po gałęzi · prędkości 60/100/160% · to jest tryb pod GPU-Amandę (pilot emiterów).',
+    gases:[
+      { color:'#ffd166', lc:{ mode:'point' }, motion:{ speed:60  }, emitter:{x:0.25, y:0.7} },
+      { color:'#ef6461', lc:{ mode:'point' }, motion:{ speed:100 }, emitter:{x:0.50, y:0.3} },
+      { color:'#5fa8d3', lc:{ mode:'point' }, motion:{ speed:160 }, emitter:{x:0.75, y:0.7} },
+    ] },
+];
+
+// Rekurencyjny patch obiektów (plain objects; tablice kopiowane w całości).
+function _deepPatch(target, patch){
+  for(const k of Object.keys(patch)){
+    const v = patch[k];
+    if(v && typeof v === 'object' && !Array.isArray(v) && target[k] && typeof target[k] === 'object'){ _deepPatch(target[k], v); }
+    else target[k] = Array.isArray(v) ? v.slice() : v;
+  }
+  return target;
+}
+
+// Załaduj przykład — PEŁNY PAKIET przez importSceneJson, tą samą ścieżką co plik sceny
+// (feedback Rafała: preset ustawia sima „od nowa", nic nie przecieka z poprzedniej sceny).
+// tier: 0=LOW 1=MED 2=HIGH — BUDŻET CAŁKOWITY cząstek (LOW=20k pod mobile, jak świeży start
+// telefonu; MED=200k jak scena domyślna desktopu; HIGH=800k) z zachowaniem proporcji sceny,
+// plus głębokość formy/renderu ±1 w klamrach. Nigdy zestawu funkcji sceny.
+function applyExample(idx, tier){
+  const ex = EXAMPLES[idx]; if(!ex) return;
+  // Pełny stan z FABRYCZNEGO klonu (boot) — bg/blend/mapy/kształt/wszystko wraca do defaults
+  const S = JSON.parse(JSON.stringify(DEFAULT_SIM_STATE || simState));
+  for(const k of Object.keys(ex.world || {})) S[k] = JSON.parse(JSON.stringify(ex.world[k]));
+  S.goals = (ex.goals || []).map(g0 => Object.assign({ x:0.5, y:0.5, radius:0.5, falloff:0, w:[] }, g0));   // sanitizeGoals (import) dopnie w→Float32Array
+  S.rules = (ex.rules || []).map(r0 => Object.assign(createDefaultRule(), r0));
+  const G = ex.gases || [{}];
+  S.layerCount = clamp(G.length, 1, MAX_LAYERS);
+  S.gases = [];
+  for(let i = 0; i < MAX_LAYERS; i++) S.gases[i] = (i < S.layerCount) ? _deepPatch(createDefaultGas(i), G[i] || {}) : createDefaultGas(i);
+  const budget = [20000, 200000, 800000][tier] ?? 200000;
+  const dAdd   = [-1, 0, 1][tier] ?? 0;
+  let sum = 0; for(let i = 0; i < S.layerCount; i++) sum += Math.max(1, S.gases[i].particleCount);
+  const kk = budget / Math.max(1, sum);
+  for(let i = 0; i < S.layerCount; i++){
+    const g = S.gases[i];
+    g.particleCount = Math.max(500, Math.round(g.particleCount * kk));
+    const t = g.sampler.tree;
+    t.depth = clamp(t.depth + dAdd, 0, 6);
+    t.renderDepth = clamp(t.renderDepth + dAdd, 0, t.depth);
+  }
+  selectedLayer = 0; selectedGoal = 0;
+  importSceneJson({ seed: ex.seed, simState: S });      // JEDNA ścieżka wczytywania (plik = przykład)
+  // Pieczęcie bitmap (source=2): akcja na żywym stanie po imporcie — istniejący loadDnaIconToGas
+  if(ex.bake) for(const b of ex.bake){ try { loadDnaIconToGas(b.gas, b.icon, b.name); } catch(_){} }
+  setStatus(`${tx('Przykład')}: ${ex.name} · ${['LOW','MED','HIGH'][tier] || 'MED'} · SEED ${ex.seed}`);
+}
+
+let _exampleSel = 0;
+function drawExamplesPanel(ui){
+  ui.note(tx('Sceny startowe (partytury + stały seed). LOW/MED/HIGH = ilość obliczeń: cząstki i głębokości — nigdy zestaw funkcji sceny.'));
+  const rows = EXAMPLES.map(ex => ({ label: ex.name, value: ex.seed }));
+  const res = ui.list(rows, { selected: _exampleSel });
+  if(res.sel != null && res.sel !== _exampleSel){ _exampleSel = res.sel; renderUI(); }
+  const ex = EXAMPLES[_exampleSel];
+  if(!ex) return;
+  ui.note(tx(ex.note));
+  const act = ui.buttonGroup([{ label:'LOW' }, { label:'MED' }, { label:'HIGH' }]);
+  if(act === 0 || act === 1 || act === 2) applyExample(_exampleSel, act);
 }
 
 function drawChaosynPanel(ui){
@@ -13501,7 +13685,7 @@ function drawControlsPanel(ui){
     ui.display('Esc',        tx('wstecz'));
   }
   if(ui.section('ctrl.okna', tx('Okna'), UI_COLORS.controls)){
-    const NAMES = ['Środowisko','Gazy','Eksporty','Audio','Cele','Reguły','Kod','Obserwacja','Skróty','UI'];   // iter185: sync z WINDOW_TOGGLE_ORDER (układ sidebara)
+    const NAMES = ['Środowisko','Gazy','Eksporty','Audio','Cele','Reguły','Kod','Obserwacja','Skróty','UI','Przykłady'];   // iter185: sync z WINDOW_TOGGLE_ORDER (układ sidebara)
     for(let i = 0; i < WINDOW_TOGGLE_ORDER.length; i++){
       const key = i === 9 ? '0' : String(i+1);
       ui.display(key, tx(NAMES[i] || WINDOW_TOGGLE_ORDER[i]));
@@ -13715,6 +13899,20 @@ function ensureWins(){
     color: UI_COLORS.controls,
     w: LAYOUT.winW,
     content: drawUiPanel,
+    visible: false,
+    collapsed: false
+  }));
+
+  // iter251: Przykłady — hardcodowane sceny startowe (partytury-delty), kulka „?" w sidebarze
+  winManager.add(new FloatWin({
+    id: 'examples',
+    x: MID_X,
+    y: WINDOW_Y + 40,
+    title: tx('Przykłady'),
+    icon: ICONS.wczytaj,
+    color: UI_COLORS.acc,
+    w: LAYOUT.winW,
+    content: drawExamplesPanel,
     visible: false,
     collapsed: false
   }));
@@ -16200,12 +16398,15 @@ function drawSidebarContent(ui){
     // ── GRUPA 3 ──
     {id:'controls',  icon: ICONS.sterowanie},     // Narzędzia
     {id:'ui',        label:'UI'},                 // UI (meta-interfejs) — literki zamiast księżyca (Rafał, iter246)
+    null,                                         // odstęp
+    {id:'examples',  label:'?'},                  // Przykłady — sceny startowe (iter251)
   ];
 
-  // Aktywny panel = kulka wypełniona kolorem okna („aktywne menu"). null = spacer (odstęp 1 kulki).
+  // Aktywny panel = kulka wypełniona kolorem okna („aktywne menu"). null = spacer (odstęp między grupami).
   const items = [];
+  const _halfSpacer = { spacer: true, size: Math.round((SIDEBAR_W - 8) / 2) };   // iter251 (Rafał): odstęp grup = PÓŁ kulki (było: pełny slot)
   for(const w of wins){
-    if(!w){ items.push(null); continue; }        // separator grup → spacer
+    if(!w){ items.push(_halfSpacer); continue; }        // separator grup → pół-spacer
     if(w.term){                                  // Terminal = DOM quake-console (nie okno winManagera)
       const _open = (typeof quakeConsole !== 'undefined' && quakeConsole && quakeConsole.style.display === 'flex');
       items.push({ label: w.label, selected: !!_open, onTap: () => qcToggle(), hint: 'Terminal' });   // iter199: tooltip
@@ -17028,6 +17229,10 @@ async function init(){
   format = navigator.gpu.getPreferredCanvasFormat();
   resize();  // ← najpierw poprawny rozmiar, potem configure
   pickRandomStartupPreset();
+  // iter251: FABRYCZNY stan świata (po initDefaultScene, przed Biblią) — baza pakietów Przykładów.
+  // Każdy przykład buduje z tego klonu PEŁNY simState → żadne pole (bg, blend, mapy, kształt…)
+  // nie przecieka z poprzedniej sceny.
+  DEFAULT_SIM_STATE = JSON.parse(JSON.stringify(simState));
   context.configure({device,format,alphaMode:'premultiplied'});
   console.log('[init] WebGPU OK, format=', format, 'canvas=', canvas.width+'×'+canvas.height);
 
