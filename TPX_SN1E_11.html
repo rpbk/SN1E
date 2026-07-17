@@ -2234,7 +2234,7 @@ const UI_TEXT = {
     'Koszt/klatkę = ALU/cząstkę × cząstki; fps mówi czy się mieści.':'Cost/frame = ALU/particle × particles; fps tells if it fits.',
     'Render = cząstki × węzły drzewa × kopie (osobny mnożnik od ALU).':'Render = particles × tree nodes × copies (multiplier separate from ALU).',
     'Sterowniki: głębokość drzewa, cele, reguły, źródło pola.':'Drivers: tree depth, goals, rules, field source.',
-    'Koszt / cząstkę':'Cost / particle','Koszt / klatkę':'Cost / frame','Render / klatkę':'Render / frame','Sufit cząstek':'Particle ceiling',
+    'Koszt / cząstkę':'Cost / particle','Koszt / klatkę':'Cost / frame','Render / klatkę':'Render / frame','Mapy / klatkę':'Maps / frame','Sufit cząstek':'Particle ceiling',
     'Czujniki max':'Sensors max','Budżet GPU':'GPU budget','węzłów':'nodes','cele':'goals','reguły':'rules','mld':'B','mln':'M','tys':'K',
     'Karta':'Card','Pamięć na 1 raz':'Memory at once','Zmieści cząstek':'Fits particles','Wątki naraz':'Threads at once','ukryta przez przeglądarkę':'hidden by browser',
     'Binding-limit API':'API binding-limit','Sufit (obserwator)':'Ceiling (observer)','realnie alokowalny':'actually allocatable','Sufit cząstek':'Particle ceiling',
@@ -2278,6 +2278,8 @@ const UI_TEXT = {
     'Eksport':'Export','Import':'Import',
     // iter215: MAPY ŚWIATA — labelki + noty
     'Mapy':'Maps','Zapis pędu':'Momentum write','Zapis masy':'Mass write','Zapis głosu':'Vote write','Pamięć map':'Map memory',
+    'Głębokość zapisu':'Write depth',
+    'globalny sufit głębokości splatu form do map (iter249); per gaz zapis idzie z głębokości formy, ten suwak ścina wszystkich; 0=kropki (stare zachowanie), 6=pełne formy':'global cap on form-splat depth into maps (iter249); per gas the write uses its form depth, this slider caps everyone; 0=dots (old behavior), 6=full forms',
     'Scena':'Scene','Scena JSON':'Scene JSON','Losuj gaz':'Randomize gas','Śmierć (zabij wszystkie)':'Death (kill all)',
     'Historia sesji: seed + komendy':'Session history: seed + commands',
     'Parametry: spis do odczytu':'Parameters: readable reference',
@@ -4618,7 +4620,10 @@ function writeLayerData(randomize=false){
     layerData[base+38] = Math.max(0, g.sampler.forwardBias||0);  // sizeInfo.z = „trzymaj przód" (iter062; był brownMode)
     layerData[base+39] = 0;                                       // sizeInfo.w wolne (był brownFirst)
     // migrate vec4f (40-43): .x repurpose = PRÓG GŁĘBOKOŚCI czucia (iter059); .yzw RESERVED (po migracji→Reguły)
-    layerData[base+40] = Math.max(0, g.body.senseDepthCap||0); layerData[base+41] = 0; layerData[base+42] = 0; layerData[base+43] = -1;
+    layerData[base+40] = Math.max(0, g.body.senseDepthCap||0);
+    // iter249: migrate.y = głębokość formy (tree.depth) → głębokość SPLATU map (gaz bez drzewa = 0 = kropka)
+    layerData[base+41] = gasUsesTree(g) ? Math.max(0, Math.min(6, (g.sampler?.tree?.depth ?? 0)|0)) : 0;
+    layerData[base+42] = 0; layerData[base+43] = -1;
     // iter215 MAPY (sloty 56-59): wagi sensora (jak wDna/wTrail: UI ±, GPU /100) + Znoszenie (advekcja)
     layerData[base+56] = (g.mapy?.wagaPedu  ?? 0) / 100;
     layerData[base+57] = (g.mapy?.wagaMasy  ?? 0) / 100;
@@ -4760,6 +4765,7 @@ function writeSimData(dt=1/60){
   simData[46] = clamp(simState.mapyPamiec ?? 0.9, 0, 0.999);   // iter215 MAPY: pamięć (retencja/klatkę; 168: velDecay)
   simData[47] = _mapyView;                                     // iter216: widok map (hotkey M)
   simData[48] = (simState.mapyMasaZapis ?? 0) > 0 ? 1 : 0;     // iter226: zapis masy — WŁASNY kurek (koniec bycia produktem ubocznym pędu/głosu)
+  simData[49] = clamp(Math.round(simState.mapyGlebZapisu ?? 6), 0, 6);   // iter249: globalny sufit głębokości splatu (6=pełna forma gazu)
   // update canvas bg
   const a = simState.bgAlpha ?? 1.0;
   cvWrap.style.background = a < 0.01 ? 'transparent'
@@ -4820,7 +4826,7 @@ struct SimParams {
   mapyPamiec   : f32,     // slot 46 — MAPY: pamięć mapy (retencja/klatkę 0..0.999)
   mapyView     : f32,     // slot 47 — iter216: widok map (0=świat 1=pęd 2=masa 3=głos; hotkey M)
   mapyMasaZapis: f32,     // slot 48 — iter226: zapis masy (0=off 1=on) — jawny kurek; licznik n = infrastruktura (mianownik pędu), sygnał masy bramkowany TYM
-  _padMapy1    : f32,     // slot 49 — reserved (wyrównanie 16B)
+  mapyGlebZapisu: f32,    // slot 49 — iter249: GLOBALNY sufit głębokości zapisu MAP (0-6; ścina per-gaz głębokość formy; 6=nie ścina)
   _padMapy2    : f32,     // slot 50 — reserved
   _padMapy3    : f32,     // slot 51 — reserved
 };`;
@@ -5391,6 +5397,60 @@ const PARTICLE_STRUCT_WGSL = /* wgsl */`struct Particle {
   _pad      : f32,   // zapas (align 8B i tak dopchałby 15→16 → slot gratis)
 };`;
 
+// ── TREE_WGSL — Silnik Geometrii Form Binarnych (iter249: JEDNA PRAWDA) ──────
+// Był prywatną funkcją renderShadera → drzewo było czymś, co render MÓWI,
+// a compute nie WIE. Teraz wstrzykiwany do render (ślad) I compute (splat map):
+// mapa dostaje TĘ SAMĄ formę co ślad. Percepcja/ruch/forma — jeden głos.
+//
+// treeNode(idx): pozycja węzła idx (offset względem cząstki, jednostki świata).
+// Drzewo binarne: korzeń=0, dzieci węzła n to 2n+1 (lewo) i 2n+2 (prawo).
+// Walk po ścieżce bitowej korzeń→idx: skręt ±childSpread/2, krok baseLen·lenMult^lvl.
+// Modyfikatory TPX: twist (akumulacja spinu). copy_idx/copies = mandala N kopii
+// obrócona o 2π·copy_idx/copies. Czysta funkcja — bit-exact (tylko +,*,cos,sin gładkie).
+const TREE_WGSL = /* wgsl */`
+fn treeNode(idx:u32, hd:vec2f, reach:f32, spread:f32, lenMult:f32, subAngle:f32,
+            baseLenU:f32, rotation:f32, flags:u32, totalWords:u32,
+            copy_idx:u32, copies:u32) -> vec2f {
+  let baseLen = 0.012 * reach * baseLenU;
+  if(idx == 0u){ return vec2f(0.0, 0.0); }
+  let twist  = (flags & 1u) != 0u;
+  // ścieżka bitowa korzeń→idx (0=lewo, 1=prawo), od korzenia
+  var path = idx + 1u;
+  var bits = array<u32,6>(0u,0u,0u,0u,0u,0u);
+  var depth = 0u;
+  loop {
+    if(path <= 1u || depth >= 6u){ break; }
+    bits[depth] = path & 1u;
+    path = path >> 1u;
+    depth = depth + 1u;
+  }
+  // Mandala: każda kopia obrócona o 2π·copy_idx / copies
+  var dir0 = atan2(hd.y, hd.x) + rotation;
+  if(copies > 1u){ dir0 = dir0 + 6.2831853 * f32(copy_idx) / f32(copies); }
+  var pos = vec2f(0.0, 0.0);
+  var branchAng = dir0;
+  var spin = 0.0;
+  var lvl = 0u;
+  loop {
+    if(lvl >= depth){ break; }
+    let b = bits[depth - 1u - lvl];
+    let childLen    = baseLen * pow(lenMult,  f32(lvl));
+    let childSpread = spread  * pow(subAngle, f32(lvl));
+    let absTurn = childSpread * 0.5;
+    let sideSign = select(-1.0, 1.0, b == 1u);
+    if(twist){
+      spin = spin + absTurn;
+      branchAng = branchAng + sideSign * spin;
+    } else {
+      branchAng = branchAng + sideSign * absTurn;
+    }
+    pos = pos + vec2f(cos(branchAng), sin(branchAng)) * childLen;
+    lvl = lvl + 1u;
+  }
+  return pos;
+}
+`;
+
 function makeComputeShader(WORKGROUP_SIZE){ return /* wgsl */`
 ${SIM_PARAMS_WGSL}
 struct LayerParams {
@@ -5430,6 +5490,7 @@ struct SensorSample { dist:f32, angle:f32, relative:f32, nodeDepth:f32, };  // n
 @group(0) @binding(10) var<storage, read> rules : array<vec4f>;         // MAX_LAYERS × RULES_PER_GAS × 2 vec4f
 @group(0) @binding(11) var dnaArrayTex : texture_2d_array<f32>;          // per-gaz pole (funkcja/bitmapa)
 ${SHARED_WGSL}
+${TREE_WGSL}
 // Sumaryczny wektor "ciągnięcia do celów" dla cząstki danego gazu, w world space.
 // goalVec = Σ (waga_i × kierunekDoCelu_i). Strach (waga<0) odwraca kierunek.
 // Zwraca vec2f (kierunek×siła). Długość 0 = brak aktywnych celów.
@@ -5597,6 +5658,7 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
   let i = gid.y * u32(sim.dispatchStrideX + 0.5) + gid.x;   // 2D dispatch (iter123): strideX = gx*WORKGROUP; gy=0 poniżej 67 mln → i = gid.x
   if (f32(i) >= sim.particleCount) { return; }
   var p = particles[i];
+  let _oldVel = p.vel;   // iter249: heading PRZED krokiem → ω dla splatu z formy (obrót drzewa w tym kroku)
   let layerIndex = u32(p.layer) % max(1u, u32(sim.layerCount));
   let lp = layers[layerIndex];
 
@@ -5724,12 +5786,46 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
         p.pos = p.pos + _vmed * _mzn;                    // surowo — topologia niżej poskłada
         p.vel = mix(p.vel, _vmed, _mzn * 0.5);
       }
-      if(sim.mapyPedZapis > 0.0001){
-        atomicAdd(&mapyGrid[_mi + 0u], i32(p.vel.x * sim.mapyPedZapis * 1024.0));
-        atomicAdd(&mapyGrid[_mi + 1u], i32(p.vel.y * sim.mapyPedZapis * 1024.0));
+      // ── SPLAT Z FORMY (iter249, decyzja Rafała) — mapa dostaje DRZEWO, nie kropkę ──
+      // Każdy węzeł formy (do głębokości = min(głębokość formy gazu, globalny sufit)) odkłada
+      // pęd/masę/głos do SWOJEJ komórki. BEZ dzielenia przez nodeCount — forma ma ciężar:
+      // większe drzewo = więcej masy, świadomie. Prędkość węzła = v_bazy + ω×r (obrót heading
+      // w tym kroku × perp offsetu) → ROTACJA formy wchodzi do mapy pędu (wiry Naviera-Stokesa).
+      // Jednostki spójne: p.vel i dAng są per-krok. Gaz bez drzewa: głębokość=0 → 1 węzeł
+      // w (0,0) = dokładnie stara kropka. Koszt: nodes×copies komórek/cząstkę — sterowalny
+      // sufit (suwak ŚRODOWISKO/MAPY + głębokość formy), nie bug.
+      if(_mw > 0.0001){
+        let _fD = min(u32(lp.migrate.y + 0.5), u32(sim.mapyGlebZapisu + 0.5));
+        let _fN = (1u << (_fD + 1u)) - 1u;
+        let _fC = max(1u, u32(lp.treeForm2.w + 0.5));
+        let _vl = length(p.vel);
+        let _hd = select(vec2f(1.0,0.0), p.vel / _vl, _vl > 1e-6);
+        let _ol = length(_oldVel);
+        let _oh = select(_hd, _oldVel / _ol, _ol > 1e-6);
+        let _dAng = atan2(_oh.x*_hd.y - _oh.y*_hd.x, dot(_oh, _hd));   // kąt old→new (ω per krok)
+        let _reach = max(lp.senseInfo.w, 0.05);
+        let _tfF = u32(lp.treeForm.w + 0.5);
+        var _ci = 0u;
+        loop { if(_ci >= _fC){ break; }
+          var _ni = 0u;
+          loop { if(_ni >= _fN){ break; }
+            let _off = treeNode(_ni, _hd, _reach, lp.treeForm.y, lp.treeForm.z, lp.treeForm2.y,
+                                lp.treeForm2.x, lp.treeForm2.z, _tfF, _fN, _ci, _fC);
+            let _np = p.pos + _off;
+            let _ncl = vec2u(clamp(vec2f(_np.x, _np.y / _mA), vec2f(0.0), vec2f(0.99999)) * f32(_mg));
+            let _nix = (_ncl.y * _mg + _ncl.x) * 4u;
+            if(sim.mapyPedZapis > 0.0001){
+              let _vn = p.vel + _dAng * vec2f(-_off.y, _off.x);   // v + ω×r
+              atomicAdd(&mapyGrid[_nix + 0u], i32(_vn.x * sim.mapyPedZapis * 1024.0));
+              atomicAdd(&mapyGrid[_nix + 1u], i32(_vn.y * sim.mapyPedZapis * 1024.0));
+            }
+            atomicAdd(&mapyGrid[_nix + 2u], 1024);
+            if(sim.mapyGlosZapis > 0.0001){ atomicAdd(&mapyGrid[_nix + 3u], i32(clamp(p.vote, 0.0, 1.0) * 1024.0)); }
+            _ni = _ni + 1u;
+          }
+          _ci = _ci + 1u;
+        }
       }
-      if(_mw > 0.0001){ atomicAdd(&mapyGrid[_mi + 2u], 1024); }
-      if(sim.mapyGlosZapis > 0.0001){ atomicAdd(&mapyGrid[_mi + 3u], i32(clamp(p.vote, 0.0, 1.0) * 1024.0)); }
     }
   }
   }  // koniec „tylko ŻYWA liczy" — limbo bezwładne (iter156)
@@ -6212,63 +6308,9 @@ struct VSOut { @builtin(position) pos:vec4f, @location(0) color:vec4f, @location
 // treeWalk (P-drzewiaste) podmieni endp na pozycję węzła drzewa; tu placeholder.
 struct LVSOut { @builtin(position) pos:vec4f, @location(0) color:vec4f, @location(1) energy:f32 };
 
-// ── ŚN1E TPX: Silnik Geometrii Form Binarnych ──────────────────────────────
-// treeNode(i): pozycja węzła i (offset względem cząstki, w jednostkach świata).
-// Drzewo binarne: korzeń=0, dzieci węzła n to 2n+1 (lewo) i 2n+2 (prawo).
-// Węzeł i powstaje ze spaceru korzeń→i: na każdym poziomie skręt ±baseAngle,
-// krok o długości baseLen·lenMult^poziom. To placeholder 4-poziomowy (P-geometria),
-// docelowo paczka per-cząstka z SKRĘT/PULSAR/REKĄT. heading = kierunek cząstki.
-//
-// Parametry placeholdera (na razie stałe + sprzężenie z sensorScale):
-//   TREE_DEPTH = 4  → 31 węzłów, 30 krawędzi
-//   baseAngle  = 28° rozejście gałęzi
-//   lenMult    = 0.7 skracanie z głębią
-//   reach      = sensorScale (mnożnik rozpiętości — sprzężenie z zasięgiem sensora)
-// treeNode: pozycja węzła idx — JEDNO ŹRÓDŁO PRAWDY z generateTreeSamples (JS).
-// Walk: dziecko = rodzic + dir(branchAng ± childSpread/2) · childLen
-// Modyfikatory TPX: twist (akumulacja spinu)
-// copy_idx (0..copies-1) i copies obracają start o (copy_idx/copies)*2π — mandala N kopii.
-fn treeNode(idx:u32, hd:vec2f, reach:f32, spread:f32, lenMult:f32, subAngle:f32,
-            baseLenU:f32, rotation:f32, flags:u32, totalWords:u32,
-            copy_idx:u32, copies:u32) -> vec2f {
-  let baseLen = 0.012 * reach * baseLenU;
-  if(idx == 0u){ return vec2f(0.0, 0.0); }
-  let twist  = (flags & 1u) != 0u;
-  // ścieżka bitowa korzeń→idx (0=lewo, 1=prawo), od korzenia
-  var path = idx + 1u;
-  var bits = array<u32,6>(0u,0u,0u,0u,0u,0u);
-  var depth = 0u;
-  loop {
-    if(path <= 1u || depth >= 6u){ break; }
-    bits[depth] = path & 1u;
-    path = path >> 1u;
-    depth = depth + 1u;
-  }
-  // Mandala: każda kopia obrócona o 2π·copy_idx / copies
-  var dir0 = atan2(hd.y, hd.x) + rotation;
-  if(copies > 1u){ dir0 = dir0 + 6.2831853 * f32(copy_idx) / f32(copies); }
-  var pos = vec2f(0.0, 0.0);
-  var branchAng = dir0;
-  var spin = 0.0;
-  var lvl = 0u;
-  loop {
-    if(lvl >= depth){ break; }
-    let b = bits[depth - 1u - lvl];
-    let childLen    = baseLen * pow(lenMult,  f32(lvl));
-    let childSpread = spread  * pow(subAngle, f32(lvl));
-    let absTurn = childSpread * 0.5;
-    let sideSign = select(-1.0, 1.0, b == 1u);
-    if(twist){
-      spin = spin + absTurn;
-      branchAng = branchAng + sideSign * spin;
-    } else {
-      branchAng = branchAng + sideSign * absTurn;
-    }
-    pos = pos + vec2f(cos(branchAng), sin(branchAng)) * childLen;
-    lvl = lvl + 1u;
-  }
-  return pos;
-}
+// ── Silnik Geometrii Form Binarnych: treeNode żyje w TREE_WGSL (iter249) ────
+// Jedna prawda wstrzykiwana tu (ślad) i do compute (splat map) — patrz const TREE_WGSL.
+${TREE_WGSL}
 
 const TREE_MAX_EDGES = 62u;   // głębokość 6 = 63 węzły, 62 krawędzie (górny limit draw)
 
@@ -7309,6 +7351,12 @@ regParam({id:'swiat.mapy.pamiec',label:'Pamięć map',type:'number',min:0,max:99
   limits:{ logical:{min:0,max:999}, technical:{min:0,max:999}, note:'retencja map na klatkę (/1000); 900=mapa pamięta ~1s, 0=natychmiast znika, 999=prawie trwała' },
   fmt:v=>(v/1000).toFixed(3),
   get:()=>Math.round((simState.mapyPamiec??0.9)*1000),set:v=>{simState.mapyPamiec=clamp(v/1000,0,0.999);}});
+regParam({id:'swiat.mapy.glebokoscZapisu',label:'Głębokość zapisu',type:'number',min:0,max:6,step:1,
+  unit:'integer',
+  limits:{ logical:{min:0,max:6}, technical:{min:0,max:6},
+           note:'globalny sufit głębokości splatu form do map (iter249); per gaz zapis idzie z głębokości formy, ten suwak ścina wszystkich; 0=kropki (stare zachowanie), 6=pełne formy' },
+  get:()=>Math.round(simState.mapyGlebZapisu ?? 6),
+  set:v=>{simState.mapyGlebZapisu=clamp(Math.round(v),0,6);}});
 // Antybabajaga (iter066) — gumka śladu pod kursorem (efekt obserwatora à rebours)
 regParam({id:'swiat.antybaba.dziala',label:'Gumka',type:'list',opts:['OFF','ON'],unit:'switch',
   limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'kursor wygasza ślad pod sobą → gaz tam wraca do czystego DNA (ślad=0). Promień widoczny też przy OFF.' },
@@ -12817,6 +12865,7 @@ function drawSimPanel(ui){
     ui.row('swiat.mapy.masaZapis', REG.params['swiat.mapy.masaZapis']);   // iter226: jawny kurek masy
     ui.row('swiat.mapy.glosZapis', REG.params['swiat.mapy.glosZapis']);
     ui.row('swiat.mapy.pamiec',    REG.params['swiat.mapy.pamiec']);
+    ui.row('swiat.mapy.glebokoscZapisu', REG.params['swiat.mapy.glebokoscZapisu']);   // iter249: sufit splatu form
   }
   if(ui.section('proj','Projekcja',UI_COLORS.simulator)){
     ui.row('swiat.projekcja.szerokosc',      REG.params['swiat.projekcja.szerokosc']);
@@ -15909,7 +15958,9 @@ function drawCostCalculator(ui){
   const total = getTotalParticles();
   const goalsON = (simState.goals?.length) || 0;
   const rulesON = (simState.rules||[]).filter(r=>r && r.on && (r.action|0) > 0).length;
-  let weightedALU = 0, maxSensors = 0, renderNodes = 0, maxRenderDepth = 0;
+  let weightedALU = 0, maxSensors = 0, renderNodes = 0, maxRenderDepth = 0, mapNodes = 0;
+  const anyMapWrite = (simState.mapyPedZapis??0) > 0 || (simState.mapyGlosZapis??0) > 0 || (simState.mapyMasaZapis??0) > 0;
+  const mapCap = Math.round(simState.mapyGlebZapisu ?? 6);
   for(let gi=0; gi<L; gi++){
     const g = simState.gases[gi]; if(!g) continue;
     const depth = (g.sampler?.tree?.depth) ?? 0;
@@ -15927,6 +15978,11 @@ function drawCostCalculator(ui){
     const copies  = Math.max(1, (g.sampler?.tree?.copies ?? 1));
     renderNodes  += (Math.pow(2, rDepth+1) - 1) * copies * pc;
     maxRenderDepth = Math.max(maxRenderDepth, rDepth);
+    // MAPY-BUDŻET (iter249): splat z formy = węzły(min(głębokość formy, sufit)) × kopie NA CZĄSTKĘ
+    if(anyMapWrite){
+      const mDepth = gasUsesTree(g) ? Math.min(depth, mapCap) : 0;
+      mapNodes += (Math.pow(2, mDepth+1) - 1) * copies * pc;
+    }
   }
   const avgALU = total > 0 ? weightedALU/total : 0;
   const totalALU = weightedALU;     // = avgALU × total
@@ -15938,6 +15994,7 @@ function drawCostCalculator(ui){
   ui.display(tx('Koszt / cząstkę'), `~${Math.round(avgALU)} ALU`);
   ui.display(tx('Koszt / klatkę'), `~${fmtALU(totalALU)} ALU`);
   ui.display(tx('Render / klatkę'), `~${fmtALU(renderNodes)} ${tx('węzłów')}`);
+  ui.display(tx('Mapy / klatkę'), anyMapWrite ? `~${fmtALU(mapNodes)} ${tx('węzłów')}` : 'off');   // iter249: splat z formy
   ui.display(tx('Sufit cząstek'), `${total.toLocaleString('en-US')} / ${maxP.toLocaleString('en-US')}  ${partPct}%`,
              partPct>90 ? UI_COLORS.negative : UI_COLORS.text);
   ui.display(tx('Czujniki max'), `${maxSensors}  d${maxRenderDepth}  ${tx('cele')} ${goalsON}  ${tx('reguły')} ${rulesON}`);
