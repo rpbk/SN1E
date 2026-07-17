@@ -1067,6 +1067,7 @@ const simState = {
   antybaba: { on:false, radius:0.12, x:0.5, y:0.5, softness:0.5, opacity:1.0, shape:0 },  // Antybabajaga (iter070): gumka śladu w (x,y), miękkość/krycie/kształt
   treeRender: true,      // ŚN1E TPX: render cząstek przez linie drzewa (DEFAULT)
   blendMode: 0,          // 0=Alpha 1=Additive 2=Multiply (dla pipeline drzewa)
+  sladAtomiki: 0,        // iter253: ścieżka śladu 0=Blend (rasterizer) 1=Atomiki (deterministyczny co do bitu; dotyczy Tempolux, SDF zawsze Blend)
   wormholeR: 0.04,       // promień wormhole
   layerCount: 1,
   perLayer: 200000,
@@ -1724,6 +1725,9 @@ function applyFunctionDNA(expr, gasIdx=selectedLayer, size=DNA_RES){
 
 const amandaGPU = { readPending: false, lastOut: null, pending: null, copyScheduled: false, dnaChangedAt: new Array(MAX_LAYERS).fill(0), lastChangeStep: new Array(MAX_LAYERS).fill(0) };
 let trailSampler, trailTextures = [], trailViews = [];
+// iter253: ŚLAD ATOMIKI — akumulator u32 (RGB premult + coverage, fixed ×1024) + splat/resolve
+let trailAccumBuffer = null, trailSplatPipeline = null, trailResolvePipeline = null;
+let trailSplatBindGroup = null, trailResolveBindGroups = [];
 let computePipeline, pointPipeline, pointPipelineWhite, fadePipeline, displayPipeline, antybabaPipeline;
 let treeLinePipeline = null;   // ŚN1E TPX render linii (aktywny wariant blendu)
 let treePointPipeline = null;  // ŚN1E TPX render punktów
@@ -2297,6 +2301,8 @@ const UI_TEXT = {
     'Pokazuje: NARODZINY Z PUNKTU (tryb point zamiast chaosu) — trzy fontanny cząstek z emiterów, heading po gałęzi · prędkości 60/100/160% · to jest tryb pod GPU-Amandę (pilot emiterów).':'Shows: BIRTH FROM A POINT (point mode instead of chaos) — three particle fountains from emitters, heading along the branch · speeds 60/100/160% · this is the mode behind GPU-Amanda (emitter pilot).',
     'Głębokość zapisu':'Write depth',
     'Rozdzielczość map':'Map resolution',
+    'Ślad zapis':'Trail write',
+    'ścieżka zapisu śladu (iter253): Blend=rasterizer GPU (kolejność fragmentów niegwarantowana → Alpha/Multiply niepowtarzalne między kartami), Atomiki=deterministyczny CO DO BITU (suma całkowita; Alpha/Multiply liczone formułami niezależnymi od kolejności — wygląd minimalnie inny). Dotyczy Tempolux; SDF zawsze Blend':'trail write path (iter253): Blend=GPU rasterizer (fragment order not guaranteed → Alpha/Multiply not repeatable across GPUs), Atomiki=BIT-exact deterministic (integer sum; Alpha/Multiply use order-independent formulas — slightly different look). Tempolux only; SDF always Blend',
     'bok siatki map pędu/masy/głosu (iter252); RAM: 256=1MB 512=4MB 1024=17MB 2048=67MB; zmiana czyści mapy (żyją na decayu); drobniejsza siatka = ostrzejsze wiry, mniej cząstek na komórkę':'side of the momentum/mass/vote map grid (iter252); RAM: 256=1MB 512=4MB 1024=17MB 2048=67MB; changing clears the maps (they live on decay); finer grid = sharper vortices, fewer particles per cell',
     'globalny sufit głębokości splatu form do map (iter249); per gaz zapis idzie z głębokości formy, ten suwak ścina wszystkich; 0=kropki (stare zachowanie), 6=pełne formy':'global cap on form-splat depth into maps (iter249); per gas the write uses its form depth, this slider caps everyone; 0=dots (old behavior), 6=full forms',
     'Scena':'Scene','Scena JSON':'Scene JSON','Losuj gaz':'Randomize gas','Śmierć (zabij wszystkie)':'Death (kill all)',
@@ -4786,6 +4792,7 @@ function writeSimData(dt=1/60){
   simData[48] = (simState.mapyMasaZapis ?? 0) > 0 ? 1 : 0;     // iter226: zapis masy — WŁASNY kurek (koniec bycia produktem ubocznym pędu/głosu)
   simData[49] = clamp(Math.round(simState.mapyGlebZapisu ?? 6), 0, 6);   // iter249: globalny sufit głębokości splatu (6=pełna forma gazu)
   simData[50] = _mapyResAlloc;    // iter252: rozdzielczość siatki map — ZAWSZE faktyczna alokacja bufora (nie param; rozjazd = OOB w shaderze), WGSL czyta z uniformu
+  simData[51] = (simState.blendMode|0) % 3;   // iter253: lustro blendu dla resolve śladu ATOMIKI
   // update canvas bg
   const a = simState.bgAlpha ?? 1.0;
   cvWrap.style.background = a < 0.01 ? 'transparent'
@@ -4848,7 +4855,7 @@ struct SimParams {
   mapyMasaZapis: f32,     // slot 48 — iter226: zapis masy (0=off 1=on) — jawny kurek; licznik n = infrastruktura (mianownik pędu), sygnał masy bramkowany TYM
   mapyGlebZapisu: f32,    // slot 49 — iter249: GLOBALNY sufit głębokości zapisu MAP (0-6; ścina per-gaz głębokość formy; 6=nie ścina)
   mapyRes      : f32,     // slot 50 — iter252: rozdzielczość siatki map (px boku; było sztywne MAPY_GRID=512)
-  _padMapy3    : f32,     // slot 51 — reserved
+  trailBlend   : f32,     // slot 51 — iter253: tryb blendu śladu dla resolve ATOMIKÓW (0=Alpha 1=Additive 2=Multiply; lustro simState.blendMode)
 };`;
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -7447,6 +7454,13 @@ regParam({id:'swiat.tryby.blend',label:'Blend',type:'list',
   opts:['Alpha','Additive','Multiply'],
   get:()=>simState.blendMode|0,
   set:v=>{simState.blendMode=v|0; renderUI();}});
+regParam({id:'swiat.tryby.slad',label:'Ślad zapis',type:'list',
+  unit:'list',
+  limits:{ logical:{min:0,max:1}, technical:{min:0,max:1},
+           note:'ścieżka zapisu śladu (iter253): Blend=rasterizer GPU (kolejność fragmentów niegwarantowana → Alpha/Multiply niepowtarzalne między kartami), Atomiki=deterministyczny CO DO BITU (suma całkowita; Alpha/Multiply liczone formułami niezależnymi od kolejności — wygląd minimalnie inny). Dotyczy Tempolux; SDF zawsze Blend' },
+  opts:['Blend','Atomiki'],
+  get:()=>simState.sladAtomiki|0,
+  set:v=>{simState.sladAtomiki=v|0;}});
 // swiat.tryby.brown / .brownNoga (globalne) WYCIĘTE (iter046) — Brown jest teraz PER GAZ (gaz*.czucie.brownMode/brownFirst).
 // Powiąż zoom (observerLink) WYJEBANY z UI (iter020). Stan zostaje (default false) — logika zoom→sensor dormant.
 regParam({id:'swiat.swiat.napiecie',label:'Siła napięć',type:'number',min:0,max:2000,step:5,
@@ -13163,6 +13177,7 @@ function drawSimPanel(ui){
     ui.row('swiat.tryby.render',  REG.params['swiat.tryby.render']);
     if(simState.treeRender){
       ui.row('swiat.tryby.blend',   REG.params['swiat.tryby.blend']);
+      ui.row('swiat.tryby.slad',    REG.params['swiat.tryby.slad']);   // iter253: Blend vs Atomiki (deterministyczny)
     } else {
       ui.row('swiat.swiat.plaskorzezba',     REG.params['swiat.swiat.plaskorzezba']);
       ui.row('swiat.swiat.wysokoscZrodlo',   REG.params['swiat.swiat.wysokoscZrodlo']);
@@ -17088,7 +17103,7 @@ function resizeTrailPreserving(){
   if(!device || !trailViews.length || !fadePipeline){ createTrailTargets(); createCommonMapTarget(); rebuildTrailBindGroups(); return; }
   const ss = getSimSize();
   const oldTex = trailTextures, oldViews = trailViews, oldRead = readTrailIndex;
-  const newTex = [0,1].map(()=>device.createTexture({size:[ss.w, ss.h], format:TRAIL_FORMAT, usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING}));
+  const newTex = [0,1].map(()=>device.createTexture({size:[ss.w, ss.h], format:TRAIL_FORMAT, usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.STORAGE_BINDING}));   // iter253: +STORAGE (resolve atomików pisze textureStore)
   const newViews = newTex.map(t=>t.createView());
   const [br,bg_,bb] = simState.bgColor;
   // jednorazowa bind-grupa fade: czyta STARĄ teksturę (stary rozmiar), pisze do nowej → linear sampler resampluje
@@ -17111,7 +17126,7 @@ function resizeTrailPreserving(){
 function createTrailTargets(){
   const ss = getSimSize();
   trailTextures.forEach(t=>t && t.destroy && t.destroy());
-  trailTextures = [0,1].map(()=>device.createTexture({size:[ss.w, ss.h], format:TRAIL_FORMAT, usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING}));
+  trailTextures = [0,1].map(()=>device.createTexture({size:[ss.w, ss.h], format:TRAIL_FORMAT, usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.STORAGE_BINDING}));   // iter253: +STORAGE (resolve atomików pisze textureStore)
   trailViews = trailTextures.map(t=>t.createView());
   if(!trailSampler){ trailSampler = device.createSampler({magFilter:'linear', minFilter:'linear'}); }
   readTrailIndex = 0;
@@ -17231,6 +17246,28 @@ function rebuildTrailBindGroups(){
     {binding:1, resource: trailViews[i]},
     {binding:2, resource:{buffer:simBuffer}}
   ]}));
+  // ── ŚLAD ATOMIKI (iter253): accum na wymiar trail + bind groupy splat/resolve ──
+  // Wołane przy każdym resize/rebuild (7 callerów) → accum zawsze pasuje do tekstur.
+  if(trailSplatPipeline && trailResolvePipeline && trailTextures[0]){
+    const _tw = trailTextures[0].width, _th = trailTextures[0].height;
+    const _need = _tw * _th * 4 * 4;
+    if(!trailAccumBuffer || trailAccumBuffer.size !== _need){
+      if(trailAccumBuffer){ try { trailAccumBuffer.destroy(); } catch(_){} }
+      trailAccumBuffer = device.createBuffer({size: _need, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
+    }
+    trailSplatBindGroup = device.createBindGroup({layout: trailSplatPipeline.getBindGroupLayout(0), entries:[
+      {binding:0, resource:{buffer:particleBuffer}},
+      {binding:1, resource:{buffer:simBuffer}},
+      {binding:2, resource:{buffer:layerBuffer}},
+      {binding:3, resource:{buffer:trailAccumBuffer}},
+    ]});
+    trailResolveBindGroups = [0,1].map(i=>device.createBindGroup({layout: trailResolvePipeline.getBindGroupLayout(0), entries:[
+      {binding:0, resource:{buffer:simBuffer}},
+      {binding:1, resource: trailViews[i]},        // czyta poprzednią klatkę…
+      {binding:2, resource: trailViews[1-i]},      // …pisze następną (konwencja fadeBindGroups)
+      {binding:3, resource:{buffer:trailAccumBuffer}},
+    ]}));
+  }
   rebuildAmandaBindGroups();
   rebuildCommonMapBindGroup();
 }
@@ -17244,6 +17281,158 @@ function splashFail(msg){
   const c=document.getElementById('splash-msg'); if(c) c.textContent=msg;
   const b=document.getElementById('splash-bar'); if(b) b.style.display='none';
 }
+// ══════════════════════════════════════════════════════════════════════════════
+// ŚLAD ATOMIKI (iter253) — deterministyczny zapis śladu: splat + resolve.
+//
+// Rasterizer blenduje fragmenty w KOLEJNOŚCI, której spec nie gwarantuje → tryby
+// Alpha/Multiply (a przez zaokrąglenia float także Additive) nie są bit-powtarzalne
+// między kartami (audyt iter247, ZDROWIE.md). Tu: cząstki DODAJĄ do akumulatora
+// całkowitego (atomicAdd u32 — przemienne z definicji), a resolve per-pixel składa
+// wynik CZYSTĄ funkcją → bit-exact dla KAŻDEGO blendu:
+//   Additive : out = faded + ΣC                          (dokładnie jak suma)
+//   Alpha    : T=exp(−ΣA) → out = faded·T + avg·(1−T)    (średnia ważona OIT — niezależna od kolejności)
+//   Multiply : out = faded·exp(−ΣA·(1−avg))              (komutatywne ∏(1−aᵢ(1−cᵢ)) w przybliżeniu log)
+// Wygląd Alpha/Multiply celowo MINIMALNIE inny niż sekwencyjny over (to jest cena
+// powtarzalności — malarski przestaje zależeć od loterii kolejności GPU).
+// Zakres: render TEMPOLUX (drzewa: gałęzie DDA + owoce; ta sama geometria TREE_WGSL
+// co rasterizer). SDF (kropki/kształty, iso-lift) ZAWSZE ścieżką Blend — granica jawna.
+// ══════════════════════════════════════════════════════════════════════════════
+const _ATOM_LAYER_STRUCT = /* wgsl */`struct LayerParams {
+  emitter   : vec2f,
+  threshold : f32,
+  bodyRange : f32,
+  color     : vec4f,
+  fieldInfo : vec4f,
+  motionInfo: vec4f,
+  senseInfo : vec4f,
+  rel       : vec4f,
+  trailMode  : f32,
+  respawnMode: f32,
+  deathMode  : f32,
+  zeroSense  : f32,
+  extra      : vec4f,
+  perGas     : vec4f,
+  sizeInfo   : vec4f,
+  migrate    : vec4f,
+  coord      : vec4f,
+  treeForm   : vec4f,
+  treeForm2  : vec4f,
+  mapy       : vec4f,
+};`;
+function makeTrailSplatShader(WORKGROUP_SIZE){ return /* wgsl */`
+${SIM_PARAMS_WGSL}
+${_ATOM_LAYER_STRUCT}
+${PARTICLE_STRUCT_WGSL}
+@group(0) @binding(0) var<storage, read> particles : array<Particle>;
+@group(0) @binding(1) var<uniform> sim : SimParams;
+@group(0) @binding(2) var<storage, read> layers : array<LayerParams>;
+@group(0) @binding(3) var<storage, read_write> accum : array<atomic<u32>>;
+${TREE_WGSL}
+fn _splatPx(q:vec2f, W:i32, H:i32, c:vec3f, a:f32){
+  let ix = i32(q.x); let iy = i32(q.y);
+  if(ix < 0 || iy < 0 || ix >= W || iy >= H){ return; }
+  let base = u32(iy * W + ix) * 4u;
+  atomicAdd(&accum[base + 0u], u32(c.r * a * 1024.0));
+  atomicAdd(&accum[base + 1u], u32(c.g * a * 1024.0));
+  atomicAdd(&accum[base + 2u], u32(c.b * a * 1024.0));
+  atomicAdd(&accum[base + 3u], u32(a * 1024.0));
+}
+@compute @workgroup_size(${WORKGROUP_SIZE})
+fn splatTrail(@builtin(global_invocation_id) gid:vec3u){
+  let i = gid.y * u32(sim.dispatchStrideX + 0.5) + gid.x;   // 2D dispatch jak updateParticles
+  if (f32(i) >= sim.particleCount) { return; }
+  let p = particles[i];
+  if(p.life <= 0.0){ return; }                              // martwe nie malują (iter146/149)
+  let layerIndex = u32(p.layer) % max(1u, u32(sim.layerCount));
+  let lp = layers[layerIndex];
+  let a = lp.color.a * (0.4 + 0.6 * clamp(p.energy, 0.0, 1.0));   // dokładnie fsTreeLine
+  if(a <= 0.001){ return; }                                 // hidden gaz (opacity→0) / zero energii
+  let W = i32(sim.worldW); let H = i32(sim.worldH);
+  let A = sim.worldH / max(1.0, sim.worldW);                // worldA
+  let Wf = f32(W); let Hf = f32(H);
+  let col = lp.color.rgb;
+  let toPx = vec2f(Wf, Hf);
+  let rD = u32(lp.treeForm.x + 0.5);
+  if(rD == 0u){                                             // kropka (jak vsTreeLine rDepth==0)
+    _splatPx(vec2f(p.pos.x * Wf, (p.pos.y / A) * Hf), W, H, col, a);
+    return;
+  }
+  let flags = u32(lp.treeForm.w + 0.5);
+  let dm = (flags >> 3u) & 3u;                              // drawMode: 0=owoce 1=gałęzie 2=oba
+  let nodeCount = (1u << (rD + 1u)) - 1u;
+  let edgeCount = nodeCount - 1u;
+  let copies = max(1u, u32(lp.treeForm2.w + 0.5));
+  let vlen = length(p.vel);
+  let hd = select(vec2f(1.0, 0.0), p.vel / vlen, vlen > 1e-6);
+  let reach = max(lp.senseInfo.w, 0.05);
+  var ci = 0u;
+  loop { if(ci >= copies){ break; }
+    if(dm != 0u){                                           // GAŁĘZIE — linie DDA parent→child (1px, jak line-list)
+      var e = 0u;
+      loop { if(e >= edgeCount){ break; }
+        let childIdx  = e + 1u;
+        let parentIdx = (childIdx - 1u) / 2u;
+        let w0 = p.pos + treeNode(parentIdx, hd, reach, lp.treeForm.y, lp.treeForm.z, lp.treeForm2.y, lp.treeForm2.x, lp.treeForm2.z, flags, nodeCount, ci, copies);
+        let w1 = p.pos + treeNode(childIdx,  hd, reach, lp.treeForm.y, lp.treeForm.z, lp.treeForm2.y, lp.treeForm2.x, lp.treeForm2.z, flags, nodeCount, ci, copies);
+        let q0 = vec2f(w0.x, w0.y / A) * toPx;
+        let q1 = vec2f(w1.x, w1.y / A) * toPx;
+        let d  = q1 - q0;
+        let steps = clamp(i32(max(abs(d.x), abs(d.y))), 1, 48);
+        var s = 0;
+        loop { if(s > steps){ break; }
+          _splatPx(q0 + d * (f32(s) / f32(steps)), W, H, col, a);
+          s = s + 1;
+        }
+        e = e + 1u;
+      }
+    }
+    if(dm != 1u){                                           // OWOCE — węzły jako 1px punkty
+      var n = 0u;
+      loop { if(n >= nodeCount){ break; }
+        let wn = p.pos + treeNode(n, hd, reach, lp.treeForm.y, lp.treeForm.z, lp.treeForm2.y, lp.treeForm2.x, lp.treeForm2.z, flags, nodeCount, ci, copies);
+        _splatPx(vec2f(wn.x, wn.y / A) * toPx, W, H, col, a);
+        n = n + 1u;
+      }
+    }
+    ci = ci + 1u;
+  }
+}`; }
+const trailResolveShader = /* wgsl */`
+${SIM_PARAMS_WGSL}
+@group(0) @binding(0) var<uniform> sim : SimParams;
+@group(0) @binding(1) var trailIn  : texture_2d<f32>;
+@group(0) @binding(2) var trailOut : texture_storage_2d<${TRAIL_FORMAT}, write>;
+@group(0) @binding(3) var<storage, read_write> accum : array<atomic<u32>>;
+@compute @workgroup_size(8,8)
+fn resolveTrail(@builtin(global_invocation_id) gid:vec3u){
+  let dim = textureDimensions(trailIn);
+  if(gid.x >= dim.x || gid.y >= dim.y){ return; }
+  let base = (u32(gid.y) * dim.x + u32(gid.x)) * 4u;
+  let C  = vec3f(f32(atomicLoad(&accum[base+0u])), f32(atomicLoad(&accum[base+1u])), f32(atomicLoad(&accum[base+2u]))) / 1024.0;
+  let Aa = f32(atomicLoad(&accum[base+3u])) / 1024.0;
+  atomicStore(&accum[base+0u], 0u); atomicStore(&accum[base+1u], 0u);   // zero po odczycie —
+  atomicStore(&accum[base+2u], 0u); atomicStore(&accum[base+3u], 0u);   // accum gotowy na następny krok
+  let old = textureLoad(trailIn, vec2i(gid.xy), 0).rgb;
+  let bg  = vec3f(sim.bgR, sim.bgG, sim.bgB);
+  let faded = bg + (old - bg) * sim.trailFade;              // dokładnie fsFade
+  let bm = i32(sim.trailBlend + 0.5);
+  var outc : vec3f;
+  if(Aa <= 0.0001){
+    outc = faded;
+  } else if(bm == 1){                                       // Additive — suma wprost
+    outc = faded + C;
+  } else {
+    let avg = clamp(C / max(Aa, 0.0001), vec3f(0.0), vec3f(1.0));
+    if(bm == 2){                                            // Multiply — komutatywny atrament (log-przybliżenie)
+      outc = faded * exp(-Aa * (1.0 - avg));
+    } else {                                                // Alpha — średnia ważona OIT
+      let T = exp(-Aa);
+      outc = faded * T + avg * (1.0 - T);
+    }
+  }
+  textureStore(trailOut, vec2i(gid.xy), vec4f(clamp(outc, vec3f(0.0), vec3f(1.0)), 1.0));
+}`;
+
 async function init(){
   console.log('[init] start, navigator.gpu=', !!navigator.gpu);
   if(!navigator.gpu){ setStatus('WebGPU not available'); splashFail('WebGPU niedostepne w tej przegladarce'); return; }
@@ -17382,6 +17571,13 @@ fn fsMapy(in:MVOut) -> @location(0) vec4f {
     if(errs.length) console.error('[shader compute ERRORS]', errs.map(e=>e.lineNum+': '+e.message));
     else console.log('[shader compute] OK, warnings:', info.messages.filter(m=>m.type==='warning').length);
   });
+  // ── ŚLAD ATOMIKI (iter253): splat + resolve ──
+  const trailSplatModule = device.createShaderModule({code: makeTrailSplatShader(WORKGROUP)});
+  trailSplatModule.getCompilationInfo().then(info=>{const e=info.messages.filter(m=>m.type==='error'); if(e.length) console.error('[shader trailSplat ERRORS]', e.map(x=>x.lineNum+': '+x.message)); else console.log('[shader trailSplat] OK');});
+  trailSplatPipeline = device.createComputePipeline({layout:'auto', compute:{module:trailSplatModule, entryPoint:'splatTrail'}});
+  const trailResolveModule = device.createShaderModule({code: trailResolveShader});
+  trailResolveModule.getCompilationInfo().then(info=>{const e=info.messages.filter(m=>m.type==='error'); if(e.length) console.error('[shader trailResolve ERRORS]', e.map(x=>x.lineNum+': '+x.message)); else console.log('[shader trailResolve] OK');});
+  trailResolvePipeline = device.createComputePipeline({layout:'auto', compute:{module:trailResolveModule, entryPoint:'resolveTrail'}});
   const renderModule = device.createShaderModule({code: renderShader});
   renderModule.getCompilationInfo().then(info=>{
     const errs = info.messages.filter(m=>m.type==='error');
@@ -17936,10 +18132,22 @@ function frame(t){
         cpass.dispatchWorkgroups(1);
       }
       cpass.end();
+      const useTree = simState.treeRender && treeLinePipeline;
+      // ── ŚLAD ATOMIKI (iter253): splat→resolve zamiast fade+rasterizera. Deterministyczny
+      //    co do bitu (atomicAdd u32 przemienne; resolve = czysta funkcja per pixel).
+      //    Tylko Tempolux (drzewa) — SDF zawsze ścieżką Blend (granica jawna, patrz makeTrailSplatShader).
+      const _atomTrail = (simState.sladAtomiki|0) === 1 && useTree && trailSplatPipeline && trailResolvePipeline && trailSplatBindGroup;
+      if(_atomTrail){
+        const apass = encoder.beginComputePass();
+        apass.setPipeline(trailSplatPipeline); apass.setBindGroup(0, trailSplatBindGroup);
+        const _pda = particleDispatchDims(); apass.dispatchWorkgroups(_pda.gx, _pda.gy);
+        apass.setPipeline(trailResolvePipeline); apass.setBindGroup(0, trailResolveBindGroups[currentRead]);
+        apass.dispatchWorkgroups(Math.ceil(trailTextures[0].width/8), Math.ceil(trailTextures[0].height/8));
+        apass.end();
+      } else {
       const fadePass = encoder.beginRenderPass({colorAttachments:[{view:trailViews[writeTrailIndex], clearValue:clearCol, loadOp:'clear', storeOp:'store'}]});
       fadePass.setPipeline(fadePipeline); fadePass.setBindGroup(0, fadeBindGroups[currentRead]); fadePass.draw(3,1,0,0); fadePass.end();
       const trailPass = encoder.beginRenderPass({colorAttachments:[{view:trailViews[writeTrailIndex], loadOp:'load', storeOp:'store'}]});
-      const useTree = simState.treeRender && treeLinePipeline;
       trailPass.setPipeline(useTree ? treeLinePipelines[(simState.blendMode|0)%3] : (isLight ? pointPipelineWhite : pointPipeline));
       // renderBindGroup z trailView[currentRead] (poprzednia klatka, już nie write target)
       const rbg = device.createBindGroup({layout: pointPipeline.getBindGroupLayout(0), entries:[
@@ -17980,6 +18188,7 @@ function frame(t){
         trailPass.draw(6, particleCount, 0, 0);
       }
       trailPass.end();
+      } // koniec ścieżki Blend (iter253)
       // Antybabajaga (iter069): wlej koło TŁA do świeżo namalowanego trailu (PO cząstkach) → twarda dziura,
       // ślad realnie znika (następna klatka sensory czytają 0 → gaz pure-DNA). Self-gated też w shaderze (antybabaOn).
       if(simState.antybaba && simState.antybaba.on && antybabaPipeline){
