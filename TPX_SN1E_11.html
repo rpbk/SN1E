@@ -322,6 +322,12 @@ function createDefaultGas(index){
     lc: { mode:'chaos' },
     emitter: { x: 0.5, y: 0.5, vx: 0.001, vy: 0 },
     life: { mode:'eternal', onDeath:'vanish', birth:'emitter', spawnRate: 0.0 },
+    birthDefaults: {          // iter265: jedna definicja stanu pierwszych narodzin i renarodzin
+      energyMin: 0.5, energyMax: 1.0,
+      anxiety: 0.0, age: 0.0,
+      characterMin: -1.0, characterMax: 1.0,
+      memory: 0.0, vote: 0.0, marker: 0.0,
+    },
     reversed: false,      // per-gas kierunek czasu
     coordOrder: 1,      // OŚ 1 porządek współrzędnej: 0=Cartesian (naturalny), 1=Gray (sąsiedzi różnią się 1 bitem). Domyślnie Gray.
     readout: 0,         // OŚ 2 odczyt wyniku: 0=Napięcie (2·pc−bits), 1=Parzystość (pc mod 2)
@@ -369,6 +375,17 @@ function ensureGasStorage(){
   if(simState.gases.length > MAX_LAYERS) simState.gases.length = MAX_LAYERS;
   // Migracja schematu pola DNA (source/fnExpr)
   for(const g of simState.gases){
+    if(!g.birthDefaults) g.birthDefaults = {};
+    const bd=g.birthDefaults;
+    if(bd.energyMin===undefined) bd.energyMin=0.5;
+    if(bd.energyMax===undefined) bd.energyMax=1.0;
+    if(bd.anxiety===undefined) bd.anxiety=0.0;
+    if(bd.age===undefined) bd.age=0.0;
+    if(bd.characterMin===undefined) bd.characterMin=-1.0;
+    if(bd.characterMax===undefined) bd.characterMax=1.0;
+    if(bd.memory===undefined) bd.memory=0.0;
+    if(bd.vote===undefined) bd.vote=0.0;
+    if(bd.marker===undefined) bd.marker=0.0;
     if(!g.field) g.field = { dna:6, bits:8 };
     if(g.field.source === undefined)       g.field.source = 0;       // 0=opmap 1=funkcja 2=bitmap
     if(g.field.fnExpr === undefined)       g.field.fnExpr = '';
@@ -1835,7 +1852,7 @@ let activeUiTouchPointers = new Set();
 let lastUiTouchTs = -1;
 
 const simData = new Float32Array(60);   // iter262: 240 B; jawny vec3 w WGSL zaczyna się dopiero na slocie 56
-const LAYER_FLOATS = 60;  // iter215: +mapy vec4f (56-59: wagaPedu/wagaMasy/wagaGlosu/znoszenie); treeForm2 (52-55)
+const LAYER_FLOATS = 72;  // iter265: +birthA/B/C vec4f (60-71), jedna definicja pierwszych narodzin i rebirthu
 const layerData = new Float32Array(MAX_LAYERS * LAYER_FLOATS);
 const presetsData = new Uint32Array(MAX_PRESETS * 4);
 const sensorData = new Float32Array(MAX_PRESETS * MAX_SAMPLES * 4);
@@ -2269,6 +2286,8 @@ const UI_TEXT = {
     'Biblia':'Bible','Wideo':'Video','Dane':'Data','Snapshot POLSKIHEX':'Snapshot POLSKIHEX',
     // wartości reguł
     'Wiek':'Age','Pamięć':'Memory','Niepokój':'Anxiety','Głos':'Vote','Życie':'Life','Znacznik':'Marker',
+    'Cząstka przy narodzinach':'Particle at birth','Energia min':'Energy min','Energia max':'Energy max',
+    'Charakter min':'Character min','Charakter max':'Character max','Wiek startowy':'Starting age',
     'Brak':'None','Migruj':'Migrate','Respawn':'Respawn','Teleport':'Teleport','Ustaw param':'Set param','Dodaj param':'Add param','Mnóż param':'Multiply param','Głosuj':'Vote',
     'Najbliższy cel':'Nearest goal','Głosuj NIE':'Vote no','Głosuj TAK':'Vote yes','Zmień głos':'Flip vote','Losuj głos':'Random vote',
     // iter174: Audio/Cele/Reguły/RAC — wartości, przyciski, listy, labelki
@@ -4507,6 +4526,9 @@ function buildParticles(count, layers) {
   for (let li = 0; li < layers; li++) {
     _rng = makeSeededRNG(SESSION_SEED ^ ((li + 1) * 0x9e3779b9));
     const g = simState.gases[li];
+    const bd = g.birthDefaults || {};
+    const eMin = clamp(bd.energyMin ?? 0.5, 0, 1), eMax = clamp(bd.energyMax ?? 1.0, eMin, 1);
+    const cMin = clamp(bd.characterMin ?? -1, -1, 1), cMax = clamp(bd.characterMax ?? 1, cMin, 1);
     const gasCount = getGasParticleCount(li);
     // iter152: gaz-KUREK (reborn + Wysiew>0) startuje z PUSTEGO — sloty=limbo (life=0), kurek napełnia
     // w tempie Wysiew „od pustego do limitu". Jednorazowy (Wysiew=0) i vanish → wszystkie żywe na starcie.
@@ -4601,13 +4623,13 @@ function buildParticles(count, layers) {
       out[base+4]  = (_faucet && k > 0) ? 0.0 : 1.0;  // life — faucet-gaz: limbo (poza emiterem k=0), kurek napełni (iter152)
       out[base+5]  = _rng() * 1000;              // seed
       out[base+6]  = li;                         // layer
-      out[base+7]  = 0;                          // anxiety — 0 przy narodzinach
-      out[base+8]  = 0.5 + _rng() * 0.5;         // energy
-      out[base+9]  = 0;                          // age — 0 przy narodzinach
-      out[base+10] = (_rng()*2)-1;               // character [-1,+1]
-      out[base+11] = 0;                          // memory — ostatnia wartość sensora
-      out[base+12] = 0;                          // vote — domyślnie NIE (0)
-      out[base+13] = 0;                          // znacznik — WOLNY rejestr (rule idx 10, iter118; był _pad2)
+      out[base+7]  = clamp(bd.anxiety ?? 0, 0, 1);
+      out[base+8]  = eMin + _rng() * (eMax-eMin);
+      out[base+9]  = Math.max(0, bd.age ?? 0);
+      out[base+10] = cMin + _rng() * (cMax-cMin);
+      out[base+11] = Number(bd.memory ?? 0);
+      out[base+12] = (bd.vote ?? 0) >= 0.5 ? 1 : 0;
+      out[base+13] = clamp(bd.marker ?? 0, -1, 1);
       out[base+14] = (_faucet && k > 0) ? 0.0 : 1.0;  // state — limbo(0)/żywa(1), zgodnie z life (iter156; był parent)
       out[base+15] = 0;                          // _pad (zapas)
     }
@@ -4699,6 +4721,12 @@ function writeLayerData(randomize=false){
     layerData[base+57] = (g.mapy?.wagaMasy  ?? 0) / 100;
     layerData[base+58] = (g.mapy?.wagaGlosu ?? 0) / 100;
     layerData[base+59] = Math.max(0, g.mapy?.znoszenie ?? 0);
+    const bd=g.birthDefaults||{};
+    const eMin=clamp(bd.energyMin??0.5,0,1),eMax=clamp(bd.energyMax??1,eMin,1);
+    const cMin=clamp(bd.characterMin??-1,-1,1),cMax=clamp(bd.characterMax??1,cMin,1);
+    layerData[base+60]=clamp(bd.anxiety??0,0,1); layerData[base+61]=eMin; layerData[base+62]=eMax; layerData[base+63]=Math.max(0,bd.age??0);
+    layerData[base+64]=cMin; layerData[base+65]=cMax; layerData[base+66]=Number(bd.memory??0); layerData[base+67]=(bd.vote??0)>=0.5?1:0;
+    layerData[base+68]=clamp(bd.marker??0,-1,1); layerData[base+69]=0; layerData[base+70]=0; layerData[base+71]=0;
     layerData[base+44] = (g.coordOrder ?? 1);  // coord.x: OŚ 1 porządek 0=Cartesian 1=Gray
     layerData[base+45] = (gasUsesTree(g) && g.sampler.tree.spawnHeading === 'branch') ? 1.0 : 0.0; // coord.y: tree branch-heading flag
     layerData[base+46] = (g.field?.source ?? 0);        // coord.z
@@ -5568,6 +5596,9 @@ struct LayerParams {
   treeForm   : vec4f,  // TPX: x=renderDepth y=spread(rad) z=lenMult w=flags(twist|pulsar<<1|rekat<<2)
   treeForm2  : vec4f,  // x=baseLen y=subAngle z=rotation(rad) w=zapas
   mapy       : vec4f,  // iter215 MAPY: x=wagaPedu y=wagaMasy z=wagaGlosu (sensor) w=znoszenie (advekcja)
+  birthA     : vec4f,  // iter265: anxiety, energyMin, energyMax, age
+  birthB     : vec4f,  // iter265: characterMin, characterMax, memory, vote
+  birthC     : vec4f,  // iter265: marker, reserved...
 };
 ${PARTICLE_STRUCT_WGSL}
 struct PresetMeta { offset:u32, count:u32, _a:u32, _b:u32, };
@@ -6181,10 +6212,15 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
         let _scBirth2=snSinCos(a);p.vel=vec2f(_scBirth2.y,_scBirth2.x)*0.0015;
       }
       p.life = 1.0;
-      p.energy    = 0.5 + hash11(p.seed + 13.0) * 0.5;
-      p.age       = 0.0;
-      p.character = hash11(p.seed + 37.0 + sim.time) * 2.0 - 1.0;
-      p.memory    = 0.0;
+      // iter265: rebirth używa tej samej jawnej definicji stanu co buildParticles.
+      // Zakres min=max daje stałą; hash zachowuje deterministyczne losowanie w zakresie.
+      p.anxiety   = clamp(lp.birthA.x, 0.0, 1.0);
+      p.energy    = lp.birthA.y + hash11(p.seed + 13.0) * max(0.0, lp.birthA.z-lp.birthA.y);
+      p.age       = max(0.0, lp.birthA.w);
+      p.character = lp.birthB.x + hash11(p.seed + 37.0 + sim.time) * max(0.0, lp.birthB.y-lp.birthB.x);
+      p.memory    = lp.birthB.z;
+      p.vote      = select(0.0, 1.0, lp.birthB.w >= 0.5);
+      p.znacznik  = clamp(lp.birthC.x, -1.0, 1.0);
       p.state     = 1.0;   // iter156: ożywienie kurkiem → ŻYWA (slot 14 = STAN, był parent)
       isDead = false;
     }
@@ -6226,6 +6262,9 @@ struct LayerParams {
   treeForm   : vec4f,  // TPX: x=renderDepth y=spread(rad) z=lenMult w=flags(twist|pulsar<<1|rekat<<2)
   treeForm2  : vec4f,  // x=baseLen y=subAngle z=rotation(rad) w=zapas
   mapy       : vec4f,  // iter215 MAPY: x=wagaPedu y=wagaMasy z=wagaGlosu (sensor) w=znoszenie (advekcja)
+  birthA     : vec4f,  // iter265: anxiety, energyMin, energyMax, age
+  birthB     : vec4f,  // iter265: characterMin, characterMax, memory, vote
+  birthC     : vec4f,  // iter265: marker, reserved...
 };
 @group(0) @binding(0) var<uniform> sim : SimParams;
 @group(0) @binding(1) var<storage, read> layers : array<LayerParams>;
@@ -6317,6 +6356,9 @@ struct LayerParams {
   treeForm   : vec4f,  // TPX: x=renderDepth y=spread(rad) z=lenMult w=flags(twist|pulsar<<1|rekat<<2)
   treeForm2  : vec4f,  // x=baseLen y=subAngle z=rotation(rad) w=zapas
   mapy       : vec4f,  // iter215 MAPY: x=wagaPedu y=wagaMasy z=wagaGlosu (sensor) w=znoszenie (advekcja)
+  birthA     : vec4f,  // iter265: anxiety, energyMin, energyMax, age
+  birthB     : vec4f,  // iter265: characterMin, characterMax, memory, vote
+  birthC     : vec4f,  // iter265: marker, reserved...
 };
 struct PresetMeta { offset:u32, count:u32, _a:u32, _b:u32, };
 struct SensorSample { dist:f32, angle:f32, maska:f32, nodeDepth:f32, };   // iter254: relative→maska (active = reserved w WGSL). dist w ŚWIECIE. nodeDepth: 0=pusty slot, N=poziom+1
@@ -6417,6 +6459,9 @@ struct LayerParams {
   treeForm   : vec4f,  // TPX: x=renderDepth y=spread(rad) z=lenMult w=flags(twist|pulsar<<1|rekat<<2)
   treeForm2  : vec4f,  // x=baseLen y=subAngle z=rotation(rad) w=zapas
   mapy       : vec4f,  // iter215 MAPY: x=wagaPedu y=wagaMasy z=wagaGlosu (sensor) w=znoszenie (advekcja)
+  birthA     : vec4f,  // iter265: anxiety, energyMin, energyMax, age
+  birthB     : vec4f,  // iter265: characterMin, characterMax, memory, vote
+  birthC     : vec4f,  // iter265: marker, reserved...
 };
 ${PARTICLE_STRUCT_WGSL}
 @group(0) @binding(0) var<storage, read> particles : array<Particle>;
@@ -8073,6 +8118,36 @@ for(let gi=0; gi<MAX_LAYERS; gi++){
     fmt:v=>{ if(v<=0) return tx('jednorazowy'); const cap=g().particleCount||1; return v>=cap ? tx('wszystkie/kl') : Math.round(v).toLocaleString()+tx(' cz/kl'); },
     get:()=>Math.round(((g().life&&g().life.spawnRate)||0)*(g().particleCount||1)),
     set:v=>{ if(!g().life) applyLifePreset(g(),'rebirth'); const cap=Math.max(1,g().particleCount||1); g().life.spawnRate=Math.max(0,Math.min(1.0, Number(v)/cap)); layersDirty=true; writeLayerData(false); }});
+  // iter265: jawny stan cząstki przy pierwszych narodzinach i każdym rebirth.
+  const _bd=()=>{ if(!g().birthDefaults) g().birthDefaults={}; return g().birthDefaults; };
+  const _birthChanged=()=>{ layersDirty=true; writeLayerData(false); };
+  regParam({id:`gaz${gi}.narodziny.energiaMin`,label:'Energia min',type:'number',min:0,max:1,step:0.01,unit:'bias',
+    limits:{logical:{min:0,max:1},technical:{min:0,max:1},note:'dolna granica energii losowanej przy pierwszych narodzinach i renarodzinach; min=max daje wartość stałą'},
+    fmt:v=>v.toFixed(2),get:()=>_bd().energyMin??0.5,set:v=>{const b=_bd();b.energyMin=clamp(v,0,1);if((b.energyMax??1)<b.energyMin)b.energyMax=b.energyMin;_birthChanged();}});
+  regParam({id:`gaz${gi}.narodziny.energiaMax`,label:'Energia max',type:'number',min:0,max:1,step:0.01,unit:'bias',
+    limits:{logical:{min:0,max:1},technical:{min:0,max:1},note:'górna granica energii; losowanie jest deterministyczne z seeda'},
+    fmt:v=>v.toFixed(2),get:()=>_bd().energyMax??1,set:v=>{const b=_bd();b.energyMax=clamp(v,0,1);if((b.energyMin??0.5)>b.energyMax)b.energyMin=b.energyMax;_birthChanged();}});
+  regParam({id:`gaz${gi}.narodziny.niepokoj`,label:'Niepokój',type:'number',min:0,max:1,step:0.01,unit:'bias',
+    limits:{logical:{min:0,max:1},technical:{min:0,max:1},note:'wartość niepokoju przy każdych narodzinach'},fmt:v=>v.toFixed(2),
+    get:()=>_bd().anxiety??0,set:v=>{_bd().anxiety=clamp(v,0,1);_birthChanged();}});
+  regParam({id:`gaz${gi}.narodziny.wiek`,label:'Wiek startowy',type:'number',min:0,max:36000,step:1,unit:'integer',
+    limits:{logical:{min:0,max:36000},technical:{min:0,max:36000},note:'wiek wpisywany przy narodzinach; 0 = nowa cząstka'},
+    get:()=>_bd().age??0,set:v=>{_bd().age=Math.max(0,Math.round(v));_birthChanged();}});
+  regParam({id:`gaz${gi}.narodziny.charakterMin`,label:'Charakter min',type:'number',min:-1,max:1,step:0.01,unit:'bias',
+    limits:{logical:{min:-1,max:1},technical:{min:-1,max:1},note:'dolna granica charakteru losowanego deterministycznie przy narodzinach'},
+    fmt:v=>(v>=0?'+':'')+v.toFixed(2),get:()=>_bd().characterMin??-1,set:v=>{const b=_bd();b.characterMin=clamp(v,-1,1);if((b.characterMax??1)<b.characterMin)b.characterMax=b.characterMin;_birthChanged();}});
+  regParam({id:`gaz${gi}.narodziny.charakterMax`,label:'Charakter max',type:'number',min:-1,max:1,step:0.01,unit:'bias',
+    limits:{logical:{min:-1,max:1},technical:{min:-1,max:1},note:'górna granica charakteru; min=max daje wartość stałą'},
+    fmt:v=>(v>=0?'+':'')+v.toFixed(2),get:()=>_bd().characterMax??1,set:v=>{const b=_bd();b.characterMax=clamp(v,-1,1);if((b.characterMin??-1)>b.characterMax)b.characterMin=b.characterMax;_birthChanged();}});
+  regParam({id:`gaz${gi}.narodziny.pamiec`,label:'Pamięć',type:'number',min:0,max:1,step:0.01,unit:'bias',
+    limits:{logical:{min:0,max:1},technical:{min:0,max:1},note:'początkowa pamięć sensora'},fmt:v=>v.toFixed(2),
+    get:()=>_bd().memory??0,set:v=>{_bd().memory=clamp(v,0,1);_birthChanged();}});
+  regParam({id:`gaz${gi}.narodziny.glos`,label:'Głos',type:'switch',opts:['NIE','TAK'],unit:'switch',
+    limits:{logical:{min:0,max:1},technical:{min:0,max:1},note:'binarny głos przy narodzinach'},
+    get:()=>((_bd().vote??0)>=0.5?1:0),set:v=>{_bd().vote=v?1:0;_birthChanged();}});
+  regParam({id:`gaz${gi}.narodziny.znacznik`,label:'Znacznik',type:'number',min:-1,max:1,step:0.01,unit:'bias',
+    limits:{logical:{min:-1,max:1},technical:{min:-1,max:1},note:'początkowa wartość wolnego rejestru cząstki'},
+    fmt:v=>(v>=0?'+':'')+v.toFixed(2),get:()=>_bd().marker??0,set:v=>{_bd().marker=clamp(v,-1,1);_birthChanged();}});
   // ruch.krok (Krok ruchu / stepFraction) WYWALONY (iter043, D1) — scalony z Prędkością w jeden mnożnik.
   regParam({id:`gaz${gi}.ruch.predkosc`,label:'Prędkość',type:'number',min:1,max:2000,step:5,
     unit:'multiplier',
@@ -8490,6 +8565,12 @@ function buildList(){
       pRow(`gaz${gi}.zycie.tempoSpawnu`),   // Wysiew (0=jednorazowy)
       pRow(`gaz${gi}.zycie.dlugoscZycia`),
       pRow(`gaz${gi}.zycie.poSmierci`),   // iter148: zawsze (eternal też umiera przez Zabij/granicę)
+    ], gi);
+    pushSection('gas','birthdefaults','cząstka przy narodzinach',[
+      pRow(`gaz${gi}.narodziny.energiaMin`),pRow(`gaz${gi}.narodziny.energiaMax`),pRow(`gaz${gi}.narodziny.niepokoj`),
+      pRow(`gaz${gi}.narodziny.wiek`),pRow(`gaz${gi}.narodziny.charakterMin`),pRow(`gaz${gi}.narodziny.charakterMax`),
+      pRow(`gaz${gi}.narodziny.pamiec`),pRow(`gaz${gi}.narodziny.glos`),pRow(`gaz${gi}.narodziny.znacznik`),
+      {type:'note',label:'Pierwsze narodziny po Przebuduj/TASUJ i każde renarodziny używają tej samej definicji.'}
     ], gi);
     if(simState.gases[gi].lc.mode==='point') pushSection('gas','emitter','emiter',[
       pRow(`gaz${gi}.emiter.x`), pRow(`gaz${gi}.emiter.y`), {type:'action',label:'DRAG punkt na płótnie',key:'~',act:'noop'}
@@ -13443,6 +13524,17 @@ function drawGasPanel(ui){
     ui.row(`gaz${gi}.zycie.poSmierci`,     REG.params[`gaz${gi}.zycie.poSmierci`]);    // Po śmierci
     ui.row(`gaz${gi}.zycie.tempoSpawnu`,   REG.params[`gaz${gi}.zycie.tempoSpawnu`]);  // Wysiew
   }
+  if(ui.section('g.birthdefaults','Cząstka przy narodzinach',UI_COLORS.particle)){
+    ui.row(`gaz${gi}.narodziny.energiaMin`,   REG.params[`gaz${gi}.narodziny.energiaMin`]);
+    ui.row(`gaz${gi}.narodziny.energiaMax`,   REG.params[`gaz${gi}.narodziny.energiaMax`]);
+    ui.row(`gaz${gi}.narodziny.niepokoj`,     REG.params[`gaz${gi}.narodziny.niepokoj`]);
+    ui.row(`gaz${gi}.narodziny.wiek`,         REG.params[`gaz${gi}.narodziny.wiek`]);
+    ui.row(`gaz${gi}.narodziny.charakterMin`, REG.params[`gaz${gi}.narodziny.charakterMin`]);
+    ui.row(`gaz${gi}.narodziny.charakterMax`, REG.params[`gaz${gi}.narodziny.charakterMax`]);
+    ui.row(`gaz${gi}.narodziny.pamiec`,       REG.params[`gaz${gi}.narodziny.pamiec`]);
+    ui.row(`gaz${gi}.narodziny.glos`,         REG.params[`gaz${gi}.narodziny.glos`]);
+    ui.row(`gaz${gi}.narodziny.znacznik`,     REG.params[`gaz${gi}.narodziny.znacznik`]);
+  }
 
 }
 
@@ -17394,6 +17486,9 @@ const _ATOM_LAYER_STRUCT = /* wgsl */`struct LayerParams {
   treeForm   : vec4f,
   treeForm2  : vec4f,
   mapy       : vec4f,
+  birthA     : vec4f,
+  birthB     : vec4f,
+  birthC     : vec4f,
 };`;
 function makeTrailSplatShader(WORKGROUP_SIZE){ return /* wgsl */`
 ${SIM_PARAMS_WGSL}
@@ -18098,7 +18193,7 @@ function goldenReadbackLegacy(){
 // a nie jeszcze dowodem przenośnym. Pełny raport zostaje w window._determinujLast.
 const DET_CHUNK_BYTES = 8 * 1024 * 1024;
 const DET_AUDIT_SCHEMA = 257;
-const SNIE_ITERATION = 264;
+const SNIE_ITERATION = 265;
 function _detModelConfig(s){
   const c=JSON.parse(JSON.stringify(s));
   // Pauza i jednorazowe flagi sterują harmonogramem UI, nie modelem N-krokowego eksperymentu.
