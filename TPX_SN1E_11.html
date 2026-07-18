@@ -11746,6 +11746,47 @@ function importFilePick(){   // otwórz picker → dispatcher
 // Nota każdej sceny = sucho „Pokazuje: …" (które suwaki ta scena demonstruje).
 let DEFAULT_SIM_STATE = null;   // fabryczny klon simState z bootu (init) — baza pakietów
 const EXAMPLES = [
+  { name:'MODEL 0 · Laboratorium kontrolne', seed:'PĄCZKULM', family:'baseline', claimLevel:0,
+    note:'PUNKT KONTROLNY. Jeden gaz, jawny stan narodzin, OPMAP XOR, drzewo percepcji i ślad. Uruchom przed innymi modelami: pokazuje, co zmienia przykład, a co należy do wspólnego rdzenia ŚN1E.',
+    gases:[ { birthDefaults:{ energyMin:0.75,energyMax:0.75,anxiety:0,age:0,characterMin:0,characterMax:0,memory:0,vote:0,marker:0 } } ] },
+  { name:'MODEL 1 · Stygmergia — ślad jest wiadomością', seed:'OBSERWĄN', family:'stigmergy', claimLevel:3,
+    note:'ZNANY KLOCEK: stygmergia. Cząstki nie wywołują się parami: zapisują ślad, ślad przeżywa przez zanik, następne cząstki próbkują go drzewem. Pole DNA jest celowo słabe. Zmień Wagę śladu albo Zanikanie, by przeciąć kanał komunikacji.',
+    world:{ blurDecay:36, sladAtomiki:1 },
+    gases:[ { color:'#d7ef63', field:{dna:0}, dec:{behavior:4}, sampler:{wDna:20,wTrail:480,selfBias:1,otherBias:0,emptyBias:-0.35,forwardBias:0.12,tree:{depth:4,renderDepth:2,spread:70}},
+      birthDefaults:{energyMin:0.8,energyMax:0.8,anxiety:0,age:0,characterMin:0,characterMax:0,memory:0,vote:0,marker:0} } ] },
+  { name:'MODEL 2 · Stado bez par — JA/NIE JA/NIC', seed:'ZIARENFK', family:'field-flocking', claimLevel:2,
+    note:'ALTERNATYWA DLA EFEKTU STADA, NIE IMPLEMENTACJA BOIDS. Sąsiedztwo wynika z geometrii widzenia śladów i map, a relacje JA/NIE JA/NIC sterują odpowiedzią. Dodatnia mapa pędu niesie informację o lokalnym kierunku bez listy sąsiadów.',
+    world:{mapyPedZapis:1.5,mapyMasaZapis:1,mapyPamiec:0.94,blurDecay:42},
+    gases:[
+      {color:'#62d4c8',field:{dna:0},dec:{behavior:4},sampler:{wDna:10,wTrail:330,selfBias:0.9,otherBias:0.3,emptyBias:-0.45,forwardBias:0.38,tree:{depth:4,renderDepth:2,spread:52,length:1.15}},mapy:{wagaPedu:190,wagaMasy:35,znoszenie:0.18},birthDefaults:{energyMin:0.85,energyMax:0.85,characterMin:0.25,characterMax:0.25,anxiety:0.05,memory:0,vote:0,marker:1}},
+      {color:'#d46fc7',field:{dna:0},dec:{behavior:4},sampler:{wDna:10,wTrail:330,selfBias:0.9,otherBias:0.3,emptyBias:-0.45,forwardBias:0.38,tree:{depth:4,renderDepth:2,spread:52,length:1.15}},mapy:{wagaPedu:190,wagaMasy:35,znoszenie:0.18},emitter:{x:0.32,y:0.55},birthDefaults:{energyMin:0.85,energyMax:0.85,characterMin:-0.25,characterMax:-0.25,anxiety:0.05,memory:0,vote:1,marker:-1}},
+    ] },
+  { name:'MODEL 3 · Chemotaksja bez dyfuzji', seed:'NASIENHM', family:'chemotaxis-nodiff', claimLevel:3,
+    note:'KLOCEK CHEMOTAKTYCZNY BEZ REACTION/DIFFUSION: funkcja 1−r jest stężeniem, wielopunktowe drzewo próbuje gradientu, a Odwrócony wybiera największy sygnał. Ślad jest wyłączony. Przyszły pass Diffuse zmieniłby statyczne medium w klasyczny reagent dynamiczny.',
+    gases:[ {color:'#70df78',field:{source:1,fnExpr:'1-r',bits:8},dec:{behavior:4},sampler:{wDna:420,wTrail:0,forwardBias:0,tree:{depth:4,renderDepth:1,spread:110,length:1.2}},
+      birthDefaults:{energyMin:1,energyMax:1,anxiety:0,age:0,characterMin:0,characterMax:0,memory:0,vote:0,marker:0} } ] },
+  { name:'MODEL 4 · Particle → Grid → Particle', seed:'LISTOWŁG', family:'particle-grid-particle', claimLevel:2,
+    note:'WSPÓLNY SZKIELET Z PIC, NIE SOLVER PIC. Cząstki deponują pęd/masę do siatki M[t+1], po swapie sensory i adwekcja odczytują M[t]. Nie ma równania Maxwella/Poissona: medium przenosi informację, a cząstka ją interpretuje.',
+    world:{mapyPedZapis:2.5,mapyMasaZapis:1,mapyPamiec:0.97},
+    gases:[
+      {color:'#4ed9d0',field:{dna:0},sampler:{wDna:0,wTrail:40,forwardBias:0.2,tree:{depth:4,renderDepth:2,copies:3,twist:true,rotation:28}},mapy:{wagaPedu:250,wagaMasy:80,znoszenie:0.45},birthDefaults:{energyMin:0.9,energyMax:0.9,characterMin:0.5,characterMax:0.5,marker:1}},
+      {color:'#db5fd0',field:{dna:0},sampler:{wDna:0,wTrail:40,forwardBias:0.2,tree:{depth:3,renderDepth:2,copies:2,twist:true}},mapy:{wagaPedu:-210,wagaMasy:-50,znoszenie:0.2},emitter:{x:0.28,y:0.3},birthDefaults:{energyMin:0.55,energyMax:0.55,characterMin:-0.5,characterMax:-0.5,marker:-1}},
+    ] },
+  { name:'MODEL 5 · Blackboard przestrzenny — głos', seed:'SADZONKŁ', family:'spatial-blackboard', claimLevel:3,
+    note:'BLACKBOARD CZĄSTEK: każda cząstka dokłada swój binarny głos do wspólnej komórki mapy; następna tura czyta zagregowany zapis. Dwa gazy rodzą się z przeciwnym głosem i przeciwną wagą odczytu. Autorzy wkładów znikają, zostaje stan wspólny.',
+    world:{mapyGlosZapis:1,mapyMasaZapis:1,mapyPamiec:0.98},
+    gases:[
+      {color:'#ef5555',field:{dna:0},sampler:{wDna:0,wTrail:80,selfBias:0.6,otherBias:0.1,emptyBias:-0.2},mapy:{wagaGlosu:180,wagaMasy:25},birthDefaults:{energyMin:0.8,energyMax:0.8,characterMin:0.7,characterMax:0.7,vote:1,marker:1}},
+      {color:'#5580ef',field:{dna:0},sampler:{wDna:0,wTrail:80,selfBias:0.6,otherBias:0.1,emptyBias:-0.2},mapy:{wagaGlosu:-180,wagaMasy:25},emitter:{x:0.3,y:0.4},birthDefaults:{energyMin:0.8,energyMax:0.8,characterMin:-0.7,characterMax:-0.7,vote:0,marker:-1}},
+    ] },
+  { name:'MODEL 6 · Jawne narodziny i renarodziny', seed:'KORZENFS', family:'birth-state', claimLevel:3,
+    note:'NOWY KLOCEK ITER265. Trzy gazy mają jawnie różne energie, niepokój, charakter, pamięć, głos i znacznik przy narodzinach. Są śmiertelne i wracają przez kurek, więc można sprawdzić, że genotyp startowy jest odtwarzany w każdym cyklu.',
+    world:{worldShape:1,mapyGlosZapis:1},
+    gases:[
+      {color:'#72d18b',motion:{lifespan:360},life:{mode:'mortal',onDeath:'scatter',birth:'random',spawnRate:0.01},birthDefaults:{energyMin:1,energyMax:1,anxiety:0,age:0,characterMin:1,characterMax:1,memory:0,vote:1,marker:1}},
+      {color:'#e0b458',motion:{lifespan:300},life:{mode:'mortal',onDeath:'scatter',birth:'random',spawnRate:0.012},emitter:{x:0.3,y:0.5},birthDefaults:{energyMin:0.55,energyMax:0.55,anxiety:0.5,age:20,characterMin:0,characterMax:0,memory:0.5,vote:0,marker:0}},
+      {color:'#9b72d1',motion:{lifespan:240},life:{mode:'mortal',onDeath:'scatter',birth:'random',spawnRate:0.015},emitter:{x:0.7,y:0.5},birthDefaults:{energyMin:0.2,energyMax:0.35,anxiety:1,age:40,characterMin:-1,characterMax:-0.6,memory:1,vote:0,marker:-1}},
+    ] },
   { name:'Czerwony Krzyż XOR', seed:'PĄCZKULM',
     note:'Pokazuje: BAZĘ. 1 gaz, pole logiczne XOR (OPMAP), czucie drzewem, ślad, mapy OFF. Punkt odniesienia dla reszty scen.',
     gases:[ {} ] },
@@ -11881,12 +11922,16 @@ function applyExample(idx, tier){
 
 let _exampleSel = 0;
 function drawExamplesPanel(ui){
-  ui.note(tx('Sceny startowe (partytury + stały seed). LOW/MED/HIGH = ilość obliczeń: cząstki i głębokości — nigdy zestaw funkcji sceny.'));
+  ui.note(tx('Modele demonstracyjne + galeria. Każdy przykład jest partyturą ze stałym seedem. LOW/MED/HIGH zmienia tylko budżet obliczeń.'));
   const rows = EXAMPLES.map(ex => ({ label: ex.name, value: ex.seed }));
   const res = ui.list(rows, { selected: _exampleSel });
   if(res.sel != null && res.sel !== _exampleSel){ _exampleSel = res.sel; renderUI(); }
   const ex = EXAMPLES[_exampleSel];
   if(!ex) return;
+  if(ex.family){
+    const levels=['kontrola','podobny efekt','równoważność funkcjonalna','mapowanie mechanizmu','zgodność numeryczna'];
+    ui.note(`Rodzina: ${ex.family} · poziom: ${levels[ex.claimLevel||0]||levels[0]}`);
+  }
   ui.note(tx(ex.note));
   const act = ui.buttonGroup([{ label:'LOW' }, { label:'MED' }, { label:'HIGH' }]);
   if(act === 0 || act === 1 || act === 2) applyExample(_exampleSel, act);
@@ -18193,7 +18238,7 @@ function goldenReadbackLegacy(){
 // a nie jeszcze dowodem przenośnym. Pełny raport zostaje w window._determinujLast.
 const DET_CHUNK_BYTES = 8 * 1024 * 1024;
 const DET_AUDIT_SCHEMA = 257;
-const SNIE_ITERATION = 265;
+const SNIE_ITERATION = 266;
 function _detModelConfig(s){
   const c=JSON.parse(JSON.stringify(s));
   // Pauza i jednorazowe flagi sterują harmonogramem UI, nie modelem N-krokowego eksperymentu.
