@@ -3974,7 +3974,11 @@ function amandaStartMapAsync(){
 }
 
 // ── Observation readback ───────────────────────────────────────────────────
-const observeGPU = { copyScheduled: false, readPending: false };
+// `batch` zamraża tożsamość i kolejność cząstek dla konkretnego GPU copy.
+// Bez tego dwuklik wykonany pomiędzy submit() i mapAsync() dopisywał nową
+// cząstkę do listy JS, choć jej slot nie istniał jeszcze w skopiowanym buforze.
+// Pusty slot (0,0) stawał się wtedy pierwszym punktem śladu z rogu świata.
+const observeGPU = { copyScheduled: false, readPending: false, batch: [] };
 const MAX_TRAIL = 4000; // absolutne max punktów w tablicy trail
 // Ustawienia rysowania śladów obserwowanych cząstek
 // (zmieniane z panelu Cząstki → Kreska)
@@ -3989,16 +3993,20 @@ const trailStyle = {
 function observeScheduleReadback(encoder){
   if(!observeStagingBuf || observed.particles.length === 0) return;
   if(observeGPU.readPending || observeStagingBuf.mapState !== 'unmapped') return;
-  for(let i = 0; i < observed.particles.length; i++){
-    const idx = observed.particles[i].idx;
+  const batch = [];
+  for(const particle of observed.particles){
+    const idx = particle.idx;
     if(idx < particleCount){
+      const slot = batch.length;
       encoder.copyBufferToBuffer(
         particleBuffer, idx * PARTICLE_FLOATS * 4,
-        observeStagingBuf, i * PARTICLE_FLOATS * 4,
+        observeStagingBuf, slot * PARTICLE_FLOATS * 4,
         PARTICLE_FLOATS * 4
       );
+      batch.push({idx});
     }
   }
+  observeGPU.batch = batch;
   observeGPU.copyScheduled = true;
 }
 
@@ -4007,13 +4015,17 @@ function observeStartMapAsync(){
   if(!observeStagingBuf || observeStagingBuf.mapState !== 'unmapped') return;
   observeGPU.copyScheduled = false;
   observeGPU.readPending = true;
+  const batch = observeGPU.batch.slice();
   observeStagingBuf.mapAsync(GPUMapMode.READ).then(()=>{
     const raw = new Float32Array(observeStagingBuf.getMappedRange().slice(0));
     observeStagingBuf.unmap();
     observeGPU.readPending = false;
-    for(let i = 0; i < observed.particles.length; i++){
+    for(let i = 0; i < batch.length; i++){
       const base = i * PARTICLE_FLOATS;
-      const p = observed.particles[i];
+      // Cząstka mogła zostać usunięta, a lista przesunięta zanim Promise wrócił.
+      // Dopasowanie po stabilnym indeksie zapobiega przypisaniu danych sąsiadowi.
+      const p = observed.particles.find(candidate => candidate.idx === batch[i].idx);
+      if(!p) continue;
       // Pełny snapshot — wszystkie 12 floatów cząstki
       p.latest = {
         x:         raw[base],
@@ -18265,7 +18277,7 @@ function goldenReadbackLegacy(){
 // a nie jeszcze dowodem przenośnym. Pełny raport zostaje w window._determinujLast.
 const DET_CHUNK_BYTES = 8 * 1024 * 1024;
 const DET_AUDIT_SCHEMA = 257;
-const SNIE_ITERATION = 266;
+const SNIE_ITERATION = 268;
 function _detModelConfig(s){
   const c=JSON.parse(JSON.stringify(s));
   // Pauza i jednorazowe flagi sterują harmonogramem UI, nie modelem N-krokowego eksperymentu.
