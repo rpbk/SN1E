@@ -17000,9 +17000,36 @@ function drawObservedGizmo(env){
     ctx.shadowColor = op.color;
     ctx.shadowBlur  = trailStyle.glow;
     ctx.beginPath();
-    for(let i = startI; i < op.trail.length; i++){
-      const sp = worldToScreen(op.trail[i].x, op.trail[i].y);
-      i === startI ? ctx.moveTo(sp.x, sp.y) : ctx.lineTo(sp.x, sp.y);
+    const outerMode = (simState.outer ?? simState.outerParticles ?? 0)|0;
+    if(outerMode !== 0){
+      // Topologie inne niż zwykły torus zachowują dotychczasowy rysunek.
+      // Möbius/Klein wymagają własnego rozwinięcia z odbiciem osi.
+      for(let i = startI; i < op.trail.length; i++){
+        const sp = worldToScreen(op.trail[i].x, op.trail[i].y);
+        i === startI ? ctx.moveTo(sp.x, sp.y) : ctx.lineTo(sp.x, sp.y);
+      }
+    } else {
+      // iter267: torus nie ma teleportów. Długa cięciwa przez ekran była artefaktem
+      // prostokątnej mapy: np. 0.999 -> 0.001 to krótki krok przez szew.
+      // Minimal-image daje prawdziwy krótki segment; jego sąsiednie kopie pokazują
+      // część wychodzącą i wchodzącą po przeciwnej stronie fundamentalnej domeny.
+      const A = Math.max(1e-9, _worldAspectY());
+      for(let i = startI + 1; i < op.trail.length; i++){
+        const a = op.trail[i-1], b = op.trail[i];
+        let dx = b.x - a.x;
+        let dy = b.y - a.y;
+        dx -= Math.round(dx);       // okres X = 1
+        dy -= Math.round(dy / A)*A; // okres Y = aspect świata
+        const bx = a.x + dx, by = a.y + dy;
+        const xCopies = bx < 0 ? [0, 1] : bx > 1 ? [0, -1] : [0];
+        const yCopies = by < 0 ? [0, A] : by > A ? [0, -A] : [0];
+        for(const ox of xCopies) for(const oy of yCopies){
+          const p0 = worldToScreen(a.x + ox, a.y + oy);
+          const p1 = worldToScreen(bx  + ox, by  + oy);
+          ctx.moveTo(p0.x, p0.y);
+          ctx.lineTo(p1.x, p1.y);
+        }
+      }
     }
     ctx.stroke();
     const last = op.trail[op.trail.length - 1];
