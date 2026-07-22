@@ -7699,6 +7699,10 @@ function registerRuleParams(){
       regParam({id:`regula${ri}.aktywna`,label:'Aktywna',type:'list',opts:['OFF','ON'],
         unit:'list', limits:{ logical:{min:0,max:1}, technical:{min:0,max:1}, note:'czy reguła jest aktywna' },
         get:()=>rule().on?1:0, set:v=>{ rule().on=!!v; changed(); renderUI(); }});
+      regParam({id:`regula${ri}.gazy`,label:'Maska gazów',type:'number',min:0,max:0xFFFFFFFF,step:1,
+        unit:'integer', limits:{ logical:{min:0,max:0xFFFFFFFF}, technical:{min:0,max:0xFFFFFFFF}, note:'32-bitowa maska gazów, których dotyczy reguła' },
+        fmt:v=>`0x${(Number(v)>>>0).toString(16).toUpperCase().padStart(8,'0')}`,
+        get:()=>rule().gases>>>0, set:v=>{ rule().gases=Number(v)>>>0; changed(); }});
       regParam({id:`regula${ri}.parametr`,label:'Parametr',type:'list',opts:RULE_PARAMS.map(p=>p.label),
         unit:'list', limits:{ note:'który parametr cząstki testować: energia, wiek, charakter, niepokój...' },
         get:()=>rule().param, set:v=>{ rule().param=v|0; changed(); }});
@@ -11271,6 +11275,15 @@ function bibliaGenesis(){
     { text: '  ' + _genBIT, color: UI_COLORS.dim, _verboseOnly: true },
   ], '0.0');
   { const _gs = bibliaLog._entries()[bibliaLog._entries().length-1]; if(_gs) _gs._raw = `USTAW ZIARNO ${SESSION_SEED}`; }
+  const pushGenesis = cmd => {
+    sub++;
+    bibliaLog.push(_bibliaSyntaxSegments(cmd, true), `0.${sub}`);
+    const last = bibliaLog._entries()[bibliaLog._entries().length - 1];
+    if(last) last._raw = cmd;
+  };
+  // Struktura musi powstać przed parametrami jej elementów.
+  pushGenesis(`STRUKTURA CELE ${simState.goals.length}`);
+  pushGenesis(`STRUKTURA REGUŁY ${simState.ruleCount|0}`);
   const skip = new Set(['audio.seek', 'swiat.symulacja.seed']);
   for(const [id, reg] of Object.entries(REG.params)){
     if(skip.has(id) || typeof reg.get !== 'function') continue;
@@ -11281,10 +11294,7 @@ function bibliaGenesis(){
     if(val === undefined || val === null) continue;
     const cmd = _bibliaParamToCmd(id, val);
     if(!cmd) continue;
-    sub++;
-    bibliaLog.push(_bibliaSyntaxSegments(cmd, true), `0.${sub}`);
-    const last = bibliaLog._entries()[bibliaLog._entries().length - 1];
-    if(last) last._raw = cmd;
+    pushGenesis(cmd);
   }
   bibliaLog.pushNote('---', UI_COLORS.dim, null);
   _bibliaGenesis = false;
@@ -11298,6 +11308,7 @@ function _bibliaParamToCmd(id, val){
     if(!alias) return null;
     return `USTAW GAZ ${gi} ${alias} ${_bibliaFmtVal(val)}`;
   }
+  if(/^(cel\d+|regula\d+)\./.test(id)) return `USTAW ${id} ${_bibliaFmtVal(val)}`;
   const alias = _reverseLookup(TERM_GLOBAL, id);
   if(alias) return `USTAW ${alias} ${_bibliaFmtVal(val)}`;
   return null;
@@ -11313,6 +11324,20 @@ function _bibliaFmtVal(val){
   if(Number.isInteger(val))    return String(val);
   if(typeof val === 'number')  return val.toFixed(4);
   return String(val);
+}
+
+function _logBibliaStructureSnapshot(source='INTERFACE'){
+  if(_bibliaReplay || _bibliaGenesis) return;
+  _logBibliaEvent({raw:`STRUKTURA CELE ${simState.goals.length}`, source});
+  _logBibliaEvent({raw:`STRUKTURA REGUŁY ${simState.ruleCount|0}`, source});
+  for(const [id, reg] of Object.entries(REG.params)){
+    if(!/^(cel\d+|regula\d+)\./.test(id) || typeof reg.get !== 'function') continue;
+    const cm=id.match(/^cel(\d+)\./), rm=id.match(/^regula(\d+)\./);
+    if(cm && +cm[1] >= simState.goals.length) continue;
+    if(rm && +rm[1] >= (simState.ruleCount|0)) continue;
+    const val=reg.get();
+    if(val !== undefined && val !== null) _logBibliaEvent({raw:`USTAW ${id} ${_bibliaFmtVal(val)}`, source});
+  }
 }
 
 // ── BRAMA WPISU BIBLII ──────────────────────────────────────────────
@@ -11377,6 +11402,7 @@ const TERM_VERBS_SET = new Set([
   'USUŃ','USUN','RESET','DEF','ZDEFINIUJ',
   'WYWOŁAJ','WYWOLAJ','CALL',
   'LOSUJ','RANDOMIZE','TASUJ','SHUFFLE',
+  'STRUKTURA','STRUCTURE',
   'PRZEBUDUJ','REBUILD','GRAJ','PLAY','PAUZA','PAUSE',
   'OKNO',
   'JEŻELI','JEZELI','IF',
@@ -11536,11 +11562,6 @@ function bibliaSchedulerTick(){
 
     if(isNaN(entryFrame)){  bibliaState._schedIdx++; continue; }
     if(entryFrame > _frameCount){ break; }
-
-    // Akcje strukturalne — logujemy do historii ale nie odtwarzamy
-    // (DODAJ/USUŃ zmienia strukturę gazów, TASUJ/LOSUJ są niereprodukowalne)
-    const _SKIP_ACTIONS = /^\s*(DODAJ|ADD|USUŃ|USUN|TASUJ|SHUFFLE|LOSUJ|RANDOMIZE|DUPLIKUJ|DUPLICATE)\b/i;
-    if(_SKIP_ACTIONS.test(e._raw)){ bibliaState._schedIdx++; continue; }
 
     // Pomijaj wpisy które już zostały wykonane na żywo (READ phase nie powtarza
     // tego co WRITE phase zapisał w bieżącej klatce). Import .biblia / Genesis
@@ -13167,7 +13188,7 @@ function exportFile(data, filename, mimeType){
 function exportStamp(){ return new Date().toISOString().replace(/[:T.]/g,'-').slice(0,19); }
 function exportSeedFrag(){ return (typeof sessionSeedHex === 'function') ? sessionSeedHex().slice(0,8) : 'session'; }
 
-// SN1E HTML CHECKPOINT (iter269)
+// SN1E HTML CHECKPOINT (iter270)
 // Jeden plik = ten sam silnik + jawny manifest + stan CPU/GPU z jednej chwili.
 // Snapshot jest wykonywany po zatrzymaniu symulacji i oproznieniu kolejki GPU.
 let _sn1eEmbeddedCache;
@@ -13303,7 +13324,7 @@ async function exportSn1eHtml(){
     await device.queue.onSubmittedWorkDone();
     const trail=await _sn1eReadTrailTexture(trailTextures[readTrailIndex]);
     const cp={
-      schema:'SN1E-CHECKPOINT-1', implementation:'iter269', createdAt:new Date().toISOString(),
+      schema:'SN1E-CHECKPOINT-1', implementation:'iter270', createdAt:new Date().toISOString(),
       scope:{engine:true,configuration:true,parameterRegistry:true,particles:true,maps:true,trail:true,trailAccum:true,externalInputs:true,biblia:true,sessionHistory:true,observations:true},
       seed:SESSION_SEED>>>0, simState:stateCopy,
       runtime:{frame:_frameCount,gpuFrame:_gpuFrameCount,simStep:_simStep,particleCount,particleFloats:PARTICLE_FLOATS,mapRead:mapyReadIndex,dnaRes:DNA_RES,trail:{w:trail.w,h:trail.h},selectedLayer,amandaState:Array.from(amandaStateData)},
@@ -13385,11 +13406,13 @@ function drawExportPanel(ui){
       { label: tx('Biblia'),    icon: ICONS.zapisz },
       { label: tx('Parametry'), icon: ICONS.zapisz },
       { label: tx('Scena'),     icon: ICONS.zapisz },
+      { label: tx('Cząstki'),   icon: ICONS.zapisz },
     ]);
     if(dAct === 0) exportSn1eHtml();
     if(dAct === 1 && typeof bibliaExportTxt === 'function') bibliaExportTxt();
     if(dAct === 2) exportParamsTxt();
     if(dAct === 3) exportSceneJson();
+    if(dAct === 4) exportParticlesTsv();
     // iter233: metryczki KRÓTKIE — muszą się mieścić w komponencie bez przycinania
     // iter236 (Rafał, opcja A): Parametry = RAPORT do czytania (jak DOK), nie wczytuje się.
     // Round-trip robią Biblia (replay) i Scena (state-restore); Parametry to wydruk rejestru.
@@ -13397,6 +13420,7 @@ function drawExportPanel(ui){
     ui.exportRow(tx('Historia sesji: seed + komendy'),   _sz.biblia);
     ui.exportRow(tx('Parametry: spis do odczytu'),       _sz.params);
     ui.exportRow(tx('Scena: ustawienia + historia'),     _sz.scena);
+    ui.exportRow(tx('Cząstki: pełny bufor wiersz po wierszu'), 'TSV');
   }
 
   // Snapshot POLSKIHEX (placeholder „wkrótce") WYCIĘTY iter235 (Rafał) — wróci gdy będzie działał.
@@ -13898,13 +13922,13 @@ function drawGoalsPanel(ui){
   if(act === 0 && goals.length < MAX_GOALS){
     goals.push(createDefaultGoal(0.5, 0.5));
     selectedGoal = goals.length - 1;
-    writeGoalData(); renderOverlay();
+    writeGoalData(); renderOverlay(); _logBibliaStructureSnapshot();
   }
-  if(act === 1) loadExampleGoals();
+  if(act === 1){ loadExampleGoals(); _logBibliaStructureSnapshot(); }
   if(act === 2 && goals.length > 0){
     goals.splice(selectedGoal, 1);
     selectedGoal = Math.max(0, selectedGoal - 1);
-    writeGoalData(); renderOverlay();
+    writeGoalData(); renderOverlay(); _logBibliaStructureSnapshot();
     return;
   }
 
@@ -13958,15 +13982,15 @@ function drawRulesPanel(ui){
     Object.assign(rules[simState.ruleCount], createDefaultRule());   // nowa = OFF, pusta
     selectedRule = simState.ruleCount;
     simState.ruleCount++;
-    writeRuleData(); renderUI();
+    writeRuleData(); renderUI(); _logBibliaStructureSnapshot();
   }
-  if(act0 === 1) loadFactoryRules();
+  if(act0 === 1){ loadFactoryRules(); _logBibliaStructureSnapshot(); }
   if(act0 === 2 && simState.ruleCount > 0){
     for(let k=selectedRule; k<simState.ruleCount-1; k++) Object.assign(rules[k], sanitizeRule(rules[k+1])); // przesuń w górę
     Object.assign(rules[simState.ruleCount-1], createDefaultRule());  // wyczyść zwolniony slot
     simState.ruleCount--;
     selectedRule = Math.max(0, Math.min(selectedRule, simState.ruleCount-1));
-    writeRuleData(); renderUI();
+    writeRuleData(); renderUI(); _logBibliaStructureSnapshot();
     return;
   }
 
@@ -15394,6 +15418,25 @@ function termExecute(rawLine) {
     _termDone(); return;
   }
 
+  // ── STRUKTURA — jawny rozmiar kolekcji przed jej parametrami ──────
+  if(tokens[0] === 'STRUKTURA' || tokens[0] === 'STRUCTURE'){
+    const n=Math.max(0,parseInt(tokens[2],10)||0);
+    if(tokens[1] === 'CELE' || tokens[1] === 'GOALS'){
+      simState.goals=Array.from({length:Math.min(MAX_GOALS,n)},()=>createDefaultGoal(0.5,0.5));
+      selectedGoal=Math.max(0,simState.goals.length-1);
+      sanitizeGoals(); writeGoalData(); renderOverlay(); renderUI();
+      termPush(`✓ STRUKTURA CELE ${simState.goals.length}`,'ok'); _termDone(); return;
+    }
+    if(tokens[1] === 'REGUŁY' || tokens[1] === 'REGULY' || tokens[1] === 'RULES'){
+      ensureRules();
+      for(let i=0;i<RULES_PER_GAS;i++) Object.assign(simState.rules[i],createDefaultRule());
+      simState.ruleCount=Math.min(RULES_PER_GAS,n); selectedRule=Math.max(0,simState.ruleCount-1);
+      writeRuleData(); renderUI();
+      termPush(`✓ STRUKTURA REGUŁY ${simState.ruleCount}`,'ok'); _termDone(); return;
+    }
+    termPush('✗ STRUKTURA CELE|REGUŁY <liczba>','err'); _termDone(); return;
+  }
+
   // ── REGUŁY (globalne od iter058) ──────────────────────────────────
   // REGUŁA <r> ON|OFF                — master włącz/wyłącz reguły
   // REGUŁA <r> GAZ <g> [ON|OFF]      — która warstwa stosuje regułę (brak = toggle)
@@ -16022,6 +16065,18 @@ qcInput.addEventListener('keydown', (e)=>{
         exportSn1eHtml().then(result=>{
           if(result?.ok) _qcPushDirect(`✓ ŚN1E zapisane: ${result.filename}`, 'header');
           else _qcPushDirect(`Błąd eksportu ŚN1E: ${result?.error?.message||'nieznany'}`, 'err');
+        });
+        qcInput.value = ''; _qcHistoryIdx = -1;
+        return;
+      }
+
+      // EKSPORT CZĄSTKI — pełny, czytelny snapshot bufora GPU jako TSV.
+      if(/^(EKSPORT|EXPORT|ZAPISZ|SAVE)\s+(CZĄSTKI|CZASTKI|PARTICLES)$/.test(cmdU)){
+        _qcCmdHistory.push(cmd);
+        _qcPushDirect('Cząstki · odczytuję pełny bufor GPU…', 'header');
+        exportParticlesTsv().then(result=>{
+          if(result?.ok) _qcPushDirect(`✓ Cząstki zapisane: ${result.filename}`, 'header');
+          else _qcPushDirect(`Błąd eksportu cząstek: ${result?.error?.message||'nieznany'}`, 'err');
         });
         qcInput.value = ''; _qcHistoryIdx = -1;
         return;
@@ -17657,6 +17712,33 @@ function rebuildAmandaBindGroups(){
     {binding:8, resource: dnaArrayView},
   ]})));
 }
+async function exportParticlesTsv(){
+  if(!device || !particleBuffer) return {ok:false,error:new Error('GPU nie jest gotowe')};
+  const wasPaused=!!simState.paused;
+  simState.paused=true; setStatus('Cząstki · odczyt pełnego bufora GPU…'); renderUI();
+  try{
+    await device.queue.onSubmittedWorkDone();
+    const bytes=await _sn1eReadGpuBuffer(particleBuffer,particleCount*PARTICLE_FLOATS*4);
+    const f=new Float32Array(bytes.buffer,bytes.byteOffset,bytes.byteLength/4);
+    const parts=['index\tx\ty\tvx\tvy\tlife\tseed\tlayer\tanxiety\tenergy\tage\tcharacter\tmemory\tvote\tmarker\tstate\t_pad\n'];
+    const CHUNK=4096;
+    for(let start=0;start<particleCount;start+=CHUNK){
+      const rows=[];
+      for(let i=start;i<Math.min(particleCount,start+CHUNK);i++){
+        const b=i*PARTICLE_FLOATS, row=[String(i)];
+        for(let k=0;k<PARTICLE_FLOATS;k++) row.push(String(f[b+k]));
+        rows.push(row.join('\t'));
+      }
+      parts.push(rows.join('\n')+'\n');
+    }
+    const filename=`sn1e-czastki-${exportSeedFrag()}-f${_frameCount}-${exportStamp()}.tsv`;
+    const result=exportFile(new Blob(parts,{type:'text/tab-separated-values;charset=utf-8'}),filename);
+    if(result.ok) setStatus(`Cząstki · zapisano ${particleCount.toLocaleString()} rekordów · ${filename}`);
+    return result;
+  }catch(err){ console.error('[particles export]',err); setStatus('Cząstki · błąd eksportu: '+(err.message||err)); return {ok:false,error:err}; }
+  finally{ simState.paused=wasPaused; renderUI(); }
+}
+window.exportParticlesTsv=exportParticlesTsv;
 function rebuildTrailBindGroups(){
   computeBindGroups = [0,1].flatMap(i=>[0,1].map(r=>device.createBindGroup({layout: computePipeline.getBindGroupLayout(0), entries:[
     {binding:0, resource:{buffer:particleBuffer}},
@@ -18476,7 +18558,7 @@ function goldenReadbackLegacy(){
 // a nie jeszcze dowodem przenośnym. Pełny raport zostaje w window._determinujLast.
 const DET_CHUNK_BYTES = 8 * 1024 * 1024;
 const DET_AUDIT_SCHEMA = 257;
-const SNIE_ITERATION = 268;
+const SNIE_ITERATION = 270;
 function _detModelConfig(s){
   const c=JSON.parse(JSON.stringify(s));
   // Pauza i jednorazowe flagi sterują harmonogramem UI, nie modelem N-krokowego eksperymentu.
