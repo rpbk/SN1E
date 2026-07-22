@@ -13167,6 +13167,176 @@ function exportFile(data, filename, mimeType){
 function exportStamp(){ return new Date().toISOString().replace(/[:T.]/g,'-').slice(0,19); }
 function exportSeedFrag(){ return (typeof sessionSeedHex === 'function') ? sessionSeedHex().slice(0,8) : 'session'; }
 
+// SN1E HTML CHECKPOINT (iter269)
+// Jeden plik = ten sam silnik + jawny manifest + stan CPU/GPU z jednej chwili.
+// Snapshot jest wykonywany po zatrzymaniu symulacji i oproznieniu kolejki GPU.
+let _sn1eEmbeddedCache;
+function sn1eEmbeddedCheckpoint(){
+  if(_sn1eEmbeddedCache !== undefined) return _sn1eEmbeddedCache;
+  const el = document.getElementById('sn1e-checkpoint');
+  if(!el){ _sn1eEmbeddedCache = null; return null; }
+  try { _sn1eEmbeddedCache = JSON.parse(el.textContent || 'null'); }
+  catch(err){ console.error('[SN1E checkpoint] invalid manifest', err); _sn1eEmbeddedCache = null; }
+  return _sn1eEmbeddedCache;
+}
+function _sn1eBytesToB64(bytes){
+  let out = '';
+  const step = 0x8000;
+  for(let i=0;i<bytes.length;i+=step) out += String.fromCharCode(...bytes.subarray(i, Math.min(bytes.length, i+step)));
+  return btoa(out);
+}
+function _sn1eB64ToBytes(s){
+  const raw = atob(s || ''), out = new Uint8Array(raw.length);
+  for(let i=0;i<raw.length;i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
+async function _sn1ePackBytes(bytes){
+  if(typeof CompressionStream === 'function'){
+    const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip'));
+    return { encoding:'gzip+base64', bytes:bytes.byteLength, data:_sn1eBytesToB64(new Uint8Array(await new Response(stream).arrayBuffer())) };
+  }
+  return { encoding:'base64', bytes:bytes.byteLength, data:_sn1eBytesToB64(bytes) };
+}
+async function _sn1eUnpackBytes(blob){
+  const packed = _sn1eB64ToBytes(blob && blob.data);
+  if(blob && blob.encoding === 'gzip+base64'){
+    if(typeof DecompressionStream !== 'function') throw new Error('Ta przegladarka nie obsluguje DecompressionStream');
+    const stream = new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip'));
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  }
+  return packed;
+}
+async function _sn1eReadGpuBuffer(buffer, byteLength){
+  const total = Math.max(0, Math.min(Number(byteLength)||0, Number(buffer && buffer.size)||0));
+  const out = new Uint8Array(total), CHUNK = 16 * 1024 * 1024;
+  for(let off=0; off<total; off+=CHUNK){
+    const n = Math.min(CHUNK, total-off);
+    const staging = device.createBuffer({size:n, usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
+    const enc = device.createCommandEncoder();
+    enc.copyBufferToBuffer(buffer, off, staging, 0, n); device.queue.submit([enc.finish()]);
+    await staging.mapAsync(GPUMapMode.READ); out.set(new Uint8Array(staging.getMappedRange()).slice(), off);
+    staging.unmap(); staging.destroy();
+  }
+  return out;
+}
+async function _sn1eReadTrailTexture(texture){
+  const w=texture.width|0, h=texture.height|0, bpp=4, row=w*bpp, padded=Math.ceil(row/256)*256;
+  const staging=device.createBuffer({size:padded*h,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
+  const enc=device.createCommandEncoder();
+  enc.copyTextureToBuffer({texture},{buffer:staging,bytesPerRow:padded,rowsPerImage:h},{width:w,height:h,depthOrArrayLayers:1});
+  device.queue.submit([enc.finish()]); await staging.mapAsync(GPUMapMode.READ);
+  const src=new Uint8Array(staging.getMappedRange()), tight=new Uint8Array(row*h);
+  for(let y=0;y<h;y++) tight.set(src.subarray(y*padded,y*padded+row),y*row);
+  staging.unmap(); staging.destroy(); return {w,h,bytes:tight};
+}
+function _sn1eWriteGpuBuffer(buffer, bytes){
+  const CHUNK=16*1024*1024;
+  if(bytes.byteLength > buffer.size) throw new Error(`Bufor checkpointu ${bytes.byteLength} B > bufor urzadzenia ${buffer.size} B`);
+  for(let off=0;off<bytes.length;off+=CHUNK) device.queue.writeBuffer(buffer,off,bytes.subarray(off,Math.min(bytes.length,off+CHUNK)));
+}
+function _sn1eWriteTrailTexture(texture,w,h,tight){
+  const row=w*4,padded=Math.ceil(row/256)*256;
+  let upload=tight;
+  if(padded!==row){ upload=new Uint8Array(padded*h); for(let y=0;y<h;y++) upload.set(tight.subarray(y*row,(y+1)*row),y*padded); }
+  device.queue.writeTexture({texture},upload,{bytesPerRow:padded,rowsPerImage:h},{width:w,height:h,depthOrArrayLayers:1});
+}
+function _sn1eRestoreCpuBytes(meta, bytes){
+  if(!meta) return;
+  if(meta.kind==='bitmap'){
+    bitmapPreviewData={gray:bytes,w:meta.w,h:meta.h}; bitmapVersion++;
+    if(bitmapTex) try{bitmapTex.destroy();}catch(_){}
+    bitmapTex=device.createTexture({size:[meta.w,meta.h],format:'r8unorm',usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});
+    device.queue.writeTexture({texture:bitmapTex},bytes,{bytesPerRow:meta.w},{width:meta.w,height:meta.h});
+    bitmapView=bitmapTex.createView(); rebuildCommonMapBindGroup();
+  } else if(meta.kind==='dna'){
+    const gi=meta.gas|0;
+    device.queue.writeTexture({texture:dnaArrayTex,origin:{x:0,y:0,z:gi}},bytes,{bytesPerRow:meta.res,rowsPerImage:meta.res},{width:meta.res,height:meta.res,depthOrArrayLayers:1});
+    dnaSlotFilled[gi]=true; dnaSlotPreview[gi]={gray:bytes,res:meta.res}; dnaSlotName[gi]=meta.name||'checkpoint';
+  }
+}
+function _sn1eRestoreBiblia(entries){
+  if(!Array.isArray(entries)) return;
+  bibliaLog.clear();
+  for(const saved of entries){
+    bibliaLog.push(saved.segments || [{text:saved._raw||''}], saved.addr);
+    const e=bibliaLog._allEntries().find(x=>x.addr===saved.addr && x._raw==null);
+    if(e) e._raw=saved._raw==null?null:saved._raw;
+  }
+  bibliaState._schedIdx=bibliaLog._entries().length;
+}
+async function sn1eRestoreEmbeddedCheckpoint(cp){
+  if(!cp || cp.schema!=='SN1E-CHECKPOINT-1') return false;
+  setStatus('SN1E checkpoint · odtwarzanie stanu GPU...');
+  const blobs=cp.blobs||{};
+  if(blobs.particles) _sn1eWriteGpuBuffer(particleBuffer,await _sn1eUnpackBytes(blobs.particles));
+  if(blobs.maps) _sn1eWriteGpuBuffer(mapyGridBuffer,await _sn1eUnpackBytes(blobs.maps));
+  if(blobs.trailAccum && trailAccumBuffer) _sn1eWriteGpuBuffer(trailAccumBuffer,await _sn1eUnpackBytes(blobs.trailAccum));
+  if(blobs.trail){
+    const bytes=await _sn1eUnpackBytes(blobs.trail), t=cp.runtime.trail;
+    for(const tex of trailTextures) _sn1eWriteTrailTexture(tex,t.w,t.h,bytes);
+    readTrailIndex=0;
+  }
+  for(const input of cp.inputs||[]){ const b=blobs[input.blob]; if(b) _sn1eRestoreCpuBytes(input,await _sn1eUnpackBytes(b)); }
+  if(Array.isArray(cp.runtime.amandaState)) amandaStateData.set(cp.runtime.amandaState.slice(0,amandaStateData.length));
+  selectedLayer=clamp(cp.runtime.selectedLayer|0,0,Math.max(0,simState.layerCount-1));
+  _frameCount=cp.runtime.frame|0; _gpuFrameCount=cp.runtime.gpuFrame|0; _simStep=cp.runtime.simStep|0;
+  mapyReadIndex=cp.runtime.mapRead|0;
+  observed.particles=JSON.parse(JSON.stringify(cp.observed||[]));
+  if(cp.sessionLog){ sessionLog.seed=cp.sessionLog.seed; sessionLog.startedAt=cp.sessionLog.startedAt; sessionLog.events=cp.sessionLog.events||[]; }
+  if(cp.terminal){
+    termState.history=Array.isArray(cp.terminal.history)?cp.terminal.history:[];
+    _qcCmdHistory=Array.isArray(cp.terminal.commands)?cp.terminal.commands:[];
+  }
+  _sn1eRestoreBiblia(cp.biblia);
+  writeLayerData(true); writeGoalData(); writeRuleData(); writeSimData();
+  rebuildMapyBindGroups(); rebuildTrailBindGroups(); rebuildCommonMapBindGroup();
+  await device.queue.onSubmittedWorkDone();
+  setStatus(`SN1E checkpoint · przywrocono f${_frameCount} · ${particleCount.toLocaleString()} czastek`);
+  return true;
+}
+async function exportSn1eHtml(){
+  if(!device||!particleBuffer) return {ok:false,error:new Error('GPU nie jest gotowe')};
+  const wasPaused=!!simState.paused;
+  const stateCopy=JSON.parse(JSON.stringify(simState)); stateCopy.paused=wasPaused;
+  simState.paused=true; setStatus('SN1E · zamrazanie jednej chwili...'); renderUI();
+  try{
+    await device.queue.onSubmittedWorkDone();
+    const trail=await _sn1eReadTrailTexture(trailTextures[readTrailIndex]);
+    const cp={
+      schema:'SN1E-CHECKPOINT-1', implementation:'iter269', createdAt:new Date().toISOString(),
+      scope:{engine:true,configuration:true,parameterRegistry:true,particles:true,maps:true,trail:true,trailAccum:true,externalInputs:true,biblia:true,sessionHistory:true,observations:true},
+      seed:SESSION_SEED>>>0, simState:stateCopy,
+      runtime:{frame:_frameCount,gpuFrame:_gpuFrameCount,simStep:_simStep,particleCount,particleFloats:PARTICLE_FLOATS,mapRead:mapyReadIndex,dnaRes:DNA_RES,trail:{w:trail.w,h:trail.h},selectedLayer,amandaState:Array.from(amandaStateData)},
+      sessionLog:JSON.parse(JSON.stringify(sessionLog)), observed:JSON.parse(JSON.stringify(observed.particles)),
+      terminal:{history:JSON.parse(JSON.stringify(termState.history)),commands:Array.from(_qcCmdHistory)},
+      biblia:bibliaLog._allEntries().map(e=>({addr:e.addr,_raw:e._raw,segments:e.segments})),
+      registry:(REG.dump?REG.dump():[]).map(r=>({id:r.id,unit:r.unit,current:r.current,formatted:r.formatted})),
+      inputs:[], blobs:{}
+    };
+    cp.blobs.particles=await _sn1ePackBytes(await _sn1eReadGpuBuffer(particleBuffer,particleCount*PARTICLE_FLOATS*4));
+    cp.blobs.maps=await _sn1ePackBytes(await _sn1eReadGpuBuffer(mapyGridBuffer,mapyGridBuffer.size));
+    cp.blobs.trail=await _sn1ePackBytes(trail.bytes);
+    if(trailAccumBuffer) cp.blobs.trailAccum=await _sn1ePackBytes(await _sn1eReadGpuBuffer(trailAccumBuffer,trailAccumBuffer.size));
+    if(bitmapPreviewData){ cp.inputs.push({kind:'bitmap',blob:'bitmap',w:bitmapPreviewData.w,h:bitmapPreviewData.h}); cp.blobs.bitmap=await _sn1ePackBytes(bitmapPreviewData.gray); }
+    for(let gi=0;gi<simState.layerCount;gi++) if(dnaSlotPreview[gi]){
+      const key='dna'+gi,p=dnaSlotPreview[gi]; cp.inputs.push({kind:'dna',blob:key,gas:gi,res:p.res,name:dnaSlotName[gi]||''}); cp.blobs[key]=await _sn1ePackBytes(p.gray);
+    }
+    const clone=document.documentElement.cloneNode(true);
+    clone.querySelector('#sn1e-checkpoint')?.remove();
+    const checkpoint=document.createElement('script'); checkpoint.id='sn1e-checkpoint'; checkpoint.type='application/json';
+    // Historia moze zawierac zamykajacy tag skryptu; kodujemy `<`, aby manifest nie uszkodzil HTML.
+    checkpoint.textContent=JSON.stringify(cp).replace(/</g,'\\u003c');
+    clone.querySelector('head').appendChild(checkpoint);
+    const html='<!doctype html>\n'+clone.outerHTML;
+    const filename=`sn1e-${exportSeedFrag()}-f${_frameCount}-${exportStamp()}.html`;
+    const result=exportFile(html,filename,'text/html;charset=utf-8');
+    if(result.ok) setStatus(`SN1E · zapisano wykonywalny checkpoint · ${filename}`);
+    return result;
+  } catch(err){ console.error('[SN1E export]',err); setStatus('SN1E · blad eksportu: '+(err.message||err)); return {ok:false,error:err}; }
+  finally{ simState.paused=wasPaused; renderUI(); }
+}
+window.exportSn1eHtml=exportSn1eHtml;
+
 // ── Panel EKSPORTY — wszystkie kanały zapisu dostępne z techstacku ───
 function drawExportPanel(ui){
   const recing = (typeof recState !== 'undefined') && recState.mode === 'recording';
@@ -13211,16 +13381,19 @@ function drawExportPanel(ui){
   if(ui.section('exp.grp.dane', 'Dane', UI_COLORS.acc)){
     const _sz = _exportSizes();   // metryczki (cache co ~45 klatek — stringify sceny nie mieli co klatkę)
     const dAct = ui.buttonGroup([
+      { label: tx('ŚN1E'),      icon: ICONS.zapisz },
       { label: tx('Biblia'),    icon: ICONS.zapisz },
       { label: tx('Parametry'), icon: ICONS.zapisz },
       { label: tx('Scena'),     icon: ICONS.zapisz },
     ]);
-    if(dAct === 0 && typeof bibliaExportTxt === 'function') bibliaExportTxt();
-    if(dAct === 1) exportParamsTxt();
-    if(dAct === 2) exportSceneJson();
+    if(dAct === 0) exportSn1eHtml();
+    if(dAct === 1 && typeof bibliaExportTxt === 'function') bibliaExportTxt();
+    if(dAct === 2) exportParamsTxt();
+    if(dAct === 3) exportSceneJson();
     // iter233: metryczki KRÓTKIE — muszą się mieścić w komponencie bez przycinania
     // iter236 (Rafał, opcja A): Parametry = RAPORT do czytania (jak DOK), nie wczytuje się.
     // Round-trip robią Biblia (replay) i Scena (state-restore); Parametry to wydruk rejestru.
+    ui.exportRow(tx('ŚN1E: silnik + pełny stan + historia'), 'HTML');
     ui.exportRow(tx('Historia sesji: seed + komendy'),   _sz.biblia);
     ui.exportRow(tx('Parametry: spis do odczytu'),       _sz.params);
     ui.exportRow(tx('Scena: ustawienia + historia'),     _sz.scena);
@@ -15842,6 +16015,18 @@ qcInput.addEventListener('keydown', (e)=>{
         return;
       }
 
+      // EKSPORT ŚN1E — wykonywalny HTML: silnik, pełny checkpoint GPU/CPU i historia.
+      if(/^(EKSPORT|EXPORT|ZAPISZ|SAVE)\s+(ŚN1E|SN1E)$/.test(cmdU)){
+        _qcCmdHistory.push(cmd);
+        _qcPushDirect('ŚN1E · zamrażam jedną chwilę i odczytuję stan GPU…', 'header');
+        exportSn1eHtml().then(result=>{
+          if(result?.ok) _qcPushDirect(`✓ ŚN1E zapisane: ${result.filename}`, 'header');
+          else _qcPushDirect(`Błąd eksportu ŚN1E: ${result?.error?.message||'nieznany'}`, 'err');
+        });
+        qcInput.value = ''; _qcHistoryIdx = -1;
+        return;
+      }
+
       // ── EKSPORT / SAVE LOG — pobierz log konsoli jako .txt ───────────
       if(cmdU === 'EKSPORT' || cmdU === 'SAVE LOG' || cmdU === 'EXPORT' || cmdU === 'DUMP'){
         _qcCmdHistory.push(cmd);
@@ -15883,9 +16068,9 @@ qcInput.addEventListener('keydown', (e)=>{
       // _qcPushDirect → jeden kanał konsoli (termState.history jako typ 'api').
       // Wcześniej pisał wprost do qcLog.appendChild — osobny kanał, który qcRenderLog
       // wymazywał przy przerysowaniu. Teraz spójne z komendami/wynikami.
-      const _qcPushDirect = (text, semantic)=>{
+      function _qcPushDirect(text, semantic){
         termPush(String(text||''), 'api', null, semantic);
-      };
+      }
       // Wiersz parametru jako segmenty per kolumna — kolory wg palety składni Biblii.
       // nazwa=param(żółty) · jednostka=dim · wartość=value/hexcol · zakres=dim
       const _qcParamRow = (p, showVal=true)=>{
@@ -17717,7 +17902,17 @@ async function init(){
   context = canvas.getContext('webgpu');
   format = navigator.gpu.getPreferredCanvasFormat();
   resize();  // ← najpierw poprawny rozmiar, potem configure
-  pickRandomStartupPreset();
+  const _bootCheckpoint = sn1eEmbeddedCheckpoint();
+  if(_bootCheckpoint){
+    if(_bootCheckpoint.schema !== 'SN1E-CHECKPOINT-1') throw new Error('Nieznany format checkpointu SN1E');
+    SESSION_SEED = _bootCheckpoint.seed>>>0;
+    _rng = makeSeededRNG(SESSION_SEED);
+    if(_bootCheckpoint.simState) Object.assign(simState, JSON.parse(JSON.stringify(_bootCheckpoint.simState)));
+    if(Number.isFinite(_bootCheckpoint.runtime?.dnaRes)) DNA_RES=clamp(_bootCheckpoint.runtime.dnaRes|0,128,1024);
+    sessionLog.seed=SESSION_SEED;
+  } else {
+    pickRandomStartupPreset();
+  }
   // iter251: FABRYCZNY stan świata (po initDefaultScene, przed Biblią) — baza pakietów Przykładów.
   // Każdy przykład buduje z tego klonu PEŁNY simState → żadne pole (bg, blend, mapy, kształt…)
   // nie przecieka z poprzedniej sceny.
@@ -17981,6 +18176,10 @@ fn fsMapy(in:MVOut) -> @location(0) vec4f {
   createCommonMapTarget();
   createDnaArrayTarget();
   rebuild();
+  if(_bootCheckpoint){
+    try { await sn1eRestoreEmbeddedCheckpoint(_bootCheckpoint); }
+    catch(err){ console.error('[SN1E checkpoint] restore failed',err); setStatus('Checkpoint SN1E: blad odtwarzania '+(err.message||err)); }
+  }
   applyTheme(themeState.dark ? 'dark' : 'light');  // iter102: domyślny motyw wg themeState (ciemny)
   setStatus(`Running. Trail RGB sense live · max particles API ${maxParticlesByApi.toLocaleString()} · WG ${WORKGROUP}`);
   renderUI();
