@@ -2270,6 +2270,9 @@ const UI_TEXT = {
     'Pole':'Field','Drzewo':'Tree',
     'Funkcja':'Function','Bitmapa':'Bitmap',
     'Napięcie':'Voltage','Parzystość':'Parity','Bezwładność':'Inertia',
+    // iter271: OKO 3D (projekcja prezentacji)
+    'Oko':'Eye','Oko jaw':'Eye yaw','Oko pochylenie':'Eye pitch','Oko dystans':'Eye distance','Oko grubość torusa':'Eye torus thickness','Oko auto-obrót':'Eye auto-rotate',
+    'Płasko':'Flat','Orbita':'Orbit','Torus':'Torus','Naturalnie':'Natural',
     'Losowy':'Random','Wzdłuż gałęzi':'Along branch','Zachowany':'Kept','Z emitera':'From emitter',
     'Na stałe':'Permanent','Renarodziny':'Rebirth',
     'Gdziebądź':'Anywhere','Sensory':'Sensors','W miejscu śmierci':'At death place',
@@ -4879,7 +4882,13 @@ function writeSimData(dt=1/60){
   simData[50] = _mapyResAlloc;    // iter252: rozdzielczość siatki map — ZAWSZE faktyczna alokacja bufora (nie param; rozjazd = OOB w shaderze), WGSL czyta z uniformu
   simData[51] = (simState.blendMode|0) % 3;   // iter253: lustro blendu dla resolve śladu ATOMIKI
   simData[52] = mapyReadIndex;          // iter261: bank M[t] we wspólnym fizycznym buforze
-  simData[53] = simData[54] = simData[55] = simData[56] = simData[57] = simData[58] = simData[59] = 0;
+  // OKO 3D (iter271): sloty czyta WYŁĄCZNIE present (fsDisplay/fsMapy) — splat/percepcja nietknięte co do bita
+  simData[53] = okoTrybEfektywny();
+  simData[54] = _oko.jaw   * Math.PI / 180;
+  simData[55] = _oko.pitch * Math.PI / 180;
+  simData[56] = _oko.dystans;
+  simData[57] = _oko.grubosc;
+  simData[58] = 0; simData[59] = 0;
   // update canvas bg
   const a = simState.bgAlpha ?? 1.0;
   cvWrap.style.background = a < 0.01 ? 'transparent'
@@ -4947,7 +4956,10 @@ struct SimParams {
   mapyRes      : f32,     // slot 50 — iter252: rozdzielczość siatki map (px boku; było sztywne MAPY_GRID=512)
   trailBlend   : f32,     // slot 51 — iter253: tryb blendu śladu dla resolve ATOMIKÓW (0=Alpha 1=Additive 2=Multiply; lustro simState.blendMode)
   mapyReadBank : f32,     // slot 52 — iter261: 0/1, logiczny bank M[t] we wspólnym storage buffer
-  mapyPad      : vec3f,   // slots 56-58; WGSL wstawia implicit padding 53-55, całość domyka do 240 B
+  okoTryb      : f32,     // slot 53 — iter271 OKO 3D: 0=PŁASKO(2D) 1=ORBITA(płaszczyzna) 2=TORUS (były implicit pad; czyta TYLKO present)
+  okoJaw       : f32,     // slot 54 — iter271: obrót orbity wokół pionu (rad)
+  okoPitch     : f32,     // slot 55 — iter271: pochylenie orbity (rad)
+  okoWektor    : vec3f,   // slots 56-58 — iter271: x=dystans kamery, y=grubość torusa r, z=wolny (był mapyPad); domyka 240 B
 };`;
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -6707,6 +6719,56 @@ fn fsParticles(in:VSOut) -> @location(0) vec4f {
   );
 }`;
 
+// ── OKO 3D (iter271) — wspólny chunk WGSL: odwrotna projekcja prezentacji ────
+// Wstrzykiwany do fullscreenShader (fsDisplay) ORAZ mapyViewModule (fsMapy) —
+// świat i mapy oglądane tym samym okiem. Wymaga zbindowanego `sim`. Czysta funkcja.
+const OKO_WGSL = /* wgsl */`
+fn _okoRot(p:vec3f)->vec3f{
+  let cp = cos(sim.okoPitch); let sp = sin(sim.okoPitch);
+  let cy = cos(sim.okoJaw);   let sy = sin(sim.okoJaw);
+  let a = vec3f(p.x, p.y*cp - p.z*sp, p.y*sp + p.z*cp);   // pitch wokół X…
+  return vec3f(a.x*cy + a.z*sy, a.y, -a.x*sy + a.z*cy);   // …potem jaw wokół pionu
+}
+fn okoSample(suv:vec2f)->vec3f{   // zwraca (u, v, hit)
+  let mode = i32(sim.okoTryb + 0.5);
+  if(mode == 0){ return vec3f(suv, 1.0); }
+  let asp = sim.canvasSize.y / max(1.0, sim.canvasSize.x);
+  let sx = (suv.x - 0.5) * 2.0;
+  let sy = (0.5 - suv.y) * 2.0 * asp;
+  let ro = _okoRot(vec3f(0.0, 0.0, max(0.2, sim.okoWektor.x)));
+  let rd = normalize(_okoRot(vec3f(sx, sy, -1.35)));
+  if(mode == 1){
+    // ORBITA: świat leży płasko, X=[−.5,.5], Z=[−.5·asp, .5·asp]
+    if(abs(rd.y) < 1e-5){ return vec3f(0.0, 0.0, 0.0); }
+    let t = -ro.y / rd.y;
+    if(t <= 0.001){ return vec3f(0.0, 0.0, 0.0); }
+    let hp = ro + rd * t;
+    var uv = vec2f(hp.x + 0.5, hp.z / max(0.05, asp) + 0.5);
+    if(i32(sim.outer + 0.5) == 0){ uv = fract(uv); }   // wrap ⇒ kafelki w nieskończoność
+    else if(uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0){ return vec3f(0.0, 0.0, 0.0); }
+    return vec3f(uv, 1.0);
+  }
+  // TORUS: oś pionowa; R stałe, r = grubość (kamera.okoGrubosc)
+  let R = 0.34;
+  let r = clamp(sim.okoWektor.y, 0.04, 0.45);
+  var t = 0.0;
+  var i = 0;
+  loop{
+    if(i >= 96 || t > 8.0){ break; }
+    let p = ro + rd * t;
+    let q = vec2f(length(p.xz) - R, p.y);
+    let d = length(q) - r;
+    if(d < 0.0015){
+      let u = atan2(p.z, p.x) / 6.2831853 + 0.5;
+      let v = atan2(p.y, length(p.xz) - R) / 6.2831853 + 0.5;
+      return vec3f(u, v, 1.0);
+    }
+    t += max(d, 0.002);
+    i += 1;
+  }
+  return vec3f(0.0, 0.0, 0.0);
+}`;
+
 const fullscreenShader = /* wgsl */`
 ${SIM_PARAMS_WGSL}
 @group(0) @binding(0) var texSamp : sampler;
@@ -6748,10 +6810,16 @@ fn fsAntybaba(in:FSOut) -> @location(0) vec4f {
   if(kill <= 0.003){ discard; }
   return vec4f(sim.bgR, sim.bgG, sim.bgB, kill);
 }
+// OKO 3D (iter271): świat maluje się jak zawsze (splat/percepcja nietknięte — sensory
+// czytają trail w [0,1]²); oko rzuca promień i ogląda teksturę świata na bryle.
+// Brak trafienia = tło → przezroczystość tą samą ścieżką co zawsze. Chunk: OKO_WGSL.
+${OKO_WGSL}
 @fragment
 fn fsDisplay(in:FSOut) -> @location(0) vec4f {
-  let c = textureSampleLevel(texIn, texSamp, in.uv, 0.0);
+  let o = okoSample(in.uv);
+  let cs = textureSampleLevel(texIn, texSamp, o.xy, 0.0);
   let bg = vec3f(sim.bgR, sim.bgG, sim.bgB);
+  let c = select(vec4f(bg, 1.0), cs, o.z > 0.5);   // brak trafienia = tło (→ przezroczystość niżej)
   // transparency: alpha = how different from bg color
   // near bg = transparent, far from bg = opaque
   let dist = length(c.rgb - bg);
@@ -8274,6 +8342,37 @@ regParam({id:'kamera.obrot', label:'Obrót', type:'number', min:-180, max:180, s
   get: () => Math.round(rotation*180/Math.PI),
   set: v => { rotation = v*Math.PI/180; applyTransform(); }});
 
+// ── OKO 3D (iter271) — odwrotna projekcja w prezentacji (fsDisplay). Widok ≠ sztuka:
+// sim/percepcja nie czytają tych parametrów; CSS-kamera (zoom/pan/obrót) dalej działa
+// jak lupa po gotowym obrazie oka. Hotkey O = cykl trybów.
+const OKO_TRYBY = ['Płasko','Orbita','Torus','Naturalnie'];
+const _oko = { tryb:0, jaw:35, pitch:55, dystans:1.6, grubosc:0.16, autoObrot:0 };
+let _okoDragJaw=0, _okoDragPitch=0;   // start draga orbity (pointerdown → pointermove)
+// NATURALNIE (pomysł Rafała): oko czyta ustawienia granic i samo wybiera bryłę —
+// wrap = torus (to jest prawdziwy kształt tego świata), inne granice = orbita nad planszą.
+function okoTrybEfektywny(){
+  if(_oko.tryb !== 3) return _oko.tryb;
+  return ((simState.outer ?? 0)|0) === 0 ? 2 : 1;
+}
+regParam({id:'kamera.okoTryb', label:'Oko', type:'list', opts:OKO_TRYBY,
+  limits:{ logical:{min:0,max:3}, note:'projekcja prezentacji: 0=płaski raster (jak zawsze), 1=orbita nad płaszczyzną (wrap = nieskończone kafelki), 2=torus (wrap x∧y naprawdę), 3=NATURALNIE — bryła wynika z granic świata' },
+  get: () => _oko.tryb, set: v => { _oko.tryb = clamp(Math.round(v),0,3); }});
+regParam({id:'kamera.okoJaw', label:'Oko jaw', type:'number', min:-180, max:180, step:1, unit:'angle',
+  limits:{ logical:{min:-180,max:180}, note:'obrót orbity wokół pionu (stopnie)' },
+  fmt: v => v+'°', get: () => Math.round(_oko.jaw), set: v => { _oko.jaw = clamp(v,-180,180); }});
+regParam({id:'kamera.okoPitch', label:'Oko pochylenie', type:'number', min:-180, max:180, step:1, unit:'angle',
+  limits:{ logical:{min:-180,max:180}, note:'pochylenie orbity (stopnie); pełny zakres — kamera może przejść nad i pod świat (torus w pełnej 3D)' },
+  fmt: v => v+'°', get: () => Math.round(_oko.pitch), set: v => { _oko.pitch = ((v+540)%360)-180; }});
+regParam({id:'kamera.okoDystans', label:'Oko dystans', type:'number', min:0.4, max:6, step:0.05, unit:'multiplier',
+  limits:{ logical:{min:0.4,max:6}, note:'odległość kamery orbity od środka świata (jednostki świata)' },
+  fmt: v => v.toFixed(2), get: () => _oko.dystans, set: v => { _oko.dystans = clamp(v,0.4,6); }});
+regParam({id:'kamera.okoGrubosc', label:'Oko grubość torusa', type:'number', min:0.04, max:0.45, step:0.01, unit:'multiplier',
+  limits:{ logical:{min:0.04,max:0.45}, note:'promień rurki torusa r (R stałe 0.34); tylko tryb Torus' },
+  fmt: v => v.toFixed(2), get: () => _oko.grubosc, set: v => { _oko.grubosc = clamp(v,0.04,0.45); }});
+regParam({id:'kamera.okoAutoObrot', label:'Oko auto-obrót', type:'number', min:-90, max:90, step:1, unit:'angle',
+  limits:{ logical:{min:-90,max:90}, note:'samoczynny obrót orbity w °/s (0=stop); widok, nie sztuka — poza determinizmem sima; do renderów i filmów' },
+  fmt: v => v+'°/s', get: () => Math.round(_oko.autoObrot), set: v => { _oko.autoObrot = clamp(v,-90,90); }});
+
 // ── ŚLAD — trail rysowany za cząstkami (trailStyle) ──────────────────
 regParam({id:'slad.dlugosc', label:'Długość', type:'number', min:2, max:MAX_TRAIL, step:50, unit:'count',
   limits:{ logical:{min:2,max:MAX_TRAIL}, note:'ile ostatnich punktów rysować' },
@@ -8719,6 +8818,7 @@ const HOTKEYS = [
   { keys:['d'],         scope:'global', act:()=>togglePreviewWindow('dna') },
   { keys:['k'],         scope:'global', act:()=>togglePreviewWindow('karta') },
   { keys:['m','M'],     scope:'global', act:()=>{ _mapyView = (_mapyView + 1) % 4; setStatus(tx('Widok') + ': ' + tx(MAPY_VIEW_NAMES[_mapyView])); } },   // iter216: cykl widoków map (nazwy: jedna prawda iter222)
+  { keys:['o','O'],     scope:'global', act:()=>{ _oko.tryb = (_oko.tryb + 1) % 4; setStatus(tx('Oko') + ': ' + tx(OKO_TRYBY[_oko.tryb])); renderUI(); } },   // iter271: cykl projekcji oka (Płasko/Orbita/Torus/Naturalnie)
   { keys:['Backspace'], scope:'global', prev:true, act:()=>observed.clear() },
   // Nawigacja / system
   { keys:['h','H'],     scope:'global', act:()=>{ simState.hideHud=!simState.hideHud; applyHudVisibility(); } },
@@ -13802,6 +13902,15 @@ function drawCameraPanel(ui){
   ui.row('kamera.panX', REG.params['kamera.panX']);
   ui.row('kamera.panY', REG.params['kamera.panY']);
   ui.row('kamera.obrot', REG.params['kamera.obrot']);
+  // OKO 3D (iter271): projekcja prezentacji; hotkey O cykluje tryby
+  ui.row('kamera.okoTryb', REG.params['kamera.okoTryb']);
+  if(_oko.tryb > 0){
+    ui.row('kamera.okoJaw', REG.params['kamera.okoJaw']);
+    ui.row('kamera.okoPitch', REG.params['kamera.okoPitch']);
+    ui.row('kamera.okoDystans', REG.params['kamera.okoDystans']);
+    ui.row('kamera.okoAutoObrot', REG.params['kamera.okoAutoObrot']);
+    if(okoTrybEfektywny() === 2) ui.row('kamera.okoGrubosc', REG.params['kamera.okoGrubosc']);
+  }
   if(action === 0) fitToView();
 }
 
@@ -17424,6 +17533,14 @@ cvWrap.addEventListener('pointerdown', e=>{
     cvWrap.classList.add('dragging-emitter');
     return;
   }
+  if(_oko.tryb > 0 && (e.button===0 || e.pointerType==='touch')){
+    // OKO 3D (iter271): LMB/dotyk na pustym świecie = orbita (jaw/pitch); MMB dalej panuje lupą CSS
+    dragMode='orbit';
+    cvWrap.classList.add('panning');
+    dragSX=e.clientX; dragSY=e.clientY;
+    _okoDragJaw=_oko.jaw; _okoDragPitch=_oko.pitch;
+    return;
+  }
   if(e.button===1 || e.pointerType==='touch'){
     // Middle mouse or touch = pan
     if(e.button===1) e.preventDefault();
@@ -17432,16 +17549,21 @@ cvWrap.addEventListener('pointerdown', e=>{
     dragSX=e.clientX-panX;
     dragSY=e.clientY-panY;
   }
-  // LMB on empty canvas = nothing (reserved for future selection)
+  // LMB on empty canvas = nothing (reserved for future selection) — w trybach oka: orbita (wyżej)
 });
 window.addEventListener('pointerup', e=>{
   if(activeCvPointers.has(e.pointerId)) activeCvPointers.delete(e.pointerId);
   if(activeCvPointers.size<2) pinchState=null;
   if(activeCvPointers.size===1 && e.pointerType==='touch'){
     const only=[...activeCvPointers.values()][0];
-    dragMode='pan';
-    dragSX=only.x-panX;
-    dragSY=only.y-panY;
+    if(_oko.tryb > 0){
+      dragMode='orbit'; dragSX=only.x; dragSY=only.y;
+      _okoDragJaw=_oko.jaw; _okoDragPitch=_oko.pitch;
+    } else {
+      dragMode='pan';
+      dragSX=only.x-panX;
+      dragSY=only.y-panY;
+    }
   } else if(activeCvPointers.size===0){
     clearCvDrag();
   }
@@ -17476,6 +17598,11 @@ window.addEventListener('pointermove', e=>{
     panY=e.clientY-dragSY;
     applyTransform();
     if(e.pointerType==='touch') e.preventDefault();
+  } else if(dragMode==='orbit'){
+    // OKO 3D (iter271): 0.3°/px; PEŁNY obrót — jaw i pitch zawijają się (torus w pełnej 3D)
+    _oko.jaw   = ((_okoDragJaw + (e.clientX - dragSX) * 0.3) + 540) % 360 - 180;
+    _oko.pitch = ((_okoDragPitch + (e.clientY - dragSY) * 0.3) + 540) % 360 - 180;
+    if(e.pointerType==='touch') e.preventDefault();
   } else if(dragMode==='emitter' || dragMode==='goal' || dragMode==='antybaba'){
     // Próg: ruszamy uchwyt dopiero gdy mysz odjechała > DRAG_THRESHOLD od chwytu.
     if(!_dragMoved && Math.hypot(e.clientX-_dragStartX, e.clientY-_dragStartY) >= DRAG_THRESHOLD) _dragMoved=true;
@@ -17496,6 +17623,12 @@ cvWrap.addEventListener('wheel', e=>{
   if(_isUIRegion(Stage.hit(e.clientX, e.clientY))) return;   // nad UI → scroll okna, nie zoom
   // Otwarty dropdown (drzewo/flat) wychodzi poza okno — scroll listy, nie zoom.
   if(typeof _cursorInDropdown === 'function' && _cursorInDropdown(e.clientX, e.clientY)) return;
+  if(_oko.tryb > 0){
+    // OKO 3D (iter271): scroll = dystans orbity (lupa CSS zostaje pod MMB-pan i +/−)
+    e.preventDefault();
+    _oko.dystans = clamp(_oko.dystans * (e.deltaY > 0 ? 1.08 : 1/1.08), 0.4, 6);
+    return;
+  }
   e.preventDefault(); zoomAtClient(e.clientX, e.clientY, e.deltaY<0?1.12:1/1.12);
 }, {passive:false});
 let _resizeRebuildTimer = null;
@@ -18060,6 +18193,7 @@ fn mapyDecay(@builtin(global_invocation_id) gid:vec3u){
   const mapyViewModule = device.createShaderModule({code: `${SIM_PARAMS_WGSL}
 @group(0) @binding(0) var<storage, read> mapyGridR : array<i32>;
 @group(0) @binding(1) var<uniform> sim : SimParams;
+${OKO_WGSL}
 struct MVOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, };
 @vertex
 fn vsMapy(@builtin(vertex_index) v:u32) -> MVOut {
@@ -18074,8 +18208,11 @@ fn mapyHue(h:f32) -> vec3f {   // hue → RGB (pełne nasycenie)
 @fragment
 fn fsMapy(in:MVOut) -> @location(0) vec4f {
   let mode = i32(sim.mapyView + 0.5);
+  // iter271: mapy oglądane TYM SAMYM okiem co świat (orbita/torus) — pełne mapy na bryle
+  let o = okoSample(in.uv);
+  if(o.z < 0.5){ return vec4f(0.0, 0.0, 0.0, 1.0); }   // poza bryłą = czerń
   let g  = u32(sim.mapyRes + 0.5);   // iter252: rozdzielczość z uniformu
-  let c  = vec2u(clamp(in.uv, vec2f(0.0), vec2f(0.99999)) * f32(g));
+  let c  = vec2u(clamp(o.xy, vec2f(0.0), vec2f(0.99999)) * f32(g));
   let i  = (c.y * g + c.x) * 4u;
   let sx = f32(mapyGridR[i + 0u]);
   let sy = f32(mapyGridR[i + 1u]);
@@ -18264,6 +18401,10 @@ fn fsMapy(in:MVOut) -> @location(0) vec4f {
   }
   applyTheme(themeState.dark ? 'dark' : 'light');  // iter102: domyślny motyw wg themeState (ciemny)
   setStatus(`Running. Trail RGB sense live · max particles API ${maxParticlesByApi.toLocaleString()} · WG ${WORKGROUP}`);
+  // OKO 3D (iter271): auto-obrót orbity — widok, nie sztuka (nie dotyka determinizmu sima)
+  if(_oko.tryb > 0 && dragMode !== 'orbit' && Math.abs(_oko.autoObrot) > 0.001){
+    _oko.jaw = ((_oko.jaw + _oko.autoObrot / 60) + 540) % 360 - 180;
+  }
   renderUI();
   updateSensorViz();
   inputTick();
