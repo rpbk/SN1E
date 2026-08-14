@@ -1089,6 +1089,9 @@ const simState = {
   wormholeR: 0.04,       // promień wormhole
   layerCount: 1,
   perLayer: 200000,
+  // iter271: wyłącznie projekcja renderu; compute i świat pozostają [0,1]²
+  threeD: { on:0, source:0, depth:0.55, yaw:28, pitch:38, perspective:0.45,
+            gaussian:1, softness:2.4, stretch:0.35, opacity:1.0, thickness:0.0 },
   // recSaveMeta WYCIĘTE (iter231) — snapshot sceny = samodzielny eksport „Scena JSON" (exportSceneJson)
   videoFps:    30,      // fps eksportu wideo (niezależne od fps sima)
   videoMbps:   24,      // bitrate wideo w Mbps (przy 1080p; skaluje z rozdzielczością)
@@ -2270,9 +2273,6 @@ const UI_TEXT = {
     'Pole':'Field','Drzewo':'Tree',
     'Funkcja':'Function','Bitmapa':'Bitmap',
     'Napięcie':'Voltage','Parzystość':'Parity','Bezwładność':'Inertia',
-    // iter271: OKO 3D (projekcja prezentacji)
-    'Oko':'Eye','Oko jaw':'Eye yaw','Oko pochylenie':'Eye pitch','Oko dystans':'Eye distance','Oko grubość torusa':'Eye torus thickness','Oko auto-obrót':'Eye auto-rotate',
-    'Płasko':'Flat','Orbita':'Orbit','Torus':'Torus','Naturalnie':'Natural',
     'Losowy':'Random','Wzdłuż gałęzi':'Along branch','Zachowany':'Kept','Z emitera':'From emitter',
     'Na stałe':'Permanent','Renarodziny':'Rebirth',
     'Gdziebądź':'Anywhere','Sensory':'Sensors','W miejscu śmierci':'At death place',
@@ -4856,9 +4856,10 @@ function writeSimData(dt=1/60){
   simData[26] = simState.worldH;
   simData[27] = (simState.outer ?? simState.outerSensors ?? 0)|0;     // 0=wrap 1=odbicie 2=ściana — UNIFIED (mirror of slot 20)
   simData[28] = simState.innerType|0;
-  simData[29] = clamp(simState.isoZ     ?? 0.0, 0, 1);
-  simData[30] = clamp(simState.isoScale ?? 1.0, 0.1, 5);
-  simData[31] = simState.isoHeight ?? 0;
+  const _d3 = simState.threeD || {};
+  simData[29] = clamp(_d3.depth ?? 0.55, 0, 2);
+  simData[30] = ((_d3.yaw ?? 28) * Math.PI) / 180;
+  simData[31] = _d3.source ?? 0;
   simData[32] = clamp((audioState.smooth?.rms ?? 0) - 0.5, -0.5, 0.5); // audio RMS centered
   simData[33] = clamp(simState.goalStrength ?? 1.0, 0, 8);
   simData[34] = Math.min(MAX_GOALS, (simState.goals?.length || 0));
@@ -4882,13 +4883,13 @@ function writeSimData(dt=1/60){
   simData[50] = _mapyResAlloc;    // iter252: rozdzielczość siatki map — ZAWSZE faktyczna alokacja bufora (nie param; rozjazd = OOB w shaderze), WGSL czyta z uniformu
   simData[51] = (simState.blendMode|0) % 3;   // iter253: lustro blendu dla resolve śladu ATOMIKI
   simData[52] = mapyReadIndex;          // iter261: bank M[t] we wspólnym fizycznym buforze
-  // OKO 3D (iter271): sloty czyta WYŁĄCZNIE present (fsDisplay/fsMapy) — splat/percepcja nietknięte co do bita
-  simData[53] = okoTrybEfektywny();
-  simData[54] = _oko.jaw   * Math.PI / 180;
-  simData[55] = _oko.pitch * Math.PI / 180;
-  simData[56] = _oko.dystans;
-  simData[57] = _oko.grubosc;
-  simData[58] = 0; simData[59] = 0;
+  simData[53] = clamp(_d3.stretch ?? 0.35, 0, 2);
+  simData[54] = clamp(_d3.opacity ?? 1.0, 0, 2);
+  simData[55] = clamp(_d3.thickness ?? 0.0, 0, 1);
+  simData[56] = (_d3.on|0) ? 1 : 0;
+  simData[57] = ((_d3.pitch ?? 38) * Math.PI) / 180;
+  simData[58] = clamp(_d3.perspective ?? 0.45, 0, 1.5);
+  simData[59] = (_d3.gaussian|0) ? clamp(_d3.softness ?? 2.4, 0.2, 8) : 0;
   // update canvas bg
   const a = simState.bgAlpha ?? 1.0;
   cvWrap.style.background = a < 0.01 ? 'transparent'
@@ -4956,10 +4957,10 @@ struct SimParams {
   mapyRes      : f32,     // slot 50 — iter252: rozdzielczość siatki map (px boku; było sztywne MAPY_GRID=512)
   trailBlend   : f32,     // slot 51 — iter253: tryb blendu śladu dla resolve ATOMIKÓW (0=Alpha 1=Additive 2=Multiply; lustro simState.blendMode)
   mapyReadBank : f32,     // slot 52 — iter261: 0/1, logiczny bank M[t] we wspólnym storage buffer
-  okoTryb      : f32,     // slot 53 — iter271 OKO 3D: 0=PŁASKO(2D) 1=ORBITA(płaszczyzna) 2=TORUS (były implicit pad; czyta TYLKO present)
-  okoJaw       : f32,     // slot 54 — iter271: obrót orbity wokół pionu (rad)
-  okoPitch     : f32,     // slot 55 — iter271: pochylenie orbity (rad)
-  okoWektor    : vec3f,   // slots 56-58 — iter271: x=dystans kamery, y=grubość torusa r, z=wolny (był mapyPad); domyka 240 B
+  splatStretch : f32,     // slot 53 — anizotropia zgodna z prędkością
+  splatOpacity : f32,     // slot 54 — globalne krycie splatu
+  splatThickness:f32,     // slot 55 — deterministyczna grubość chmury z seeda
+  splatView    : vec4f,   // 56=on 57=pitch 58=perspective 59=Gaussian softness (0=kształt klasyczny)
 };`;
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -6498,6 +6499,36 @@ ${PARTICLE_STRUCT_WGSL}
 struct PresetMeta { offset:u32, count:u32, _a:u32, _b:u32, };
 struct SensorSample { dist:f32, angle:f32, maska:f32, nodeDepth:f32, };
 ${TREE_WGSL}
+
+// iter271: OPMAP czytany ponownie w vertex shaderze dokładnie z XY cząstki.
+// To jest źródło Z do projekcji, nie nowy stan i nie sprzężenie zwrotne do compute.
+fn splatLogic(a:u32, b:u32, mask:u32, bits:u32) -> u32 {
+  let bm = (1u << bits) - 1u;
+  return select(0u, ((~a & bm) & (~b & bm)), (mask & 1u) != 0u)
+       | select(0u, ((~a & bm) & b), ((mask >> 1u) & 1u) != 0u)
+       | select(0u, (a & (~b & bm)), ((mask >> 2u) & 1u) != 0u)
+       | select(0u, (a & b), ((mask >> 3u) & 1u) != 0u);
+}
+fn splatOpmap(pos:vec2f, layerIndex:u32) -> f32 {
+  let lp = layers[layerIndex];
+  let bits = u32(clamp(i32(max(1.0, lp.fieldInfo.z)), 1, 28));
+  let cells = 1u << bits;
+  let bm = cells - 1u;
+  var wx = min(u32(fract(fract(pos.x)+1.0) * f32(cells)), bm);
+  var wy = min(u32(fract(fract(pos.y)+1.0) * f32(cells)), bm);
+  if(u32(lp.coord.x + 0.5) == 1u){ wx=(wx^(wx>>1u))&bm; wy=(wy^(wy>>1u))&bm; }
+  let mode = u32(lp.fieldInfo.y);
+  var res:u32 = 0u;
+  if(mode <= 15u){ res=splatLogic(wx,wy,mode,bits); }
+  else if(mode == 16u){ res=(wx-wy)&bm; }
+  else if(mode == 17u){ res=select(wy-wx,wx-wy,wx>=wy)&bm; }
+  else if(mode == 18u){ res=(wx+wy)&bm; }
+  else { res=(wx*wy)&bm; }
+  let pc=countOneBits(res);
+  if(u32(lp.coord.w + 0.5) == 1u){ return f32(2*i32(pc&1u)-1); }
+  return f32(i32(pc)-i32(bits-pc))/max(1.0,f32(bits));
+}
+
 struct VSOut { @builtin(position) pos:vec4f, @location(0) color:vec4f, @location(1) local:vec2f, @location(2) sel:f32, @location(3) energy:f32, @location(4) character:f32, @location(5) ageFactor:f32, @location(6) shape:f32 };
 
 // ── ŚN1E TPX: render linii drzewa ──────────────────────────────────────────
@@ -6628,40 +6659,55 @@ fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) 
   var out:VSOut;
   let dead = p.life <= 0.0;   // iter146: martwa po life, nie po pozycji (pozycja=pozycja)
 
-  // Źródło wysokości Z wg sim.isoHeight (slot 31):
-  // 0=energy  1=trail texture  2=character  3=terrain(trail grayscale)
+  // iter271: Z jest odczytem cząstki. Domyślnie OPMAP(XY, logika gazu, bit depth).
   let hMode = i32(sim.isoHeight + 0.5);
   var zRaw: f32;
-  if (hMode == 1 || hMode == 3) {
-    // Trail texture via textureLoad (integer coords, no sampler needed)
+  if(hMode == 0){ zRaw = splatOpmap(p.pos, layerIndex); }
+  else if(hMode == 1){ zRaw = p.energy * 2.0 - 1.0; }
+  else if(hMode == 2){ zRaw = clamp(p.memory, -1.0, 1.0); }
+  else if(hMode == 3){ zRaw = clamp(p.character, -1.0, 1.0); }
+  else if(hMode == 4){
+    let lifespan=max(1.0,lp.motionInfo.z);
+    zRaw=clamp(p.age*(60.0/lifespan),0.0,1.0)*2.0-1.0;
+  }
+  else if(hMode == 5){ zRaw = p.vote * 2.0 - 1.0; }
+  else if(hMode == 6){ zRaw = clamp(p.znacznik, -1.0, 1.0); }
+  else if(hMode == 7){
     let dim = textureDimensions(trailTex);
     let tx  = i32(clamp(p.pos.x, 0.0, 0.9999) * f32(dim.x));
     let ty  = i32(clamp(p.pos.y / (f32(dim.y) / max(1.0, f32(dim.x))), 0.0, 0.9999) * f32(dim.y));
     let tv  = textureLoad(trailTex, vec2i(tx, ty), 0);
-    if (hMode == 1) {
-      zRaw = (tv.r * 0.299 + tv.g * 0.587 + tv.b * 0.114) - 0.5;
-    } else {
-      zRaw = tv.r - 0.5;
-    }
-  } else if (hMode == 2) {
-    zRaw = p.character;
-  } else if (hMode == 4) {
-    zRaw = sim.audioRms;
-  } else {
-    zRaw = p.energy - 0.5;
+    zRaw = ((tv.r*0.299 + tv.g*0.587 + tv.b*0.114) * 2.0) - 1.0;
   }
+  else { zRaw = fract(p.seed * 0.61803398875) * 2.0 - 1.0; }
 
-  // Prosty lift pionowy - bez rotacji, bez diamentu
-  // Cząstka unosi się w górę/dół proporcjonalnie do wartości pola
-  let lift = zRaw * sim.isoZ * sim.isoScale * 0.8;
-
+  // Najtańsze 3D: dwa obroty trygonometryczne + perspektywa. Żadnej biblioteki ani macierzy sceny.
   let flatX = p.pos.x * 2.0 - 1.0;
   let _waR = f32(textureDimensions(trailTex).y) / max(1.0, f32(textureDimensions(trailTex).x));
-  let flatY = 1.0 - (p.pos.y / _waR) * 2.0 + lift;
+  let flatY = 1.0 - (p.pos.y / _waR) * 2.0;
+  let seedZ = (fract(p.seed * 0.754877666) * 2.0 - 1.0) * sim.splatThickness;
+  let zz = zRaw * sim.isoZ + seedZ;
+  let sy=sin(sim.isoScale); let cy=cos(sim.isoScale);
+  let sp=sin(sim.splatView.y); let cp=cos(sim.splatView.y);
+  let rx=flatX*cy + zz*sy;
+  let rz=-flatX*sy + zz*cy;
+  let ry=flatY*cp - rz*sp;
+  let rz2=flatY*sp + rz*cp;
+  let persp=1.0/max(0.25, 1.0 + rz2*sim.splatView.z*0.7);
+  let use3d=sim.splatView.x > 0.5;
+  let ndcBase=select(vec2f(flatX,flatY),vec2f(rx,ry)*persp,use3d);
 
-  let ndcX = select(flatX, -4.0, dead);
-  let ndcY = select(flatY, -4.0, dead);
-  out.pos = vec4f(ndcX + q.x * px.x, ndcY - q.y * px.y, 0, 1);
+  // Anizotropia jest tylko skalą istniejącego quada; koszt pozostaje 6 wierzchołków/cząstkę.
+  let speedStretch=select(1.0,1.0+clamp(length(p.vel)*900.0*sim.splatStretch,0.0,8.0),use3d);
+  let vl=max(length(p.vel),1e-7);
+  let vd=p.vel/vl;
+  let qr=vec2f(q.x*vd.x-q.y*vd.y, q.x*vd.y+q.y*vd.x);
+  let qo=select(q,vec2f(qr.x*speedStretch,qr.y),sim.splatStretch>0.001 && use3d);
+  let pxd=px*select(1.0,persp,use3d);
+
+  let ndcX = select(ndcBase.x, -4.0, dead);
+  let ndcY = select(ndcBase.y, -4.0, dead);
+  out.pos = vec4f(ndcX + qo.x*pxd.x, ndcY - qo.y*pxd.y, clamp(rz2*0.25+0.5,0.0,1.0), 1);
   out.color = lp.color;
   out.local = q;
   out.sel = select(0.0, 1.0, layerIndex == u32(sim.selectedLayer));
@@ -6680,7 +6726,10 @@ fn fsParticles(in:VSOut) -> @location(0) vec4f {
   let shape = i32(in.shape + 0.5);  // 0=koło, 3=trójkąt, 4=kwadrat, 5+=ngon
 
   var mask: f32;
-  if(shape == 1 || shape == 2) {
+  if(sim.splatView.x > 0.5 && sim.splatView.w > 0.0){
+    // Proceduralny live splat: analityczny Gauss, bez tekstury i bez trenowania 3DGS.
+    mask = exp(-sim.splatView.w * dot(in.local,in.local));
+  } else if(shape == 1 || shape == 2) {
     // 1,2 zarezerwowane — traktuj jak koło
     mask = max(0.0, 1.2 - length(in.local) * 0.9);
   } else if(shape >= 3) {
@@ -6698,7 +6747,7 @@ fn fsParticles(in:VSOut) -> @location(0) vec4f {
     mask = max(0.0, 1.2 - length(in.local) * 0.9);
   }
 
-  let alpha = mask * in.ageFactor * in.color.w;
+  let alpha = mask * in.ageFactor * in.color.w * select(1.0,sim.splatOpacity,sim.splatView.x > 0.5);
   let boost = 1.0 + in.sel * 0.35;
   let energyBright = 0.15 + in.energy * 0.85;
   let charShift = in.character * 0.12;
@@ -6717,56 +6766,6 @@ fn fsParticles(in:VSOut) -> @location(0) vec4f {
     vec4f(inkColor, inkAlpha),
     clamp(sim.bgR*0.299 + sim.bgG*0.587 + sim.bgB*0.114, 0.0, 1.0)
   );
-}`;
-
-// ── OKO 3D (iter271) — wspólny chunk WGSL: odwrotna projekcja prezentacji ────
-// Wstrzykiwany do fullscreenShader (fsDisplay) ORAZ mapyViewModule (fsMapy) —
-// świat i mapy oglądane tym samym okiem. Wymaga zbindowanego `sim`. Czysta funkcja.
-const OKO_WGSL = /* wgsl */`
-fn _okoRot(p:vec3f)->vec3f{
-  let cp = cos(sim.okoPitch); let sp = sin(sim.okoPitch);
-  let cy = cos(sim.okoJaw);   let sy = sin(sim.okoJaw);
-  let a = vec3f(p.x, p.y*cp - p.z*sp, p.y*sp + p.z*cp);   // pitch wokół X…
-  return vec3f(a.x*cy + a.z*sy, a.y, -a.x*sy + a.z*cy);   // …potem jaw wokół pionu
-}
-fn okoSample(suv:vec2f)->vec3f{   // zwraca (u, v, hit)
-  let mode = i32(sim.okoTryb + 0.5);
-  if(mode == 0){ return vec3f(suv, 1.0); }
-  let asp = sim.canvasSize.y / max(1.0, sim.canvasSize.x);
-  let sx = (suv.x - 0.5) * 2.0;
-  let sy = (0.5 - suv.y) * 2.0 * asp;
-  let ro = _okoRot(vec3f(0.0, 0.0, max(0.2, sim.okoWektor.x)));
-  let rd = normalize(_okoRot(vec3f(sx, sy, -1.35)));
-  if(mode == 1){
-    // ORBITA: świat leży płasko, X=[−.5,.5], Z=[−.5·asp, .5·asp]
-    if(abs(rd.y) < 1e-5){ return vec3f(0.0, 0.0, 0.0); }
-    let t = -ro.y / rd.y;
-    if(t <= 0.001){ return vec3f(0.0, 0.0, 0.0); }
-    let hp = ro + rd * t;
-    var uv = vec2f(hp.x + 0.5, hp.z / max(0.05, asp) + 0.5);
-    if(i32(sim.outer + 0.5) == 0){ uv = fract(uv); }   // wrap ⇒ kafelki w nieskończoność
-    else if(uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0){ return vec3f(0.0, 0.0, 0.0); }
-    return vec3f(uv, 1.0);
-  }
-  // TORUS: oś pionowa; R stałe, r = grubość (kamera.okoGrubosc)
-  let R = 0.34;
-  let r = clamp(sim.okoWektor.y, 0.04, 0.45);
-  var t = 0.0;
-  var i = 0;
-  loop{
-    if(i >= 96 || t > 8.0){ break; }
-    let p = ro + rd * t;
-    let q = vec2f(length(p.xz) - R, p.y);
-    let d = length(q) - r;
-    if(d < 0.0015){
-      let u = atan2(p.z, p.x) / 6.2831853 + 0.5;
-      let v = atan2(p.y, length(p.xz) - R) / 6.2831853 + 0.5;
-      return vec3f(u, v, 1.0);
-    }
-    t += max(d, 0.002);
-    i += 1;
-  }
-  return vec3f(0.0, 0.0, 0.0);
 }`;
 
 const fullscreenShader = /* wgsl */`
@@ -6810,16 +6809,10 @@ fn fsAntybaba(in:FSOut) -> @location(0) vec4f {
   if(kill <= 0.003){ discard; }
   return vec4f(sim.bgR, sim.bgG, sim.bgB, kill);
 }
-// OKO 3D (iter271): świat maluje się jak zawsze (splat/percepcja nietknięte — sensory
-// czytają trail w [0,1]²); oko rzuca promień i ogląda teksturę świata na bryle.
-// Brak trafienia = tło → przezroczystość tą samą ścieżką co zawsze. Chunk: OKO_WGSL.
-${OKO_WGSL}
 @fragment
 fn fsDisplay(in:FSOut) -> @location(0) vec4f {
-  let o = okoSample(in.uv);
-  let cs = textureSampleLevel(texIn, texSamp, o.xy, 0.0);
+  let c = textureSampleLevel(texIn, texSamp, in.uv, 0.0);
   let bg = vec3f(sim.bgR, sim.bgG, sim.bgB);
-  let c = select(vec4f(bg, 1.0), cs, o.z > 0.5);   // brak trafienia = tło (→ przezroczystość niżej)
   // transparency: alpha = how different from bg color
   // near bg = transparent, far from bg = opaque
   let dist = length(c.rgb - bg);
@@ -7690,6 +7683,53 @@ regParam({id:'swiat.swiat.wysokoscZrodlo',label:'Źródło wysokości',type:'lis
   opts:['Energia','Trail','Charakter','Teren','Audio'],
   get:()=>simState.isoHeight??0,
   set:v=>{simState.isoHeight=v; writeSimData();}});
+// iter271: cały nowy widok 3D przechodzi przez ten sam rejestr parametrów.
+// To projekcja stanu 2D, nie dodatkowa dynamika ani drugi model interfejsu.
+regParam({id:'3d.wlacz',label:'Widok 3D',type:'switch',opts:['OFF','ON'],unit:'switch',
+  limits:{note:'włącza wyłącznie projekcję renderu; compute pozostaje w [0,1]²'},
+  get:()=>simState.threeD?.on|0,
+  set:v=>{
+    const on=v|0;
+    if(on && !simState.threeD.on) simState.threeD._treeBefore=!!simState.treeRender;
+    simState.threeD.on=on;
+    if(on) simState.treeRender=false; // splat korzysta z istniejącej ścieżki sześciowierzchołkowych quadów
+    else if(simState.threeD._treeBefore) simState.treeRender=true;
+    writeSimData(); renderUI();
+  }});
+regParam({id:'3d.zrodlo',label:'Z cząstki',type:'list',unit:'list',
+  opts:['OPMAP','Energia','Pamięć','Charakter','Wiek','Głos','Znacznik','Ślad','Seed'],
+  limits:{note:'skalar Z czytany przez cząstkę lub już zapisany w jej rekordzie'},
+  get:()=>simState.threeD?.source??0,
+  set:v=>{simState.threeD.source=v|0; writeSimData();}});
+regParam({id:'3d.glebokosc',label:'Głębokość Z',type:'number',min:0,max:200,step:1,unit:'world',
+  fmt:v=>v===0?'PŁASKO':(v/100).toFixed(2)+'×',
+  get:()=>Math.round((simState.threeD?.depth??0.55)*100),
+  set:v=>{simState.threeD.depth=v/100; writeSimData();}});
+regParam({id:'3d.obrotY',label:'Obrót Y',type:'number',min:-180,max:180,step:1,unit:'angle',
+  fmt:v=>v+'°', get:()=>simState.threeD?.yaw??28,
+  set:v=>{simState.threeD.yaw=v; writeSimData();}});
+regParam({id:'3d.obrotX',label:'Obrót X',type:'number',min:-89,max:89,step:1,unit:'angle',
+  fmt:v=>v+'°', get:()=>simState.threeD?.pitch??38,
+  set:v=>{simState.threeD.pitch=v; writeSimData();}});
+regParam({id:'3d.perspektywa',label:'Perspektywa',type:'number',min:0,max:150,step:1,unit:'frac',
+  fmt:v=>v===0?'ORTO':v+'%', get:()=>Math.round((simState.threeD?.perspective??0.45)*100),
+  set:v=>{simState.threeD.perspective=v/100; writeSimData();}});
+regParam({id:'3d.gauss',label:'Splat Gaussa',type:'switch',opts:['OFF','ON'],unit:'switch',
+  get:()=>simState.threeD?.gaussian|0,
+  set:v=>{simState.threeD.gaussian=v|0; writeSimData(); renderUI();}});
+regParam({id:'3d.miekkosc',label:'Miękkość',type:'number',min:20,max:800,step:10,unit:'multiplier',
+  fmt:v=>(v/100).toFixed(2), get:()=>Math.round((simState.threeD?.softness??2.4)*100),
+  set:v=>{simState.threeD.softness=v/100; writeSimData();}});
+regParam({id:'3d.rozciagniecie',label:'Ruch rozciąga',type:'number',min:0,max:200,step:5,unit:'frac',
+  fmt:v=>v+'%', get:()=>Math.round((simState.threeD?.stretch??0.35)*100),
+  set:v=>{simState.threeD.stretch=v/100; writeSimData();}});
+regParam({id:'3d.krycie',label:'Krycie',type:'number',min:0,max:200,step:5,unit:'frac',
+  fmt:v=>v+'%', get:()=>Math.round((simState.threeD?.opacity??1)*100),
+  set:v=>{simState.threeD.opacity=v/100; writeSimData();}});
+regParam({id:'3d.grubosc',label:'Grubość chmury',type:'number',min:0,max:100,step:1,unit:'frac',
+  fmt:v=>v+'%', get:()=>Math.round((simState.threeD?.thickness??0)*100),
+  set:v=>{simState.threeD.thickness=v/100; writeSimData();}});
+
 regParam({id:'swiat.swiat.rozdzielczoscSym',label:'Rozdzielczość',type:'number',min:256,max:8192,step:64,
   unit:'integer',
   limits:{ logical:{min:512,max:4096}, technical:{min:256,max:8192}, note:'gęstość rastra świata (ślad + pole DNA): px dłuższego boku. wyższe = ostrzej/wolniej. real-time; ślad re-ziarnia się płynnie (ping-pong resample)' },
@@ -8342,37 +8382,6 @@ regParam({id:'kamera.obrot', label:'Obrót', type:'number', min:-180, max:180, s
   get: () => Math.round(rotation*180/Math.PI),
   set: v => { rotation = v*Math.PI/180; applyTransform(); }});
 
-// ── OKO 3D (iter271) — odwrotna projekcja w prezentacji (fsDisplay). Widok ≠ sztuka:
-// sim/percepcja nie czytają tych parametrów; CSS-kamera (zoom/pan/obrót) dalej działa
-// jak lupa po gotowym obrazie oka. Hotkey O = cykl trybów.
-const OKO_TRYBY = ['Płasko','Orbita','Torus','Naturalnie'];
-const _oko = { tryb:0, jaw:35, pitch:55, dystans:1.6, grubosc:0.16, autoObrot:0 };
-let _okoDragJaw=0, _okoDragPitch=0;   // start draga orbity (pointerdown → pointermove)
-// NATURALNIE (pomysł Rafała): oko czyta ustawienia granic i samo wybiera bryłę —
-// wrap = torus (to jest prawdziwy kształt tego świata), inne granice = orbita nad planszą.
-function okoTrybEfektywny(){
-  if(_oko.tryb !== 3) return _oko.tryb;
-  return ((simState.outer ?? 0)|0) === 0 ? 2 : 1;
-}
-regParam({id:'kamera.okoTryb', label:'Oko', type:'list', opts:OKO_TRYBY,
-  limits:{ logical:{min:0,max:3}, note:'projekcja prezentacji: 0=płaski raster (jak zawsze), 1=orbita nad płaszczyzną (wrap = nieskończone kafelki), 2=torus (wrap x∧y naprawdę), 3=NATURALNIE — bryła wynika z granic świata' },
-  get: () => _oko.tryb, set: v => { _oko.tryb = clamp(Math.round(v),0,3); }});
-regParam({id:'kamera.okoJaw', label:'Oko jaw', type:'number', min:-180, max:180, step:1, unit:'angle',
-  limits:{ logical:{min:-180,max:180}, note:'obrót orbity wokół pionu (stopnie)' },
-  fmt: v => v+'°', get: () => Math.round(_oko.jaw), set: v => { _oko.jaw = clamp(v,-180,180); }});
-regParam({id:'kamera.okoPitch', label:'Oko pochylenie', type:'number', min:-180, max:180, step:1, unit:'angle',
-  limits:{ logical:{min:-180,max:180}, note:'pochylenie orbity (stopnie); pełny zakres — kamera może przejść nad i pod świat (torus w pełnej 3D)' },
-  fmt: v => v+'°', get: () => Math.round(_oko.pitch), set: v => { _oko.pitch = ((v+540)%360)-180; }});
-regParam({id:'kamera.okoDystans', label:'Oko dystans', type:'number', min:0.4, max:6, step:0.05, unit:'multiplier',
-  limits:{ logical:{min:0.4,max:6}, note:'odległość kamery orbity od środka świata (jednostki świata)' },
-  fmt: v => v.toFixed(2), get: () => _oko.dystans, set: v => { _oko.dystans = clamp(v,0.4,6); }});
-regParam({id:'kamera.okoGrubosc', label:'Oko grubość torusa', type:'number', min:0.04, max:0.45, step:0.01, unit:'multiplier',
-  limits:{ logical:{min:0.04,max:0.45}, note:'promień rurki torusa r (R stałe 0.34); tylko tryb Torus' },
-  fmt: v => v.toFixed(2), get: () => _oko.grubosc, set: v => { _oko.grubosc = clamp(v,0.04,0.45); }});
-regParam({id:'kamera.okoAutoObrot', label:'Oko auto-obrót', type:'number', min:-90, max:90, step:1, unit:'angle',
-  limits:{ logical:{min:-90,max:90}, note:'samoczynny obrót orbity w °/s (0=stop); widok, nie sztuka — poza determinizmem sima; do renderów i filmów' },
-  fmt: v => v+'°/s', get: () => Math.round(_oko.autoObrot), set: v => { _oko.autoObrot = clamp(v,-90,90); }});
-
 // ── ŚLAD — trail rysowany za cząstkami (trailStyle) ──────────────────
 regParam({id:'slad.dlugosc', label:'Długość', type:'number', min:2, max:MAX_TRAIL, step:50, unit:'count',
   limits:{ logical:{min:2,max:MAX_TRAIL}, note:'ile ostatnich punktów rysować' },
@@ -8818,7 +8827,6 @@ const HOTKEYS = [
   { keys:['d'],         scope:'global', act:()=>togglePreviewWindow('dna') },
   { keys:['k'],         scope:'global', act:()=>togglePreviewWindow('karta') },
   { keys:['m','M'],     scope:'global', act:()=>{ _mapyView = (_mapyView + 1) % 4; setStatus(tx('Widok') + ': ' + tx(MAPY_VIEW_NAMES[_mapyView])); } },   // iter216: cykl widoków map (nazwy: jedna prawda iter222)
-  { keys:['o','O'],     scope:'global', act:()=>{ _oko.tryb = (_oko.tryb + 1) % 4; setStatus(tx('Oko') + ': ' + tx(OKO_TRYBY[_oko.tryb])); renderUI(); } },   // iter271: cykl projekcji oka (Płasko/Orbita/Torus/Naturalnie)
   { keys:['Backspace'], scope:'global', prev:true, act:()=>observed.clear() },
   // Nawigacja / system
   { keys:['h','H'],     scope:'global', act:()=>{ simState.hideHud=!simState.hideHud; applyHudVisibility(); } },
@@ -13683,9 +13691,6 @@ function drawSimPanel(ui){
     if(simState.treeRender){
       ui.row('swiat.tryby.blend',   REG.params['swiat.tryby.blend']);
       ui.row('swiat.tryby.slad',    REG.params['swiat.tryby.slad']);   // iter253: Blend vs Atomiki (deterministyczny)
-    } else {
-      ui.row('swiat.swiat.plaskorzezba',     REG.params['swiat.swiat.plaskorzezba']);
-      ui.row('swiat.swiat.wysokoscZrodlo',   REG.params['swiat.swiat.wysokoscZrodlo']);
     }
   }
   if(ui.section('bg','Tło',UI_COLORS.simulator)){
@@ -13902,15 +13907,6 @@ function drawCameraPanel(ui){
   ui.row('kamera.panX', REG.params['kamera.panX']);
   ui.row('kamera.panY', REG.params['kamera.panY']);
   ui.row('kamera.obrot', REG.params['kamera.obrot']);
-  // OKO 3D (iter271): projekcja prezentacji; hotkey O cykluje tryby
-  ui.row('kamera.okoTryb', REG.params['kamera.okoTryb']);
-  if(_oko.tryb > 0){
-    ui.row('kamera.okoJaw', REG.params['kamera.okoJaw']);
-    ui.row('kamera.okoPitch', REG.params['kamera.okoPitch']);
-    ui.row('kamera.okoDystans', REG.params['kamera.okoDystans']);
-    ui.row('kamera.okoAutoObrot', REG.params['kamera.okoAutoObrot']);
-    if(okoTrybEfektywny() === 2) ui.row('kamera.okoGrubosc', REG.params['kamera.okoGrubosc']);
-  }
   if(action === 0) fitToView();
 }
 
@@ -14352,6 +14348,17 @@ function ensureWins(){
     color: UI_COLORS.simulator,
     content: drawEnvironmentPanel,
     visible: !_isMobile(),
+    collapsed: false
+  }));
+
+  winManager.add(new FloatWin({
+    id: 'threeD',
+    x: LEFT_X + 42,
+    y: WINDOW_Y + 42,
+    title: '3D',
+    color: UI_COLORS.camera,
+    content: draw3DPanel,
+    visible: false,
     collapsed: false
   }));
 
@@ -15057,6 +15064,14 @@ const TERM_VERBS = {
 };
 
 const TERM_GLOBAL = {
+  '3D':'3d.wlacz','3D Z':'3d.zrodlo','3D SOURCE':'3d.zrodlo',
+  '3D GŁĘBOKOŚĆ':'3d.glebokosc','3D GLEBOKOSC':'3d.glebokosc','3D DEPTH':'3d.glebokosc',
+  '3D OBRÓT Y':'3d.obrotY','3D OBROT Y':'3d.obrotY','3D YAW':'3d.obrotY',
+  '3D OBRÓT X':'3d.obrotX','3D OBROT X':'3d.obrotX','3D PITCH':'3d.obrotX',
+  '3D PERSPEKTYWA':'3d.perspektywa','3D PERSPECTIVE':'3d.perspektywa',
+  '3D GAUSS':'3d.gauss','3D SOFTNESS':'3d.miekkosc','3D MIĘKKOŚĆ':'3d.miekkosc','3D MIEKKOSC':'3d.miekkosc',
+  '3D STRETCH':'3d.rozciagniecie','3D KRYCIE':'3d.krycie','3D OPACITY':'3d.krycie',
+  '3D GRUBOŚĆ':'3d.grubosc','3D GRUBOSC':'3d.grubosc','3D THICKNESS':'3d.grubosc',
   'RENDER':'swiat.tryby.render','TRYB RENDERU':'swiat.tryby.render',
   'BLEND':'swiat.tryby.blend','TRYB BLENDU':'swiat.tryby.blend','MIESZANIE':'swiat.tryby.blend',
   'GAZY':'gaz.lista.ile','ZANIK':'swiat.obraz.zanikSladu','NAPIĘCIE':'swiat.swiat.napiecie',
@@ -16949,6 +16964,27 @@ function drawEnvironmentPanel(ui){
   drawCameraPanel(ui);
 }
 
+// iter271: jedna nowa kulka, jedno zwykłe FloatWin, wyłącznie istniejące sekcje i wiersze REG.
+function draw3DPanel(ui){
+  if(ui.section('3d.projekcja','Projekcja',UI_COLORS.camera)){
+    ui.row('3d.wlacz',       REG.params['3d.wlacz']);
+    ui.row('3d.zrodlo',      REG.params['3d.zrodlo']);
+    ui.row('3d.glebokosc',   REG.params['3d.glebokosc']);
+    ui.row('3d.obrotY',      REG.params['3d.obrotY']);
+    ui.row('3d.obrotX',      REG.params['3d.obrotX']);
+    ui.row('3d.perspektywa', REG.params['3d.perspektywa']);
+    ui.row('3d.grubosc',     REG.params['3d.grubosc']);
+  }
+  if(ui.section('3d.splat','Proceduralny splat',UI_COLORS.camera)){
+    ui.row('3d.gauss', REG.params['3d.gauss']);
+    if(simState.threeD?.gaussian){
+      ui.row('3d.miekkosc',      REG.params['3d.miekkosc']);
+      ui.row('3d.rozciagniecie', REG.params['3d.rozciagniecie']);
+      ui.row('3d.krycie',        REG.params['3d.krycie']);
+    }
+  }
+}
+
 // ── Okno UI · meta-interfejs ───────────────────────────────────────────────
 // Steruje samym UI: trybem light/dark, językiem, paletą kolorów, demo mode.
 // Brand color = ten który wybierze user; wszystko derywowane parametrycznie.
@@ -16982,6 +17018,7 @@ function drawSidebarContent(ui){
   const wins = [
     // ── GRUPA 1 ──
     {id:'sim',       icon: ICONS.symulator},      // Środowisko
+    {id:'threeD',    label:'3D'},                 // iter271: proceduralna projekcja i splat
     {id:'export',    icon: ICONS.zapisz},         // Eksporty
     {id:'audio',     icon: ICONS.icoAudio},       // Audio
     // iter234 (Rafał): brakujące ikony = litery/glify (czasteczka grała 5 ról; ikony rysuje Rafał)
@@ -17533,14 +17570,6 @@ cvWrap.addEventListener('pointerdown', e=>{
     cvWrap.classList.add('dragging-emitter');
     return;
   }
-  if(_oko.tryb > 0 && (e.button===0 || e.pointerType==='touch')){
-    // OKO 3D (iter271): LMB/dotyk na pustym świecie = orbita (jaw/pitch); MMB dalej panuje lupą CSS
-    dragMode='orbit';
-    cvWrap.classList.add('panning');
-    dragSX=e.clientX; dragSY=e.clientY;
-    _okoDragJaw=_oko.jaw; _okoDragPitch=_oko.pitch;
-    return;
-  }
   if(e.button===1 || e.pointerType==='touch'){
     // Middle mouse or touch = pan
     if(e.button===1) e.preventDefault();
@@ -17549,21 +17578,16 @@ cvWrap.addEventListener('pointerdown', e=>{
     dragSX=e.clientX-panX;
     dragSY=e.clientY-panY;
   }
-  // LMB on empty canvas = nothing (reserved for future selection) — w trybach oka: orbita (wyżej)
+  // LMB on empty canvas = nothing (reserved for future selection)
 });
 window.addEventListener('pointerup', e=>{
   if(activeCvPointers.has(e.pointerId)) activeCvPointers.delete(e.pointerId);
   if(activeCvPointers.size<2) pinchState=null;
   if(activeCvPointers.size===1 && e.pointerType==='touch'){
     const only=[...activeCvPointers.values()][0];
-    if(_oko.tryb > 0){
-      dragMode='orbit'; dragSX=only.x; dragSY=only.y;
-      _okoDragJaw=_oko.jaw; _okoDragPitch=_oko.pitch;
-    } else {
-      dragMode='pan';
-      dragSX=only.x-panX;
-      dragSY=only.y-panY;
-    }
+    dragMode='pan';
+    dragSX=only.x-panX;
+    dragSY=only.y-panY;
   } else if(activeCvPointers.size===0){
     clearCvDrag();
   }
@@ -17598,11 +17622,6 @@ window.addEventListener('pointermove', e=>{
     panY=e.clientY-dragSY;
     applyTransform();
     if(e.pointerType==='touch') e.preventDefault();
-  } else if(dragMode==='orbit'){
-    // OKO 3D (iter271): 0.3°/px; PEŁNY obrót — jaw i pitch zawijają się (torus w pełnej 3D)
-    _oko.jaw   = ((_okoDragJaw + (e.clientX - dragSX) * 0.3) + 540) % 360 - 180;
-    _oko.pitch = ((_okoDragPitch + (e.clientY - dragSY) * 0.3) + 540) % 360 - 180;
-    if(e.pointerType==='touch') e.preventDefault();
   } else if(dragMode==='emitter' || dragMode==='goal' || dragMode==='antybaba'){
     // Próg: ruszamy uchwyt dopiero gdy mysz odjechała > DRAG_THRESHOLD od chwytu.
     if(!_dragMoved && Math.hypot(e.clientX-_dragStartX, e.clientY-_dragStartY) >= DRAG_THRESHOLD) _dragMoved=true;
@@ -17623,12 +17642,6 @@ cvWrap.addEventListener('wheel', e=>{
   if(_isUIRegion(Stage.hit(e.clientX, e.clientY))) return;   // nad UI → scroll okna, nie zoom
   // Otwarty dropdown (drzewo/flat) wychodzi poza okno — scroll listy, nie zoom.
   if(typeof _cursorInDropdown === 'function' && _cursorInDropdown(e.clientX, e.clientY)) return;
-  if(_oko.tryb > 0){
-    // OKO 3D (iter271): scroll = dystans orbity (lupa CSS zostaje pod MMB-pan i +/−)
-    e.preventDefault();
-    _oko.dystans = clamp(_oko.dystans * (e.deltaY > 0 ? 1.08 : 1/1.08), 0.4, 6);
-    return;
-  }
   e.preventDefault(); zoomAtClient(e.clientX, e.clientY, e.deltaY<0?1.12:1/1.12);
 }, {passive:false});
 let _resizeRebuildTimer = null;
@@ -18193,7 +18206,6 @@ fn mapyDecay(@builtin(global_invocation_id) gid:vec3u){
   const mapyViewModule = device.createShaderModule({code: `${SIM_PARAMS_WGSL}
 @group(0) @binding(0) var<storage, read> mapyGridR : array<i32>;
 @group(0) @binding(1) var<uniform> sim : SimParams;
-${OKO_WGSL}
 struct MVOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, };
 @vertex
 fn vsMapy(@builtin(vertex_index) v:u32) -> MVOut {
@@ -18208,11 +18220,8 @@ fn mapyHue(h:f32) -> vec3f {   // hue → RGB (pełne nasycenie)
 @fragment
 fn fsMapy(in:MVOut) -> @location(0) vec4f {
   let mode = i32(sim.mapyView + 0.5);
-  // iter271: mapy oglądane TYM SAMYM okiem co świat (orbita/torus) — pełne mapy na bryle
-  let o = okoSample(in.uv);
-  if(o.z < 0.5){ return vec4f(0.0, 0.0, 0.0, 1.0); }   // poza bryłą = czerń
   let g  = u32(sim.mapyRes + 0.5);   // iter252: rozdzielczość z uniformu
-  let c  = vec2u(clamp(o.xy, vec2f(0.0), vec2f(0.99999)) * f32(g));
+  let c  = vec2u(clamp(in.uv, vec2f(0.0), vec2f(0.99999)) * f32(g));
   let i  = (c.y * g + c.x) * 4u;
   let sx = f32(mapyGridR[i + 0u]);
   let sy = f32(mapyGridR[i + 1u]);
@@ -18401,10 +18410,6 @@ fn fsMapy(in:MVOut) -> @location(0) vec4f {
   }
   applyTheme(themeState.dark ? 'dark' : 'light');  // iter102: domyślny motyw wg themeState (ciemny)
   setStatus(`Running. Trail RGB sense live · max particles API ${maxParticlesByApi.toLocaleString()} · WG ${WORKGROUP}`);
-  // OKO 3D (iter271): auto-obrót orbity — widok, nie sztuka (nie dotyka determinizmu sima)
-  if(_oko.tryb > 0 && dragMode !== 'orbit' && Math.abs(_oko.autoObrot) > 0.001){
-    _oko.jaw = ((_oko.jaw + _oko.autoObrot / 60) + 540) % 360 - 180;
-  }
   renderUI();
   updateSensorViz();
   inputTick();
