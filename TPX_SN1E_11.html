@@ -1440,6 +1440,7 @@ RPJBW1991
       hidOutputError: '',
       hidOutputSeq: 0,
       hidOutputTimer: 0,
+      hidReadyResistance: false,
     };
     function saveGamepadBindings() {
       try {
@@ -1517,7 +1518,10 @@ RPJBW1991
         if (gamepadState.hidDevice) gamepadState.hidDevice.removeEventListener('inputreport', _dualSenseInputReport);
         gamepadState.hidDevice = dev; gamepadState.hidConnected = true; gamepadState.hidError = '';
         dev.addEventListener('inputreport', _dualSenseInputReport);
-        setStatus('DualSense USB · sensory HID aktywne'); renderUI(); return true;
+        setStatus('DualSense USB · sensory HID aktywne');
+        renderUI();
+        gamepadHidWelcome();
+        return true;
       } catch (e) { gamepadState.hidError = e?.message || String(e); renderUI(); return false; }
     }
     function gamepadCalibrateGyro() {
@@ -1666,11 +1670,17 @@ RPJBW1991
       data[3] = Math.round(clamp(low, 0, 1) * 255);  // lewy / niższa częstotliwość
       return data;
     }
-    function _dualSenseTriggerPayload(left, right) {
+    function _dualSenseTriggerPayload(left, right, strength = 110) {
       const data = _dualSenseUsbPayload();
-      const resistance = new Uint8Array([0x01, 0, 110, 0, 0, 0, 0, 0, 0, 0, 0]);
+      const resistance = new Uint8Array([0x01, 0, Math.round(clamp(strength, 0, 255)), 0, 0, 0, 0, 0, 0, 0, 0]);
       if (right) { data[0] |= 0x04; data.set(resistance, 10); }
       if (left) { data[0] |= 0x08; data.set(resistance, 21); }
+      return data;
+    }
+    function _dualSenseReadyPayload() {
+      const data = _dualSenseTriggerPayload(true, true, 55);
+      data[0] |= 0x02; // v2 rumble valid + silniki 0 = zakończ falę
+      data[38] |= 0x04;
       return data;
     }
     function _dualSenseStopPayload() {
@@ -1691,6 +1701,7 @@ RPJBW1991
       if (gamepadState.hidOutputTimer) clearTimeout(gamepadState.hidOutputTimer);
       const seq = ++gamepadState.hidOutputSeq;
       gamepadState.hidOutputBusy = true;
+      gamepadState.hidReadyResistance = false;
       gamepadState.hidOutputError = '';
       gamepadState.hidOutputLast = label + ' · wysyłanie';
       renderUI();
@@ -1719,11 +1730,52 @@ RPJBW1991
     function gamepadHidTrigger(left, right, label) {
       return _gamepadHidRun(_dualSenseTriggerPayload(left, right), label, 1800);
     }
+    async function gamepadHidWelcome() {
+      const cap = gamepadHidOutputCapabilities();
+      if (!cap.ready) return false;
+      if (gamepadState.hidOutputTimer) { clearTimeout(gamepadState.hidOutputTimer); gamepadState.hidOutputTimer = 0; }
+      const seq = ++gamepadState.hidOutputSeq;
+      gamepadState.hidOutputBusy = true;
+      gamepadState.hidReadyResistance = false;
+      gamepadState.hidOutputError = '';
+      gamepadState.hidOutputLast = 'Powitanie · fala';
+      renderUI();
+      try {
+        const steps = [
+          _dualSenseRumblePayload(0.58, 0.04, 'v2'),
+          _dualSenseRumblePayload(0.62, 0.62, 'v2'),
+          _dualSenseRumblePayload(0.04, 0.58, 'v2')
+        ];
+        for (const payload of steps) {
+          if (seq !== gamepadState.hidOutputSeq) return false;
+          await cap.device.sendReport(0x02, payload);
+          await new Promise(resolve => setTimeout(resolve, 95));
+        }
+        if (seq !== gamepadState.hidOutputSeq) return false;
+        await cap.device.sendReport(0x02, _dualSenseReadyPayload());
+        if (seq === gamepadState.hidOutputSeq) {
+          gamepadState.hidReadyResistance = true;
+          gamepadState.hidOutputLast = 'Powitanie · pad gotowy';
+          setStatus('DualSense USB · gotowy');
+        }
+        return true;
+      } catch (e) {
+        if (seq === gamepadState.hidOutputSeq) {
+          gamepadState.hidOutputError = e?.message || String(e);
+          gamepadState.hidOutputLast = 'Powitanie · błąd';
+        }
+        return false;
+      } finally {
+        if (seq === gamepadState.hidOutputSeq) gamepadState.hidOutputBusy = false;
+        renderUI();
+      }
+    }
     async function gamepadHidStop(label = 'Stop USB') {
       const cap = gamepadHidOutputCapabilities();
       if (gamepadState.hidOutputTimer) { clearTimeout(gamepadState.hidOutputTimer); gamepadState.hidOutputTimer = 0; }
       const seq = ++gamepadState.hidOutputSeq;
       gamepadState.hidOutputBusy = true;
+      gamepadState.hidReadyResistance = false;
       gamepadState.hidOutputError = '';
       if (!cap.ready) { gamepadState.hidOutputBusy = false; gamepadState.hidOutputLast = label + ' · brak USB'; renderUI(); return false; }
       try {
@@ -16319,6 +16371,7 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
         ui.display('Urządzenie', gamepadState.connected ? (gamepadState.id || 'Gamepad').substring(0, 30) : '—');
         ui.display('Mapowanie', gamepadState.connected ? (gamepadState.mapping || 'raw') : '—');
         ui.display('Sensory USB', gamepadState.hidConnected ? '● podpięte' : '○ jeszcze nie podpięte', gamepadState.hidConnected ? UI_COLORS.positive : UI_COLORS.dim);
+        ui.display('Gotowość', gamepadState.hidReadyResistance ? '● lekki opór L2 + R2' : '—', gamepadState.hidReadyResistance ? UI_COLORS.positive : UI_COLORS.dim);
         const act = ui.buttonGroup([
           { label: gamepadState.hidConnected ? 'HID aktywne' : 'Podłącz sensory USB' },
           { label: 'Zeruj gyro', disabled: !gamepadState.hidConnected }
@@ -16406,7 +16459,8 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
         ]);
         if (act === 0) gamepadHidTrigger(true, true, 'Opór L2 + R2 · USB');
         if (act === 1) gamepadHidStop();
-        ui.note('Rumble wyłącza się po 0.65 s, opór triggerów po 1.8 s. Stop wysyła jawny raport zerujący.', { accent: UI_COLORS.dim });
+        if (ui.buttonGroup([{ label: 'Powitanie ponownie', disabled: !hidCap.ready || gamepadState.hidOutputBusy }]) === 0) gamepadHidWelcome();
+        ui.note('Test rumble wyłącza się po 0.65 s, test triggerów po 1.8 s. Powitanie zostawia lekki opór obu triggerów aż do Stop USB.', { accent: UI_COLORS.dim });
       }
 
       if (ui.section('haptic.dual', 'Dual-rumble', UI_COLORS.maszyna)) {
