@@ -1612,8 +1612,9 @@ RPJBW1991
     }
     window.gamepadHapticPulse = gamepadHapticPulse;
 
-    // iter279 — natywny raport wyjściowy DualSense po USB/WebHID.
-    // Report ID 0x02 ma 63 B łącznie; WebHID przyjmuje ID osobno, więc payload ma 62 B.
+    // iter279/280 — natywny raport wyjściowy DualSense po USB/WebHID.
+    // Sterownik hid-playstation dopełnia transfer USB do 63 B, ale deskryptor HID
+    // deklaruje dla report 0x02 dokładnie 47 B. WebHID wymaga długości z deskryptora.
     // Układ common[0..46] jest zgodny z hid-playstation oraz testerem kontrolerów SDL.
     function _hidOutputReportIds(device) {
       const ids = [];
@@ -1626,17 +1627,36 @@ RPJBW1991
       try { walk(device?.collections || []); } catch (_) { }
       return [...new Set(ids)];
     }
+    function _hidOutputReportByteLength(device, reportId) {
+      let bits = 0, found = false;
+      const walk = (cols) => {
+        for (const col of (cols || [])) {
+          for (const report of (col.outputReports || [])) {
+            if (report.reportId !== reportId) continue;
+            found = true;
+            for (const item of (report.items || [])) bits += (item.reportSize || 0) * (item.reportCount || 0);
+          }
+          walk(col.children || []);
+        }
+      };
+      try { walk(device?.collections || []); } catch (_) { }
+      return found && bits ? Math.ceil(bits / 8) : 0;
+    }
     function gamepadHidOutputCapabilities() {
       const device = gamepadState.hidDevice;
       const ids = _hidOutputReportIds(device);
+      const reportBytes = _hidOutputReportByteLength(device, 0x02);
       const dualSense = !!device && device.vendorId === 0x054c && (device.productId === 0x0ce6 || device.productId === 0x0df2);
       return {
-        device, ids, dualSense,
+        device, ids, dualSense, reportBytes,
         report02: ids.includes(0x02),
         ready: !!device?.opened && typeof device.sendReport === 'function' && dualSense
       };
     }
-    function _dualSenseUsbPayload() { return new Uint8Array(62); }
+    function _dualSenseUsbPayload() {
+      const descriptorBytes = gamepadHidOutputCapabilities().reportBytes;
+      return new Uint8Array(Math.max(47, descriptorBytes || 47));
+    }
     function _dualSenseRumblePayload(low, high, protocol = 'v2') {
       const data = _dualSenseUsbPayload();
       data[0] = 0x02; // HAPTICS_SELECT
@@ -16355,6 +16375,7 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
       if (ui.section('haptic.webhid', 'WebHID · DualSense USB', UI_COLORS.maszyna)) {
         ui.display('Wyjście USB', hidCap.ready ? '● gotowe' : '○ podłącz sensory USB', hidCap.ready ? UI_COLORS.positive : UI_COLORS.dim);
         ui.display('Report 0x02', hidCap.report02 ? '● zgłoszony' : '○ nie znaleziony', hidCap.report02 ? UI_COLORS.positive : UI_COLORS.dim);
+        ui.display('Payload', (hidCap.reportBytes || 47) + ' B' + (hidCap.reportBytes ? ' · deskryptor' : ' · fallback'));
         ui.display('Ostatni test', gamepadState.hidOutputLast.substring(0, 42), gamepadState.hidOutputError ? UI_COLORS.negative : UI_COLORS.text);
         if (gamepadState.hidOutputError) ui.display('Błąd WebHID', gamepadState.hidOutputError.substring(0, 42), UI_COLORS.negative);
 
