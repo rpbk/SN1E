@@ -239,88 +239,6 @@ RPJBW1991
       }
     }
 
-    /* iter275 — modalny selektor celu Więzi. DOM celowo leży nad IMGUI:
-       daje szybkie wyszukiwanie, pełną klawiaturę i czytelne typy parametrów. */
-    #bindingTargetModal {
-      position: fixed;
-      inset: 0;
-      z-index: 120000;
-      display: none;
-      align-items: center;
-      justify-content: center;
-      padding: 24px;
-      background: rgba(4, 7, 10, .72);
-      backdrop-filter: blur(8px);
-    }
-
-    #bindingTargetModal.open { display: flex; }
-
-    .btm-card {
-      width: min(880px, calc(100vw - 32px));
-      max-height: min(760px, calc(100vh - 32px));
-      display: flex;
-      flex-direction: column;
-      overflow: hidden;
-      border: 1px solid rgba(142, 220, 207, .42);
-      border-radius: 12px;
-      background: rgba(15, 18, 20, .98);
-      box-shadow: 0 28px 90px rgba(0, 0, 0, .62);
-      font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
-      color: #edf7f4;
-    }
-
-    .btm-head, .btm-tools, .btm-foot {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      padding: 12px 14px;
-      border-bottom: 1px solid rgba(255, 255, 255, .08);
-    }
-
-    .btm-title { flex: 1; font-size: 14px; font-weight: 700; letter-spacing: .04em; }
-    .btm-sub { color: #8fa49f; font-size: 11px; font-weight: 400; margin-left: 8px; }
-    .btm-close, .btm-tools input, .btm-tools select {
-      border: 1px solid rgba(255, 255, 255, .14);
-      border-radius: 7px;
-      background: #0b0e0f;
-      color: #edf7f4;
-      font: inherit;
-    }
-    .btm-close { width: 32px; height: 30px; cursor: pointer; }
-    .btm-tools input { min-width: 0; flex: 1; padding: 9px 11px; user-select: text; }
-    .btm-tools select { padding: 8px 9px; }
-    .btm-list { overflow: auto; padding: 8px; }
-    .btm-row {
-      width: 100%;
-      display: grid;
-      grid-template-columns: minmax(210px, 1.3fr) minmax(190px, 1fr) auto;
-      gap: 12px;
-      align-items: center;
-      padding: 10px 11px;
-      border: 0;
-      border-radius: 7px;
-      background: transparent;
-      color: inherit;
-      text-align: left;
-      cursor: pointer;
-      font: inherit;
-    }
-    .btm-row:hover, .btm-row:focus { outline: none; background: rgba(45, 212, 191, .12); }
-    .btm-row.is-current { background: rgba(45, 212, 191, .18); }
-    .btm-name { font-size: 12px; }
-    .btm-path { color: #82928e; font-size: 10px; overflow: hidden; text-overflow: ellipsis; }
-    .btm-meta { display: flex; justify-content: flex-end; gap: 6px; }
-    .btm-badge { padding: 3px 6px; border-radius: 999px; background: rgba(255,255,255,.08); color: #b9c8c4; font-size: 9px; white-space: nowrap; }
-    .btm-badge.good { background: rgba(45,212,191,.15); color: #75ead7; }
-    .btm-badge.action { background: rgba(245,197,66,.15); color: #f5c542; }
-    .btm-foot { border-top: 1px solid rgba(255,255,255,.08); border-bottom: 0; color: #81928d; font-size: 10px; }
-    @media (max-width: 680px) {
-      #bindingTargetModal { padding: 8px; }
-      .btm-tools { flex-wrap: wrap; }
-      .btm-tools input { flex-basis: 100%; }
-      .btm-row { grid-template-columns: 1fr auto; }
-      .btm-path { grid-column: 1 / -1; grid-row: 2; }
-    }
   </style>
 </head>
 
@@ -403,33 +321,6 @@ RPJBW1991
     <canvas id="commonMini" width="100" height="100"></canvas>
   </div>
   <input type="color" id="col-proxy" style="position:fixed;opacity:0;pointer-events:none;top:0;left:0">
-  <div id="bindingTargetModal" role="dialog" aria-modal="true" aria-labelledby="btmTitle">
-    <div class="btm-card">
-      <div class="btm-head">
-        <div id="btmTitle" class="btm-title">Wybierz cel Więzi <span id="btmSource" class="btm-sub"></span></div>
-        <button id="btmClose" class="btm-close" type="button" aria-label="Zamknij">×</button>
-      </div>
-      <div class="btm-tools">
-        <input id="btmSearch" type="search" autocomplete="off" spellcheck="false" placeholder="Szukaj nazwy, grupy albo ID…">
-        <select id="btmType" aria-label="Typ parametru">
-          <option value="compatible">Pasujące do inputu</option>
-          <option value="all">Wszystkie typy</option>
-          <option value="bias">Bias / bipolarne</option>
-          <option value="switch">Boolean / przełącznik</option>
-          <option value="list">Lista / enum</option>
-          <option value="number">Liczbowe</option>
-          <option value="action">Akcje</option>
-        </select>
-        <select id="btmScope" aria-label="Zakres gazów">
-          <option value="all">Wszystkie + konkretne Gazy</option>
-          <option value="wildcard">Tylko wszystkie Gazy</option>
-          <option value="concrete">Tylko konkretne Gazy</option>
-        </select>
-      </div>
-      <div id="btmList" class="btm-list"></div>
-      <div id="btmFoot" class="btm-foot">Enter wybiera · Esc zamyka · typ pomaga dobrać wejście, ale niczego nie blokuje</div>
-    </div>
-  </div>
   <script type="module">
     const canvas = document.getElementById('gpuCanvas');
     const overlayCanvas = document.getElementById('overlayCanvas');
@@ -1594,7 +1485,7 @@ RPJBW1991
       } else {
         const w = { src: best, dst: 'swiat.swiat.napiecie', gain: 1, on: false, mode: 'value', ctx: 'gamepad', targetGas: 6, prog: 0.55 };
         gamepadState.wiezi.push(w); bindings.push(w); saveGamepadBindings();
-        setTimeout(() => _openBindingTargetModal(w, { onChange: saveGamepadBindings }), 0);
+        renderUI();
       }
     }
     function gamepadTick() {
@@ -8027,131 +7918,6 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
       return t;
     }
 
-    // ── iter275: modalny selektor celu Więzi ────────────────────────────
-    const _btm = {
-      root: document.getElementById('bindingTargetModal'),
-      source: document.getElementById('btmSource'),
-      search: document.getElementById('btmSearch'),
-      type: document.getElementById('btmType'),
-      scope: document.getElementById('btmScope'),
-      list: document.getElementById('btmList'),
-      foot: document.getElementById('btmFoot'),
-      wiez: null, opts: null, entries: []
-    };
-    function _foldText(v) { return String(v || '').toLocaleLowerCase('pl').normalize('NFD').replace(/[\u0300-\u036f]/g, ''); }
-    function _bindingParamKind(reg) {
-      if (!reg) return 'number';
-      if (reg.unit === 'bias') return 'bias';
-      if (reg.unit === 'switch' || reg.type === 'boolean') return 'switch';
-      if (reg.type === 'list') {
-        const o = (reg.opts || []).map(x => _foldText(x));
-        if (o.length === 2 && (o.includes('on') || o.includes('tak') || o.includes('nie') || o.includes('off') || o.includes('✓') || o.includes('—'))) return 'switch';
-        return 'list';
-      }
-      return 'number';
-    }
-    function _bindingKindLabel(kind, reg) {
-      if (kind === 'bias') return 'bias − / +';
-      if (kind === 'switch') return 'boolean';
-      if (kind === 'list') return 'lista · ' + ((reg?.opts || []).length || '?');
-      if (kind === 'action') return 'akcja';
-      return reg?.unit || 'liczba';
-    }
-    function _bindingCompatible(sourceKind, targetKind) {
-      if (targetKind === 'action') return sourceKind === 'button' || sourceKind === 'trigger';
-      if (sourceKind === 'button') return targetKind === 'switch' || targetKind === 'list';
-      if (sourceKind === 'axis' || sourceKind === 'sensor') return targetKind === 'bias' || targetKind === 'number';
-      if (sourceKind === 'trigger' || sourceKind === 'pad') return targetKind === 'number' || targetKind === 'switch';
-      return true;
-    }
-    function _bindingTargetEntries(wiez, opts) {
-      const entries = [];
-      const sourceKind = REG.params[wiez.src]?.sourceKind || GAMEPAD_SOURCE_META.get(wiez.src)?.kind || 'signal';
-      entries.push({ id: 'akcja.losuj.gazy', name: 'LOSUJ GAZY', path: 'Akcje · wszystkie aktywne Gazy', kind: 'action', command: 'LOSUJ GAZY', compatible: _bindingCompatible(sourceKind, 'action') });
-      for (let gi = 0; gi < simState.layerCount; gi++) entries.push({ id: 'akcja.losuj.gaz.' + gi, name: 'LOSUJ GAZ ' + gi, path: 'Akcje · Gaz ' + gi, kind: 'action', command: 'LOSUJ GAZ ' + gi, compatible: _bindingCompatible(sourceKind, 'action') });
-      const wildcardSeen = new Set();
-      for (const [id, reg] of Object.entries(REG.params)) {
-        if (typeof reg.get !== 'function' || typeof reg.set !== 'function') continue;
-        if (reg.sourceKind || id.startsWith('audio.feature.') || id.startsWith('audio.mic.') || id.startsWith('amanda.')) continue;
-        const gasSlot = id.match(/^gaz(\d+)\./); if (gasSlot && +gasSlot[1] >= simState.layerCount) continue;
-        const goalSlot = id.match(/^cel(\d+)\./); if (goalSlot && +goalSlot[1] >= (simState.goals?.length || 0)) continue;
-        const ruleSlot = id.match(/^regula(\d+)\./); if (ruleSlot && +ruleSlot[1] >= (simState.ruleCount || 0)) continue;
-        if (opts?.filterOut && !opts.filterOut(id, reg)) continue;
-        const kind = _bindingParamKind(reg);
-        const add = (entryId, scope) => {
-          const displayId = entryId.startsWith('gaz*.') ? 'gaz0.' + entryId.slice(5) : entryId;
-          const rr = REG.params[displayId] || reg;
-          const range = rr.type === 'list' && Array.isArray(rr.opts) ? { mn: 0, mx: Math.max(0, rr.opts.length - 1) } : _paramRange(rr);
-          const path = entryId.startsWith('gaz*.') ? 'Gazy · wszystkie · ' + entryId.slice(5) : entryId.split('.').join(' · ');
-          entries.push({ id: entryId, name: _prettyParamName(entryId), path, kind, reg: rr, range, scope, compatible: _bindingCompatible(sourceKind, kind) });
-        };
-        if (id.startsWith('gaz0.')) {
-          const wildcard = 'gaz*.' + id.slice(5);
-          if (!wildcardSeen.has(wildcard)) { wildcardSeen.add(wildcard); add(wildcard, 'wildcard'); }
-        }
-        add(id, id.startsWith('gaz') ? 'concrete' : 'global');
-      }
-      return entries;
-    }
-    function _renderBindingTargetModal() {
-      if (!_btm.wiez) return;
-      const q = _foldText(_btm.search.value);
-      const type = _btm.type.value, scope = _btm.scope.value;
-      const rows = _btm.entries.filter(e => {
-        if (type === 'compatible' && !e.compatible) return false;
-        if (type !== 'all' && type !== 'compatible' && e.kind !== type) return false;
-        if (scope === 'wildcard' && e.scope !== 'wildcard' && e.kind !== 'action') return false;
-        if (scope === 'concrete' && e.scope === 'wildcard') return false;
-        return !q || _foldText(e.name + ' ' + e.path + ' ' + e.id + ' ' + _bindingKindLabel(e.kind, e.reg)).includes(q);
-      }).slice(0, 700);
-      _btm.list.replaceChildren();
-      for (const e of rows) {
-        const b = document.createElement('button'); b.type = 'button'; b.className = 'btm-row';
-        if (_btm.wiez.dst === e.id || (_btm.wiez.mode === 'command' && _btm.wiez.command === e.command)) b.classList.add('is-current');
-        const range = e.range && Number.isFinite(e.range.mn) && Number.isFinite(e.range.mx) ? `${e.range.mn}…${e.range.mx}` : '';
-        b.innerHTML = `<span class="btm-name"></span><span class="btm-path"></span><span class="btm-meta"><span class="btm-badge ${e.compatible ? 'good' : ''}"></span>${range ? '<span class="btm-badge btm-range"></span>' : ''}</span>`;
-        b.querySelector('.btm-name').textContent = e.name;
-        b.querySelector('.btm-path').textContent = e.path;
-        const badge = b.querySelector('.btm-badge'); badge.textContent = _bindingKindLabel(e.kind, e.reg); if (e.kind === 'action') badge.classList.add('action');
-        const rangeEl = b.querySelector('.btm-range'); if (rangeEl) rangeEl.textContent = range;
-        b.onclick = () => {
-          const w = _btm.wiez;
-          if (e.kind === 'action') {
-            w.dst = e.id; w.mode = 'command'; w.command = e.command; w.on = true;
-            const sp = REG.params[w.src]; w._pressed = sp ? _paramNorm(sp) > (w.prog ?? 0.55) : false;
-          }
-          else {
-            w.dst = e.id; w.command = undefined;
-            const srcKind = REG.params[w.src]?.sourceKind;
-            w.mode = e.kind === 'list' ? 'cycle' : 'value';
-            if (e.kind === 'switch' && srcKind === 'button') w.mode = 'value';
-            if (e.id.startsWith('gaz*.')) w.targetGas = 6;
-          }
-          _btm.opts?.onChange?.();
-          _closeBindingTargetModal(); renderUI();
-        };
-        _btm.list.appendChild(b);
-      }
-      _btm.foot.textContent = `${rows.length} wyników · zielony typ = naturalne dopasowanie do inputu · Enter wybiera pierwszy`;
-    }
-    function _openBindingTargetModal(wiez, opts = {}) {
-      _btm.wiez = wiez; _btm.opts = opts; _btm.entries = _bindingTargetEntries(wiez, opts);
-      _btm.source.textContent = '← ' + (_prettyParamName(wiez.src) || wiez.src);
-      _btm.search.value = ''; _btm.type.value = REG.params[wiez.src]?.sourceKind ? 'compatible' : 'all'; _btm.scope.value = 'all';
-      _btm.root.classList.add('open');
-      _renderBindingTargetModal();
-      setTimeout(() => _btm.search.focus(), 0);
-    }
-    function _closeBindingTargetModal() { _btm.root.classList.remove('open'); _btm.wiez = null; _btm.opts = null; }
-    document.getElementById('btmClose').onclick = _closeBindingTargetModal;
-    _btm.root.addEventListener('mousedown', e => { if (e.target === _btm.root) _closeBindingTargetModal(); });
-    _btm.search.addEventListener('input', _renderBindingTargetModal);
-    _btm.type.addEventListener('change', _renderBindingTargetModal);
-    _btm.scope.addEventListener('change', _renderBindingTargetModal);
-    _btm.root.addEventListener('keydown', e => {
-      if (e.key === 'Escape') { e.preventDefault(); _closeBindingTargetModal(); }
-      if (e.key === 'Enter') { const first = _btm.list.querySelector('.btm-row'); if (first) { e.preventDefault(); first.click(); } }
-    });
     function _regDump() {
       return Object.entries(REG.params).map(([id, p]) => ({
         id,
@@ -11835,21 +11601,6 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
         return h;
       }
 
-      // Cel Więzi otwiera pełny modal zamiast wielopoziomowego dropdownu.
-      _bindingTargetAt(wiez, opts, x, w, y) {
-        const isAction = wiez.mode === 'command';
-        const label = isAction ? (wiez.command || 'Akcja / skrypt') : _prettyParamName(wiez.dst);
-        const res = Components.dropdownButton(this.ctx, {
-          x, y, w, h: this.rowH,
-          cursorX: _stageOwns(this._ownerId) ? (Input.x - this._winX) : -9999,
-          cursorY: _stageOwns(this._ownerId) ? (Input.y - (this._winY + this._titleH)) : -9999,
-          globalX: Input.x, globalY: Input.y,
-          label: label || 'Wybierz cel…', isOpen: false,
-          palette: { text: isAction ? UI_COLORS.amanda : this.T.text, bg: this.T.noBg, hoverBg: this.T.blockHover, border: this.T.border, radius: LAYOUT.btnR }
-        });
-        if (res.click) _openBindingTargetModal(wiez, opts);
-      }
-
       // ── WIĘŹ — generyczny wiersz: [✓/✗] [IN dropdown] [OUT dropdown] [gain] ──
       // wiez = { src, dst, gain, on, mode }. filterIn/filterOut = extraFilter dla buildParamTree
       // (np. audio blokuje IN do audio.feature.*). onChange wołane po każdej zmianie.
@@ -11883,7 +11634,20 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
         const inTree = _cachedTree(opts.mode || 'active', 'in:' + (opts.filterInKey || opts.key || ''), opts.filterIn);
         this._treeDropdownAt('in#' + (opts.key || ''), wiez.src, inTree, (id) => { wiez.src = id; opts.onChange && opts.onChange(); }, cx, inW, y, '');
         cx += inW + ddGap;
-        this._bindingTargetAt(wiez, opts, cx, outW, y);
+        if (wiez.mode === 'command') {
+          // Skrypt nie ma parametru docelowego; pokazujemy jego treść istniejącym komponentem.
+          // Edycja zostaje w przycisku „edytuj skrypt” pod wierszem.
+          Components.dropdownButton(ctx, {
+            x: cx, y, w: outW, h: rowH,
+            cursorX: -9999, cursorY: -9999,
+            globalX: Input.x, globalY: Input.y,
+            label: wiez.command || '—', isOpen: false,
+            palette: { text: UI_COLORS.amanda, bg: this.T.noBg, hoverBg: this.T.blockHover, border: this.T.border, radius: LAYOUT.btnR }
+          });
+        } else {
+          const outTree = _cachedTree(opts.mode || 'active', 'out:' + (opts.filterOutKey || opts.key || ''), opts.filterOut);
+          this._treeDropdownAt('out#' + (opts.key || ''), wiez.dst, outTree, (id) => { wiez.dst = id; opts.onChange && opts.onChange(); }, cx, outW, y, '');
+        }
 
         // ── DOLNY WIERSZ: sparkline źródła + gain slider ──
         this.y += rowH + 2;
