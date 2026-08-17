@@ -1435,6 +1435,11 @@ RPJBW1991
       hapticLast: '—',
       hapticError: '',
       hapticSeq: 0,
+      hidOutputBusy: false,
+      hidOutputLast: '—',
+      hidOutputError: '',
+      hidOutputSeq: 0,
+      hidOutputTimer: 0,
     };
     function saveGamepadBindings() {
       try {
@@ -1606,6 +1611,118 @@ RPJBW1991
       } finally { renderUI(); }
     }
     window.gamepadHapticPulse = gamepadHapticPulse;
+
+    // iter279 — natywny raport wyjściowy DualSense po USB/WebHID.
+    // Report ID 0x02 ma 63 B łącznie; WebHID przyjmuje ID osobno, więc payload ma 62 B.
+    // Układ common[0..46] jest zgodny z hid-playstation oraz testerem kontrolerów SDL.
+    function _hidOutputReportIds(device) {
+      const ids = [];
+      const walk = (cols) => {
+        for (const col of (cols || [])) {
+          for (const report of (col.outputReports || [])) ids.push(report.reportId);
+          walk(col.children || []);
+        }
+      };
+      try { walk(device?.collections || []); } catch (_) { }
+      return [...new Set(ids)];
+    }
+    function gamepadHidOutputCapabilities() {
+      const device = gamepadState.hidDevice;
+      const ids = _hidOutputReportIds(device);
+      const dualSense = !!device && device.vendorId === 0x054c && (device.productId === 0x0ce6 || device.productId === 0x0df2);
+      return {
+        device, ids, dualSense,
+        report02: ids.includes(0x02),
+        ready: !!device?.opened && typeof device.sendReport === 'function' && dualSense
+      };
+    }
+    function _dualSenseUsbPayload() { return new Uint8Array(62); }
+    function _dualSenseRumblePayload(low, high, protocol = 'v2') {
+      const data = _dualSenseUsbPayload();
+      data[0] = 0x02; // HAPTICS_SELECT
+      if (protocol === 'v2') data[38] = 0x04; // COMPATIBLE_VIBRATION2
+      else data[0] |= 0x01; // COMPATIBLE_VIBRATION (legacy)
+      data[2] = Math.round(clamp(high, 0, 1) * 255); // prawy / wyższa częstotliwość
+      data[3] = Math.round(clamp(low, 0, 1) * 255);  // lewy / niższa częstotliwość
+      return data;
+    }
+    function _dualSenseTriggerPayload(left, right) {
+      const data = _dualSenseUsbPayload();
+      const resistance = new Uint8Array([0x01, 0, 110, 0, 0, 0, 0, 0, 0, 0, 0]);
+      if (right) { data[0] |= 0x04; data.set(resistance, 10); }
+      if (left) { data[0] |= 0x08; data.set(resistance, 21); }
+      return data;
+    }
+    function _dualSenseStopPayload() {
+      const data = _dualSenseUsbPayload();
+      data[0] = 0x0f;   // oba tryby vibration + oba triggery
+      data[38] = 0x04;  // vibration v2 również wyzerowane
+      data[10] = 0x05;  // clear right trigger effect (SDL)
+      data[21] = 0x05;  // clear left trigger effect (SDL)
+      return data;
+    }
+    async function _gamepadHidRun(payload, label, autoStopMs) {
+      const cap = gamepadHidOutputCapabilities();
+      if (!cap.ready) {
+        gamepadState.hidOutputError = cap.device ? 'DualSense USB nie jest gotowy do sendReport' : 'Najpierw podłącz sensory USB w panelu kontrolera';
+        gamepadState.hidOutputLast = label + ' · niedostępne';
+        renderUI(); return false;
+      }
+      if (gamepadState.hidOutputTimer) clearTimeout(gamepadState.hidOutputTimer);
+      const seq = ++gamepadState.hidOutputSeq;
+      gamepadState.hidOutputBusy = true;
+      gamepadState.hidOutputError = '';
+      gamepadState.hidOutputLast = label + ' · wysyłanie';
+      renderUI();
+      try {
+        await cap.device.sendReport(0x02, payload);
+        if (seq !== gamepadState.hidOutputSeq) return true;
+        gamepadState.hidOutputLast = label + ' · raport wysłany';
+        gamepadState.hidOutputTimer = setTimeout(() => {
+          if (seq === gamepadState.hidOutputSeq) gamepadHidStop('Auto-stop');
+        }, autoStopMs);
+        return true;
+      } catch (e) {
+        if (seq === gamepadState.hidOutputSeq) {
+          gamepadState.hidOutputError = e?.message || String(e);
+          gamepadState.hidOutputLast = label + ' · błąd';
+        }
+        return false;
+      } finally {
+        if (seq === gamepadState.hidOutputSeq) gamepadState.hidOutputBusy = false;
+        renderUI();
+      }
+    }
+    function gamepadHidRumble(low, high, protocol, label) {
+      return _gamepadHidRun(_dualSenseRumblePayload(low, high, protocol), label, 650);
+    }
+    function gamepadHidTrigger(left, right, label) {
+      return _gamepadHidRun(_dualSenseTriggerPayload(left, right), label, 1800);
+    }
+    async function gamepadHidStop(label = 'Stop USB') {
+      const cap = gamepadHidOutputCapabilities();
+      if (gamepadState.hidOutputTimer) { clearTimeout(gamepadState.hidOutputTimer); gamepadState.hidOutputTimer = 0; }
+      const seq = ++gamepadState.hidOutputSeq;
+      gamepadState.hidOutputBusy = true;
+      gamepadState.hidOutputError = '';
+      if (!cap.ready) { gamepadState.hidOutputBusy = false; gamepadState.hidOutputLast = label + ' · brak USB'; renderUI(); return false; }
+      try {
+        await cap.device.sendReport(0x02, _dualSenseStopPayload());
+        if (seq === gamepadState.hidOutputSeq) gamepadState.hidOutputLast = label + ' · OK';
+        return true;
+      } catch (e) {
+        if (seq === gamepadState.hidOutputSeq) { gamepadState.hidOutputError = e?.message || String(e); gamepadState.hidOutputLast = label + ' · błąd'; }
+        return false;
+      } finally {
+        if (seq === gamepadState.hidOutputSeq) gamepadState.hidOutputBusy = false;
+        renderUI();
+      }
+    }
+    window.gamepadHidStop = gamepadHidStop;
+    window.addEventListener('pagehide', () => {
+      const cap = gamepadHidOutputCapabilities();
+      if (cap.ready) cap.device.sendReport(0x02, _dualSenseStopPayload()).catch(() => { });
+    });
 
     // iter277 — pełny katalog fizycznych wejść. Istniejące mapowania użytkownika
     // mają pierwszeństwo; dokładamy wyłącznie brakujące źródła. Propozycje są OFF,
@@ -15546,7 +15663,7 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
         content: drawHapticsLabPanel,
         visible: false,
         collapsed: false,
-        maxH: 520
+        maxH: 700
       }));
 
       winManager.add(new FloatWin({
@@ -16224,6 +16341,7 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
 
     function drawHapticsLabPanel(ui) {
       const cap = gamepadHapticCapabilities();
+      const hidCap = gamepadHidOutputCapabilities();
       const effectLabel = cap.effects.length ? cap.effects.join(' · ') : 'nie zgłoszono';
 
       if (ui.section('haptic.api', 'Gamepad API', UI_COLORS.maszyna)) {
@@ -16232,6 +16350,42 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
         ui.display('Ostatni test', gamepadState.hapticLast.substring(0, 42), gamepadState.hapticError ? UI_COLORS.negative : UI_COLORS.text);
         if (gamepadState.hapticError) ui.display('Błąd', gamepadState.hapticError.substring(0, 42), UI_COLORS.negative);
         ui.note('Izolowany tester. Nic tutaj nie tworzy Więzi i nie reaguje na symulację.');
+      }
+
+      if (ui.section('haptic.webhid', 'WebHID · DualSense USB', UI_COLORS.maszyna)) {
+        ui.display('Wyjście USB', hidCap.ready ? '● gotowe' : '○ podłącz sensory USB', hidCap.ready ? UI_COLORS.positive : UI_COLORS.dim);
+        ui.display('Report 0x02', hidCap.report02 ? '● zgłoszony' : '○ nie znaleziony', hidCap.report02 ? UI_COLORS.positive : UI_COLORS.dim);
+        ui.display('Ostatni test', gamepadState.hidOutputLast.substring(0, 42), gamepadState.hidOutputError ? UI_COLORS.negative : UI_COLORS.text);
+        if (gamepadState.hidOutputError) ui.display('Błąd WebHID', gamepadState.hidOutputError.substring(0, 42), UI_COLORS.negative);
+
+        ui.subHeader('Wibracja kompatybilna · firmware v2', UI_COLORS.maszyna);
+        let act = ui.buttonGroup([
+          { label: 'Niska v2', disabled: !hidCap.ready || gamepadState.hidOutputBusy },
+          { label: 'Wysoka v2', disabled: !hidCap.ready || gamepadState.hidOutputBusy }
+        ]);
+        if (act === 0) gamepadHidRumble(0.72, 0, 'v2', 'Niska · USB v2');
+        if (act === 1) gamepadHidRumble(0, 0.72, 'v2', 'Wysoka · USB v2');
+        act = ui.buttonGroup([
+          { label: 'Obie v2', disabled: !hidCap.ready || gamepadState.hidOutputBusy },
+          { label: 'Obie legacy', disabled: !hidCap.ready || gamepadState.hidOutputBusy }
+        ]);
+        if (act === 0) gamepadHidRumble(0.68, 0.68, 'v2', 'Obie · USB v2');
+        if (act === 1) gamepadHidRumble(0.68, 0.68, 'legacy', 'Obie · USB legacy');
+
+        ui.subHeader('Adaptacyjny opór triggerów', UI_COLORS.maszyna);
+        act = ui.buttonGroup([
+          { label: 'Opór L2', disabled: !hidCap.ready || gamepadState.hidOutputBusy },
+          { label: 'Opór R2', disabled: !hidCap.ready || gamepadState.hidOutputBusy }
+        ]);
+        if (act === 0) gamepadHidTrigger(true, false, 'Opór L2 · USB');
+        if (act === 1) gamepadHidTrigger(false, true, 'Opór R2 · USB');
+        act = ui.buttonGroup([
+          { label: 'Opór L2 + R2', disabled: !hidCap.ready || gamepadState.hidOutputBusy },
+          { label: 'Stop USB', disabled: !hidCap.ready }
+        ]);
+        if (act === 0) gamepadHidTrigger(true, true, 'Opór L2 + R2 · USB');
+        if (act === 1) gamepadHidStop();
+        ui.note('Rumble wyłącza się po 0.65 s, opór triggerów po 1.8 s. Stop wysyła jawny raport zerujący.', { accent: UI_COLORS.dim });
       }
 
       if (ui.section('haptic.dual', 'Dual-rumble', UI_COLORS.maszyna)) {
