@@ -1427,13 +1427,10 @@ RPJBW1991
       values: Object.create(null),
       raw: Object.create(null),
       wiezi: _loadGamepadBindings(),
-      learn: null,
-      lastInput: '—',
       hidDevice: null,
       hidConnected: false,
       hidError: '',
       gyroBias: { x: 0, y: 0, z: 0 },
-      _learnBase: null,
     };
     function saveGamepadBindings() {
       try {
@@ -1453,41 +1450,6 @@ RPJBW1991
       if (!Number.isFinite(value)) value = 0;
       gamepadState.values[id] = value;
     }
-    function gamepadStartLearn(kind = 'binding') {
-      if (!gamepadState.connected) { setStatus('Kontroler · podłącz USB i naciśnij dowolny przycisk'); return; }
-      gamepadState.learn = kind;
-      gamepadState._learnBase = { ...gamepadState.values };
-      gamepadState.lastInput = kind === 'command' ? 'Naciśnij przycisk dla skryptu…' : 'Porusz osią albo naciśnij przycisk…';
-      renderUI();
-    }
-    function _gamepadLearnTick() {
-      if (!gamepadState.learn) return;
-      let best = null, score = 0;
-      for (const [id, meta] of GAMEPAD_SOURCE_META) {
-        const v = gamepadState.values[id] || 0;
-        const base = gamepadState._learnBase?.[id] || 0;
-        const d = meta.kind === 'axis' || meta.kind === 'sensor' ? Math.abs(v - base) : v;
-        const threshold = (meta.kind === 'axis' || meta.kind === 'sensor') ? 0.34 : 0.62;
-        if (d > threshold && d > score) { best = id; score = d; }
-      }
-      if (!best) return;
-      const kind = gamepadState.learn;
-      gamepadState.learn = null;
-      gamepadState.lastInput = GAMEPAD_SOURCE_META.get(best)?.label || best;
-      if (kind === 'command') {
-        setTimeout(() => {
-          const line = prompt('Linia terminala uruchamiana przy naciśnięciu:', 'LOSUJ GAZY');
-          if (!line || !line.trim()) return;
-          gamepadState.wiezi.push({ src: best, dst: 'akcja.skrypt', gain: 1, on: true, mode: 'command', command: line.trim(), ctx: 'gamepad', targetGas: 6, prog: 0.55, _pressed: true });
-          bindings.push(gamepadState.wiezi[gamepadState.wiezi.length - 1]);
-          saveGamepadBindings(); renderUI();
-        }, 0);
-      } else {
-        const w = { src: best, dst: 'swiat.swiat.napiecie', gain: 1, on: false, mode: 'value', ctx: 'gamepad', targetGas: 6, prog: 0.55 };
-        gamepadState.wiezi.push(w); bindings.push(w); saveGamepadBindings();
-        renderUI();
-      }
-    }
     function gamepadTick() {
       if (!gamepadState.enabled || !navigator.getGamepads) return;
       const pads = navigator.getGamepads();
@@ -1498,7 +1460,6 @@ RPJBW1991
       gamepadState.index = gp.index; gamepadState.id = gp.id || 'Gamepad'; gamepadState.mapping = gp.mapping || 'raw';
       GAMEPAD_BUTTONS.forEach(([key], i) => _gamepadSet('controller.button.' + key, gp.buttons[i]?.value || 0));
       GAMEPAD_AXES.forEach(([key], i) => _gamepadSet('controller.axis.' + key, _gamepadDeadzone(gp.axes[i] || 0)));
-      _gamepadLearnTick();
     }
     function gamepadCommandTick() {
       if (!gamepadState.connected && !gamepadState.hidConnected) return;
@@ -1558,6 +1519,54 @@ RPJBW1991
       gamepadState.gyroBias.z += (raw['controller.sensor.gyroZ'] || 0) * 4096;
       setStatus('DualSense · gyro wyzerowane');
     }
+
+    // iter277 — pełny katalog fizycznych wejść. Istniejące mapowania użytkownika
+    // mają pierwszeństwo; dokładamy wyłącznie brakujące źródła. Propozycje są OFF,
+    // poza Krzyżykiem → LOSUJ GAZY w świeżym profilu.
+    const GAMEPAD_DEFAULT_BINDINGS = {
+      'controller.button.cross':       { mode: 'command', dst: 'akcja.skrypt', command: 'LOSUJ GAZY', on: true },
+      'controller.button.circle':      { mode: 'command', dst: 'akcja.skrypt', command: 'PRZEBUDUJ' },
+      'controller.button.square':      { mode: 'command', dst: 'akcja.skrypt', command: 'TASUJ' },
+      'controller.button.triangle':    { mode: 'command', dst: 'akcja.skrypt', command: 'PAUZA' },
+      'controller.button.l1':          { mode: 'cycle', dst: 'swiat.tryby.render' },
+      'controller.button.r1':          { mode: 'cycle', dst: 'swiat.tryby.blend' },
+      'controller.button.l2':          { mode: 'value', dst: 'swiat.obraz.zanikSladu' },
+      'controller.button.r2':          { mode: 'value', dst: 'swiat.swiat.napiecie' },
+      'controller.button.create':      { mode: 'cycle', dst: 'swiat.tryby.slad' },
+      'controller.button.options':     { mode: 'command', dst: 'akcja.skrypt', command: 'GRAJ' },
+      'controller.button.l3':          { mode: 'cycle', dst: 'swiat.symulacja.hud' },
+      'controller.button.r3':          { mode: 'command', dst: 'akcja.skrypt', command: 'LOSUJ GAZ 0' },
+      'controller.button.dpadUp':      { mode: 'cycle', dst: 'swiat.swiat.granicaZewn' },
+      'controller.button.dpadDown':    { mode: 'cycle', dst: 'swiat.swiat.granicaWewn' },
+      'controller.button.dpadLeft':    { mode: 'cycle', dst: 'swiat.swiat.wysokoscZrodlo' },
+      'controller.button.dpadRight':   { mode: 'cycle', dst: 'swiat.tryby.slad' },
+      'controller.button.ps':          { mode: 'cycle', dst: 'swiat.symulacja.hud' },
+      'controller.button.touchClick':  { mode: 'value', dst: 'swiat.antybaba.dziala' },
+      'controller.axis.leftX':         { mode: 'value', dst: 'kamera.panX' },
+      'controller.axis.leftY':         { mode: 'value', dst: 'kamera.panY' },
+      'controller.axis.rightX':        { mode: 'value', dst: 'kamera.obrot' },
+      'controller.axis.rightY':        { mode: 'value', dst: 'kamera.zoom' },
+      'controller.sensor.gyroX':       { mode: 'value', dst: 'kamera.obrot' },
+      'controller.sensor.gyroY':       { mode: 'value', dst: 'kamera.panX' },
+      'controller.sensor.gyroZ':       { mode: 'value', dst: 'kamera.zoom' },
+      'controller.sensor.accelX':      { mode: 'value', dst: 'swiat.antybaba.x' },
+      'controller.sensor.accelY':      { mode: 'value', dst: 'swiat.antybaba.y' },
+      'controller.sensor.accelZ':      { mode: 'value', dst: 'swiat.swiat.napiecie' },
+      'controller.sensor.touchX':      { mode: 'value', dst: 'swiat.antybaba.x' },
+      'controller.sensor.touchY':      { mode: 'value', dst: 'swiat.antybaba.y' },
+      'controller.sensor.touchActive': { mode: 'value', dst: 'swiat.antybaba.dziala' },
+    };
+    function ensureGamepadMappingCatalog() {
+      const order = new Map([...GAMEPAD_SOURCE_META.keys()].map((id, i) => [id, i]));
+      for (const id of order.keys()) {
+        if (gamepadState.wiezi.some(w => w.src === id)) continue;
+        const d = GAMEPAD_DEFAULT_BINDINGS[id] || { mode: 'value', dst: 'swiat.swiat.napiecie' };
+        gamepadState.wiezi.push({ src: id, gain: 1, on: false, ctx: 'gamepad', targetGas: 6, prog: 0.55, ...d, _catalog: true });
+      }
+      gamepadState.wiezi.sort((a, b) => (order.get(a.src) ?? 9999) - (order.get(b.src) ?? 9999));
+      saveGamepadBindings();
+    }
+    ensureGamepadMappingCatalog();
 
     // ── iter006: MAGAZYN WIĘZI ZUNIFIKOWANY ──────────────────────────────────────
     // Jedna lista `bindings` = te same OBIEKTY co premade'y audio/mic/rac + tag `ctx`.
@@ -11631,8 +11640,18 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
         const topRest = (p + fullW) - cx;
         const inW = Math.floor((topRest - ddGap) / 2);
         const outW = topRest - inW - ddGap;
-        const inTree = _cachedTree(opts.mode || 'active', 'in:' + (opts.filterInKey || opts.key || ''), opts.filterIn);
-        this._treeDropdownAt('in#' + (opts.key || ''), wiez.src, inTree, (id) => { wiez.src = id; opts.onChange && opts.onChange(); }, cx, inW, y, '');
+        if (opts.lockInput) {
+          Components.dropdownButton(ctx, {
+            x: cx, y, w: inW, h: rowH,
+            cursorX: -9999, cursorY: -9999,
+            globalX: Input.x, globalY: Input.y,
+            label: _prettyParamName(wiez.src), isOpen: false,
+            palette: { text: this.T.text, bg: this.T.noBg, hoverBg: this.T.blockHover, border: this.T.border, radius: LAYOUT.btnR }
+          });
+        } else {
+          const inTree = _cachedTree(opts.mode || 'active', 'in:' + (opts.filterInKey || opts.key || ''), opts.filterIn);
+          this._treeDropdownAt('in#' + (opts.key || ''), wiez.src, inTree, (id) => { wiez.src = id; opts.onChange && opts.onChange(); }, cx, inW, y, '');
+        }
         cx += inW + ddGap;
         if (wiez.mode === 'command') {
           // Skrypt nie ma parametru docelowego; pokazujemy jego treść istniejącym komponentem.
@@ -16059,71 +16078,46 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
 
     function drawGamepadPanel(ui) {
       if (ui.section('pad.polaczenie', 'Połączenie', UI_COLORS.maszyna)) {
-        ui.display('Stan', gamepadState.connected ? '● połączony' : '○ oczekiwanie na input', gamepadState.connected ? UI_COLORS.positive : UI_COLORS.dim);
-        ui.display('Urządzenie', gamepadState.id ? gamepadState.id.substring(0, 30) : 'USB / Gamepad API');
-        ui.display('Mapowanie', gamepadState.mapping || '—');
+        ui.display('Kontroler', gamepadState.connected ? '● wpięty' : '○ nie wpięty', gamepadState.connected ? UI_COLORS.positive : UI_COLORS.dim);
+        ui.display('Urządzenie', gamepadState.connected ? (gamepadState.id || 'Gamepad').substring(0, 30) : '—');
+        ui.display('Mapowanie', gamepadState.connected ? (gamepadState.mapping || 'raw') : '—');
+        ui.display('Sensory USB', gamepadState.hidConnected ? '● podpięte' : '○ jeszcze nie podpięte', gamepadState.hidConnected ? UI_COLORS.positive : UI_COLORS.dim);
         const act = ui.buttonGroup([
-          { label: gamepadState.hidConnected ? 'HID aktywne' : 'Sensory USB' },
+          { label: gamepadState.hidConnected ? 'HID aktywne' : 'Podłącz sensory USB' },
           { label: 'Zeruj gyro', disabled: !gamepadState.hidConnected }
         ]);
         if (act === 0 && !gamepadState.hidConnected) gamepadConnectHid();
         if (act === 1 && gamepadState.hidConnected) gamepadCalibrateGyro();
         if (gamepadState.hidError) ui.display('WebHID', gamepadState.hidError.substring(0, 42), UI_COLORS.negative);
-        else ui.display('Gyro / touchpad', gamepadState.hidConnected ? 'pełny raport DualSense USB' : 'opcjonalne · Chrome/Edge');
-      }
-
-      if (ui.section('pad.live', 'Wejścia na żywo', UI_COLORS.maszyna)) {
-        ui.bar('Lewy X', (gamepadState.values['controller.axis.leftX'] || 0) * .5 + .5, 0, 1, UI_COLORS.maszyna);
-        ui.bar('Lewy Y', (gamepadState.values['controller.axis.leftY'] || 0) * .5 + .5, 0, 1, UI_COLORS.maszyna);
-        ui.bar('Prawy X', (gamepadState.values['controller.axis.rightX'] || 0) * .5 + .5, 0, 1, UI_COLORS.camera);
-        ui.bar('Prawy Y', (gamepadState.values['controller.axis.rightY'] || 0) * .5 + .5, 0, 1, UI_COLORS.camera);
-        ui.bar('L2', gamepadState.values['controller.button.l2'] || 0, 0, 1, UI_COLORS.amanda);
-        ui.bar('R2', gamepadState.values['controller.button.r2'] || 0, 0, 1, UI_COLORS.amanda);
-        if (gamepadState.hidConnected) {
-          ui.bar('Gyro X', (gamepadState.values['controller.sensor.gyroX'] || 0) * .5 + .5, 0, 1, UI_COLORS.positive);
-          ui.bar('Touch X', gamepadState.values['controller.sensor.touchX'] || 0, 0, 1, UI_COLORS.positive);
-          ui.bar('Touch Y', gamepadState.values['controller.sensor.touchY'] || 0, 0, 1, UI_COLORS.positive);
-        }
-        ui.display('Ostatni input', gamepadState.lastInput);
       }
 
       if (ui.section('pad.mapowanie', 'Mapowanie do Więzi', UI_COLORS.maszyna)) {
-        const add = ui.buttonGroup([
-          { label: gamepadState.learn === 'binding' ? 'Porusz / naciśnij…' : '+ Więź' },
-          { label: gamepadState.learn === 'command' ? 'Naciśnij…' : '+ Linia skryptu' }
-        ]);
-        if (add === 0) gamepadStartLearn('binding');
-        if (add === 1) gamepadStartLearn('command');
-        const onlyPad = id => id.startsWith('controller.');
         const padOut = (id, reg) => {
           if (id.startsWith('controller.') || id.startsWith('audio.feature.') || id.startsWith('audio.mic.') || id.startsWith('amanda.')) return false;
           return reg.type !== 'string' && reg.unit !== 'tozsamosc.kolor' && !/\.kolor$/.test(id);
         };
-        if (!gamepadState.wiezi.length) ui.label('  Brak mapowań · wybierz + Więź i rusz kontrolką');
-        for (let wi = 0; wi < gamepadState.wiezi.length; wi++) {
-          const w = gamepadState.wiezi[wi];
-          ui.wiezRow(w, {
-            key: 'pad' + wi, mode: 'active',
-            filterIn: onlyPad, filterInKey: 'padsrc',
-            filterOut: padOut, filterOutKey: 'padout',
-            onChange: saveGamepadBindings
-          });
-          const actions = [{ label: '× usuń', danger: true }];
-          if (w.mode === 'command') actions.push({ label: 'edytuj skrypt' });
-          const a = ui.buttonGroup(actions);
-          if (a === 0) { removeBinding(w); break; }
-          if (a === 1) {
-            const line = prompt('Linia terminala:', w.command || 'LOSUJ GAZY');
-            if (line && line.trim()) { w.command = line.trim(); saveGamepadBindings(); }
+        const groups = [
+          ['Przyciski', GAMEPAD_BUTTONS.filter(([key]) => key !== 'l2' && key !== 'r2').map(([key]) => 'controller.button.' + key)],
+          ['Triggery analogowe', ['controller.button.l2', 'controller.button.r2']],
+          ['Sticki', GAMEPAD_AXES.map(([key]) => 'controller.axis.' + key)],
+          ['Gyro · WebHID', ['controller.sensor.gyroX', 'controller.sensor.gyroY', 'controller.sensor.gyroZ']],
+          ['Akcelerometr · WebHID', ['controller.sensor.accelX', 'controller.sensor.accelY', 'controller.sensor.accelZ']],
+          ['Touchpad · WebHID', ['controller.sensor.touchX', 'controller.sensor.touchY', 'controller.sensor.touchActive']],
+        ];
+        let rowNo = 0;
+        for (const [label, ids] of groups) {
+          ui.subHeader(label, UI_COLORS.maszyna);
+          for (const id of ids) {
+            const rows = gamepadState.wiezi.filter(w => w.src === id);
+            for (const w of rows) {
+              ui.wiezRow(w, {
+                key: 'padcat' + (rowNo++), mode: 'active', lockInput: true,
+                filterOut: padOut, filterOutKey: 'padout',
+                onChange: saveGamepadBindings
+              });
+            }
           }
         }
-      }
-
-      if (ui.section('pad.info', 'Logika', UI_COLORS.maszyna)) {
-        ui.display('Przyciski', 'boolean / lista / akcja');
-        ui.display('Triggery', 'wartość 0…1');
-        ui.display('Stick / gyro', 'bias −1…+1');
-        ui.display('Skrypt', 'zbocze przycisku → termExecute');
       }
     }
 
