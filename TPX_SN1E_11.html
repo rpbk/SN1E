@@ -238,6 +238,89 @@ RPJBW1991
         transform: translateX(320%)
       }
     }
+
+    /* iter275 — modalny selektor celu Więzi. DOM celowo leży nad IMGUI:
+       daje szybkie wyszukiwanie, pełną klawiaturę i czytelne typy parametrów. */
+    #bindingTargetModal {
+      position: fixed;
+      inset: 0;
+      z-index: 120000;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: rgba(4, 7, 10, .72);
+      backdrop-filter: blur(8px);
+    }
+
+    #bindingTargetModal.open { display: flex; }
+
+    .btm-card {
+      width: min(880px, calc(100vw - 32px));
+      max-height: min(760px, calc(100vh - 32px));
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      border: 1px solid rgba(142, 220, 207, .42);
+      border-radius: 12px;
+      background: rgba(15, 18, 20, .98);
+      box-shadow: 0 28px 90px rgba(0, 0, 0, .62);
+      font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+      color: #edf7f4;
+    }
+
+    .btm-head, .btm-tools, .btm-foot {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 12px 14px;
+      border-bottom: 1px solid rgba(255, 255, 255, .08);
+    }
+
+    .btm-title { flex: 1; font-size: 14px; font-weight: 700; letter-spacing: .04em; }
+    .btm-sub { color: #8fa49f; font-size: 11px; font-weight: 400; margin-left: 8px; }
+    .btm-close, .btm-tools input, .btm-tools select {
+      border: 1px solid rgba(255, 255, 255, .14);
+      border-radius: 7px;
+      background: #0b0e0f;
+      color: #edf7f4;
+      font: inherit;
+    }
+    .btm-close { width: 32px; height: 30px; cursor: pointer; }
+    .btm-tools input { min-width: 0; flex: 1; padding: 9px 11px; user-select: text; }
+    .btm-tools select { padding: 8px 9px; }
+    .btm-list { overflow: auto; padding: 8px; }
+    .btm-row {
+      width: 100%;
+      display: grid;
+      grid-template-columns: minmax(210px, 1.3fr) minmax(190px, 1fr) auto;
+      gap: 12px;
+      align-items: center;
+      padding: 10px 11px;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      color: inherit;
+      text-align: left;
+      cursor: pointer;
+      font: inherit;
+    }
+    .btm-row:hover, .btm-row:focus { outline: none; background: rgba(45, 212, 191, .12); }
+    .btm-row.is-current { background: rgba(45, 212, 191, .18); }
+    .btm-name { font-size: 12px; }
+    .btm-path { color: #82928e; font-size: 10px; overflow: hidden; text-overflow: ellipsis; }
+    .btm-meta { display: flex; justify-content: flex-end; gap: 6px; }
+    .btm-badge { padding: 3px 6px; border-radius: 999px; background: rgba(255,255,255,.08); color: #b9c8c4; font-size: 9px; white-space: nowrap; }
+    .btm-badge.good { background: rgba(45,212,191,.15); color: #75ead7; }
+    .btm-badge.action { background: rgba(245,197,66,.15); color: #f5c542; }
+    .btm-foot { border-top: 1px solid rgba(255,255,255,.08); border-bottom: 0; color: #81928d; font-size: 10px; }
+    @media (max-width: 680px) {
+      #bindingTargetModal { padding: 8px; }
+      .btm-tools { flex-wrap: wrap; }
+      .btm-tools input { flex-basis: 100%; }
+      .btm-row { grid-template-columns: 1fr auto; }
+      .btm-path { grid-column: 1 / -1; grid-row: 2; }
+    }
   </style>
 </head>
 
@@ -320,6 +403,33 @@ RPJBW1991
     <canvas id="commonMini" width="100" height="100"></canvas>
   </div>
   <input type="color" id="col-proxy" style="position:fixed;opacity:0;pointer-events:none;top:0;left:0">
+  <div id="bindingTargetModal" role="dialog" aria-modal="true" aria-labelledby="btmTitle">
+    <div class="btm-card">
+      <div class="btm-head">
+        <div id="btmTitle" class="btm-title">Wybierz cel Więzi <span id="btmSource" class="btm-sub"></span></div>
+        <button id="btmClose" class="btm-close" type="button" aria-label="Zamknij">×</button>
+      </div>
+      <div class="btm-tools">
+        <input id="btmSearch" type="search" autocomplete="off" spellcheck="false" placeholder="Szukaj nazwy, grupy albo ID…">
+        <select id="btmType" aria-label="Typ parametru">
+          <option value="compatible">Pasujące do inputu</option>
+          <option value="all">Wszystkie typy</option>
+          <option value="bias">Bias / bipolarne</option>
+          <option value="switch">Boolean / przełącznik</option>
+          <option value="list">Lista / enum</option>
+          <option value="number">Liczbowe</option>
+          <option value="action">Akcje</option>
+        </select>
+        <select id="btmScope" aria-label="Zakres gazów">
+          <option value="all">Wszystkie + konkretne Gazy</option>
+          <option value="wildcard">Tylko wszystkie Gazy</option>
+          <option value="concrete">Tylko konkretne Gazy</option>
+        </select>
+      </div>
+      <div id="btmList" class="btm-list"></div>
+      <div id="btmFoot" class="btm-foot">Enter wybiera · Esc zamyka · typ pomaga dobrać wejście, ale niczego nie blokuje</div>
+    </div>
+  </div>
   <script type="module">
     const canvas = document.getElementById('gpuCanvas');
     const overlayCanvas = document.getElementById('overlayCanvas');
@@ -1384,6 +1494,180 @@ RPJBW1991
       return m.dump();
     }
 
+    // ══════════════════════════════════════════════════════════════════════
+    // iter275 — KONTROLER / DUALSENSE
+    // Gamepad API daje stabilny rdzeń (przyciski, D-pad, triggery, sticki).
+    // WebHID jest opcjonalnym rozszerzeniem USB dla gyro/akcelerometru/touchpada.
+    // Wszystkie sygnały trafiają do REG i dalej do TEGO SAMEGO silnika Więzi.
+    // ══════════════════════════════════════════════════════════════════════
+    const GAMEPAD_BUTTONS = [
+      ['cross', 'Krzyżyk ×'], ['circle', 'Kółko ○'], ['square', 'Kwadrat □'], ['triangle', 'Trójkąt △'],
+      ['l1', 'L1'], ['r1', 'R1'], ['l2', 'L2 analog'], ['r2', 'R2 analog'],
+      ['create', 'Create'], ['options', 'Options'], ['l3', 'L3'], ['r3', 'R3'],
+      ['dpadUp', 'D-pad góra'], ['dpadDown', 'D-pad dół'], ['dpadLeft', 'D-pad lewo'], ['dpadRight', 'D-pad prawo'],
+      ['ps', 'PS'], ['touchClick', 'Klik touchpada']
+    ];
+    const GAMEPAD_AXES = [
+      ['leftX', 'Lewy stick X'], ['leftY', 'Lewy stick Y'],
+      ['rightX', 'Prawy stick X'], ['rightY', 'Prawy stick Y']
+    ];
+    const GAMEPAD_ADVANCED = [
+      ['gyroX', 'Gyro X'], ['gyroY', 'Gyro Y'], ['gyroZ', 'Gyro Z'],
+      ['accelX', 'Akcelerometr X'], ['accelY', 'Akcelerometr Y'], ['accelZ', 'Akcelerometr Z'],
+      ['touchX', 'Touchpad X'], ['touchY', 'Touchpad Y'], ['touchActive', 'Touchpad dotyk']
+    ];
+    const GAMEPAD_SOURCE_META = new Map();
+    for (const [key, label] of GAMEPAD_BUTTONS) GAMEPAD_SOURCE_META.set('controller.button.' + key, { label, kind: (key === 'l2' || key === 'r2') ? 'trigger' : 'button' });
+    for (const [key, label] of GAMEPAD_AXES) GAMEPAD_SOURCE_META.set('controller.axis.' + key, { label, kind: 'axis' });
+    for (const [key, label] of GAMEPAD_ADVANCED) GAMEPAD_SOURCE_META.set('controller.sensor.' + key, { label, kind: key === 'touchActive' ? 'button' : (key.startsWith('touch') ? 'pad' : 'sensor') });
+
+    function _loadGamepadBindings() {
+      try {
+        const parsed = JSON.parse(localStorage.getItem('sn1e.gamepad.bindings.v1') || '[]');
+        return Array.isArray(parsed) ? parsed.filter(w => w && typeof w.src === 'string').map(w => ({ ...w, ctx: 'gamepad', on: w.on !== false })) : [];
+      } catch (_) { return []; }
+    }
+    const gamepadState = {
+      enabled: true,
+      connected: false,
+      index: null,
+      id: '',
+      mapping: '',
+      values: Object.create(null),
+      raw: Object.create(null),
+      wiezi: _loadGamepadBindings(),
+      learn: null,
+      lastInput: '—',
+      hidDevice: null,
+      hidConnected: false,
+      hidError: '',
+      gyroBias: { x: 0, y: 0, z: 0 },
+      _learnBase: null,
+    };
+    function saveGamepadBindings() {
+      try {
+        const clean = gamepadState.wiezi.map(w => {
+          const { _pressed, ...rest } = w;
+          return rest;
+        });
+        localStorage.setItem('sn1e.gamepad.bindings.v1', JSON.stringify(clean));
+      } catch (_) { }
+    }
+    function _gamepadDeadzone(v, dz = 0.08) {
+      const a = Math.abs(v);
+      if (a <= dz) return 0;
+      return Math.sign(v) * ((a - dz) / (1 - dz));
+    }
+    function _gamepadSet(id, value) {
+      if (!Number.isFinite(value)) value = 0;
+      gamepadState.values[id] = value;
+    }
+    function gamepadStartLearn(kind = 'binding') {
+      if (!gamepadState.connected) { setStatus('Kontroler · podłącz USB i naciśnij dowolny przycisk'); return; }
+      gamepadState.learn = kind;
+      gamepadState._learnBase = { ...gamepadState.values };
+      gamepadState.lastInput = kind === 'command' ? 'Naciśnij przycisk dla skryptu…' : 'Porusz osią albo naciśnij przycisk…';
+      renderUI();
+    }
+    function _gamepadLearnTick() {
+      if (!gamepadState.learn) return;
+      let best = null, score = 0;
+      for (const [id, meta] of GAMEPAD_SOURCE_META) {
+        const v = gamepadState.values[id] || 0;
+        const base = gamepadState._learnBase?.[id] || 0;
+        const d = meta.kind === 'axis' || meta.kind === 'sensor' ? Math.abs(v - base) : v;
+        const threshold = (meta.kind === 'axis' || meta.kind === 'sensor') ? 0.34 : 0.62;
+        if (d > threshold && d > score) { best = id; score = d; }
+      }
+      if (!best) return;
+      const kind = gamepadState.learn;
+      gamepadState.learn = null;
+      gamepadState.lastInput = GAMEPAD_SOURCE_META.get(best)?.label || best;
+      if (kind === 'command') {
+        setTimeout(() => {
+          const line = prompt('Linia terminala uruchamiana przy naciśnięciu:', 'LOSUJ GAZY');
+          if (!line || !line.trim()) return;
+          gamepadState.wiezi.push({ src: best, dst: 'akcja.skrypt', gain: 1, on: true, mode: 'command', command: line.trim(), ctx: 'gamepad', targetGas: 6, prog: 0.55, _pressed: true });
+          bindings.push(gamepadState.wiezi[gamepadState.wiezi.length - 1]);
+          saveGamepadBindings(); renderUI();
+        }, 0);
+      } else {
+        const w = { src: best, dst: 'swiat.swiat.napiecie', gain: 1, on: false, mode: 'value', ctx: 'gamepad', targetGas: 6, prog: 0.55 };
+        gamepadState.wiezi.push(w); bindings.push(w); saveGamepadBindings();
+        setTimeout(() => _openBindingTargetModal(w, { onChange: saveGamepadBindings }), 0);
+      }
+    }
+    function gamepadTick() {
+      if (!gamepadState.enabled || !navigator.getGamepads) return;
+      const pads = navigator.getGamepads();
+      let gp = gamepadState.index != null ? pads[gamepadState.index] : null;
+      if (!gp) gp = Array.from(pads).find(Boolean) || null;
+      gamepadState.connected = !!gp;
+      if (!gp) { gamepadState.index = null; return; }
+      gamepadState.index = gp.index; gamepadState.id = gp.id || 'Gamepad'; gamepadState.mapping = gp.mapping || 'raw';
+      GAMEPAD_BUTTONS.forEach(([key], i) => _gamepadSet('controller.button.' + key, gp.buttons[i]?.value || 0));
+      GAMEPAD_AXES.forEach(([key], i) => _gamepadSet('controller.axis.' + key, _gamepadDeadzone(gp.axes[i] || 0)));
+      _gamepadLearnTick();
+    }
+    function gamepadCommandTick() {
+      if (!gamepadState.connected && !gamepadState.hidConnected) return;
+      for (const w of gamepadState.wiezi) {
+        if (!w.on || w.mode !== 'command') continue;
+        const p = REG.params[w.src]; if (!p) continue;
+        const srcN = _paramNorm(p);
+        if (Number.isFinite(srcN) && _bindingRising(w, srcN)) _runBindingCommand(w);
+      }
+    }
+    window.addEventListener('gamepadconnected', e => {
+      gamepadState.index = e.gamepad.index; gamepadState.connected = true; gamepadState.id = e.gamepad.id || 'Gamepad';
+      setStatus('Kontroler · ' + gamepadState.id); renderUI();
+    });
+    window.addEventListener('gamepaddisconnected', e => {
+      if (gamepadState.index === e.gamepad.index) { gamepadState.connected = false; gamepadState.index = null; renderUI(); }
+    });
+
+    function _dualSenseI16(view, offset) { return offset + 1 < view.byteLength ? view.getInt16(offset, true) : 0; }
+    function _dualSenseInputReport(e) {
+      // USB report 0x01. Offsety odpowiadają raportowi wejściowemu DualSense;
+      // parsujemy wyłącznie sensory, standardowe kontrolki nadal bierze Gamepad API.
+      if (e.reportId !== 0x01 || !e.data || e.data.byteLength < 32) return;
+      const d = e.data;
+      const gx = _dualSenseI16(d, 15), gy = _dualSenseI16(d, 17), gz = _dualSenseI16(d, 19);
+      _gamepadSet('controller.sensor.gyroX', clamp((gx - gamepadState.gyroBias.x) / 4096, -1, 1));
+      _gamepadSet('controller.sensor.gyroY', clamp((gy - gamepadState.gyroBias.y) / 4096, -1, 1));
+      _gamepadSet('controller.sensor.gyroZ', clamp((gz - gamepadState.gyroBias.z) / 4096, -1, 1));
+      _gamepadSet('controller.sensor.accelX', clamp(_dualSenseI16(d, 21) / 8192, -1, 1));
+      _gamepadSet('controller.sensor.accelY', clamp(_dualSenseI16(d, 23) / 8192, -1, 1));
+      _gamepadSet('controller.sensor.accelZ', clamp(_dualSenseI16(d, 25) / 8192, -1, 1));
+      if (d.byteLength >= 37) {
+        const active = !(d.getUint8(32) & 0x80);
+        const x = d.getUint8(33) | ((d.getUint8(34) & 0x0f) << 8);
+        const y = (d.getUint8(34) >> 4) | (d.getUint8(35) << 4);
+        _gamepadSet('controller.sensor.touchActive', active ? 1 : 0);
+        if (active) { _gamepadSet('controller.sensor.touchX', clamp(x / 1919, 0, 1)); _gamepadSet('controller.sensor.touchY', clamp(y / 1079, 0, 1)); }
+      }
+    }
+    async function gamepadConnectHid() {
+      if (!navigator.hid) { gamepadState.hidError = 'WebHID niedostępny — użyj Chrome/Edge na localhost lub HTTPS'; renderUI(); return false; }
+      try {
+        const devices = await navigator.hid.requestDevice({ filters: [{ vendorId: 0x054c, productId: 0x0ce6 }, { vendorId: 0x054c, productId: 0x0df2 }] });
+        const dev = devices[0]; if (!dev) return false;
+        if (!dev.opened) await dev.open();
+        if (gamepadState.hidDevice) gamepadState.hidDevice.removeEventListener('inputreport', _dualSenseInputReport);
+        gamepadState.hidDevice = dev; gamepadState.hidConnected = true; gamepadState.hidError = '';
+        dev.addEventListener('inputreport', _dualSenseInputReport);
+        setStatus('DualSense USB · sensory HID aktywne'); renderUI(); return true;
+      } catch (e) { gamepadState.hidError = e?.message || String(e); renderUI(); return false; }
+    }
+    function gamepadCalibrateGyro() {
+      const raw = gamepadState.values;
+      // bieżące wartości są już przeskalowane; zerowanie usuwa spoczynek na poziomie źródła
+      gamepadState.gyroBias.x += (raw['controller.sensor.gyroX'] || 0) * 4096;
+      gamepadState.gyroBias.y += (raw['controller.sensor.gyroY'] || 0) * 4096;
+      gamepadState.gyroBias.z += (raw['controller.sensor.gyroZ'] || 0) * 4096;
+      setStatus('DualSense · gyro wyzerowane');
+    }
+
     // ── iter006: MAGAZYN WIĘZI ZUNIFIKOWANY ──────────────────────────────────────
     // Jedna lista `bindings` = te same OBIEKTY co premade'y audio/mic/rac + tag `ctx`.
     // Sterowniki czytają z niej (filtr po ctx); edycje w panelach działają (współdzielone referencje).
@@ -1391,7 +1675,8 @@ RPJBW1991
     audioState.wiezi.forEach(w => { w.ctx = 'audio'; });
     micState.wiezi.forEach(w => { w.ctx = 'mic'; });
     racState.wiezi.forEach(w => { w.ctx = 'rac'; });
-    const bindings = [...audioState.wiezi, ...micState.wiezi, ...racState.wiezi];
+    gamepadState.wiezi.forEach(w => { w.ctx = 'gamepad'; });
+    const bindings = [...audioState.wiezi, ...micState.wiezi, ...racState.wiezi, ...gamepadState.wiezi];
 
     // ── iter012 (etap B.2a): rejestr kontekstów + jeden driver applyBindings ──────
     // Kontekst = DOSTAWCA parametrów więzi (siła/cel/enabled/gate). Subsystem = współdzielone
@@ -1420,6 +1705,12 @@ RPJBW1991
         targetGas: () => racState.targetGas,
         gate: (w) => w.mode === 'cycle',
       },
+      gamepad: {
+        enabled: () => gamepadState.connected || gamepadState.hidConnected,
+        sila: () => 1,
+        targetGas: (w) => (w.targetGas ?? 6),
+        gate: () => false,
+      },
       general: {
         enabled: () => true,
         sila: (w) => clamp((w.sila ?? 100) / 100, 0, 10),
@@ -1434,6 +1725,21 @@ RPJBW1991
     // a każdy cel dostaje jeden set w stabilnej kolejności ID. Q=1e9 zamienia sumowanie
     // na dokładne dodawanie liczb całkowitych (w typowej liczbie więzi daleko od 2^53).
     const BINDING_Q = 1_000_000_000;
+    function _bindingRising(w, srcN) {
+      const down = srcN > (w.prog ?? 0.55);
+      const rising = down && !w._pressed;
+      w._pressed = down;
+      return rising;
+    }
+    function _runBindingCommand(w) {
+      const line = String(w.command || '').trim();
+      if (!line) return;
+      const prevSource = _termCurrentSource;
+      _termCurrentSource = w.ctx === 'gamepad' ? 'KONTROLER' : 'WIĘŹ';
+      try { termExecute(line); }
+      catch (e) { termPush('✗ Więź skrypt: ' + (e?.message || e), 'err'); }
+      finally { _termCurrentSource = prevSource; }
+    }
     function applyBindings() {
       const lc = simState.layerCount;
       let onsetReady = false;
@@ -1461,6 +1767,7 @@ RPJBW1991
         if (sp && typeof sp.get === 'function' && !srcSnap.has(e.w.src)) {
           const n = _paramNorm(sp); if (Number.isFinite(n)) srcSnap.set(e.w.src, n);
         }
+        if (e.w.mode === 'command') continue;
         for (const id of _wiezExpandDst(e.w.dst, e.targetGas, lc)) {
           if (dstSnap.has(id)) continue;
           const p = REG.params[id]; if (!p || typeof p.set !== 'function' || typeof p.get !== 'function') continue;
@@ -1472,14 +1779,20 @@ RPJBW1991
       // Commit używa średniej delty. Algebraicznie to średnia propozycji, więc dwie
       // więzi do jednego celu nie tworzą już oscylatora x[t+1]=p1+p2-x[t].
       const bank = new Map();
+      const commandQueue = [];
       for (const e of eligible) {
         const srcN = srcSnap.get(e.w.src); if (!Number.isFinite(srcN)) continue;
+        if (e.w.mode === 'command') {
+          if (_bindingRising(e.w, srcN)) commandQueue.push(e.w);
+          continue;
+        }
         const proposed = clamp(srcN * clamp(e.w.gain ?? 1, 0, 1) * e.sila, 0, 1);
         for (const id of _wiezExpandDst(e.w.dst, e.targetGas, lc)) {
           const d = dstSnap.get(id); if (!d) continue;
           let a = bank.get(id); if (!a) { a = { deltaQ: 0, valueVotes: 0, cycles: 0 }; bank.set(id, a); }
           if (e.w.mode === 'cycle') {
-            if (srcN > (e.w.prog ?? 0.35) && Array.isArray(d.p.opts) && d.p.opts.length) a.cycles++;
+            const hit = e.w.ctx === 'gamepad' ? _bindingRising(e.w, srcN) : srcN > (e.w.prog ?? 0.35);
+            if (hit && Array.isArray(d.p.opts) && d.p.opts.length) a.cycles++;
           } else if (_wiezTargetableValue(d.p)) {
             // Jedna więź: base+(proposed-base)/1 = proposed (stara semantyka).
             // Wiele więzi: base+średnia(proposed-base) = średnia propozycji.
@@ -1500,6 +1813,8 @@ RPJBW1991
         }
       }
       if (any) layersDirty = true;
+      // Komendy lecą po atomowym commicie parametrów; nie rozrywają fazy snapshotu.
+      for (const w of commandQueue) _runBindingCommand(w);
     }
 
     // (racApplyToSim USUNIĘTY iter144 — martwy kod, nigdy wołany; RAC idzie przez applyBindings/BINDING_CTX.rac)
@@ -1949,6 +2264,71 @@ RPJBW1991
     let _simFpsActual = 0, _simStepsWin = 0, _simTimeWin = 0;   // realny rate kroków sim (okno 0,5s) — „czy wyrabia"
     let _simReady = false;  // true po klatce 1 — blokuje logowanie przed inicjalizacją
     let _gpuFrameCount = 0;   // zawsze rośnie — niezależny od pauzy i simFps
+
+    // iter274: Chromium zatrzymuje requestAnimationFrame dla ukrytej/zasłoniętej karty.
+    // OBS nadal potrzebuje żywego obrazu, więc Worker pełni rolę zapasowego zegara.
+    // Na aktywnym oknie jedynym driverem pozostaje requestAnimationFrame.
+    let _rafPending = false;
+    let _frameRunning = false;
+    let _lastFrameWall = performance.now();
+    let _lastRafWall = performance.now();
+    let _backgroundFrameWorker = null;
+
+    function _scheduleAnimationFrame() {
+      // Hook diagnostyczny: ustaw data-tpx-suspend-raf="1", aby sprawdzić sam Worker.
+      if (document.documentElement.dataset.tpxSuspendRaf === '1') return;
+      if (_rafPending) return;
+      _rafPending = true;
+      requestAnimationFrame(t => {
+        _rafPending = false;
+        _lastRafWall = performance.now();
+        frame(t);
+      });
+    }
+
+    function _installBackgroundFramePump() {
+      if (_backgroundFrameWorker) return;
+      const tick = () => {
+        const now = performance.now();
+        // 100 ms daje pierwszeństwo rAF i uruchamia fallback dopiero po jego realnym zastoju.
+        if (!_frameRunning && now - _lastRafWall > 100) frame(now);
+      };
+      try {
+        const workerCode = 'setInterval(() => postMessage(0), 1000 / 60)';
+        const workerUrl = URL.createObjectURL(new Blob([workerCode], { type: 'text/javascript' }));
+        _backgroundFrameWorker = new Worker(workerUrl);
+        URL.revokeObjectURL(workerUrl);
+        _backgroundFrameWorker.onmessage = tick;
+        _backgroundFrameWorker.onerror = err => console.warn('[iter274] background frame worker', err);
+      } catch (err) {
+        console.warn('[iter274] Worker niedostępny, fallback do timera głównego wątku', err);
+        setInterval(tick, 1000 / 60);
+      }
+    }
+
+    // Lekki punkt diagnostyczny dla OBS/testów; nie zmienia stanu symulacji.
+    window.__tpxIter274Diagnostics = () => ({
+      visibility: document.visibilityState,
+      gpuFrames: _gpuFrameCount,
+      fps: debugStats.fps,
+      lastFrameWall: _lastFrameWall,
+      lastRafWall: _lastRafWall,
+      workerActive: !!_backgroundFrameWorker
+    });
+    const _iter274WorkerTestMs = Math.max(0, Number(new URLSearchParams(location.search).get('tpxWorkerTestMs')) || 0);
+    if (_iter274WorkerTestMs) {
+      setTimeout(() => {
+        const diag = document.documentElement.dataset;
+        const start = _gpuFrameCount;
+        diag.tpxSuspendRaf = '1';
+        diag.tpxWorkerTest = 'running';
+        setTimeout(() => {
+          diag.tpxWorkerFrames = String(_gpuFrameCount - start);
+          diag.tpxWorkerTest = 'done';
+          delete diag.tpxSuspendRaf;
+        }, _iter274WorkerTestMs);
+      }, 1500);
+    }
     let _simAccum = 0;        // akumulator dt dla simFps throttle
     let _stepCapPerFrame = 32; // iter240: max kroków sim/klatkę (anty-spirala/anty-freeze). Domyślnie 32
     // = tryb produkcyjny. SWEEP podnosi go per runda (bezpieczny sufit), by
@@ -7647,6 +8027,131 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
       return t;
     }
 
+    // ── iter275: modalny selektor celu Więzi ────────────────────────────
+    const _btm = {
+      root: document.getElementById('bindingTargetModal'),
+      source: document.getElementById('btmSource'),
+      search: document.getElementById('btmSearch'),
+      type: document.getElementById('btmType'),
+      scope: document.getElementById('btmScope'),
+      list: document.getElementById('btmList'),
+      foot: document.getElementById('btmFoot'),
+      wiez: null, opts: null, entries: []
+    };
+    function _foldText(v) { return String(v || '').toLocaleLowerCase('pl').normalize('NFD').replace(/[\u0300-\u036f]/g, ''); }
+    function _bindingParamKind(reg) {
+      if (!reg) return 'number';
+      if (reg.unit === 'bias') return 'bias';
+      if (reg.unit === 'switch' || reg.type === 'boolean') return 'switch';
+      if (reg.type === 'list') {
+        const o = (reg.opts || []).map(x => _foldText(x));
+        if (o.length === 2 && (o.includes('on') || o.includes('tak') || o.includes('nie') || o.includes('off') || o.includes('✓') || o.includes('—'))) return 'switch';
+        return 'list';
+      }
+      return 'number';
+    }
+    function _bindingKindLabel(kind, reg) {
+      if (kind === 'bias') return 'bias − / +';
+      if (kind === 'switch') return 'boolean';
+      if (kind === 'list') return 'lista · ' + ((reg?.opts || []).length || '?');
+      if (kind === 'action') return 'akcja';
+      return reg?.unit || 'liczba';
+    }
+    function _bindingCompatible(sourceKind, targetKind) {
+      if (targetKind === 'action') return sourceKind === 'button' || sourceKind === 'trigger';
+      if (sourceKind === 'button') return targetKind === 'switch' || targetKind === 'list';
+      if (sourceKind === 'axis' || sourceKind === 'sensor') return targetKind === 'bias' || targetKind === 'number';
+      if (sourceKind === 'trigger' || sourceKind === 'pad') return targetKind === 'number' || targetKind === 'switch';
+      return true;
+    }
+    function _bindingTargetEntries(wiez, opts) {
+      const entries = [];
+      const sourceKind = REG.params[wiez.src]?.sourceKind || GAMEPAD_SOURCE_META.get(wiez.src)?.kind || 'signal';
+      entries.push({ id: 'akcja.losuj.gazy', name: 'LOSUJ GAZY', path: 'Akcje · wszystkie aktywne Gazy', kind: 'action', command: 'LOSUJ GAZY', compatible: _bindingCompatible(sourceKind, 'action') });
+      for (let gi = 0; gi < simState.layerCount; gi++) entries.push({ id: 'akcja.losuj.gaz.' + gi, name: 'LOSUJ GAZ ' + gi, path: 'Akcje · Gaz ' + gi, kind: 'action', command: 'LOSUJ GAZ ' + gi, compatible: _bindingCompatible(sourceKind, 'action') });
+      const wildcardSeen = new Set();
+      for (const [id, reg] of Object.entries(REG.params)) {
+        if (typeof reg.get !== 'function' || typeof reg.set !== 'function') continue;
+        if (reg.sourceKind || id.startsWith('audio.feature.') || id.startsWith('audio.mic.') || id.startsWith('amanda.')) continue;
+        const gasSlot = id.match(/^gaz(\d+)\./); if (gasSlot && +gasSlot[1] >= simState.layerCount) continue;
+        const goalSlot = id.match(/^cel(\d+)\./); if (goalSlot && +goalSlot[1] >= (simState.goals?.length || 0)) continue;
+        const ruleSlot = id.match(/^regula(\d+)\./); if (ruleSlot && +ruleSlot[1] >= (simState.ruleCount || 0)) continue;
+        if (opts?.filterOut && !opts.filterOut(id, reg)) continue;
+        const kind = _bindingParamKind(reg);
+        const add = (entryId, scope) => {
+          const displayId = entryId.startsWith('gaz*.') ? 'gaz0.' + entryId.slice(5) : entryId;
+          const rr = REG.params[displayId] || reg;
+          const range = rr.type === 'list' && Array.isArray(rr.opts) ? { mn: 0, mx: Math.max(0, rr.opts.length - 1) } : _paramRange(rr);
+          const path = entryId.startsWith('gaz*.') ? 'Gazy · wszystkie · ' + entryId.slice(5) : entryId.split('.').join(' · ');
+          entries.push({ id: entryId, name: _prettyParamName(entryId), path, kind, reg: rr, range, scope, compatible: _bindingCompatible(sourceKind, kind) });
+        };
+        if (id.startsWith('gaz0.')) {
+          const wildcard = 'gaz*.' + id.slice(5);
+          if (!wildcardSeen.has(wildcard)) { wildcardSeen.add(wildcard); add(wildcard, 'wildcard'); }
+        }
+        add(id, id.startsWith('gaz') ? 'concrete' : 'global');
+      }
+      return entries;
+    }
+    function _renderBindingTargetModal() {
+      if (!_btm.wiez) return;
+      const q = _foldText(_btm.search.value);
+      const type = _btm.type.value, scope = _btm.scope.value;
+      const rows = _btm.entries.filter(e => {
+        if (type === 'compatible' && !e.compatible) return false;
+        if (type !== 'all' && type !== 'compatible' && e.kind !== type) return false;
+        if (scope === 'wildcard' && e.scope !== 'wildcard' && e.kind !== 'action') return false;
+        if (scope === 'concrete' && e.scope === 'wildcard') return false;
+        return !q || _foldText(e.name + ' ' + e.path + ' ' + e.id + ' ' + _bindingKindLabel(e.kind, e.reg)).includes(q);
+      }).slice(0, 700);
+      _btm.list.replaceChildren();
+      for (const e of rows) {
+        const b = document.createElement('button'); b.type = 'button'; b.className = 'btm-row';
+        if (_btm.wiez.dst === e.id || (_btm.wiez.mode === 'command' && _btm.wiez.command === e.command)) b.classList.add('is-current');
+        const range = e.range && Number.isFinite(e.range.mn) && Number.isFinite(e.range.mx) ? `${e.range.mn}…${e.range.mx}` : '';
+        b.innerHTML = `<span class="btm-name"></span><span class="btm-path"></span><span class="btm-meta"><span class="btm-badge ${e.compatible ? 'good' : ''}"></span>${range ? '<span class="btm-badge btm-range"></span>' : ''}</span>`;
+        b.querySelector('.btm-name').textContent = e.name;
+        b.querySelector('.btm-path').textContent = e.path;
+        const badge = b.querySelector('.btm-badge'); badge.textContent = _bindingKindLabel(e.kind, e.reg); if (e.kind === 'action') badge.classList.add('action');
+        const rangeEl = b.querySelector('.btm-range'); if (rangeEl) rangeEl.textContent = range;
+        b.onclick = () => {
+          const w = _btm.wiez;
+          if (e.kind === 'action') {
+            w.dst = e.id; w.mode = 'command'; w.command = e.command; w.on = true;
+            const sp = REG.params[w.src]; w._pressed = sp ? _paramNorm(sp) > (w.prog ?? 0.55) : false;
+          }
+          else {
+            w.dst = e.id; w.command = undefined;
+            const srcKind = REG.params[w.src]?.sourceKind;
+            w.mode = e.kind === 'list' ? 'cycle' : 'value';
+            if (e.kind === 'switch' && srcKind === 'button') w.mode = 'value';
+            if (e.id.startsWith('gaz*.')) w.targetGas = 6;
+          }
+          _btm.opts?.onChange?.();
+          _closeBindingTargetModal(); renderUI();
+        };
+        _btm.list.appendChild(b);
+      }
+      _btm.foot.textContent = `${rows.length} wyników · zielony typ = naturalne dopasowanie do inputu · Enter wybiera pierwszy`;
+    }
+    function _openBindingTargetModal(wiez, opts = {}) {
+      _btm.wiez = wiez; _btm.opts = opts; _btm.entries = _bindingTargetEntries(wiez, opts);
+      _btm.source.textContent = '← ' + (_prettyParamName(wiez.src) || wiez.src);
+      _btm.search.value = ''; _btm.type.value = REG.params[wiez.src]?.sourceKind ? 'compatible' : 'all'; _btm.scope.value = 'all';
+      _btm.root.classList.add('open');
+      _renderBindingTargetModal();
+      setTimeout(() => _btm.search.focus(), 0);
+    }
+    function _closeBindingTargetModal() { _btm.root.classList.remove('open'); _btm.wiez = null; _btm.opts = null; }
+    document.getElementById('btmClose').onclick = _closeBindingTargetModal;
+    _btm.root.addEventListener('mousedown', e => { if (e.target === _btm.root) _closeBindingTargetModal(); });
+    _btm.search.addEventListener('input', _renderBindingTargetModal);
+    _btm.type.addEventListener('change', _renderBindingTargetModal);
+    _btm.scope.addEventListener('change', _renderBindingTargetModal);
+    _btm.root.addEventListener('keydown', e => {
+      if (e.key === 'Escape') { e.preventDefault(); _closeBindingTargetModal(); }
+      if (e.key === 'Enter') { const first = _btm.list.querySelector('.btm-row'); if (first) { e.preventDefault(); first.click(); } }
+    });
     function _regDump() {
       return Object.entries(REG.params).map(([id, p]) => ({
         id,
@@ -9069,6 +9574,23 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
       limits: { logical: { min: 0, max: 1 }, note: 'fala operacji (0-15 / 15, sterowana ręcznie/skryptem)' },
       get: () => racState.out.operacja || 0, set: () => { }
     });
+
+    // ── Źródła routingu: kontroler ──────────────────────────────────────
+    // sourceKind jest wskazówką dla modalnego selektora zgodności, nie ograniczeniem.
+    for (const [id, meta] of GAMEPAD_SOURCE_META) {
+      const bipolar = meta.kind === 'axis' || meta.kind === 'sensor';
+      regParam({
+        id, label: meta.label, type: 'number', unit: bipolar ? 'bias' : (meta.kind === 'button' ? 'switch' : 'world'),
+        sourceKind: meta.kind,
+        limits: {
+          logical: bipolar ? { min: -1, max: 1 } : { min: 0, max: 1 },
+          technical: bipolar ? { min: -1, max: 1 } : { min: 0, max: 1 },
+          note: meta.kind === 'sensor' ? 'DualSense USB przez WebHID; wartość znormalizowana' : 'wejście kontrolera znormalizowane'
+        },
+        get: () => gamepadState.values[id] || 0,
+        set: () => { }
+      });
+    }
 
     // ── Stan maszyny B-W jako read-only params (accessible + widoczne w Maszynie/konsoli) ──
     regParam({
@@ -11313,6 +11835,21 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
         return h;
       }
 
+      // Cel Więzi otwiera pełny modal zamiast wielopoziomowego dropdownu.
+      _bindingTargetAt(wiez, opts, x, w, y) {
+        const isAction = wiez.mode === 'command';
+        const label = isAction ? (wiez.command || 'Akcja / skrypt') : _prettyParamName(wiez.dst);
+        const res = Components.dropdownButton(this.ctx, {
+          x, y, w, h: this.rowH,
+          cursorX: _stageOwns(this._ownerId) ? (Input.x - this._winX) : -9999,
+          cursorY: _stageOwns(this._ownerId) ? (Input.y - (this._winY + this._titleH)) : -9999,
+          globalX: Input.x, globalY: Input.y,
+          label: label || 'Wybierz cel…', isOpen: false,
+          palette: { text: isAction ? UI_COLORS.amanda : this.T.text, bg: this.T.noBg, hoverBg: this.T.blockHover, border: this.T.border, radius: LAYOUT.btnR }
+        });
+        if (res.click) _openBindingTargetModal(wiez, opts);
+      }
+
       // ── WIĘŹ — generyczny wiersz: [✓/✗] [IN dropdown] [OUT dropdown] [gain] ──
       // wiez = { src, dst, gain, on, mode }. filterIn/filterOut = extraFilter dla buildParamTree
       // (np. audio blokuje IN do audio.feature.*). onChange wołane po każdej zmianie.
@@ -11346,8 +11883,7 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
         const inTree = _cachedTree(opts.mode || 'active', 'in:' + (opts.filterInKey || opts.key || ''), opts.filterIn);
         this._treeDropdownAt('in#' + (opts.key || ''), wiez.src, inTree, (id) => { wiez.src = id; opts.onChange && opts.onChange(); }, cx, inW, y, '');
         cx += inW + ddGap;
-        const outTree = _cachedTree(opts.mode || 'active', 'out:' + (opts.filterOutKey || opts.key || ''), opts.filterOut);
-        this._treeDropdownAt('out#' + (opts.key || ''), wiez.dst, outTree, (id) => { wiez.dst = id; opts.onChange && opts.onChange(); }, cx, outW, y, '');
+        this._bindingTargetAt(wiez, opts, cx, outW, y);
 
         // ── DOLNY WIERSZ: sparkline źródła + gain slider ──
         this.y += rowH + 2;
@@ -15118,6 +15654,19 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
       }));
 
       winManager.add(new FloatWin({
+        id: 'controller',
+        x: LEFT_X,
+        y: WINDOW_Y + 130,
+        title: 'Kontroler / DualSense',
+        icon: ICONS.sterowanie,
+        color: UI_COLORS.maszyna,
+        content: drawGamepadPanel,
+        visible: false,
+        collapsed: false,
+        maxH: 620
+      }));
+
+      winManager.add(new FloatWin({
         id: 'rac',
         x: LEFT_X,
         y: WINDOW_Y + 140,
@@ -15354,6 +15903,7 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
       const tgOf = (w) => w.ctx === 'audio' ? audioState.targetGas
         : w.ctx === 'mic' ? micState.targetGas
           : w.ctx === 'rac' ? racState.targetGas
+            : w.ctx === 'gamepad' ? (w.targetGas ?? 6)
             : (w.targetGas ?? 6);
       return (typeof bindings !== 'undefined' ? bindings : []).map(w => ({ w, src: (w.ctx || '?'), tg: tgOf(w) }));
     }
@@ -15378,14 +15928,16 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
       if (ctx === 'audio') return { filterIn: (id) => id.startsWith('audio.feature.'), filterInKey: 'audsrc', filterOut: (id, reg) => !id.startsWith('audio.feature.') && numOut(id, reg), filterOutKey: 'audval' };
       if (ctx === 'mic') return { filterIn: (id) => id.startsWith('audio.mic.'), filterInKey: 'micsrc', filterOut: (id, reg) => !id.startsWith('audio.mic.') && !id.startsWith('audio.feature.') && numOut(id, reg), filterOutKey: 'micval' };
       if (ctx === 'rac') return { filterIn: (id) => id.startsWith('amanda.'), filterInKey: 'racsrc', filterOut: (id, reg) => !id.startsWith('amanda.') && numOut(id, reg), filterOutKey: 'racval' };
+      if (ctx === 'gamepad') return { filterIn: (id) => id.startsWith('controller.'), filterInKey: 'padsrc', filterOut: (id, reg) => !id.startsWith('controller.') && reg.type !== 'string' && reg.unit !== 'tozsamosc.kolor' && !/\.kolor$/.test(id), filterOutKey: 'padout' };
       return { filterIn: (id) => id.startsWith('audio.feature.') || id.startsWith('audio.mic.') || id.startsWith('amanda.'), filterInKey: 'gensrc', filterOut: numOut, filterOutKey: 'genval' };
     }
 
     // ── iter013 (etap B.2b): dynamiczne więzi — twórz/usuń. Apply-order = najnowsza wygrywa per param.
     function removeBinding(w) {
-      for (const arr of [bindings, audioState.wiezi, micState.wiezi, racState.wiezi]) {
+      for (const arr of [bindings, audioState.wiezi, micState.wiezi, racState.wiezi, gamepadState.wiezi]) {
         const i = arr.indexOf(w); if (i >= 0) arr.splice(i, 1);
       }
+      saveGamepadBindings();
     }
     function createGeneralBinding(dst) {
       // Wolnostojąca więź: kontekst general, własne params. on:false → konfiguruj, potem włącz.
@@ -15741,6 +16293,76 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
       }
     }
 
+    function drawGamepadPanel(ui) {
+      if (ui.section('pad.polaczenie', 'Połączenie', UI_COLORS.maszyna)) {
+        ui.display('Stan', gamepadState.connected ? '● połączony' : '○ oczekiwanie na input', gamepadState.connected ? UI_COLORS.positive : UI_COLORS.dim);
+        ui.display('Urządzenie', gamepadState.id ? gamepadState.id.substring(0, 30) : 'USB / Gamepad API');
+        ui.display('Mapowanie', gamepadState.mapping || '—');
+        const act = ui.buttonGroup([
+          { label: gamepadState.hidConnected ? 'HID aktywne' : 'Sensory USB' },
+          { label: 'Zeruj gyro', disabled: !gamepadState.hidConnected }
+        ]);
+        if (act === 0 && !gamepadState.hidConnected) gamepadConnectHid();
+        if (act === 1 && gamepadState.hidConnected) gamepadCalibrateGyro();
+        if (gamepadState.hidError) ui.display('WebHID', gamepadState.hidError.substring(0, 42), UI_COLORS.negative);
+        else ui.display('Gyro / touchpad', gamepadState.hidConnected ? 'pełny raport DualSense USB' : 'opcjonalne · Chrome/Edge');
+      }
+
+      if (ui.section('pad.live', 'Wejścia na żywo', UI_COLORS.maszyna)) {
+        ui.bar('Lewy X', (gamepadState.values['controller.axis.leftX'] || 0) * .5 + .5, 0, 1, UI_COLORS.maszyna);
+        ui.bar('Lewy Y', (gamepadState.values['controller.axis.leftY'] || 0) * .5 + .5, 0, 1, UI_COLORS.maszyna);
+        ui.bar('Prawy X', (gamepadState.values['controller.axis.rightX'] || 0) * .5 + .5, 0, 1, UI_COLORS.camera);
+        ui.bar('Prawy Y', (gamepadState.values['controller.axis.rightY'] || 0) * .5 + .5, 0, 1, UI_COLORS.camera);
+        ui.bar('L2', gamepadState.values['controller.button.l2'] || 0, 0, 1, UI_COLORS.amanda);
+        ui.bar('R2', gamepadState.values['controller.button.r2'] || 0, 0, 1, UI_COLORS.amanda);
+        if (gamepadState.hidConnected) {
+          ui.bar('Gyro X', (gamepadState.values['controller.sensor.gyroX'] || 0) * .5 + .5, 0, 1, UI_COLORS.positive);
+          ui.bar('Touch X', gamepadState.values['controller.sensor.touchX'] || 0, 0, 1, UI_COLORS.positive);
+          ui.bar('Touch Y', gamepadState.values['controller.sensor.touchY'] || 0, 0, 1, UI_COLORS.positive);
+        }
+        ui.display('Ostatni input', gamepadState.lastInput);
+      }
+
+      if (ui.section('pad.mapowanie', 'Mapowanie do Więzi', UI_COLORS.maszyna)) {
+        const add = ui.buttonGroup([
+          { label: gamepadState.learn === 'binding' ? 'Porusz / naciśnij…' : '+ Więź' },
+          { label: gamepadState.learn === 'command' ? 'Naciśnij…' : '+ Linia skryptu' }
+        ]);
+        if (add === 0) gamepadStartLearn('binding');
+        if (add === 1) gamepadStartLearn('command');
+        const onlyPad = id => id.startsWith('controller.');
+        const padOut = (id, reg) => {
+          if (id.startsWith('controller.') || id.startsWith('audio.feature.') || id.startsWith('audio.mic.') || id.startsWith('amanda.')) return false;
+          return reg.type !== 'string' && reg.unit !== 'tozsamosc.kolor' && !/\.kolor$/.test(id);
+        };
+        if (!gamepadState.wiezi.length) ui.label('  Brak mapowań · wybierz + Więź i rusz kontrolką');
+        for (let wi = 0; wi < gamepadState.wiezi.length; wi++) {
+          const w = gamepadState.wiezi[wi];
+          ui.wiezRow(w, {
+            key: 'pad' + wi, mode: 'active',
+            filterIn: onlyPad, filterInKey: 'padsrc',
+            filterOut: padOut, filterOutKey: 'padout',
+            onChange: saveGamepadBindings
+          });
+          const actions = [{ label: '× usuń', danger: true }];
+          if (w.mode === 'command') actions.push({ label: 'edytuj skrypt' });
+          const a = ui.buttonGroup(actions);
+          if (a === 0) { removeBinding(w); break; }
+          if (a === 1) {
+            const line = prompt('Linia terminala:', w.command || 'LOSUJ GAZY');
+            if (line && line.trim()) { w.command = line.trim(); saveGamepadBindings(); }
+          }
+        }
+      }
+
+      if (ui.section('pad.info', 'Logika', UI_COLORS.maszyna)) {
+        ui.display('Przyciski', 'boolean / lista / akcja');
+        ui.display('Triggery', 'wartość 0…1');
+        ui.display('Stick / gyro', 'bias −1…+1');
+        ui.display('Skrypt', 'zbocze przycisku → termExecute');
+      }
+    }
+
 
     // TERMINAL ŚN1E — skryptowanie przez komendy
     // ══════════════════════════════════════════════════════════════════════
@@ -16007,7 +16629,7 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
         // MAPA <widok> = przełącznik widoku (iter216/222: widok ≠ partytura) — też poza Biblią;
         // dwutokenowe aliasy paramów (MAPA SRODEK / MAPA PRESET) NIE łapią się w ten wzorzec.
         if (!/^(\?|EKSPORT|EXPORT|SAVE|DUMP|CZYŚĆ|CZYSC|CLEAR|BENCH|DETERMINUJ|DETERMINE|SWEEP|MAP\b|MAPA\s*(ŚWIAT|SWIAT|PĘD|PED|MASA|GŁOS|GLOS|$))/.test(norm)) {
-          const entry = _logBibliaEvent({ raw: norm, source: 'KONSOLA' });
+          const entry = _logBibliaEvent({ raw: norm, source: _termCurrentSource || 'KONSOLA' });
           // Konsola pokazuje komendę w formacie biblii — przekaż adres+segmenty do wpisu cmd.
           if (entry) {
             for (let i = termState.history.length - 1; i >= 0; i--) {
@@ -16403,9 +17025,14 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
       if (verb === 'action') {
         const t = tokens[0];
         if (t === 'LOSUJ' || t === 'RANDOMIZE') {
+          // iter275: jawna forma zbiorcza dla Więzi/przycisków. Bare LOSUJ zachowuje stare znaczenie.
+          if (tokens[1] === 'GAZY' || tokens[1] === 'GASES') {
+            randomizeEmitters();
+            termPush(`✓ Losuj Gazy (${simState.layerCount}) — SEED #${sessionSeedHex()} · klatka ${_frameCount}`, 'ok');
+            _logSeedEvent(`LOSUJ GAZY klatka ${_frameCount}`);
           // iter232: LOSUJ GAZ n = losuj JEDEN gaz (domyka determinizm kostki z Listy gazów i PPM „L").
           // Replay-safe: wpis Biblii niesie klatkę, a RNG losowań seeduje się z SESSION_SEED^klatka(^gaz).
-          if (tokens[1] === 'GAZ' || tokens[1] === 'GAS') {
+          } else if (tokens[1] === 'GAZ' || tokens[1] === 'GAS') {
             const gi = clamp(parseInt(tokens[2], 10) || 0, 0, simState.layerCount - 1);
             randomizeGas(gi);
             termPush(`✓ Losuj gaz ${gi} — klatka ${_frameCount}`, 'ok');
@@ -17753,6 +18380,7 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
         { id: 'sim', icon: ICONS.symulator },      // Środowisko
         { id: 'export', icon: ICONS.zapisz },         // Eksporty
         { id: 'audio', icon: ICONS.icoAudio },       // Audio
+        { id: 'controller', label: 'PS' },             // DualSense / dowolny standardowy gamepad
         // iter234 (Rafał): brakujące ikony = litery/glify (czasteczka grała 5 ról; ikony rysuje Rafał)
         { id: 'goals', label: '◎' },                  // Cele — glif celownika
         { id: 'rules', label: 'IF' },                 // Reguły — „IF" (było R → kolizja z Restart, iter235)
@@ -19243,7 +19871,8 @@ fn fsMapy(in:MVOut) -> @location(0) vec4f {
       // flush deferred UI actions (called outside drawCanvasUI to avoid re-entrancy)
       if (_uiPending.rebuild) { _uiPending.rebuild = false; rebuild(); }
       if (_uiPending.randomize) { _uiPending.randomize = false; randomizeEmitters(); }
-      requestAnimationFrame(frame);
+      _installBackgroundFramePump();
+      _scheduleAnimationFrame();
     }
 
     function rebuild() {
@@ -19776,8 +20405,18 @@ fn fsMapy(in:MVOut) -> @location(0) vec4f {
     // ══ koniec BENCH/GOLDEN/SWEEP (ad hoc) ════════════════════════════════════════
 
     function frame(t) {
+      if (_frameRunning) return;
+      _frameRunning = true;
+      _lastFrameWall = performance.now();
+      try {
       // ── GPU frame counter — zawsze rośnie, nie zależy od pauzy ───────────
       _gpuFrameCount++;
+      if ((_gpuFrameCount & 15) === 0) {
+        const diag = document.documentElement.dataset;
+        diag.tpxGpuFrames = String(_gpuFrameCount);
+        diag.tpxVisibility = document.visibilityState;
+        diag.tpxWorkerActive = _backgroundFrameWorker ? '1' : '0';
+      }
       // iter237 (bug FPS): dtRaw = REALNY czas klatki (do POMIARU), dt = ścięty do 50ms (do akumulatora
       // simu, anty-spirala). Wcześniej WSZYSCY czytali dt ścięte → fps nie schodził poniżej 20 (sufit
       // 0.05s = podłoga 20fps). Przy 3 realnych fps dtRaw=0.33s pokazuje prawdę; sim dalej dostaje 0.05.
@@ -19975,13 +20614,14 @@ fn fsMapy(in:MVOut) -> @location(0) vec4f {
 
       if (!_golden && simState.amandaMode) updateDnaDots();
       if (!_golden) inputTick();
+      if (!_golden) { gamepadTick(); gamepadCommandTick(); }
       renderOverlay();
       if (!_golden) audioRuntimeTick();
       if (!_golden) micRuntimeTick();
       // Pauza zamraża maszynę; krok (.) rusza całość raz. Flaga złapana wyżej, zanim _stepOnce się skonsumował.
       if (!_golden && simState._stepFrameActive) {
         racTick(dt * 1000);   // bije maszynę B-W (produkuje fale amanda.*)
-        applyBindings();      // jeden driver: audio/mic/rac/general przez BINDING_CTX (zastępuje 3 sterowniki)
+        applyBindings();      // jeden driver: audio/mic/rac/gamepad/general przez BINDING_CTX
       }
       // Uruchom playback po jednej klatce od rebuild (GPU ready)
       if (!_golden && simSteps > 0) {
@@ -20000,7 +20640,10 @@ fn fsMapy(in:MVOut) -> @location(0) vec4f {
       if (!_golden && _uiPending.randomize) { _uiPending.randomize = false; randomizeEmitters(); }
       // GOLDEN readback PO bloku compute (kopia ląduje w kolejce ZA krokiem = stan po-N-krokach)
       if (_golden && _golden.phase === 'readpending') { _golden.phase = 'reading'; goldenReadback(); }
-      requestAnimationFrame(frame);
+      } finally {
+        _frameRunning = false;
+        _scheduleAnimationFrame();
+      }
     }
 
     function updateDnaDots() {
