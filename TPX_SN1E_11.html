@@ -1431,6 +1431,10 @@ RPJBW1991
       hidConnected: false,
       hidError: '',
       gyroBias: { x: 0, y: 0, z: 0 },
+      hapticBusy: false,
+      hapticLast: '—',
+      hapticError: '',
+      hapticSeq: 0,
     };
     function saveGamepadBindings() {
       try {
@@ -1519,6 +1523,89 @@ RPJBW1991
       gamepadState.gyroBias.z += (raw['controller.sensor.gyroZ'] || 0) * 4096;
       setStatus('DualSense · gyro wyzerowane');
     }
+
+    // iter278 — cienka warstwa wyjściowa haptyki. Na razie nie jest częścią
+    // Więzi ani symulacji: jedynym konsumentem jest osobne laboratorium testowe.
+    function _activeGamepad() {
+      if (!navigator.getGamepads) return null;
+      const pads = navigator.getGamepads();
+      return (gamepadState.index != null ? pads[gamepadState.index] : null) || Array.from(pads).find(Boolean) || null;
+    }
+    function gamepadHapticCapabilities() {
+      const gp = _activeGamepad();
+      const actuator = gp?.vibrationActuator || gp?.hapticActuators?.[0] || null;
+      let effects = [];
+      try { effects = actuator?.effects ? Array.from(actuator.effects) : []; } catch (_) { effects = []; }
+      if (!effects.length && actuator?.type) effects = [actuator.type];
+      const canPlay = typeof actuator?.playEffect === 'function';
+      return {
+        gp, actuator, effects,
+        dual: canPlay && (effects.includes('dual-rumble') || (!effects.length && !!actuator)),
+        trigger: canPlay && effects.includes('trigger-rumble'),
+        reset: typeof actuator?.reset === 'function'
+      };
+    }
+    async function _gamepadHapticPlay(type, params, label) {
+      const cap = gamepadHapticCapabilities();
+      if (!cap.actuator || typeof cap.actuator.playEffect !== 'function') {
+        gamepadState.hapticError = 'Brak aktuatora haptycznego w Gamepad API';
+        gamepadState.hapticLast = label + ' · niedostępne';
+        renderUI(); return false;
+      }
+      const seq = ++gamepadState.hapticSeq;
+      gamepadState.hapticBusy = true;
+      gamepadState.hapticError = '';
+      gamepadState.hapticLast = label + ' · trwa';
+      renderUI();
+      try {
+        const result = await cap.actuator.playEffect(type, { startDelay: 0, ...params });
+        if (seq === gamepadState.hapticSeq) gamepadState.hapticLast = label + ' · ' + (result || 'OK');
+        return true;
+      } catch (e) {
+        if (seq === gamepadState.hapticSeq) {
+          gamepadState.hapticError = e?.message || String(e);
+          gamepadState.hapticLast = label + ' · błąd';
+        }
+        return false;
+      } finally {
+        if (seq === gamepadState.hapticSeq) gamepadState.hapticBusy = false;
+        renderUI();
+      }
+    }
+    function gamepadHapticPulse(low = 1, high = 1, duration = 360, label = 'Impuls') {
+      return _gamepadHapticPlay('dual-rumble', {
+        duration: clamp(duration, 1, 5000),
+        strongMagnitude: clamp(low, 0, 1),
+        weakMagnitude: clamp(high, 0, 1)
+      }, label);
+    }
+    function gamepadHapticTrigger(left = 0, right = 0, duration = 360, label = 'Triggery') {
+      return _gamepadHapticPlay('trigger-rumble', {
+        duration: clamp(duration, 1, 5000),
+        strongMagnitude: 0, weakMagnitude: 0,
+        leftTrigger: clamp(left, 0, 1), rightTrigger: clamp(right, 0, 1)
+      }, label);
+    }
+    async function gamepadHapticStop() {
+      const cap = gamepadHapticCapabilities();
+      const seq = ++gamepadState.hapticSeq;
+      gamepadState.hapticBusy = false;
+      gamepadState.hapticError = '';
+      if (!cap.actuator) { gamepadState.hapticLast = 'Stop · brak aktuatora'; renderUI(); return false; }
+      try {
+        if (cap.reset) await cap.actuator.reset();
+        else {
+          if (cap.dual) await cap.actuator.playEffect('dual-rumble', { startDelay: 0, duration: 1, strongMagnitude: 0, weakMagnitude: 0 });
+          if (cap.trigger) await cap.actuator.playEffect('trigger-rumble', { startDelay: 0, duration: 1, strongMagnitude: 0, weakMagnitude: 0, leftTrigger: 0, rightTrigger: 0 });
+        }
+        if (seq === gamepadState.hapticSeq) gamepadState.hapticLast = 'Stop · OK';
+        return true;
+      } catch (e) {
+        if (seq === gamepadState.hapticSeq) { gamepadState.hapticError = e?.message || String(e); gamepadState.hapticLast = 'Stop · błąd'; }
+        return false;
+      } finally { renderUI(); }
+    }
+    window.gamepadHapticPulse = gamepadHapticPulse;
 
     // iter277 — pełny katalog fizycznych wejść. Istniejące mapowania użytkownika
     // mają pierwszeństwo; dokładamy wyłącznie brakujące źródła. Propozycje są OFF,
@@ -15450,6 +15537,19 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
       }));
 
       winManager.add(new FloatWin({
+        id: 'haptics',
+        x: LEFT_X + LAYOUT.winW + 16,
+        y: WINDOW_Y + 130,
+        title: 'Test haptyki',
+        icon: ICONS.sterowanie,
+        color: UI_COLORS.maszyna,
+        content: drawHapticsLabPanel,
+        visible: false,
+        collapsed: false,
+        maxH: 520
+      }));
+
+      winManager.add(new FloatWin({
         id: 'rac',
         x: LEFT_X,
         y: WINDOW_Y + 140,
@@ -16088,6 +16188,7 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
         ]);
         if (act === 0 && !gamepadState.hidConnected) gamepadConnectHid();
         if (act === 1 && gamepadState.hidConnected) gamepadCalibrateGyro();
+        if (ui.buttonGroup([{ label: 'Otwórz test haptyki' }]) === 0) _anchorWin('haptics');
         if (gamepadState.hidError) ui.display('WebHID', gamepadState.hidError.substring(0, 42), UI_COLORS.negative);
       }
 
@@ -16118,6 +16219,51 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
             }
           }
         }
+      }
+    }
+
+    function drawHapticsLabPanel(ui) {
+      const cap = gamepadHapticCapabilities();
+      const effectLabel = cap.effects.length ? cap.effects.join(' · ') : 'nie zgłoszono';
+
+      if (ui.section('haptic.api', 'Gamepad API', UI_COLORS.maszyna)) {
+        ui.display('Aktuator', cap.actuator ? '● dostępny' : '○ niedostępny', cap.actuator ? UI_COLORS.positive : UI_COLORS.dim);
+        ui.display('Efekty', effectLabel.substring(0, 42));
+        ui.display('Ostatni test', gamepadState.hapticLast.substring(0, 42), gamepadState.hapticError ? UI_COLORS.negative : UI_COLORS.text);
+        if (gamepadState.hapticError) ui.display('Błąd', gamepadState.hapticError.substring(0, 42), UI_COLORS.negative);
+        ui.note('Izolowany tester. Nic tutaj nie tworzy Więzi i nie reaguje na symulację.');
+      }
+
+      if (ui.section('haptic.dual', 'Dual-rumble', UI_COLORS.maszyna)) {
+        let act = ui.buttonGroup([
+          { label: 'Niska częstotliwość', disabled: !cap.dual || gamepadState.hapticBusy },
+          { label: 'Wysoka częstotliwość', disabled: !cap.dual || gamepadState.hapticBusy }
+        ]);
+        if (act === 0) gamepadHapticPulse(1, 0, 420, 'Niska częstotliwość');
+        if (act === 1) gamepadHapticPulse(0, 1, 420, 'Wysoka częstotliwość');
+        act = ui.buttonGroup([
+          { label: 'Obie częstotliwości', disabled: !cap.dual || gamepadState.hapticBusy },
+          { label: 'Stop', disabled: !cap.actuator }
+        ]);
+        if (act === 0) gamepadHapticPulse(1, 1, 420, 'Obie częstotliwości');
+        if (act === 1) gamepadHapticStop();
+        if (!cap.dual) ui.note('Przeglądarka nie zgłasza efektu dual-rumble.', { accent: UI_COLORS.dim });
+      }
+
+      if (ui.section('haptic.trigger', 'Trigger-rumble', UI_COLORS.maszyna)) {
+        let act = ui.buttonGroup([
+          { label: 'Lewy trigger', disabled: !cap.trigger || gamepadState.hapticBusy },
+          { label: 'Prawy trigger', disabled: !cap.trigger || gamepadState.hapticBusy }
+        ]);
+        if (act === 0) gamepadHapticTrigger(1, 0, 420, 'Lewy trigger');
+        if (act === 1) gamepadHapticTrigger(0, 1, 420, 'Prawy trigger');
+        act = ui.buttonGroup([
+          { label: 'Oba triggery', disabled: !cap.trigger || gamepadState.hapticBusy },
+          { label: 'Stop', disabled: !cap.actuator }
+        ]);
+        if (act === 0) gamepadHapticTrigger(1, 1, 420, 'Oba triggery');
+        if (act === 1) gamepadHapticStop();
+        if (!cap.trigger) ui.note('Trigger-rumble pozostaje widoczny, ale jest wyłączony, dopóki aktuator nie zgłosi tego efektu. To nie jest jeszcze tryb adaptacyjnego oporu L2/R2.', { accent: UI_COLORS.dim });
       }
     }
 
