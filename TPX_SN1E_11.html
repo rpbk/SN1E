@@ -10995,6 +10995,34 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
       _contextMenu.open(items, x, y);
     }
 
+    // iter282: presentation-only visibility profile. Missing keys always mean ON.
+    const EZ = {
+      editing: false, off: new Set(),
+      enabled(key) { return !this.off.has(key); },
+      shown(key) { return this.editing || this.enabled(key); },
+      toggle(key) { this.off.has(key) ? this.off.delete(key) : this.off.add(key); },
+      save() { return { version: 1, off: [...this.off].sort() }; },
+      restore(data) { this.off = new Set(data?.version === 1 && Array.isArray(data.off) ? data.off.filter(k => typeof k === 'string') : []); this.editing = false; },
+      menu(id) { return this.shown('menu:' + id); },
+      rowKey(owner, id) { return 'row:' + owner + ':' + String(id).replace(/^gaz\d+\./, 'gaz*.').replace(/^g\d+\./, 'g*.'); },
+      edit() {
+        this.editing = !this.editing;
+        for (const w of winManager._wins) { w._ui.dropdown = null; w._ui.activeId = null; w._ui.scrollY = w._ui.targetScrollY = 0; }
+        _focusId = null;
+        if (!this.editing && !this.enabled('menu:quake') && quakeConsole?.style.display === 'flex') qcToggle();
+      },
+      checkbox(ui, key, x, y, ink = ui.T.text) {
+        if (!this.editing || ui._dryRun) return;
+        const ctx = ui.ctx;
+        _recWidget(ctx, x, y, 18, 22, 'ez:' + key);
+        if (ui.isHov(x, y, 18, 22) && !ui.dropdown && Input.click) this.toggle(key);
+        ctx.save(); ctx.lineWidth = 1; ctx.strokeStyle = ink;
+        ctx.strokeRect(x + 2.5, y + 5.5, 11, 11);
+        if (this.enabled(key)) { ctx.strokeStyle = ink; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x+4,y+11); ctx.lineTo(x+7,y+14); ctx.lineTo(x+12,y+8); ctx.stroke(); }
+        ctx.restore();
+      }
+    };
+
     class LabUI {
 
       constructor(ctx, xOff = 0) {
@@ -11056,6 +11084,7 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
       set wCtrl(v) { /* ignorowane — wartość derywowana */ }
 
       beginFrame() {
+        this._ezSection = ''; this._ezOrdinals = Object.create(null);
         const lx = Input.x - this._winX;
         const ly = Input.y - (this._winY + this._titleH);
         const paddingBottom = this._titleH > 0 ? 8 : 0;
@@ -11214,13 +11243,17 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
       }
 
       section(id, label, color) {
+        this._ezSection = id;
+        const ezKey = 'group:' + this._ownerId + ':' + id;
+        if (!EZ.shown(ezKey)) return false;
+        EZ.checkbox(this, ezKey, 4, this.y);
         const col = color || this.T.acc;
-        const isOpen = this.sectionOpen[id] !== false;
+        const isOpen = EZ.editing || this.sectionOpen[id] !== false;
         const h = 24;
         const lx = _stageOwns(this._ownerId) ? (Input.x - this._winX) : -9999;   // Bud 3 (iter203): okluzja przez Stage (było _isTopmost)
         const ly = _stageOwns(this._ownerId) ? (Input.y - this._winY - this._titleH) : -9999;
         const res = Components.sectionHeader(this.ctx, {
-          x: 0, y: this.y, w: this.W, h,
+          x: EZ.editing ? 22 : 0, y: this.y, w: this.W - (EZ.editing ? 22 : 0), h,
           cursorX: lx, cursorY: ly,
           globalX: Input.x, globalY: Input.y,
           label: tx(label),
@@ -11235,7 +11268,7 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
             iconClosed: ICONS.chRight,
           }
         });
-        if (res.click && !this.dropdown) {
+        if (res.click && !this.dropdown && !EZ.editing) {
           this.sectionOpen[id] = !isOpen;
         }
         this.y += h + 4;
@@ -11375,10 +11408,18 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
       list(rows, opts) {
         opts = opts || {};
         const sel = opts.selected, ctx = this.ctx;
-        const w = this.W - this.p * 2, rh = opts.rowH || 24, iconSz = 18, iconGap = 2;
+        this._ezOrdinals ||= Object.create(null);
+        const scope = (this._ezSection || '') + ':list';
+        const ordinal = this._ezOrdinals[scope] || 0; this._ezOrdinals[scope] = ordinal + 1;
+        const baseP = this.p;
+        const w = this.W - this.p * 2 - (EZ.editing ? 20 : 0), rh = opts.rowH || 24, iconSz = 18, iconGap = 2;
         const res = { sel: null, act: null };
         for (let i = 0; i < rows.length; i++) {
           const r = rows[i], ry = this.y, active = i === sel;
+          const key = 'item:' + this._ownerId + ':' + scope + ':' + ordinal + ':' + (r.id ?? i);
+          if (!EZ.shown(key)) continue;
+          EZ.checkbox(this, key, baseP, ry);
+          this.p = baseP + (EZ.editing ? 20 : 0);
           const rowHov = this.isHov(this.p, ry, w, rh - 2);
           ctx.fillStyle = active ? 'rgba(127,127,127,0.18)' : (rowHov ? UI_COLORS.blockHover : 'transparent');
           ctx.beginPath(); ctx.roundRect(this.p, ry, w, rh - 2, 4); ctx.fill();
@@ -11425,6 +11466,7 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
           this.y += rh;
         }
         this.y += 4;
+        this.p = baseP;
         return res;
       }
 
@@ -11575,6 +11617,7 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
           else if (it.num != null) { ctx.fillStyle = fg; ctx.font = 'bold ' + Math.round(D * 0.3 * _a) + 'px ' + UI_FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(String(it.num), ccx, ccy + 0.5); ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'; }
           else if (it.label) { ctx.fillStyle = fg; ctx.font = '600 ' + Math.round(D * 0.34 * _a) + 'px ' + UI_FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(it.label, ccx, ccy); ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'; }
           ctx.restore();
+          if (it.ezKey) EZ.checkbox(this, it.ezKey, x, y);
           if (hov && Input.click && it.onTap) { it.onTap(); res.tap = i; }
           if (hov && Input.rightClick && it.onRight) { Input._rightConsumed = true; it.onRight(); }
         }
@@ -11646,6 +11689,9 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
 
       row(id, param) {
         if (!param) return;
+        const ezKey = EZ.rowKey(this._ownerId, param._pid || id);
+        if (!EZ.shown(ezKey)) return;
+        EZ.checkbox(this, ezKey, this.p, this.y);
         const { p, gap, wLabel, wVal, wCtrl, rowH } = this;
         const x2 = p + wLabel + gap;
         const x3 = x2 + wVal + gap;
@@ -11672,7 +11718,7 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
         }
         this.ctx.fillStyle = this.T.dim;
         this.ctx.font = '11px ' + UI_FONT;
-        this.ctx.fillText(tx(param.label).substring(0, 21), p + 4, this.y + 17);
+        this.ctx.fillText(tx(param.label).substring(0, EZ.editing ? 17 : 21), p + 4 + (EZ.editing ? 20 : 0), this.y + 17, wLabel - (EZ.editing ? 20 : 0));
         if (param.type === 'number') this._slider(id, param, x2, x3);
         else if (param.type === 'switch') this._switch(id, param, x2, x3);
         else if (param.type === 'list' && (param.opts || []).length === 2) this._switch(id, param, x2, x3);
@@ -13429,6 +13475,26 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
     // FloatWin — draggable, collapsible window that wraps a LabUI panel.
     // Content is defined as a callback:  fn(ui: LabUI) => void
     // ══════════════════════════════════════════════════════════════════════
+    // Auxiliary rows have structural IDs scoped to window, section and component type.
+    // The counter advances even for hidden rows; child components belong to the outer row.
+    for (const method of ['header', 'subHeader', 'label', 'note', 'exportRow', 'ruleHeader', 'codeView', 'gasTabs', 'buttonGroup', 'imgRow', 'previewsRow', 'treeDropdown', 'wiezRow', 'display', 'sparkline', 'bar', 'rangeBar', 'statRow']) {
+      const draw = LabUI.prototype[method];
+      LabUI.prototype[method] = function(...args) {
+        if (this._ezNested || this._bare) return draw.apply(this, args);
+        this._ezOrdinals ||= Object.create(null);
+        const scope = (this._ezSection || '') + ':' + method;
+        const ordinal = this._ezOrdinals[scope] || 0; this._ezOrdinals[scope] = ordinal + 1;
+        const key = 'aux:' + this._ownerId + ':' + scope + ':' + ordinal;
+        if (!EZ.shown(key)) return method === 'buttonGroup' ? -1 : method === 'list' ? { sel: null, act: null } : method === 'gasList' || method === 'gasTabs' ? args[1] : false;
+        EZ.checkbox(this, key, this.p, this.y);
+        const p = this.p, labelW = this.wLabel;
+        this._ezNested = true;
+        if (EZ.editing) { this.p += 20; this.wLabel = Math.max(20, this.wLabel - 20); }
+        try { return draw.apply(this, args); }
+        finally { this.p = p; this.wLabel = labelW; this._ezNested = false; }
+      };
+    }
+
     class FloatWin {
       constructor({ id, x, y, title, icon, color = UI_COLORS.black, w, maxH = null, collapsed = false, content, headerVisible = true, autoWidth = false, autoCenterX = false, visible = true, bare = false, z = 0 }) {
         this.id = id;
@@ -13454,6 +13520,8 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
         this._isTopmost = false;
       }
 
+      get visible() { return this._visible && (String(this.id).startsWith('__') || EZ.menu(this.id)); }
+      set visible(v) { this._visible = !!v; }
       get W() { return this.totalW; }
       get titleH() { return this.headerVisible ? LAYOUT.titleH : 0; }
       get T() { return this._ui.T; }
@@ -13483,7 +13551,7 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
         const closeW = LAYOUT.closeW || 32;
         const collapseW = LAYOUT.collapseW || 32;
         const actionsLeft = this.x + this.totalW - (canClose ? (closeW + collapseW) : collapseW);
-        return cx >= actionsLeft;
+        return cx >= actionsLeft || (EZ.editing && cx >= this.x + LAYOUT.padding && cx < this.x + LAYOUT.padding + 20);
       }
 
       drawTitleBar(ctx) {
@@ -13500,6 +13568,14 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
         let textX = x + LAYOUT.padding;
         ctx.save();
         ctx.shadowColor = 'rgba(0,0,0,0.45)'; ctx.shadowBlur = 2; ctx.shadowOffsetY = 0.5;   // iter132: cień ratuje tytuł/ikonę na trudnym kolorze nagłówka
+        if (EZ.editing && !String(this.id).startsWith('__')) {
+          ctx.save(); ctx.translate(x, y);
+          const ui = this._ui, oldX = ui._winX, oldY = ui._winY, oldH = ui._titleH;
+          ui._winX = x; ui._winY = y; ui._titleH = 0;
+          EZ.checkbox(ui, 'menu:' + this.id, LAYOUT.padding, (h - 22) / 2, contentColor);
+          ui._winX = oldX; ui._winY = oldY; ui._titleH = oldH;
+          ctx.restore(); textX += 20;
+        }
         if (this.icon) {
           drawIcon(ctx, this.icon, textX, y + h / 2 - 8, 16, contentColor);
           textX += 22;
@@ -14725,7 +14801,7 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
         await device.queue.onSubmittedWorkDone();
         const trail = await _sn1eReadTrailTexture(trailTextures[readTrailIndex]);
         const cp = {
-          schema: 'SN1E-CHECKPOINT-1', implementation: 'iter270', createdAt: new Date().toISOString(),
+          schema: 'SN1E-CHECKPOINT-1', implementation: 'iter282', ui: { ez: EZ.save() }, createdAt: new Date().toISOString(),
           scope: { engine: true, configuration: true, parameterRegistry: true, particles: true, maps: true, trail: true, trailAccum: true, externalInputs: true, biblia: true, sessionHistory: true, observations: true },
           seed: SESSION_SEED >>> 0, simState: stateCopy,
           runtime: { frame: _frameCount, gpuFrame: _gpuFrameCount, simStep: _simStep, particleCount, particleFloats: PARTICLE_FLOATS, mapRead: mapyReadIndex, dnaRes: DNA_RES, trail: { w: trail.w, h: trail.h }, selectedLayer, amandaState: Array.from(amandaStateData) },
@@ -15599,7 +15675,7 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
       }));
 
       // Master track — POZIOMY pasek na dole-środku (iter101). +100px na logo na początku.
-      const SIMBAR_W = 410;   // iter230: 8 kulek (7 + pill „R") → 8×44 + 7×6 + paddingi, wycentrowane
+      const SIMBAR_W = Math.min(460, W - 12);   // iter230: 8 kulek (7 + pill „R") → 8×44 + 7×6 + paddingi, wycentrowane
       winManager.add(new FloatWin({
         id: '__simbar__',
         z: 1,                        // master NA WIERZCHU okien (iter138, było special-case iter136)
@@ -15610,6 +15686,7 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
         headerVisible: false,
         bare: true,                  // bez tła — same kółka jak sidebar
         w: SIMBAR_W,
+        maxH: 64, // dock height must not depend on its previous y after a viewport resize
         content: drawSimBar,
       }));
 
@@ -18318,10 +18395,11 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
 
       // Master track → komponent KULKI. Same przyciski (logo ŚN1E usunięte iter135), ciaśniejszy odstęp, od lewej.
       // iter199: tooltips simbara (kolejność = items wyżej: play/krok/zdjęcie/zapis/wczytaj/nagraj/losuj/R)
+      items.push({ label: 'EZ', active: EZ.editing, act: () => EZ.edit() });
       const hints = [paused ? tx('Graj') : tx('Pauza'), tx('Krok'), tx('Zdjęcie'), tx('Eksport'), tx('Import'), tx('Nagrywaj'), tx('Losuj'), tx('Restart (renarodziny)')];
       ui.kulki({
-        id: '__simbar__', layout: 'row', size: 44, gap: 6, fill: true, area: { x: 8, y: TOP },
-        items: items.map((it, i) => ({ icon: it.icon, label: it.label, bg: it.color, active: it.active, dim: it.dim, onTap: it.act, onRight: it.actR, hint: hints[i] }))
+        id: '__simbar__', layout: 'row', size: Math.min(44, (ui.W - 64) / 9), gap: 6, fill: true, area: { x: 8, y: TOP },
+        items: items.map((it, i) => ({ icon: it.icon, label: it.label, bg: it.color, active: it.active, dim: it.dim, onTap: it.act, onRight: it.actR, hint: hints[i] || 'EZ — wybierz widoczne elementy interfejsu' }))
       });
     }
 
@@ -18539,13 +18617,16 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
         if (!w) { items.push(_halfSpacer); continue; }        // separator grup → pół-spacer
         if (w.term) {                                  // Terminal = DOM quake-console (nie okno winManagera)
           const _open = (typeof quakeConsole !== 'undefined' && quakeConsole && quakeConsole.style.display === 'flex');
-          items.push({ label: w.label, selected: !!_open, onTap: () => qcToggle(), hint: 'Terminal' });   // iter199: tooltip
+          if (!EZ.menu('quake')) continue;
+          items.push({ ezKey: 'menu:quake', label: w.label, selected: !!_open, onTap: () => qcToggle(), hint: 'Terminal' });   // iter199: tooltip
           continue;
         }
+        if (!EZ.menu(w.id)) continue;
         const win = winManager.get(w.id);
         if (!win) { continue; }
         const on = win.visible, col = win.color || UI_COLORS.lineStrong;
         items.push({
+          ezKey: 'menu:' + w.id,
           icon: w.icon,
           label: w.label,                            // iter234: kulki-litery dla okien bez ikon
           color: col,                                // iter164: kolor menu → hover-obrys w tym kolorze (gdy nieaktywne/bez fill)
@@ -19203,7 +19284,7 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
       const sidebarWin = winManager.get('__sidebar__');
       if (sidebarWin) { sidebarWin.x = sa.left; sidebarWin.y = sa.top; }
       const simbarWin = winManager.get('__simbar__');
-      if (simbarWin) { simbarWin.x = Math.floor((W - simbarWin.totalW) / 2); simbarWin.y = H - simbarWin.visibleH - 12; }  // master track: dół-środek
+      if (simbarWin) { simbarWin.totalW = Math.min(460, W - 12); simbarWin.x = Math.floor((W - simbarWin.totalW) / 2); simbarWin.y = H - simbarWin.visibleH - 12; }  // master track: dół-środek
       const gasbarWin = winManager.get('__gasbar__');
       if (gasbarWin) { gasbarWin.x = W - gasbarWin.totalW - sa.right; gasbarWin.y = sa.top; }  // gazy-kulki: prawy bok
       const mapbarWin = winManager.get('__mapbar__');
@@ -19692,6 +19773,7 @@ fn resolveTrail(@builtin(global_invocation_id) gid:vec3u){
       const _bootCheckpoint = sn1eEmbeddedCheckpoint();
       if (_bootCheckpoint) {
         if (_bootCheckpoint.schema !== 'SN1E-CHECKPOINT-1') throw new Error('Nieznany format checkpointu SN1E');
+        EZ.restore(_bootCheckpoint.ui?.ez);
         SESSION_SEED = _bootCheckpoint.seed >>> 0;
         _rng = makeSeededRNG(SESSION_SEED);
         if (_bootCheckpoint.simState) Object.assign(simState, JSON.parse(JSON.stringify(_bootCheckpoint.simState)));
