@@ -434,6 +434,7 @@ RPJBW1991
             scale: 1.0,          // mnożnik długości per kolejny poziom
             subAngle: 1.0,       // mnożnik kąta per kolejny poziom
             rotation: 0,         // deg, dodatkowy obrót drzewa
+            thinPercent: 0, thinSeed: index + 1,
             mask: '0' + '1'.repeat(62),   // BFS bin string. iter137: bit 0 (KORZEŃ) OFF, reszta ON = physarium default.
             // root ON = cząstki premiują obecną pozycję (stoją); OFF = ślizg (slime mold). 63 bity = max depth 5.
             spawnHeading: 'branch', // 'branch' | 'emitter'
@@ -1012,11 +1013,27 @@ RPJBW1991
     // Kopie NIE są pieczone — konsument dodaje phi = 2π·k/N do kąta. Dzięki temu bufor
     // mieści bazowe drzewo (≤63 węzły) niezależnie od liczby kopii.
     // Pozycje w lokalnym układzie (heading=+X), kolejność indeksu (0=korzeń, dzieci 2n+1/2n+2).
+    // Stable ranked removal; independent of frame, particles and session RNG.
+    function treeThinHash(seed, node) {
+      let x = (Math.imul((seed >>> 0) ^ 0x9e3779b9, 0x85ebca6b) ^ node) >>> 0;
+      x = Math.imul(x ^ (x >>> 16), 0x7feb352d);
+      x = Math.imul(x ^ (x >>> 15), 0x846ca68b);
+      return (x ^ (x >>> 16)) >>> 0;
+    }
+    function effectiveTreeMask(tree,total) {
+      const mask=expandTreeMask(tree.mask,total);
+      const percent=clamp(Number(tree.thinPercent)||0,0,100);
+      if(percent<=0)return mask;
+      const ranked=Array.from({length:total},(_,i)=>i).sort((a,b)=>treeThinHash(tree.thinSeed??1,a)-treeThinHash(tree.thinSeed??1,b)||a-b);
+      const count=Math.round(total*percent/100);
+      for(let i=0;i<count;i++)mask[ranked[i]]=0;
+      return mask;
+    }
     function buildTreeWalk(tree) {
       if (!tree) return null;
       const depth = Math.max(0, Math.min(TREE_MAX_DEPTH, tree.depth | 0));
       const total = (1 << (depth + 1)) - 1;
-      const mask = expandTreeMask(tree.mask, total);
+      const mask = effectiveTreeMask(tree, total);
       const spreadRad = ((tree.spread ?? 90) || 0) * DEG;
       const rotRad = ((tree.rotation ?? 0) || 0) * DEG;
       const baseLen = Math.max(0, (tree.length ?? 1)) * TREE_UNIT;   // iter254: ŚWIAT (było ×SENSOR_UNIT_PX = piksele rastra)
@@ -1056,7 +1073,7 @@ RPJBW1991
     // Sample: [dist, angle, active, nodeDepth]
     //   dist      — ŚWIAT (nie piksele rastra: raster to wybór pamięci, nie fakt o świecie)
     //   angle     — radiany, układ heading-aligned; konsument dodaje phi kopii
-    //   maska     — 1=czułek (percepcja czyta), 0=sama geometria (render rysuje dalej)
+    //   maska     — 1=czułek (percepcja czyta), 0=wyłączony węzeł formy
     //   nodeDepth — poziom węzła (0=korzeń)
     // WSZYSTKIE węzły, w kolejności indeksu — render potrzebuje topologii (rodzic=(i−1)/2),
     // więc kompaktowanie listy po masce zabiłoby mu indeksowanie. Filtruje percepcja.
@@ -1069,6 +1086,7 @@ RPJBW1991
         const a = (d < 1e-9) ? 0 : snAtan2(w.py[i], w.px[i]);
         samples[i] = [d, a, w.mask[i] ? 1 : 0, Math.floor(Math.log2(i + 1))];
       }
+      samples.renderDepth = w.renderDepth;
       return samples;
     }
 
@@ -2537,7 +2555,7 @@ RPJBW1991
     const LAYER_FLOATS = 72;  // iter265: +birthA/B/C vec4f (60-71), jedna definicja pierwszych narodzin i rebirthu
     const layerData = new Float32Array(MAX_LAYERS * LAYER_FLOATS);
     const presetsData = new Uint32Array(MAX_PRESETS * 4);
-    const sensorData = new Float32Array(MAX_PRESETS * MAX_SAMPLES * 4);
+    const sensorData = new Float32Array(MAX_PRESETS * MAX_SAMPLES * 4 * 2);
     // Colony brown buffer: per-layer sorted sensor copies (6 layers × 8 samples × 4 floats)
     const brownSensorData = new Float32Array(MAX_LAYERS * MAX_SAMPLES * 4);
     let layersDirty = true;
@@ -5177,7 +5195,22 @@ RPJBW1991
     // `sensorData[base+3] = 0`, czyli GUBIŁ nodeDepth, a lekki `writeTreePresetSlot` pisał go
     // poprawnie. Skutek: po każdym rebuildzie podział ciało/umysł i próg głębokości działały
     // na dystansie zamiast na poziomie węzła — aż do pierwszego ruszenia suwaka drzewa.
+    // Geometry keeps BFS indices. A second bank stores compact active-node/edge lists.
+    function _writeTreeIndexSlot(samples, sensorOffset) {
+      const offset=MAX_PRESETS*MAX_SAMPLES+sensorOffset;
+      sensorData.fill(0,offset*4,(offset+MAX_SAMPLES)*4);
+      const nodes=[],edges=[]; const rd=samples?.renderDepth??TREE_MAX_DEPTH;
+      for(let i=0;i<Math.min(samples?.length||0,MAX_SAMPLES-1);i++){
+        if(!samples[i][2])continue;
+        nodes.push(i);
+        if(i>0 && samples[(i-1)>>1][2] && samples[i][3]<=rd)edges.push(i);
+      }
+      const rendered=nodes.filter(i=>samples[i][3]<=rd).length;
+      sensorData.set([nodes.length,edges.length,rendered,0],offset*4);
+      for(let k=0;k<Math.max(nodes.length,edges.length);k++)sensorData.set([nodes[k]??0,edges[k]??0,0,0],(offset+1+k)*4);
+    }
     function _writeSamplesToSlot(samples, sensorOffset) {
+      _writeTreeIndexSlot(samples,sensorOffset);
       for (let i = 0; i < MAX_SAMPLES; i++) {
         const s = (samples && samples[i]) || null;
         const base = (sensorOffset + i) * 4;
@@ -5224,6 +5257,8 @@ RPJBW1991
       presetsData[p * 4 + 1] = samples.length;
       _writeSamplesToSlot(samples, sensorOffset);   // iter254: ten sam pisarz co pełny zapis
       if (device && presetBuffer && sensorBuffer) {
+        const indexOffset=MAX_PRESETS*MAX_SAMPLES+sensorOffset;
+        device.queue.writeBuffer(sensorBuffer,indexOffset*16,sensorData.subarray(indexOffset*4,(indexOffset+MAX_SAMPLES)*4));
         // wpisujemy tylko zmieniony fragment, dla oszczędności
         device.queue.writeBuffer(
           presetBuffer, p * 4 * 4,
@@ -5277,7 +5312,7 @@ RPJBW1991
           // 2. SENSORY - na pozycjach czułków lub na emiterze
           else if (g.lc.mode === 'sensors') {
             const useTree = gasUsesTree(g);
-            const samples = getActiveSensorSamples(g);
+            const samples = getActiveSensorSamples(g).filter(s=>s[2]>0.5);
             const sensorScale = Math.max(0.05, g.sampler.sensorScale || 1);
             let ex = g.emitter.x;
             let ey = g.emitter.y;
@@ -6344,6 +6379,10 @@ ${SNIE_NUMERIC_WGSL}
 // Próbka jest w układzie heading-aligned i biegunowym, bo obrót o heading cząstki
 // i o kąt kopii to wtedy jedno dodawanie kąta.
 struct TreeNode { off:vec2f, maska:f32, depth:f32 };   // uwaga: active = slowo zarezerwowane WGSL
+fn treeIndexMeta(off:u32) -> SensorSample { return sensorSamples[${MAX_PRESETS * MAX_SAMPLES}u + off]; }
+fn treeActiveCount(off:u32) -> u32 { return u32(treeIndexMeta(off).dist); }
+fn treeActiveIndex(off:u32,k:u32) -> u32 { return u32(sensorSamples[${MAX_PRESETS * MAX_SAMPLES}u + off + 1u + k].dist); }
+fn treeEdgeIndex(off:u32,k:u32) -> u32 { return u32(sensorSamples[${MAX_PRESETS * MAX_SAMPLES}u + off + 1u + k].angle); }
 fn treeRead(presetOff:u32, k:u32, hd:vec2f, phi:f32) -> TreeNode {
   let ss = sensorSamples[presetOff + k];
   let a  = ss.angle + phi;                       // + obrót kopii (mandala)
@@ -6461,7 +6500,7 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32)->vec4f{
   var bestBodyMetric = -1e9; var bestBodyPos = vec2f(0.0,0.0); var hasBody = false;
   var bestMindMetric = -1e9; var bestMindDir = vec2f(0.0,0.0); var hasMind = false;
   var fallbackAngle = 0.3926991;
-  let n = min(preset.count, ${MAX_SAMPLES}u);
+  let n = treeActiveCount(preset.offset);
   let forwardBias = lp.sizeInfo.z;   // „TRZYMAJ PRZÓD" per-gaz (iter062) — zastąpił brownMode/brownFirst/próg
 
   // ── DECYZJA (iter062): jeden przebieg, bez sortu / trybów / progu. ───────────
@@ -6477,9 +6516,9 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32)->vec4f{
     for(var ci:u32=0u; ci<copies; ci=ci+1u){
       let phi = treeCopyPhi(ci, copies);
       for(var k:u32=0u; k<n; k=k+1u){
-        let tn = treeRead(preset.offset, k, hd, phi);
+        let tn = treeRead(preset.offset, treeActiveIndex(preset.offset,k), hd, phi);
         if(tn.depth < 0.5){ continue; }                                            // pusty slot
-        if(tn.maska < 0.5){ continue; }                                            // maska: nie czułek (render dalej rysuje)
+        if(tn.maska < 0.5){ continue; }                                            // maska: wyłączony węzeł
         if(depthCap > 0.5 && (tn.depth - 1.0) >= depthCap){ continue; }            // próg głębokości
         let wd = snLength(tn.off);
         if(wd < 1e-9){ continue; }                                                 // korzeń w (0,0) — brak kierunku
@@ -6511,7 +6550,7 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32)->vec4f{
     for(var ci:u32=0u; ci<copiesG; ci=ci+1u){
       let phiG = treeCopyPhi(ci, copiesG);
       for(var k:u32=0u; k<n; k=k+1u){
-        let tn = treeRead(preset.offset, k, hd, phiG);
+        let tn = treeRead(preset.offset, treeActiveIndex(preset.offset,k), hd, phiG);
         if(tn.depth < 0.5 || tn.maska < 0.5){ continue; }
         if(depthCapG > 0.5 && (tn.depth - 1.0) >= depthCapG){ continue; }
         let wl = snLength(tn.off);
@@ -6730,7 +6769,7 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
         // iter254: węzły z JEDYNEGO builda (bufor próbek), nie liczone drugi raz.
         // Sufit głębokości tnie po nodeDepth próbki; kopie to pętla + phi.
         let _pm  = presets[u32(lp.fieldInfo.w)];
-        let _pN  = min(_pm.count, ${MAX_SAMPLES}u);
+        let _pN  = treeActiveCount(_pm.offset);
         let _fD = min(u32(lp.migrate.y + 0.5), u32(sim.mapyGlebZapisu + 0.5));
         let _fC = max(1u, u32(lp.treeForm2.w + 0.5));
         let _vl=snLength(p.vel);
@@ -6743,7 +6782,7 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
           let _phi = treeCopyPhi(_ci, _fC);
           var _ni = 0u;
           loop { if(_ni >= _pN){ break; }
-            let _tn = treeRead(_pm.offset, _ni, _hd, _phi);
+            let _tn = treeRead(_pm.offset, treeActiveIndex(_pm.offset,_ni), _hd, _phi);
             if(_tn.depth < 0.5){ _ni = _ni + 1u; continue; }              // pusty slot
             if((_tn.depth - 1.0) > f32(_fD)){ _ni = _ni + 1u; continue; } // ponad sufit głębokości
             let _off = _tn.off;
@@ -6939,13 +6978,13 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
         if (lp.extra.w > 0.5) {
            let presetId = u32(lp.fieldInfo.w);
            let presetMeta = presets[presetId];
-           let sampleCount = presetMeta.count;
+           let sampleCount = treeActiveCount(presetMeta.offset);
            
            // Unikalny offset losowy per spawn tiku
            let sIdx = u32(hash11(p.seed + sim.time * 2.1 + f32(i)) * f32(sampleCount + 1u));
            
            if (sIdx < sampleCount) {
-               let sInfo = sensorSamples[presetMeta.offset + sIdx];
+               let sInfo = sensorSamples[presetMeta.offset + treeActiveIndex(presetMeta.offset,sIdx)];
                let dist = sInfo.dist; let ang = sInfo.angle;   // iter254: relative→maska; drzewo ZAWSZE heading-aligned
                
                let ev=lp.sizeInfo.xy;
@@ -7074,7 +7113,7 @@ ${PARTICLE_STRUCT_WGSL}
 @group(0) @binding(7) var<storage, read_write> mapyGrid : array<atomic<i32>>;   // iter215 MAPY (SHARED_WGSL mapySignal — Amanda czuje ten sam świat)
 @group(0) @binding(8) var dnaArrayTex : texture_2d_array<f32>;
 
-${SNIE_NUMERIC_WGSL}
+${TREE_WGSL}
 ${SHARED_WGSL}
 fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32) -> vec4f {
   let lp = layers[layerIndex];
@@ -7095,9 +7134,9 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32) -> vec4f 
   var bestBodyM = -1e9; var bestBodyPos = vec2f(0.0); var hasBody = false;
   var bestMindM = -1e9; var bestMindDir = vec2f(0.0); var hasMind = false;
   var fallback  = 0.3926991;
-  let n = min(preset.count, ${MAX_SAMPLES}u);
+  let n = treeActiveCount(preset.offset);
   for(var k:u32=0u; k<n; k=k+1u){
-    let ss = sensorSamples[preset.offset + k];
+    let ss = sensorSamples[preset.offset + treeActiveIndex(preset.offset,k)];
     let aa = abs(ss.angle);
     if(aa>0.0001&&aa<fallback){ fallback=aa; }
     let _scA=snSinCos(ss.angle);let sa=_scA.x;let ca=_scA.y;
@@ -7199,8 +7238,9 @@ fn vsTreeLine(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) -
   if(drawModeL == 0u){ out.pos=vec4f(2.0,2.0,0.0,1.0); out.color=vec4f(0.0); out.energy=0.0; return out; }
   if(p.life <= 0.0){ out.pos=vec4f(2.0,2.0,0.0,1.0); out.color=vec4f(0.0); out.energy=0.0; return out; }  // iter146: martwe chowane po life (pozycja=pozycja)
   // liczba węzłów/krawędzi dla tej głębokości
-  let nodeCount = (1u << (rDepth + 1u)) - 1u;     // 2^(d+1)-1
-  let edgeCount = select(nodeCount - 1u, 0u, nodeCount == 0u);
+  let formMeta = treeIndexMeta(presets[u32(lp.fieldInfo.w)].offset);
+  let nodeCount = u32(formMeta.maska);
+  let edgeCount = u32(formMeta.angle);
   let copies = max(1u, u32(lp.treeForm2.w + 0.5));   // N kopii (1..16)
   // Budżet linii podzielony na N kopii. Każda dostaje (edgeCount*2) vertices.
   // perCopy MUSI = stride budżetu draw w frame() (_edgeCount*2), inaczej copy_id=v/perCopy
@@ -7215,6 +7255,7 @@ fn vsTreeLine(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) -
   let segEnd = localV % 2u;
   let _A = sim.canvasSize.y / max(1.0, sim.canvasSize.x);   // [0,A] świat wypełnia canvas izotropowo (zamiast contain)
   if(rDepth == 0u){
+    if(nodeCount==0u){ out.pos=vec4f(2.0,2.0,0.0,1.0); out.color=vec4f(0.0); out.energy=0.0; return out; }
     // Kropka tylko dla copy_idx==0; inne kopie nie rysują nic (jedna kropka wystarczy)
     if(localV >= 2u || copy_idx > 0u){ out.pos=vec4f(2.0,2.0,0.0,1.0); out.color=vec4f(0.0); out.energy=0.0; return out; }
     let dotPx = vec2f(1.5 / sim.canvasSize.x, 1.5 / sim.canvasSize.y);
@@ -7228,7 +7269,7 @@ fn vsTreeLine(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) -
     out.color = vec4f(0.0); out.energy = 0.0;
     return out;
   }
-  let childIdx  = edge + 1u;
+  let childIdx = treeEdgeIndex(presets[u32(lp.fieldInfo.w)].offset,edge);
   let parentIdx = (childIdx - 1u) / 2u;
   let nodeIdx = select(parentIdx, childIdx, segEnd == 1u);
   let vlen = length(p.vel);
@@ -7266,7 +7307,8 @@ fn vsTreePoint(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) 
   let drawModeP = (flags >> 3u) & 3u;
   if(drawModeP == 1u){ out.pos=vec4f(2.0,2.0,0.0,1.0); out.color=vec4f(0.0); out.energy=0.0; return out; }
   if(p.life <= 0.0){ out.pos=vec4f(2.0,2.0,0.0,1.0); out.color=vec4f(0.0); out.energy=0.0; return out; }  // iter149: martwe Owoce chowane po life (PRZEOCZONE w iter146 — to był „zabijanie nie działa")
-  let nodeCount = (1u << (rDepth + 1u)) - 1u;
+  let nodeCount = u32(treeIndexMeta(presets[u32(lp.fieldInfo.w)].offset).maska);
+  if(nodeCount==0u){ out.pos=vec4f(2.0,2.0,0.0,1.0); out.color=vec4f(0.0); out.energy=0.0; return out; }
   let copies = max(1u, u32(lp.treeForm2.w + 0.5));
   let copy_idx = v / nodeCount;
   if(copy_idx >= copies){ out.pos=vec4f(2.0,2.0,0.0,1.0); out.color=vec4f(0.0); out.energy=0.0; return out; }
@@ -7277,7 +7319,7 @@ fn vsTreePoint(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) 
   // iter254: węzeł z JEDYNEGO builda (bufor próbek), nie liczony drugi raz
   let pm = presets[u32(lp.fieldInfo.w)];
   if(localV >= min(pm.count, ${MAX_SAMPLES}u)){ out.pos=vec4f(2.0,2.0,0.0,1.0); out.color=vec4f(0.0); out.energy=0.0; return out; }
-  let tn = treeRead(pm.offset, localV, hd, treeCopyPhi(copy_idx, copies));
+  let tn = treeRead(pm.offset, treeActiveIndex(pm.offset,localV), hd, treeCopyPhi(copy_idx, copies));
   let world = p.pos + tn.off;
   let _A = sim.canvasSize.y / max(1.0, sim.canvasSize.x);   // [0,A] świat wypełnia canvas izotropowo (zamiast contain)
   out.pos = vec4f((world.x*2.0-1.0), (1.0-(world.y/_A)*2.0), 0.0, 1.0);
@@ -9114,6 +9156,12 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
         fmt: v => `${v}°`,
         get: () => Math.round(_ensureTree().rotation || 0),
         set: v => { _ensureTree().rotation = clamp(Number(v), -360, 360); _treeChanged(); }
+      });
+      regParam({
+        id: `gaz${gi}.forma.przerzedzenie`, label: 'Przerzedzenie', type: 'number', min: 0, max: 100, step: 1,
+        unit: 'percent', limits: {logical:{min:0,max:100},technical:{min:0,max:100},note:'Procent węzłów wyłączonych stałym hashem gazu; łączy się z Maską. Wyłącza czucie, rysowanie i zapis formy do map.'},
+        fmt: v => Math.round(v)+'%', get:()=>_ensureTree().thinPercent??0,
+        set:v=>{const t=_ensureTree();t.thinPercent=clamp(Math.round(v),0,100);t.thinSeed??=gi+1;_treeChanged();}
       });
       regParam({
         id: `gaz${gi}.forma.maska`, label: 'Maska', type: 'string',
@@ -14764,7 +14812,7 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
         await device.queue.onSubmittedWorkDone();
         const trail = await _sn1eReadTrailTexture(trailTextures[readTrailIndex]);
         const cp = {
-          schema: 'SN1E-CHECKPOINT-1', implementation: 'iter283', ui: { ez: EZ.save() }, createdAt: new Date().toISOString(),
+          schema: 'SN1E-CHECKPOINT-1', implementation: 'iter284', ui: { ez: EZ.save() }, createdAt: new Date().toISOString(),
           scope: { engine: true, configuration: true, parameterRegistry: true, particles: true, maps: true, trail: true, trailAccum: true, externalInputs: true, biblia: true, sessionHistory: true, observations: true },
           seed: SESSION_SEED >>> 0, simState: stateCopy,
           runtime: { frame: _frameCount, gpuFrame: _gpuFrameCount, simStep: _simStep, particleCount, particleFloats: PARTICLE_FLOATS, mapRead: mapyReadIndex, dnaRes: DNA_RES, trail: { w: trail.w, h: trail.h }, selectedLayer, amandaState: Array.from(amandaStateData) },
@@ -15183,6 +15231,7 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
         ui.row(`gaz${gi}.forma.kopie`, REG.params[`gaz${gi}.forma.kopie`]);
         // STRUKTURA
         ui.row(`gaz${gi}.forma.maska`, REG.params[`gaz${gi}.forma.maska`]);
+        ui.row(`gaz${gi}.forma.przerzedzenie`, REG.params[`gaz${gi}.forma.przerzedzenie`]);
         // headingSpawnu (Kierunek startu) przeniesiony do Cyklu życia (dotyczy spawnu, nie geometrii drzewa)
       }
       if (ui.section('g.perc', 'Obserwacja', UI_COLORS.camera)) {
@@ -19611,14 +19660,16 @@ fn splatTrail(@builtin(global_invocation_id) gid:vec3u){
   let col = lp.color.rgb;
   let toPx = vec2f(Wf, Hf);
   let rD = u32(lp.treeForm.x + 0.5);
+  let compactMeta = treeIndexMeta(presets[u32(lp.fieldInfo.w)].offset);
+  if(compactMeta.maska < 0.5){ return; }
   if(rD == 0u){                                             // kropka (jak vsTreeLine rDepth==0)
     _splatPx(vec2f(p.pos.x * Wf, (p.pos.y / A) * Hf), W, H, col, a);
     return;
   }
   let flags = u32(lp.treeForm.w + 0.5);
   let dm = (flags >> 3u) & 3u;                              // drawMode: 0=owoce 1=gałęzie 2=oba
-  let nodeCount = (1u << (rD + 1u)) - 1u;
-  let edgeCount = nodeCount - 1u;
+  let nodeCount = u32(compactMeta.maska);
+  let edgeCount = u32(compactMeta.angle);
   let copies = max(1u, u32(lp.treeForm2.w + 0.5));
   let vlen = length(p.vel);
   let hd = select(vec2f(1.0, 0.0), p.vel / vlen, vlen > 1e-6);
@@ -19629,7 +19680,7 @@ fn splatTrail(@builtin(global_invocation_id) gid:vec3u){
     if(dm != 0u){                                           // GAŁĘZIE — linie DDA parent→child (1px, jak line-list)
       var e = 0u;
       loop { if(e >= edgeCount){ break; }
-        let childIdx  = e + 1u;
+        let childIdx = treeEdgeIndex(pm.offset,e);
         let parentIdx = (childIdx - 1u) / 2u;
         if(parentIdx >= pN || childIdx >= pN){ e = e + 1u; continue; }
         let w0 = p.pos + treeRead(pm.offset, parentIdx, hd, treeCopyPhi(ci, copies)).off;
@@ -19650,7 +19701,7 @@ fn splatTrail(@builtin(global_invocation_id) gid:vec3u){
       var n = 0u;
       loop { if(n >= nodeCount){ break; }
         if(n >= pN){ n = n + 1u; continue; }
-        let wn = p.pos + treeRead(pm.offset, n, hd, treeCopyPhi(ci, copies)).off;
+        let wn = p.pos + treeRead(pm.offset, treeActiveIndex(pm.offset,n), hd, treeCopyPhi(ci, copies)).off;
         _splatPx(vec2f(wn.x, wn.y / A) * toPx, W, H, col, a);
         n = n + 1u;
       }
@@ -20314,7 +20365,7 @@ fn fsMapy(in:MVOut) -> @location(0) vec4f {
     // a nie jeszcze dowodem przenośnym. Pełny raport zostaje w window._determinujLast.
     const DET_CHUNK_BYTES = 8 * 1024 * 1024;
     const DET_AUDIT_SCHEMA = 257;
-    const SNIE_ITERATION = 270;
+    const SNIE_ITERATION = 284;
     function _detModelConfig(s) {
       const c = JSON.parse(JSON.stringify(s));
       // Pauza i jednorazowe flagi sterują harmonogramem UI, nie modelem N-krokowego eksperymentu.
@@ -20690,20 +20741,15 @@ fn fsMapy(in:MVOut) -> @location(0) vec4f {
               // 
               // UWAGA: globalny budżet — wszystkie cząstki płacą wg najgłębszego gaza.
               // Per-gaz draw call to refactor planowany na koniec 1.1 lub 1.2.
-              let _maxRD = 0, _maxCopies = 1;
-              const _gases = simState.gases;
-              const _gc = Math.min(_gases.length, simState.layerCount | 0);
-              for (let _gi = 0; _gi < _gc; _gi++) {
-                const _t = _gases[_gi] && _gases[_gi].sampler && _gases[_gi].sampler.tree;
-                if (!_t) continue;
-                if ((_t.renderDepth | 0) > _maxRD) _maxRD = _t.renderDepth | 0;
-                const _c = Math.max(1, Math.min(16, (_t.copies | 0) || 1));
-                if (_c > _maxCopies) _maxCopies = _c;
+              let _lineVerts=0,_pointVerts=0;
+              for(let gi=0;gi<simState.layerCount;gi++){
+                const t=simState.gases[gi]?.sampler?.tree;if(!t)continue;
+                const off=(MAX_PRESETS*MAX_SAMPLES+(TREE_PRESET_OFFSET+gi)*MAX_SAMPLES)*4;
+                const nodes=sensorData[off+2],edges=sensorData[off+1];
+                const copies=Math.max(1,Math.min(16,t.copies|0||1));
+                if(t.drawMode!==0 && nodes>0)_lineVerts=Math.max(_lineVerts,t.renderDepth===0?2:edges*2*copies);
+                if(t.drawMode!==1)_pointVerts=Math.max(_pointVerts,nodes*copies);
               }
-              const _nodeCount = (1 << (_maxRD + 1)) - 1;
-              const _edgeCount = Math.max(1, _nodeCount - 1);
-              const _lineVerts = Math.max(2, _edgeCount * 2 * _maxCopies);
-              const _pointVerts = Math.max(1, _nodeCount * _maxCopies);
               trailPass.draw(_lineVerts, particleCount, 0, 0);
               trailPass.setPipeline(treePointPipelines[_bi]);
               trailPass.setBindGroup(0, rbg);
