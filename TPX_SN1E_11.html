@@ -3398,8 +3398,8 @@ RPJBW1991
       // Odłącz węzły pliku z grafu
       if (audioState._audioSrc) { try { audioState._audioSrc.disconnect(); } catch (_) { } audioState._audioSrc = null; }
       if (audioState._fileGain) { try { audioState._fileGain.disconnect(); } catch (_) { } audioState._fileGain = null; }
-      // Zamknij ctx TYLKO gdy mic go nie używa (inaczej zabilibyśmy graf mica)
-      if (audioState._audioCtx && !micState.active) {
+      // Context belongs to live microphone AND recording sessions; unloading a file must not sever the recorder.
+      if (audioState._audioCtx && !micState.active && recState.mode === 'idle') {
         audioState._audioCtx.close().catch(() => { });
         audioState._audioCtx = null;
         audioState._audioDest = null;
@@ -14566,23 +14566,24 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
       recState._nextFrameAt = 0;
       recState._lastFrameTs = 0;
 
-      // ── Audio capture — graf już zbudowany (ensureFileGraph/ensureMicGraph).
-      //    Rec tylko podłącza recDest do masterMixera. ──
+      // A MediaRecorder session owns a fixed audio track from its first frame.
+      // Sources may join/leave the shared mixer later without changing the track set.
       recState._hasAudio = false;
-      // iter250 FIX „film bez dźwięku": o wpięciu audio do nagrania decyduje ZAŁADOWANY plik,
-      // nie analiza. audioPlay() gra przez graf bez analizy (analiza = drivery/BPM) → było:
-      // muzyka słyszalna, a rec jej nie łapał, bo warunek żądał isAnalyzed.
+      const recordingStream = recState._stream;
+      let recordingAudioDest = null, recordingMixer = null;
       const wantFile = !!audioState.audioEl;
       const wantMic = micState.active && micState.source;
-      if (wantFile || wantMic) {
+      { // Always reserve audio, including when the session starts in silence.
         try {
           const ctx = ensureAudioCtx();
           if (wantFile) ensureFileGraph();
           if (wantMic) ensureMicGraph();
           const mixer = ensureAudioGraph();
           // świeży recDest na każde nagranie; mixer pozostaje stały
-          audioState._audioDest = ctx.createMediaStreamDestination();
-          mixer.connect(audioState._audioDest);
+          recordingMixer = mixer;
+          recordingAudioDest = ctx.createMediaStreamDestination();
+          audioState._audioDest = recordingAudioDest;
+          mixer.connect(recordingAudioDest);
           const audioTrack = audioState._audioDest.stream.getAudioTracks()[0];
           if (audioTrack) {
             recState._stream.addTrack(audioTrack);
@@ -14626,10 +14627,11 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
       };
       recState.recorder.onstop = async () => {
         // odłącz recDest od mixera — mixer zostaje (głośniki grają), dest świeży na kolejne nagranie
-        if (audioState._mixer && audioState._audioDest) {
-          try { audioState._mixer.disconnect(audioState._audioDest); } catch (_) { }
+        if (recordingMixer && recordingAudioDest) {
+          try { recordingMixer.disconnect(recordingAudioDest); } catch (_) { }
         }
-        if (recState._cancelled) { recState._cancelled = false; return; }   // anulowane — nie zapisuj
+        if (audioState._audioDest === recordingAudioDest) audioState._audioDest = null;
+        if (recState._cancelled) { recordingStream.getTracks().forEach(t=>t.stop()); recState._cancelled = false; return; }   // anulowane — nie zapisuj
         const ts = Date.now();
         const wallMs = recWallClockMs();
         const durationMs = wallMs > 0 ? wallMs : recElapsedMs();
@@ -14860,7 +14862,7 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
         await device.queue.onSubmittedWorkDone();
         const trail = await _sn1eReadTrailTexture(trailTextures[readTrailIndex]);
         const cp = {
-          schema: 'SN1E-CHECKPOINT-1', implementation: 'iter286', ui: { ez: EZ.save() }, createdAt: new Date().toISOString(),
+          schema: 'SN1E-CHECKPOINT-1', implementation: 'iter287', ui: { ez: EZ.save() }, createdAt: new Date().toISOString(),
           scope: { engine: true, configuration: true, parameterRegistry: true, particles: true, maps: true, trail: true, trailAccum: true, externalInputs: true, biblia: true, sessionHistory: true, observations: true },
           seed: SESSION_SEED >>> 0, simState: stateCopy,
           runtime: { frame: _frameCount, gpuFrame: _gpuFrameCount, simStep: _simStep, particleCount, particleFloats: PARTICLE_FLOATS, mapRead: mapyReadIndex, dnaRes: DNA_RES, trail: { w: trail.w, h: trail.h }, selectedLayer, amandaState: Array.from(amandaStateData) },
@@ -20413,7 +20415,7 @@ fn fsMapy(in:MVOut) -> @location(0) vec4f {
     // a nie jeszcze dowodem przenośnym. Pełny raport zostaje w window._determinujLast.
     const DET_CHUNK_BYTES = 8 * 1024 * 1024;
     const DET_AUDIT_SCHEMA = 257;
-    const SNIE_ITERATION = 286;
+    const SNIE_ITERATION = 287;
     function _detModelConfig(s) {
       const c = JSON.parse(JSON.stringify(s));
       // Pauza i jednorazowe flagi sterują harmonogramem UI, nie modelem N-krokowego eksperymentu.
