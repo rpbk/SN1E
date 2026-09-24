@@ -6241,12 +6241,11 @@ fn mapySignal(spos:vec2f, dir:vec2f, layerIndex:u32) -> f32 {
   let c  = vec2u(clamp(vec2f(spos.x, spos.y / worldA()), vec2f(0.0), vec2f(0.99999)) * f32(g));
   let bankStride = g * g * 4u;
   let i  = u32(sim.mapyReadBank + 0.5) * bankStride + (c.y * g + c.x) * 4u;
-  let sx = f32(atomicLoad(&mapyGrid[i + 0u]));
-  let sy = f32(atomicLoad(&mapyGrid[i + 1u]));
   let cn = f32(atomicLoad(&mapyGrid[i + 2u]));
-  let sv = f32(atomicLoad(&mapyGrid[i + 3u]));
   var sig = 0.0;
   if(abs(mp.x) > 0.0001){
+    let sx = f32(atomicLoad(&mapyGrid[i + 0u]));
+    let sy = f32(atomicLoad(&mapyGrid[i + 1u]));
     let v  = vec2f(sx, sy) / (cn + 1024.0);          // średni pęd ośrodka (fixed-point skraca się)
     let vl = snLength(v);
     if(vl > 0.000001){
@@ -6257,6 +6256,7 @@ fn mapySignal(spos:vec2f, dir:vec2f, layerIndex:u32) -> f32 {
     sig += mp.y * (cn / (cn + 8192.0));              // masa: saturacja ~8 cząstek → 0.5; bramka = JAWNY kurek zapisu masy (iter226), nie produkt uboczny pędu/głosu
   }
   if(abs(mp.z) > 0.0001 && sim.mapyGlosZapis > 0.5 && cn > 512.0){
+    let sv = f32(atomicLoad(&mapyGrid[i + 3u]));
     // głos: polaryzacja TAK/NIE. Bramka = JAWNY kurek zapisu głosu (iter227): formuła sv/cn
     // czyta „brak głosów" jako „wszyscy NIE", więc mianownik n pisany przez pęd/masę robił
     // FANTOMOWE NIE przy glosZapis OFF. Symetria kurków: pęd sam-bramkuje się kanałem Σv,
@@ -6288,9 +6288,11 @@ fn evalOneSensor(pos:vec2f, hd:vec2f, dir:vec2f, worldDist:f32,
   // zmieniała ZASIĘG CZUCIA (a render liczył swoje 0.012 i się rozjeżdżał).
   let spos_raw = pos + dir * worldDist;
   let spos     = applyTopologyPos(spos_raw);
-  let trailVec = trailDecisionVec(spos);
-  let trailSig = trailDecisionSignal(trailVec, selfColor, rel, wTrail, trailMode);
-  let sc       = sampleFieldAny(spos, layerIndex) * wDna + trailSig + mapySignal(spos, dir, layerIndex);   // iter215: zmysły map (pęd/masa/głos)
+  var trailSig = 0.0;
+  if(wTrail != 0.0){ trailSig = trailDecisionSignal(trailDecisionVec(spos), selfColor, rel, wTrail, trailMode); }
+  var dnaSig = 0.0;
+  if(wDna != 0.0){ dnaSig = sampleFieldAny(spos, layerIndex) * wDna; }
+  let sc = dnaSig + trailSig + mapySignal(spos, dir, layerIndex);   // iter215: zmysły map (pęd/masa/głos)
   var metric = 0.0; var valid = true;
   if      (beh==0){ if(sc>0.0){valid=false;} metric=-sc; }
   else if (beh==1){ if(sc>0.0){valid=false;} metric=sc+1000.0; }
@@ -6495,8 +6497,14 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32)->vec4f{
   if(zeroSenseMode > 0.5 && (abs(wDna) + abs(wTrail)) <= 0.0001){
     return vec4f(hd, 0.0, 2.3926991);
   }
-  let ownTrail = trailDecisionSignal(trailDecisionVec(pos), lp.color.rgb, rel, wTrail, trailMode);
-  let own = select(0.0, sampleFieldAny(pos,layerIndex)*wDna + ownTrail, beh==3 || beh==5);
+  var own = 0.0;
+  if(beh==3 || beh==5){
+    var ownTrail = 0.0;
+    if(wTrail != 0.0){ ownTrail = trailDecisionSignal(trailDecisionVec(pos), lp.color.rgb, rel, wTrail, trailMode); }
+    var ownDna = 0.0;
+    if(wDna != 0.0){ ownDna = sampleFieldAny(pos,layerIndex)*wDna; }
+    own = ownDna + ownTrail;
+  }
   var bestBodyMetric = -1e9; var bestBodyPos = vec2f(0.0,0.0); var hasBody = false;
   var bestMindMetric = -1e9; var bestMindDir = vec2f(0.0,0.0); var hasMind = false;
   var fallbackAngle = 0.3926991;
@@ -6516,7 +6524,11 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32)->vec4f{
     for(var ci:u32=0u; ci<copies; ci=ci+1u){
       let phi = treeCopyPhi(ci, copies);
       for(var k:u32=0u; k<n; k=k+1u){
-        let tn = treeRead(preset.offset, treeActiveIndex(preset.offset,k), hd, phi);
+        let nodeIndex = treeActiveIndex(preset.offset,k);
+        let sampleMeta = sensorSamples[preset.offset + nodeIndex];
+        if(sampleMeta.nodeDepth < 0.5 || sampleMeta.dist == 0.0){ continue; }
+        if(depthCap > 0.5 && (sampleMeta.nodeDepth - 1.0) >= depthCap){ continue; }
+        let tn = treeRead(preset.offset, nodeIndex, hd, phi);
         if(tn.depth < 0.5){ continue; }                                            // pusty slot
         if(tn.maska < 0.5){ continue; }                                            // maska: wyłączony węzeł
         if(depthCap > 0.5 && (tn.depth - 1.0) >= depthCap){ continue; }            // próg głębokości
@@ -6550,7 +6562,11 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32)->vec4f{
     for(var ci:u32=0u; ci<copiesG; ci=ci+1u){
       let phiG = treeCopyPhi(ci, copiesG);
       for(var k:u32=0u; k<n; k=k+1u){
-        let tn = treeRead(preset.offset, treeActiveIndex(preset.offset,k), hd, phiG);
+        let nodeIndex = treeActiveIndex(preset.offset,k);
+        let sampleMeta = sensorSamples[preset.offset + nodeIndex];
+        if(sampleMeta.nodeDepth < 0.5 || sampleMeta.dist == 0.0){ continue; }
+        if(depthCapG > 0.5 && (sampleMeta.nodeDepth - 1.0) >= depthCapG){ continue; }
+        let tn = treeRead(preset.offset, nodeIndex, hd, phiG);
         if(tn.depth < 0.5 || tn.maska < 0.5){ continue; }
         if(depthCapG > 0.5 && (tn.depth - 1.0) >= depthCapG){ continue; }
         let wl = snLength(tn.off);
@@ -6782,7 +6798,10 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
           let _phi = treeCopyPhi(_ci, _fC);
           var _ni = 0u;
           loop { if(_ni >= _pN){ break; }
-            let _tn = treeRead(_pm.offset, treeActiveIndex(_pm.offset,_ni), _hd, _phi);
+            let _nodeIndex = treeActiveIndex(_pm.offset,_ni);
+            let _sampleMeta = sensorSamples[_pm.offset + _nodeIndex];
+            if(_sampleMeta.nodeDepth < 0.5 || (_sampleMeta.nodeDepth - 1.0) > f32(_fD)){ _ni = _ni + 1u; continue; }
+            let _tn = treeRead(_pm.offset, _nodeIndex, _hd, _phi);
             if(_tn.depth < 0.5){ _ni = _ni + 1u; continue; }              // pusty slot
             if((_tn.depth - 1.0) > f32(_fD)){ _ni = _ni + 1u; continue; } // ponad sufit głębokości
             let _off = _tn.off;
@@ -7129,8 +7148,14 @@ fn evaluateSampler(pos:vec2f, heading:vec2f, layerIndex:u32, seed:f32) -> vec4f 
   let zeroSense  = lp.zeroSense;
   let hd=snNormalize(select(vec2f(1.0,0.0),heading,snLength(heading)>0.00001));
   if(zeroSense > 0.5 && (abs(wDna)+abs(wTrail)) <= 0.0001){ return vec4f(hd, 0.0, 2.3926991); }
-  let ownTrail = trailDecisionSignal(trailDecisionVec(pos), lp.color.rgb, rel, wTrail, trailMode);
-  let own      = select(0.0, sampleFieldAny(pos,layerIndex)*wDna + ownTrail, beh==3 || beh==5);
+  var own = 0.0;
+  if(beh==3 || beh==5){
+    var ownTrail = 0.0;
+    if(wTrail != 0.0){ ownTrail = trailDecisionSignal(trailDecisionVec(pos), lp.color.rgb, rel, wTrail, trailMode); }
+    var ownDna = 0.0;
+    if(wDna != 0.0){ ownDna = sampleFieldAny(pos,layerIndex)*wDna; }
+    own = ownDna + ownTrail;
+  }
   var bestBodyM = -1e9; var bestBodyPos = vec2f(0.0); var hasBody = false;
   var bestMindM = -1e9; var bestMindDir = vec2f(0.0); var hasMind = false;
   var fallback  = 0.3926991;
@@ -14835,7 +14860,7 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
         await device.queue.onSubmittedWorkDone();
         const trail = await _sn1eReadTrailTexture(trailTextures[readTrailIndex]);
         const cp = {
-          schema: 'SN1E-CHECKPOINT-1', implementation: 'iter285', ui: { ez: EZ.save() }, createdAt: new Date().toISOString(),
+          schema: 'SN1E-CHECKPOINT-1', implementation: 'iter286', ui: { ez: EZ.save() }, createdAt: new Date().toISOString(),
           scope: { engine: true, configuration: true, parameterRegistry: true, particles: true, maps: true, trail: true, trailAccum: true, externalInputs: true, biblia: true, sessionHistory: true, observations: true },
           seed: SESSION_SEED >>> 0, simState: stateCopy,
           runtime: { frame: _frameCount, gpuFrame: _gpuFrameCount, simStep: _simStep, particleCount, particleFloats: PARTICLE_FLOATS, mapRead: mapyReadIndex, dnaRes: DNA_RES, trail: { w: trail.w, h: trail.h }, selectedLayer, amandaState: Array.from(amandaStateData) },
@@ -20388,7 +20413,7 @@ fn fsMapy(in:MVOut) -> @location(0) vec4f {
     // a nie jeszcze dowodem przenośnym. Pełny raport zostaje w window._determinujLast.
     const DET_CHUNK_BYTES = 8 * 1024 * 1024;
     const DET_AUDIT_SCHEMA = 257;
-    const SNIE_ITERATION = 285;
+    const SNIE_ITERATION = 286;
     function _detModelConfig(s) {
       const c = JSON.parse(JSON.stringify(s));
       // Pauza i jednorazowe flagi sterują harmonogramem UI, nie modelem N-krokowego eksperymentu.
