@@ -2025,8 +2025,6 @@ RPJBW1991
     const AMANDA_READBACK_EVERY = 4;
     const commonVizCache = { key: '', image: null };
     function invalidateCommonCache() { commonVizCache.key = ''; commonVizCache.image = null; }
-    let commonMapDirty = true;
-    let commonMapTex = null, commonMapView = null, commonMapPipeline = null, commonMapBindGroup = null;
     let bitmapTex = null, bitmapView = null;   // bitmap DNA override texture (r8unorm, nullable)
     // Per-gaz pole DNA (funkcja/bitmapa) jako tablica tekstur. Slot = indeks gazu.
     let dnaArrayTex = null, dnaArrayView = null;
@@ -2091,7 +2089,7 @@ RPJBW1991
     }
     let bitmapPreviewData = null;              // {gray:Uint8Array, w, h} — kopia CPU do podglądu
     let bitmapVersion = 0;                     // inkrementowany przy każdym uploadzie — inwaliduje cache viz
-    function invalidateCommonGpuCache() { commonMapDirty = true; invalidateCommonCache(); }
+    function invalidateCommonGpuCache() { invalidateCommonCache(); }
 
     // ── Bitmap DNA override ────────────────────────────────────────────────────
     // Jedna globalna tekstura grayscale zastępuje formułę DNA w commonmap shaderze.
@@ -2145,7 +2143,7 @@ RPJBW1991
         { width: W, height: H }
       );
       bitmapView = bitmapTex.createView();
-      rebuildCommonMapBindGroup();
+      
       simState.bitmapEnabled = true;
       invalidateCommonGpuCache();
       invalidateCommonCache();
@@ -2234,7 +2232,7 @@ RPJBW1991
 
     function clearBitmap() {
       createBitmapPlaceholder();
-      rebuildCommonMapBindGroup();
+      
       bitmapPreviewData = null;
       bitmapVersion++;
       simState.bitmapEnabled = false;
@@ -2418,7 +2416,7 @@ RPJBW1991
     let treePointPipeline = null;  // ŚN1E TPX render punktów
     let treeLinePipelines = null;  // [Alpha, Additive, Multiply] line variants
     let treePointPipelines = null; // [Alpha, Additive, Multiply] point variants
-    let computeBindGroups = [], renderBindGroup, fadeBindGroups = [], displayBindGroups = [];
+    let computeBindGroups = [], renderBindGroup, renderBindGroups = [], fadeBindGroups = [], displayBindGroups = [];
     let readTrailIndex = 0;
     const TRAIL_FORMAT = 'rgba8unorm';
     // ── MAPY ŚWIATA (iter215; wzorzec sprawdzony w iter168) ─────────────────────
@@ -5527,7 +5525,68 @@ RPJBW1991
       if (typeof writeSimData === 'function' && device && simBuffer) writeSimData();
     }
 
-    function writeSimData(dt = 1 / 60) {
+    // iter283: commands copy immutable per-step snapshots from one uploaded batch.
+    // Existing pipelines retain their uniform bindings; only the delivery order changes.
+    const SimUniformStream = {
+      buffer: null, data: null, used: 0,
+      bankData: [new Float32Array(60), new Float32Array(60)],
+      begin(count) {
+        const floats = count * 60 * 3;
+        if (!this.data || this.data.length < floats) {
+          this.buffer?.destroy(); this.data = new Float32Array(floats);
+          this.buffer = device.createBuffer({size:this.data.byteLength,usage:GPUBufferUsage.COPY_SRC|GPUBufferUsage.COPY_DST});
+        }
+        this.used = 0;
+      },
+      write(data, encoder) {
+        const targets = [simBuffer, ...simMapBuffers];
+        for (let i=0;i<3;i++) {
+          if (!targets[i]) continue;
+          if (encoder) {
+            const off=this.used; this.data.set(data,off);
+            if(i) this.data[off+52]=i-1;
+            encoder.copyBufferToBuffer(this.buffer,off*4,targets[i],0,data.byteLength);
+            this.used += data.length;
+          } else {
+            const d=i?this.bankData[i-1]:data;
+            if(i){d.set(data);d[52]=i-1;}
+            device.queue.writeBuffer(targets[i],0,d);
+          }
+        }
+      },
+      flush() { if(this.used)device.queue.writeBuffer(this.buffer,0,this.data,0,this.used); }
+    };
+
+    // Submission ownership: at most two outstanding frame packets, including presentation.
+    // Counts completed work separately from encoded steps; never overlaps JS execution.
+    const GPUFlight = {
+      pending:0, submitted:0, completed:0, highWater:0, lastMs:0, error:null,
+      get full(){return this.pending>=2;},
+      submit(encoder,steps=0){
+        device.queue.submit([encoder.finish()]);
+        this.pending++; this.submitted+=steps; this.highWater=Math.max(this.highWater,this.pending);
+        const started=performance.now();
+        device.queue.onSubmittedWorkDone().then(()=>{this.pending--;this.completed+=steps;this.lastMs=performance.now()-started;},e=>{this.pending--;this.error=String(e);});
+      },
+      stats(){return {pending:this.pending,submittedSteps:this.submitted,completedSteps:this.completed,highWater:this.highWater,lastCompletionMs:this.lastMs,error:this.error};}
+    };
+    window.sn1eExecutionStats=()=>GPUFlight.stats();
+
+    // Presentation never advances particles, maps or the feedback trail.
+    const PresentationState={
+      values:new Float32Array(60).fill(NaN),texture:null,map:-1,w:0,h:0,
+      changed(){return this.texture!==trailTextures[readTrailIndex]||this.map!==_mapyView||this.w!==canvas.width||this.h!==canvas.height||simData.some((v,i)=>v!==this.values[i]);},
+      remember(trailIndex){this.values.set(simData);this.texture=trailTextures[trailIndex];this.map=_mapyView;this.w=canvas.width;this.h=canvas.height;}
+    };
+    function encodePresentation(encoder,trailIndex,mapIndex){
+      const view=context.getCurrentTexture().createView();
+      const pass=encoder.beginRenderPass({colorAttachments:[{view,clearValue:{r:0,g:0,b:0,a:1},loadOp:'clear',storeOp:'store'}]});
+      pass.setPipeline(displayPipeline);pass.setBindGroup(0,displayBindGroups[trailIndex]);pass.draw(3);
+      if(_mapyView>0&&mapyViewPipeline){pass.setPipeline(mapyViewPipeline);pass.setBindGroup(0,mapyViewBindGroups[mapIndex]);pass.draw(3);}
+      pass.end();PresentationState.remember(trailIndex);
+    }
+
+    function writeSimData(dt = 1 / 60, encoder = null, upload = true) {
       const ss = getSimSize();
       const realDt = Math.abs(dt);   // dt zawsze dodatni; cofanie czasu = retrace per gaz (XOR global), nie znak dt
       simData[0] = ss.w; simData[1] = ss.h;
@@ -5601,10 +5660,7 @@ RPJBW1991
       const a = simState.bgAlpha ?? 1.0;
       cvWrap.style.background = a < 0.01 ? 'transparent'
         : `rgba(${Math.round(br * 255)},${Math.round(bg * 255)},${Math.round(bb * 255)},${a})`;
-      device.queue.writeBuffer(simBuffer, 0, simData);
-      // Dwa immutable dla command buffera warianty tego samego uniformu; dzięki temu kilka
-      // kroków w jednym submit nie widzi wyłącznie ostatniej wartości mapyReadBank.
-      for (let r = 0; r < 2; r++)if (simMapBuffers[r]) { const d = new Float32Array(simData); d[52] = r; device.queue.writeBuffer(simMapBuffers[r], 0, d); }
+      if(upload)SimUniformStream.write(simData, encoder);
     }
 
     // ── Canonical SimParams WGSL struct — single source of truth ─────────────
@@ -6973,99 +7029,6 @@ fn updateParticles(@builtin(global_invocation_id) gid:vec3u){
     // ── COMMONMAP GPU CACHE SHADER ────────────────────────────────────────────
     // Builds shared logical field once when structural inputs change.
     // Cache invalidation: layerCount, DNA/bits, observer zoom/link, sim resolution.
-    function makeCommonMapShader() {
-      return /* wgsl */`
-${SIM_PARAMS_WGSL}
-struct LayerParams {
-  emitter   : vec2f,
-  threshold : f32,
-  bodyRange : f32,
-  color     : vec4f,
-  fieldInfo : vec4f,
-  motionInfo: vec4f,
-  senseInfo : vec4f,
-  rel       : vec4f,   // x=JA y=NIE JA z=NIC
-  trailMode  : f32,    // reserved
-  respawnMode: f32,    // 0=none 1=emitter 2=same_pos
-  deathMode  : f32,    // 0=none 1=age
-  zeroSense  : f32,    // 0=raw 1=inertia
-  extra      : vec4f,  // x=baseSpeed y=ageFade z=normalizeDna w=_
-  perGas     : vec4f,  // x=reversed y=wspolnota z=particleSize w=particleShape
-  sizeInfo   : vec4f,  // x=wolne y=wolne z=forwardBias(„trzymaj przód", iter062) w=wolne — per-gaz (energy/ageSize wycięte iter063)
-  migrate    : vec4f,  // x=param(0=energia 1=wiek 2=charakter) y=próg z=op(0=< 1=>) w=targetGas(-1=off)
-  coord      : vec4f,  // x=porzadek (0=Cartesian 1=Gray) y=treeSpawnHeading (0=emitter 1=branch) z=source w=odczyt (0=napiecie 1=parzystosc)
-  treeForm   : vec4f,  // TPX: x=renderDepth y=spread(rad) z=lenMult w=flags(twist|pulsar<<1|rekat<<2)
-  treeForm2  : vec4f,  // x=baseLen y=subAngle z=rotation(rad) w=zapas
-  mapy       : vec4f,  // iter215 MAPY: x=wagaPedu y=wagaMasy z=wagaGlosu (sensor) w=znoszenie (advekcja)
-  birthA     : vec4f,  // iter265: anxiety, energyMin, energyMax, age
-  birthB     : vec4f,  // iter265: characterMin, characterMax, memory, vote
-  birthC     : vec4f,  // iter265: marker, reserved...
-};
-@group(0) @binding(0) var<uniform> sim : SimParams;
-@group(0) @binding(1) var<storage, read> layers : array<LayerParams>;
-@group(0) @binding(2) var commonMapOut : texture_storage_2d<r32float, write>;
-@group(0) @binding(3) var bitmapTex   : texture_2d<f32>;
-fn wrap01(v:f32) -> f32 { return fract(fract(v) + 1.0); }
-fn worldA() -> f32 { return sim.worldH / max(1.0, sim.worldW); }   // aspekt Y świata; 1 = kwadrat
-fn wrapA(v:f32, A:f32) -> f32 { return A * fract(fract(v / A) + 1.0); }   // wrap do [0,A]; A=1 == wrap01
-fn applyLogicTurbo(a:u32, b:u32, mask:u32, bits:u32) -> u32 {
-  let bm = (1u << bits) - 1u;
-  return select(0u, ((~a & bm) & (~b & bm)), (mask & 1u) != 0u)
-       | select(0u, ((~a & bm) & b), ((mask >> 1u) & 1u) != 0u)
-       | select(0u, (a & (~b & bm)), ((mask >> 2u) & 1u) != 0u)
-       | select(0u, (a & b), ((mask >> 3u) & 1u) != 0u);
-}
-fn sampleFieldNorm(pos:vec2f, layerIndex:u32) -> f32 {
-  let lp = layers[layerIndex];
-  let rawBits = max(1u, u32(lp.fieldInfo.z));
-  let bits = u32(clamp(i32(rawBits), 1, 28));   // iter162: zoomBias wycięty
-  let p = 1u << bits;
-  let mask = p - 1u;
-  var wx = min(u32(wrap01(pos.x) * f32(p)), p - 1u);
-  var wy = min(u32(wrap01(pos.y) * f32(p)), p - 1u);
-  let coordMode = u32(lp.coord.x + 0.5);
-  if(coordMode == 0u){
-    wx = (wx ^ (wx >> 1u)) & mask;  // Gray code coords
-    wy = (wy ^ (wy >> 1u)) & mask;
-  } else if(coordMode == 1u){
-    wx = countOneBits(wx) & mask;   // Hamming-weight coords
-    wy = countOneBits(wy) & mask;
-  }
-  let mode = u32(lp.fieldInfo.y);
-  var res:u32 = 0u;
-  if(mode <= 15u){ res = applyLogicTurbo(wx, wy, mode, bits); }
-  else if(mode == 16u){ res = (wx - wy) & mask; }
-  else if(mode == 17u){ res = select(wy - wx, wx - wy, wx >= wy) & mask; }
-  else if(mode == 18u){ res = (wx + wy) & mask; }
-  else { res = (wx * wy) & mask; }
-  let pc = countOneBits(res);
-  return f32(i32(pc) - i32(bits - pc)) / max(1.0, f32(bits));
-}
-@compute @workgroup_size(8,8,1)
-fn buildCommonMap(@builtin(global_invocation_id) gid:vec3u){
-  let dims = textureDimensions(commonMapOut);
-  if(gid.x >= dims.x || gid.y >= dims.y){ return; }
-  let pos = vec2f((f32(gid.x) + 0.5) / f32(max(1u, dims.x)),
-                  (f32(gid.y) + 0.5) / f32(max(1u, dims.y)));
-  var norm = 0.0;
-  if(sim.bitmapEnabled > 0.5){
-    // Bitmap override: samplingujemy grayscale i mapujemy przez midpoint
-    let bd = textureDimensions(bitmapTex);
-    let bx = min(u32(pos.x * f32(bd.x)), bd.x - 1u);
-    let by = min(u32(pos.y * f32(bd.y)), bd.y - 1u);
-    let gray = textureLoad(bitmapTex, vec2<i32>(i32(bx), i32(by)), 0).r;
-    norm = clamp((gray - sim.bitmapMidpoint) * 2.0, -1.0, 1.0);
-  } else {
-    var sum = 0.0;
-    for(var li:u32=0u; li<max(1u, u32(sim.layerCount)); li=li+1u){
-      sum += sampleFieldNorm(pos, li);
-    }
-    norm = sum / max(1.0, f32(sim.layerCount));
-  }
-  textureStore(commonMapOut, vec2<i32>(i32(gid.x), i32(gid.y)), vec4f(norm, 0.0, 0.0, 1.0));
-}`;
-    }
-
     // ── AMANDA GPU SHADER ─────────────────────────────────────────────────────
     // Evaluates emitter sensors exactly like particles do — same DNA+trail logic.
     // Per-layer output: bestPos/Dir, metric, flags → CPU drives emitter position.
@@ -14745,7 +14708,7 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
         if (bitmapTex) try { bitmapTex.destroy(); } catch (_) { }
         bitmapTex = device.createTexture({ size: [meta.w, meta.h], format: 'r8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
         device.queue.writeTexture({ texture: bitmapTex }, bytes, { bytesPerRow: meta.w }, { width: meta.w, height: meta.h });
-        bitmapView = bitmapTex.createView(); rebuildCommonMapBindGroup();
+        bitmapView = bitmapTex.createView(); 
       } else if (meta.kind === 'dna') {
         const gi = meta.gas | 0;
         device.queue.writeTexture({ texture: dnaArrayTex, origin: { x: 0, y: 0, z: gi } }, bytes, { bytesPerRow: meta.res, rowsPerImage: meta.res }, { width: meta.res, height: meta.res, depthOrArrayLayers: 1 });
@@ -14787,7 +14750,7 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
       }
       _sn1eRestoreBiblia(cp.biblia);
       writeLayerData(true); writeGoalData(); writeRuleData(); writeSimData();
-      rebuildMapyBindGroups(); rebuildTrailBindGroups(); rebuildCommonMapBindGroup();
+      rebuildMapyBindGroups(); rebuildTrailBindGroups(); 
       await device.queue.onSubmittedWorkDone();
       setStatus(`SN1E checkpoint · przywrocono f${_frameCount} · ${particleCount.toLocaleString()} czastek`);
       return true;
@@ -14801,7 +14764,7 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
         await device.queue.onSubmittedWorkDone();
         const trail = await _sn1eReadTrailTexture(trailTextures[readTrailIndex]);
         const cp = {
-          schema: 'SN1E-CHECKPOINT-1', implementation: 'iter282', ui: { ez: EZ.save() }, createdAt: new Date().toISOString(),
+          schema: 'SN1E-CHECKPOINT-1', implementation: 'iter283', ui: { ez: EZ.save() }, createdAt: new Date().toISOString(),
           scope: { engine: true, configuration: true, parameterRegistry: true, particles: true, maps: true, trail: true, trailAccum: true, externalInputs: true, biblia: true, sessionHistory: true, observations: true },
           seed: SESSION_SEED >>> 0, simState: stateCopy,
           runtime: { frame: _frameCount, gpuFrame: _gpuFrameCount, simStep: _simStep, particleCount, particleFloats: PARTICLE_FLOATS, mapRead: mapyReadIndex, dnaRes: DNA_RES, trail: { w: trail.w, h: trail.h }, selectedLayer, amandaState: Array.from(amandaStateData) },
@@ -18698,6 +18661,11 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
     function _hideAllDomOverlays() {
     }
 
+    let _constrainPending = false;
+    function scheduleConstrainWins(){
+      if(_constrainPending)return;_constrainPending=true;
+      setTimeout(()=>{_constrainPending=false;_constrainWins();},100);
+    }
     function drawCanvasUI() {
       if (_drawingUI) return;
       _drawingUI = true;
@@ -18737,7 +18705,7 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
           break;
         }
         ensureWins();
-        setTimeout(_constrainWins, 100);  // po CSS parse — safe area dostępne
+        scheduleConstrainWins();  // po CSS parse — safe area dostępne
         const gasWin = winManager.get('gas');
         if (gasWin) gasWin.color = simState.gases[selectedLayer].color || UI_COLORS.gas;
         _uiWidgetRects.length = 0;       // bufor widżetów — czyść przed renderem (recording zawsze on)
@@ -19326,7 +19294,7 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
         simState.worldH = null;
 
         createTrailTargets();
-        createCommonMapTarget();
+        
         rebuildTrailBindGroups();
 
         clearTimeout(_resizeRebuildTimer);
@@ -19355,7 +19323,7 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
     // Zmiana gęstości BEZ czyszczenia śladu: resample stary trail → nowy rozmiar przez fadePipeline
     // (fullscreen, znormalizowane UV, linear sampler) = płynne przejście ziarnistości. Aspekt stały → czysty scale.
     function resizeTrailPreserving() {
-      if (!device || !trailViews.length || !fadePipeline) { createTrailTargets(); createCommonMapTarget(); rebuildTrailBindGroups(); return; }
+      if (!device || !trailViews.length || !fadePipeline) { createTrailTargets();  rebuildTrailBindGroups(); return; }
       const ss = getSimSize();
       const oldTex = trailTextures, oldViews = trailViews, oldRead = readTrailIndex;
       const newTex = [0, 1].map(() => device.createTexture({ size: [ss.w, ss.h], format: TRAIL_FORMAT, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC }));
@@ -19377,7 +19345,7 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
       device.queue.submit([encoder.finish()]);
       trailTextures = newTex; trailViews = newViews; readTrailIndex = 0;
       oldTex.forEach(t => t && t.destroy && t.destroy());
-      createCommonMapTarget();
+      
       rebuildTrailBindGroups();
     }
     function createTrailTargets() {
@@ -19409,39 +19377,6 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
       device.queue.submit([encoder.finish()]);
     }
 
-    function createCommonMapTarget() {
-      const ss = getSimSize();
-      if (commonMapTex) { try { commonMapTex.destroy(); } catch { } }
-      commonMapTex = device.createTexture({
-        size: [ss.w, ss.h],
-        format: 'r32float',
-        usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING
-      });
-      commonMapView = commonMapTex.createView();
-      commonMapDirty = true;
-    }
-    function rebuildCommonMapBindGroup() {
-      if (!commonMapPipeline || !commonMapView || !bitmapView) return;
-      commonMapBindGroup = device.createBindGroup({
-        layout: commonMapPipeline.getBindGroupLayout(0), entries: [
-          { binding: 0, resource: { buffer: simBuffer } },
-          { binding: 1, resource: { buffer: layerBuffer } },
-          { binding: 2, resource: commonMapView },
-          { binding: 3, resource: bitmapView },
-        ]
-      });
-    }
-    function ensureCommonMapCache(encoder) {
-      const _needsCommon = simState.bitmapEnabled || simState.gases.slice(0, simState.layerCount).some(g => g.wspolnota);
-      if (!_needsCommon || !commonMapDirty || !commonMapPipeline || !commonMapBindGroup) return;
-      const ss = getSimSize();
-      const pass = encoder.beginComputePass();
-      pass.setPipeline(commonMapPipeline);
-      pass.setBindGroup(0, commonMapBindGroup);
-      pass.dispatchWorkgroups(Math.ceil(ss.w / 8), Math.ceil(ss.h / 8));
-      pass.end();
-      commonMapDirty = false;
-    }
     // ── MAPY (iter252): bind groupy + wymiana bufora przy zmianie rozdzielczości ─
     function rebuildMapyBindGroups() {
       if (mapyDecayPipeline) mapyDecayBindGroups = [0, 1].map(r => device.createBindGroup({
@@ -19529,6 +19464,17 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
           { binding: 11, resource: dnaArrayView },
         ]
       })));
+            renderBindGroups = [0, 1].map(i => device.createBindGroup({
+              layout: pointPipeline.getBindGroupLayout(0), entries: [
+                { binding: 0, resource: { buffer: particleBuffer } },
+                { binding: 1, resource: { buffer: simBuffer } },
+                { binding: 2, resource: { buffer: layerBuffer } },
+                { binding: 3, resource: trailViews[i] },
+                { binding: 4, resource: { buffer: presetBuffer } },        // iter254: drzewo z jedynego builda
+                { binding: 5, resource: { buffer: sensorBuffer } },
+              ]
+            }));
+      renderBindGroup = renderBindGroups[0];
       fadeBindGroups = [0, 1].map(i => device.createBindGroup({
         layout: fadePipeline.getBindGroupLayout(0), entries: [
           { binding: 0, resource: trailSampler },
@@ -19572,7 +19518,7 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
         }));
       }
       rebuildAmandaBindGroups();
-      rebuildCommonMapBindGroup();
+      
     }
 
     function pickRandomStartupPreset() {
@@ -19926,14 +19872,7 @@ fn fsMapy(in:MVOut) -> @location(0) vec4f {
         else console.log('[shader render] OK');
       });
       const fullscreenModule = device.createShaderModule({ code: fullscreenShader });
-      const commonMapModule = device.createShaderModule({ code: makeCommonMapShader() });
-      commonMapModule.getCompilationInfo().then(info => {
-        const errs = info.messages.filter(m => m.type === 'error');
-        if (errs.length) console.error('[shader commonMap ERRORS]', errs.map(e => e.lineNum + ': ' + e.message));
-        else console.log('[shader commonMap] OK, warnings:', info.messages.filter(m => m.type === 'warning').length);
-      });
       computePipeline = device.createComputePipeline({ layout: 'auto', compute: { module: computeModule, entryPoint: 'updateParticles' } });
-      commonMapPipeline = device.createComputePipeline({ layout: 'auto', compute: { module: commonMapModule, entryPoint: 'buildCommonMap' } });
       // ── AMANDA pipeline ───────────────────────────────────────────────────
       const amandaModule = device.createShaderModule({ code: makeAmandaShader() });
       amandaModule.getCompilationInfo().then(info => {
@@ -20066,7 +20005,7 @@ fn fsMapy(in:MVOut) -> @location(0) vec4f {
         primitive: { topology: 'triangle-list' }
       });
       createTrailTargets();
-      createCommonMapTarget();
+      
       createDnaArrayTarget();
       rebuild();
       if (_bootCheckpoint) {
@@ -20099,23 +20038,13 @@ fn fsMapy(in:MVOut) -> @location(0) vec4f {
       setStatus(`Running. Trail RGB sense live · ${particleCount.toLocaleString()} particles · max API ${maxParticlesByApi.toLocaleString()} · WG ${WORKGROUP}`);
       if (particleBuffer) { try { particleBuffer.destroy(); } catch { } }
       particleBuffer = device.createBuffer({ size: particleCount * PARTICLE_FLOATS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
-      createCommonMapTarget();
+      
       writePresetBuffers();
       writeGoalData();
       writeRuleData();
       writeLayerData(false);
       writeSimData();
       device.queue.writeBuffer(particleBuffer, 0, buildParticles(particleCount, simState.layerCount));
-      renderBindGroup = device.createBindGroup({
-        layout: pointPipeline.getBindGroupLayout(0), entries: [
-          { binding: 0, resource: { buffer: particleBuffer } },
-          { binding: 1, resource: { buffer: simBuffer } },
-          { binding: 2, resource: { buffer: layerBuffer } },
-          { binding: 3, resource: trailViews[0] },
-          { binding: 4, resource: { buffer: presetBuffer } },        // iter254: drzewo z jedynego builda
-          { binding: 5, resource: { buffer: sensorBuffer } },
-        ]
-      });
       createTrailTargets();
       rebuildTrailBindGroups();
       renderOverlay();
@@ -20648,13 +20577,15 @@ fn fsMapy(in:MVOut) -> @location(0) vec4f {
       // (zegar dałby różny podział). Przed blokiem, żeby gałąź pauzy dała simSteps=1.
       if (_golden && _golden.phase === 'step') { simState.paused = true; simState._stepOnce = true; }
       let simSteps = 0;
-      if (simState.paused) {
+      if (GPUFlight.full) {
+        _simAccum = Math.min((_simAccum || 0) + (simState.paused ? 0 : dt), stepInterval * _stepCapPerFrame);
+      } else if (simState.paused) {
         simSteps = simState._stepOnce ? 1 : 0;     // pauza: tylko ręczny krok (.)
         _simAccum = 0;
       } else {
         _simAccum = (_simAccum || 0) + dt;
         while (_simAccum >= stepInterval && simSteps < _stepCapPerFrame) { _simAccum -= stepInterval; simSteps++; }   // iter240: cap = zmienna (SWEEP podnosi)
-        if (simSteps >= _stepCapPerFrame) _simAccum = 0;           // anty-spirala: obetnij zaległość
+        if (simSteps >= _stepCapPerFrame) _simAccum %= stepInterval;           // anty-spirala: obetnij zaległość
       }
       const wasZeroFrames = (_frameCount === 0);
       _frameCount += simSteps;
@@ -20702,6 +20633,7 @@ fn fsMapy(in:MVOut) -> @location(0) vec4f {
       if (simSteps > 0) {
         simState._stepOnce = false;
         const encoder = device.createCommandEncoder();
+        SimUniformStream.begin(simSteps);
         let currentRead = readTrailIndex;
         let currentMapRead = mapyReadIndex;
         const mapStepActive = ((simState.mapyPedZapis ?? 0) > 0 || (simState.mapyGlosZapis ?? 0) > 0 || (simState.mapyMasaZapis ?? 0) > 0 ||
@@ -20709,12 +20641,10 @@ fn fsMapy(in:MVOut) -> @location(0) vec4f {
         const isLight = bgLuma() > 0.5;
         const [br, bg_, bb] = simState.bgColor;
         const clearCol = { r: br, g: bg_, b: bb, a: 1 };
-        // Zbuduj commonmap zanim cząstki zaczną z niej korzystać
-        // ensureCommonMapCache wycięte — commonMapTex już nie jest czytany w sampleFieldAny
         for (let si = 0; si < simSteps; si++) {
           _simStep++;
           mapyReadIndex = currentMapRead; // uniform tej tury wskazuje M[t]; swap następuje dopiero po dispatchach
-          writeSimData(SIM_DT);
+          writeSimData(SIM_DT, encoder);
           const writeTrailIndex = 1 - currentRead;
           // iter260: osobny pass zamyka turę M[t]→M[t+1] przed startem cząstek.
           if (mapyDecayPipeline && mapStepActive) {
@@ -20749,16 +20679,7 @@ fn fsMapy(in:MVOut) -> @location(0) vec4f {
             const trailPass = encoder.beginRenderPass({ colorAttachments: [{ view: trailViews[writeTrailIndex], loadOp: 'load', storeOp: 'store' }] });
             trailPass.setPipeline(useTree ? treeLinePipelines[(simState.blendMode | 0) % 3] : (isLight ? pointPipelineWhite : pointPipeline));
             // renderBindGroup z trailView[currentRead] (poprzednia klatka, już nie write target)
-            const rbg = device.createBindGroup({
-              layout: pointPipeline.getBindGroupLayout(0), entries: [
-                { binding: 0, resource: { buffer: particleBuffer } },
-                { binding: 1, resource: { buffer: simBuffer } },
-                { binding: 2, resource: { buffer: layerBuffer } },
-                { binding: 3, resource: trailViews[currentRead] },
-                { binding: 4, resource: { buffer: presetBuffer } },        // iter254: drzewo z jedynego builda
-                { binding: 5, resource: { buffer: sensorBuffer } },
-              ]
-            });
+            const rbg = renderBindGroups[currentRead];
             trailPass.setBindGroup(0, rbg);
             if (useTree) {
               const _bi = (simState.blendMode | 0) % 3;
@@ -20803,20 +20724,14 @@ fn fsMapy(in:MVOut) -> @location(0) vec4f {
           }
           currentRead = writeTrailIndex;
         }
-        const view = context.getCurrentTexture().createView();
-        const displayPass = encoder.beginRenderPass({ colorAttachments: [{ view, clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' }] });
-        displayPass.setPipeline(displayPipeline); displayPass.setBindGroup(0, displayBindGroups[currentRead]); displayPass.draw(3, 1, 0, 0);
-        // iter216: widok map (M) — rysuje NAD trailem w tym samym passie (opaque = czysta mapa)
-        if (_mapyView > 0 && mapyViewPipeline) {
-          displayPass.setPipeline(mapyViewPipeline); displayPass.setBindGroup(0, mapyViewBindGroups[currentMapRead]); displayPass.draw(3, 1, 0, 0);
-        }
-        displayPass.end();
+        encodePresentation(encoder,currentRead,currentMapRead);
         if (!_golden) {
           if (amandaOutBuffer && simState.layerCount > 0) amandaScheduleReadback(encoder);
           observeScheduleReadback(encoder); layerSampleSchedule(encoder);
           voteSampleSchedule(encoder); anaSampleSchedule(encoder);
         }
-        device.queue.submit([encoder.finish()]);
+        SimUniformStream.flush();
+        GPUFlight.submit(encoder,simSteps);
         if (!_golden) recCopyFrame(t); // iter257: nagrywanie nie należy do audytu
         readTrailIndex = currentRead;
         mapyReadIndex = currentMapRead;
@@ -20825,6 +20740,17 @@ fn fsMapy(in:MVOut) -> @location(0) vec4f {
           observeStartMapAsync(); layerSampleMapAsync();
           voteSampleMapAsync(); anaSampleMapAsync();
         }
+      }
+
+      if (simSteps === 0 && !GPUFlight.full) {
+        writeSimData(SIM_DT,null,false);
+        if(PresentationState.changed()){
+          SimUniformStream.write(simData);
+          const encoder=device.createCommandEncoder();
+          encodePresentation(encoder,readTrailIndex,mapyReadIndex);
+          GPUFlight.submit(encoder);
+        }
+        if(!_golden)recCopyFrame(t);
       }
 
       if (!_golden && simState.amandaMode) updateDnaDots();
