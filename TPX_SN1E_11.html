@@ -3043,7 +3043,7 @@ RPJBW1991
         'konsola': 'console', 'ukryj pokaż HUD': 'hide show HUD', 'fokus': 'focus', 'wstecz': 'back',
         'przebuduj': 'rebuild', 'podgląd sensora': 'sensor preview', 'podgląd DNA': 'DNA preview', 'podgląd karty': 'card preview',
         // iter185: tytuły okien podglądu (· usunięty)
-        'Podgląd Dna': 'Preview DNA', 'Podgląd Sensor': 'Preview Sensor', 'Podgląd Karta': 'Preview Card',
+        'Podgląd Dna': 'Preview DNA', 'Podgląd Drzewo': 'Preview Tree', 'Podgląd Karta': 'Preview Card',
         // iter185: tytuły okien (drawTitleBar tłumaczy na żywo)
         'Środowisko': 'Environment', 'Reguły': 'Rules', 'Kod': 'Code', 'Eksporty': 'Exports',
         // iter187: karta gazu
@@ -7972,7 +7972,7 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
     // DUŻY i OSTRO (draw do canvasa w rozmiarze okna, nie upscale miniaturki). Throttle co 6 klatek.
     const PREVIEWS = [
       { id: 'dna', label: 'Dna', draw: (cv) => { drawDnaVizInto(cv, selectedLayer, cv.width); drawDnaLabelInto(cv, selectedLayer); } },   // iter188: + label co to za DNA
-      { id: 'sensor', label: 'Sensor', draw: (cv) => drawSensorVizInto(cv, selectedLayer, cv.width) },
+      { id: 'sensor', label: 'Drzewo', draw: (cv) => drawSensorVizInto(cv, selectedLayer, cv.width) },
       { id: 'karta', label: 'Karta', draw: (cv) => drawGasCardInto(cv, selectedLayer, { bleed: true }) },   // iter188: duży podgląd edge-to-edge
     ];
     function getPreview(id) { return PREVIEWS.find(p => p.id === id); }
@@ -11007,13 +11007,35 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
     }
 
     // iter282: presentation-only visibility profile. Missing keys always mean ON.
+    const EZ_DEFAULT = {"version":1,"off":["aux:analytics:obs.przeglad:note:0","aux:gas:g.id:buttonGroup:0","aux:gas:g.id:display:0","aux:gas:g.id:sparkline:0","group:analytics:ana.gaz","group:analytics:cp.grupa","group:analytics:obs.koszt","group:analytics:obs.limity","group:analytics:obs.przeglad","group:gas:g.birthdefaults","group:rac:rac.grp.fale","group:rac:rac.grp.masz","group:rac:rac.grp.wiezi","group:sim:gumka","group:ui:palette","item:analytics:obs.przeglad:list:0:0","menu:controller","menu:examples","menu:goals","menu:maszyna","menu:quake","menu:rules","menu:terminal","row:export:exp.format","row:export:exp.fps","row:export:exp.mbps","row:gas:gaz*.czucie.czujnikZera","row:gas:gaz*.czucie.normalizujDna","row:gas:gaz*.czucie.progGlebokosci","row:gas:gaz*.czucie.trzymajPrzodu","row:gas:gaz*.forma.headingSpawnu","row:gas:gaz*.forma.maska","row:gas:gaz*.forma.podkat","row:gas:gaz*.forma.skala","row:gas:gaz*.pole.coordOrder","row:gas:gaz*.pole.readout","row:gas:gaz*.zycie.narodziny","row:rac:rac.glebia","row:rac:rac.tryb","row:sim:swiat.mapy.glebokoscZapisu","row:sim:swiat.mapy.rozdzielczosc","row:sim:swiat.swiat.napiecie","row:sim:swiat.symulacja.sufit","row:ui:ui.gizmo.antybaba","row:ui:ui.gizmo.cel","row:ui:ui.gizmo.granica"]};
+    // One owner of section state; storage contains UI booleans only, never scene data.
+    const UIGroupState = {
+      key:'sn1e.ui.groups.v1',
+      defaults:{sim:{proj:false,render:false,bg:false,'cam.grupa':false},gas:{'g.field':false,'g.tree':false,'g.perc':false},audio:{'audio.grp.wiezi':false,'audio.grp.mic':false},controls:{'ctrl.obs':false,'ctrl.nav':false},ui:{gizma:false}},
+      owners:null,
+      init(){
+        if(this.owners)return;
+        this.owners=JSON.parse(JSON.stringify(this.defaults));
+        try{const data=JSON.parse(localStorage.getItem(this.key)||'null');
+          if(data?.version===1 && data.groups && typeof data.groups==='object'){
+            for(const [owner,groups] of Object.entries(data.groups)){
+              if(['__proto__','constructor','prototype'].includes(owner)||!groups||typeof groups!=='object')continue;
+              const target=this.owners[owner]??={};
+              for(const [id,value] of Object.entries(groups))if(typeof value==='boolean'&&!['__proto__','constructor','prototype'].includes(id))target[id]=value;
+            }
+          }
+        }catch(_){} // Restricted storage must never prevent opening the simulator.
+      },
+      forOwner(owner){this.init();return this.owners[owner]??={};},
+      persist(){try{localStorage.setItem(this.key,JSON.stringify({version:1,groups:this.owners}));}catch(_){} }
+    };
     const EZ = {
-      editing: false, off: new Set(),
+      editing: false, off: new Set(EZ_DEFAULT.off),
       enabled(key) { return !this.off.has(key); },
       shown(key) { return this.editing || this.enabled(key); },
       toggle(key) { this.off.has(key) ? this.off.delete(key) : this.off.add(key); },
       save() { return { version: 1, off: [...this.off].sort() }; },
-      restore(data) { this.off = new Set(data?.version === 1 && Array.isArray(data.off) ? data.off.filter(k => typeof k === 'string') : []); this.editing = false; },
+      restore(data) { data ??= EZ_DEFAULT; this.off = new Set(data?.version === 1 && Array.isArray(data.off) ? data.off.filter(k => typeof k === 'string') : []); this.editing = false; },
       menu(id) { return this.shown('menu:' + id); },
       rowKey(owner, id) { return 'row:' + owner + ':' + String(id).replace(/^gaz\d+\./, 'gaz*.').replace(/^g\d+\./, 'g*.'); },
       edit() {
@@ -11281,6 +11303,7 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
         });
         if (res.click && !this.dropdown && !EZ.editing) {
           this.sectionOpen[id] = !isOpen;
+          UIGroupState.persist();
         }
         this.y += h + 4;
         return isOpen;
@@ -13526,7 +13549,7 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
         this.content = content;
         this._ui = new LabUI(uiCtx);
         this._ui.totalW = this.totalW;
-        this._ui._ownerId = id;   // Bud 1: tag okna dla rejestru widżetów (Stage)
+        this._ui._ownerId = id; this._ui.sectionOpen = UIGroupState.forOwner(id);   // Bud 1: tag okna dla rejestru widżetów (Stage)
         this._ui._bare = bare;    // iter098: LabUI też pomija panelBg (treść na przezroczystości)
         this._isTopmost = false;
       }
@@ -14812,7 +14835,7 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
         await device.queue.onSubmittedWorkDone();
         const trail = await _sn1eReadTrailTexture(trailTextures[readTrailIndex]);
         const cp = {
-          schema: 'SN1E-CHECKPOINT-1', implementation: 'iter284', ui: { ez: EZ.save() }, createdAt: new Date().toISOString(),
+          schema: 'SN1E-CHECKPOINT-1', implementation: 'iter285', ui: { ez: EZ.save() }, createdAt: new Date().toISOString(),
           scope: { engine: true, configuration: true, parameterRegistry: true, particles: true, maps: true, trail: true, trailAccum: true, externalInputs: true, biblia: true, sessionHistory: true, observations: true },
           seed: SESSION_SEED >>> 0, simState: stateCopy,
           runtime: { frame: _frameCount, gpuFrame: _gpuFrameCount, simStep: _simStep, particleCount, particleFloats: PARTICLE_FLOATS, mapRead: mapyReadIndex, dnaRes: DNA_RES, trail: { w: trail.w, h: trail.h }, selectedLayer, amandaState: Array.from(amandaStateData) },
@@ -15136,7 +15159,7 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
 
       if (ui.section('g.id', 'Tożsamość', gasColor)) {
         // 1. podglądy na samą górę
-        ui.previewsRow([{ label: 'Dna', cvEl: dnaMini, onClick: () => openBigPreview('dna') }, { label: 'Sensor', cvEl: sensorMini, onClick: () => openBigPreview('sensor') }, { label: 'Karta', cvEl: kartaMini, onClick: () => openBigPreview('karta') }]);
+        ui.previewsRow([{ label: 'Dna', cvEl: dnaMini, onClick: () => openBigPreview('dna') }, { label: 'Drzewo', cvEl: sensorMini, onClick: () => openBigPreview('sensor') }, { label: 'Karta', cvEl: kartaMini, onClick: () => openBigPreview('karta') }]);
         // 2. kolor + krycie (przeniesione z Decyzji, D3 — to wygląd, pod kolorem)
         ui.row(`gaz${gi}.tozsamosc.kolor`, REG.params[`gaz${gi}.tozsamosc.kolor`]);
         ui.row(`gaz${gi}.ksztalt.przezroczystosc`, REG.params[`gaz${gi}.ksztalt.przezroczystosc`]);
@@ -16185,7 +16208,7 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
         const { np, nb } = countGroup(grp);
         if (f.tylkoWiezi && nb === 0) continue;          // w trybie filtra ukryj grupy bez więzi
         const sid = 'masz.' + grp.key;
-        if (!_maszynaInit.has(sid)) { ui.sectionOpen[sid] = false; _maszynaInit.add(sid); }  // domyślnie zwinięte (raz)
+        if (!_maszynaInit.has(sid)) { if (!(sid in ui.sectionOpen)) ui.sectionOpen[sid] = false; _maszynaInit.add(sid); }  // domyślnie zwinięte (raz)
         const label = grp.label + '   ' + np + (nb ? '  ' + nb + '⊸' : '');
         const open = ui.section(sid, label, UI_COLORS.acc);
         if (open || f.tylkoWiezi) {                        // „z więziami" rozwija (mało elementów)
@@ -20365,7 +20388,7 @@ fn fsMapy(in:MVOut) -> @location(0) vec4f {
     // a nie jeszcze dowodem przenośnym. Pełny raport zostaje w window._determinujLast.
     const DET_CHUNK_BYTES = 8 * 1024 * 1024;
     const DET_AUDIT_SCHEMA = 257;
-    const SNIE_ITERATION = 284;
+    const SNIE_ITERATION = 285;
     function _detModelConfig(s) {
       const c = JSON.parse(JSON.stringify(s));
       // Pauza i jednorazowe flagi sterują harmonogramem UI, nie modelem N-krokowego eksperymentu.
