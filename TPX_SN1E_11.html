@@ -483,8 +483,8 @@ RPJBW1991
       simState.projH = 1024;
       simState.simRes = '2K';
       simState.simBase = 2048;   // gęstość rastra świata (px dłuższego boku) — zastępuje listę presetów
-      simState.worldW = null;
-      simState.worldH = null;
+      simState.worldW = 1;
+      simState.worldH = 1;
       for (let i = 0; i < MAX_LAYERS; i++) simState.gases[i] = createDefaultGas(i);
       simState.layerCount = 1;          // minimalna sensowna scena: 1 gaz
       selectedLayer = 0;
@@ -1214,8 +1214,8 @@ RPJBW1991
       // worldW/worldH to "ile units świat ma" — sensory i odległości są w tych unitach.
       // Zmieniane tylko przy zmianie simRes, nie przy resize okna.
       // Domyślnie: null → inicjalizowane przy pierwszym getSimSize().
-      worldW: null,
-      worldH: null,
+      worldW: 1,
+      worldH: 1,
       hideHud: false,
       bgColor: [0, 0, 0],   // [r,g,b] 0-1 — kolor tła trail (steruje fade + blend mode)
       bgAlpha: 1.0,          // 0=przezroczyste 1=pełne — Amanda mode
@@ -5150,8 +5150,8 @@ RPJBW1991
     }
     function resize() {
       const dpr = Math.min(devicePixelRatio || 1, 2);
-      const projW = simState.projW || 1280;
-      const projH = simState.projH || 720;
+      const projW = Math.max(1,Math.floor(cvWrap.getBoundingClientRect().width));
+      const projH = Math.max(1,Math.floor(cvWrap.getBoundingClientRect().height));
       const w = Math.max(1, Math.floor(projW * dpr));
       const h = Math.max(1, Math.floor(projH * dpr));
 
@@ -5183,7 +5183,7 @@ RPJBW1991
 
       if (!cameraInited) {
         cameraInited = true;
-        fitToView();
+        fillViewport();
         return;
       }
       applyTransform();
@@ -5494,15 +5494,9 @@ RPJBW1991
     }
 
     function getSimSize() {
-      const presets = { '1K': 1024, '2K': 2048, '4K': 4096, '8K': 8192 };
-      const projW = Math.max(1, Math.round(simState.projW || canvas.width || 1));
-      const projH = Math.max(1, Math.round(simState.projH || canvas.height || 1));
-      const aspect = projW / Math.max(1, projH);
-      const base = Math.max(64, Math.round(simState.simBase || 2048));   // gęstość: px dłuższego boku świata
-      if (aspect >= 1) {
-        return { w: base, h: Math.max(1, Math.round(base / aspect)) };
-      }
-      return { w: Math.max(1, Math.round(base * aspect)), h: base };
+      const aspect=Math.max(.001,simState.worldW||1)/Math.max(.001,simState.worldH||1);
+      const base=Math.max(64,Math.round(simState.simBase||2048));
+      return aspect>=1?{w:base,h:Math.max(1,Math.round(base/aspect))}:{w:Math.max(1,Math.round(base*aspect)),h:base};
     }
 
     // Pakuje reguły wszystkich gazów do ruleBuffer.
@@ -5609,15 +5603,16 @@ RPJBW1991
 
     // Presentation never advances particles, maps or the feedback trail.
     const PresentationState={
-      values:new Float32Array(60).fill(NaN),texture:null,map:-1,w:0,h:0,
-      changed(){return this.texture!==trailTextures[readTrailIndex]||this.map!==_mapyView||this.w!==canvas.width||this.h!==canvas.height||simData.some((v,i)=>v!==this.values[i]);},
-      remember(trailIndex){this.values.set(simData);this.texture=trailTextures[trailIndex];this.map=_mapyView;this.w=canvas.width;this.h=canvas.height;}
+      values:new Float32Array(60).fill(NaN),texture:null,map:-1,w:0,h:0,camera:-1,
+      changed(){return this.camera!==viewportCameraRevision||this.texture!==trailTextures[readTrailIndex]||this.map!==_mapyView||this.w!==canvas.width||this.h!==canvas.height||simData.some((v,i)=>v!==this.values[i]);},
+      remember(trailIndex){this.camera=viewportCameraRevision;this.values.set(simData);this.texture=trailTextures[trailIndex];this.map=_mapyView;this.w=canvas.width;this.h=canvas.height;}
     };
     function encodePresentation(encoder,trailIndex,mapIndex){
+      writeViewportData();
       const view=context.getCurrentTexture().createView();
       const pass=encoder.beginRenderPass({colorAttachments:[{view,clearValue:{r:0,g:0,b:0,a:1},loadOp:'clear',storeOp:'store'}]});
-      pass.setPipeline(displayPipeline);pass.setBindGroup(0,displayBindGroups[trailIndex]);pass.draw(3);
-      if(_mapyView>0&&mapyViewPipeline){pass.setPipeline(mapyViewPipeline);pass.setBindGroup(0,mapyViewBindGroups[mapIndex]);pass.draw(3);}
+      pass.setPipeline(displayPipeline);pass.setBindGroup(0,displayBindGroups[trailIndex]);pass.setBindGroup(1,viewportDisplayGroup);pass.draw(3);
+      if(_mapyView>0&&mapyViewPipeline){pass.setPipeline(mapyViewPipeline);pass.setBindGroup(0,mapyViewBindGroups[mapIndex]);pass.setBindGroup(1,viewportMapGroup);pass.draw(3);}
       pass.end();PresentationState.remember(trailIndex);
     }
 
@@ -5635,7 +5630,7 @@ RPJBW1991
       simData[8] = (_anyWspolnota || _bitmapOn) ? 1.0 : 0.0;
       simData[9] = _simStep;   // iter154: REALNY licznik kroków compute (rotacja okna kurka); był martwy brownMode globalny (wycięty iter046)
       simData[10] = simState.brownFirst === 'right' ? 1 : 0;
-      simData[11] = simState.observerLink ? (scale / Math.max(0.001, simState.observerBaseScale)) : 1.0;
+      simData[11] = 1.0; // iter288: camera cannot modulate simulation in this experiment.
       simData[12] = 1.0;
       const [br, bg, bb] = simState.bgColor;
       simData[13] = br; simData[14] = bg; simData[15] = bb;
@@ -5649,11 +5644,8 @@ RPJBW1991
       simData[23] = _bitmapOn ? 1.0 : 0.0;
       simData[24] = clamp(simState.bitmapMidpoint ?? 0.5, 0.0, 1.0);
       // worldW/worldH: zainicjowane raz (lub przy simRes change), nie przy window resize
-      if (!simState.worldW || !simState.worldH) {
-        const ss = getSimSize();
-        simState.worldW = ss.w;
-        simState.worldH = ss.h;
-      }
+      // iter288: reference extent is independent of raster density and projection.
+      if (!simState.worldW || !simState.worldH) { simState.worldW=1;simState.worldH=1; }
       simData[25] = simState.worldW;
       simData[26] = simState.worldH;
       simData[27] = (simState.outer ?? simState.outerSensors ?? 0) | 0;     // 0=wrap 1=odbicie 2=ściana — UNIFIED (mirror of slot 20)
@@ -7466,6 +7458,20 @@ fn fsParticles(in:VSOut) -> @location(0) vec4f {
     // ── OKO 3D (iter271) — wspólny chunk WGSL: odwrotna projekcja prezentacji ────
     // Wstrzykiwany do fullscreenShader (fsDisplay) ORAZ mapyViewModule (fsMapy) —
     // świat i mapy oglądane tym samym okiem. Wymaga zbindowanego `sim`. Czysta funkcja.
+    const VIEWPORT_WGSL="\n@group(1) @binding(0) var<uniform> viewportExtent:array<vec4f,2>;\nfn viewportUV(uv:vec2f)->vec2f {return vec2f(dot(viewportExtent[0].xy,uv)+viewportExtent[0].z,dot(viewportExtent[1].xy,uv)+viewportExtent[1].z);}\n";
+    let viewportBuffer,viewportBGL,viewportDisplayGroup,viewportMapGroup;
+    let viewportCameraRevision=0;
+    function ensureViewportResources() {
+      if(!viewportBuffer)viewportBuffer=device.createBuffer({size:32,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+      if(!viewportBGL)viewportBGL=device.createBindGroupLayout({entries:[{binding:0,visibility:GPUShaderStage.FRAGMENT,buffer:{type:'uniform'}}]});
+    }
+    function writeViewportData() {
+      const r=cvWrap.getBoundingClientRect(),s=Math.max(.0001,scale),c=Math.cos(rotation),n=Math.sin(rotation),A=_worldAspectY();
+      const x=1024*s,y=x*A;
+      device.queue.writeBuffer(viewportBuffer,0,new Float32Array([
+        c*r.width/x,n*r.height/x,(-c*panX-n*panY)/x,0,
+        -n*r.width/y,c*r.height/y,(n*panX-c*panY)/y,0]));
+    }
     const OKO_WGSL = /* wgsl */`
 fn _okoRot(p:vec3f)->vec3f{
   let cp = cos(sim.okoPitch); let sp = sin(sim.okoPitch);
@@ -7577,9 +7583,11 @@ fn fsAntybaba(in:FSOut) -> @location(0) vec4f {
 // czytają trail w [0,1]²); oko rzuca promień i ogląda teksturę świata na bryle.
 // Brak trafienia = tło → przezroczystość tą samą ścieżką co zawsze. Chunk: OKO_WGSL.
 ${OKO_WGSL}
+${VIEWPORT_WGSL}
 @fragment
 fn fsDisplay(in:FSOut) -> @location(0) vec4f {
-  let o = okoSample(in.uv);
+  let uv=viewportUV(in.uv);if(any(uv<vec2f(0.))||any(uv>vec2f(1.))){return vec4f(0.0);}
+  let o = okoSample(uv);
   let cs = textureSampleLevel(texIn, texSamp, o.xy, 0.0);
   let bg = vec3f(sim.bgR, sim.bgG, sim.bgB);
   let c = select(vec4f(bg, 1.0), cs, o.z > 0.5);   // brak trafienia = tło (→ przezroczystość niżej)
@@ -8543,7 +8551,7 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
       limits: { logical: { min: 512, max: 4096 }, technical: { min: 256, max: 8192 }, note: 'gęstość rastra świata (ślad + pole DNA): px dłuższego boku. wyższe = ostrzej/wolniej. real-time; ślad re-ziarnia się płynnie (ping-pong resample)' },
       fmt: v => v + 'px',
       get: () => simState.simBase || 2048,
-      set: v => { simState.simBase = clamp(Math.round(v), 256, 8192); simState.worldW = null; simState.worldH = null; resizeTrailPreserving(); writeSimData(); renderUI(); }
+      set: v => { simState.simBase = clamp(Math.round(v), 256, 8192); resizeTrailPreserving(); writeSimData(); renderUI(); }
     });
     regParam({
       id: 'swiat.swiat.rozdzielczoscDna', label: 'Rozdzielczość DNA', type: 'number', min: 64, max: 2048, step: 32,
@@ -10104,13 +10112,17 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
     });
 
     function getDpr() { return Math.min(devicePixelRatio || 1, 2); }
-    function getProjectionCssSize() {
-      return {
-        w: Math.max(1, simState.projW || Math.round(canvas.width / getDpr()) || 1),
-        h: Math.max(1, simState.projH || Math.round(canvas.height / getDpr()) || 1),
-      };
+    function getProjectionCssSize() {return {w:1024,h:1024*_worldAspectY()};}
+    function applyTransform() {
+      canvas.style.transform=overlayCanvas.style.transform='none';
+      viewportCameraRevision++;
+      debugStats.zoom=scale.toFixed(2)+'×';
     }
-    function applyTransform() { const deg = rotation * 180 / Math.PI; const tr = `translate(${panX}px,${panY}px) rotate(${deg}deg) scale(${scale})`; canvas.style.transform = tr; overlayCanvas.style.transform = tr; invalidateCommonGpuCache(); debugStats.zoom = `${scale.toFixed(2)}×${rotation !== 0 ? ` · ${Math.round(deg)}°` : ''}`; }
+    function fillViewport() {
+      const r=cvWrap.getBoundingClientRect(),p=getProjectionCssSize();
+      scale=Math.max(r.width/p.w,r.height/p.h);rotation=0;
+      panX=(r.width-p.w*scale)/2;panY=(r.height-p.h*scale)/2;applyTransform();renderOverlay();
+    }
     function fitToView() {
       const rect = cvWrap.getBoundingClientRect();
       const proj = getProjectionCssSize();
@@ -10133,7 +10145,7 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
       const rx = px * scale, ry = py * scale;
       return { x: rect.left + panX + rx * c - ry * s, y: rect.top + panY + rx * s + ry * c };
     }
-    function s2w(ex, ey) { const p = clientToProjectionCss(ex, ey); const dpr = getDpr(); return { x: p.x * dpr, y: p.y * dpr }; }
+    function s2w(ex,ey){const r=cvWrap.getBoundingClientRect(),d=getDpr();return {x:(ex-r.left)*d,y:(ey-r.top)*d};}
 
     // ── Kanoniczne transformy world ↔ screen ────────────────────────────────────
     // World = [0,1]² przestrzeń symulacji (pozycje cząstek, emitorów etc.)
@@ -10141,29 +10153,17 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
     // sim.worldW / sim.worldH = "ile units świat ma" — używane do sensor distances.
     // Screen = piksele overlayCanvas (fizyczne, nie CSS).
     function _worldAspectY() { return (simState.worldH && simState.worldW) ? simState.worldH / Math.max(1, simState.worldW) : 1; }
-    function worldToScreen(wx, wy) {
-      const A = _worldAspectY();
-      return {
-        x: wx * overlayCanvas.width,
-        y: (wy / A) * overlayCanvas.height,
-      };
+    function viewportWorldRect(){return {x:panX*getDpr(),y:panY*getDpr(),w:1024*scale*getDpr(),h:1024*_worldAspectY()*scale*getDpr()};}
+    function worldToScreen(wx,wy) {
+      const c=Math.cos(rotation),s=Math.sin(rotation),d=getDpr();
+      return {x:(panX+1024*scale*(wx*c-wy*s))*d,y:(panY+1024*scale*(wx*s+wy*c))*d};
     }
-    function screenToWorld(sx, sy) {
-      const A = _worldAspectY();
-      return {
-        x: sx / Math.max(1, overlayCanvas.width),
-        y: (sy / Math.max(1, overlayCanvas.height)) * A,
-      };
+    function screenToWorld(sx,sy) {
+      const d=getDpr(),x=sx/d-panX,y=sy/d-panY,c=Math.cos(rotation),s=Math.sin(rotation),k=1024*Math.max(.0001,scale);
+      return {x:(x*c+y*s)/k,y:(-x*s+y*c)/k};
     }
-    function worldToProjectionCss(wx, wy) {
-      const dpr = getDpr();
-      const sp = worldToScreen(wx, wy);
-      return { x: sp.x / dpr, y: sp.y / dpr };
-    }
-    function projectionCssToWorld(px, py) {
-      const dpr = getDpr();
-      return screenToWorld(px * dpr, py * dpr);
-    }
+    function worldToProjectionCss(wx,wy){return {x:wx*1024,y:wy*1024};}
+    function projectionCssToWorld(px,py){return {x:px/1024,y:py/1024};}
     // worldDist WYCIĘTE (iter254): martwe (zero wywołań) + relikt jednostek rastra — próbki są już w ŚWIECIE.
     function emitterScreenPos(gi) {
       const g = simState.gases[gi];
@@ -14862,7 +14862,7 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
         await device.queue.onSubmittedWorkDone();
         const trail = await _sn1eReadTrailTexture(trailTextures[readTrailIndex]);
         const cp = {
-          schema: 'SN1E-CHECKPOINT-1', implementation: 'iter287', ui: { ez: EZ.save() }, createdAt: new Date().toISOString(),
+          schema: 'SN1E-CHECKPOINT-1', implementation: 'iter288', ui: { ez: EZ.save() }, createdAt: new Date().toISOString(),
           scope: { engine: true, configuration: true, parameterRegistry: true, particles: true, maps: true, trail: true, trailAccum: true, externalInputs: true, biblia: true, sessionHistory: true, observations: true },
           seed: SESSION_SEED >>> 0, simState: stateCopy,
           runtime: { frame: _frameCount, gpuFrame: _gpuFrameCount, simStep: _simStep, particleCount, particleFloats: PARTICLE_FLOATS, mapRead: mapyReadIndex, dnaRes: DNA_RES, trail: { w: trail.w, h: trail.h }, selectedLayer, amandaState: Array.from(amandaStateData) },
@@ -15114,8 +15114,8 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
         ui.row('swiat.mapy.rozdzielczosc', REG.params['swiat.mapy.rozdzielczosc']);     // iter252: bok siatki map
       }
       if (ui.section('proj', 'Projekcja', UI_COLORS.simulator)) {
-        ui.row('swiat.projekcja.szerokosc', REG.params['swiat.projekcja.szerokosc']);
-        ui.row('swiat.projekcja.wysokosc', REG.params['swiat.projekcja.wysokosc']);
+
+
         ui.row('swiat.swiat.rozdzielczoscSym', REG.params['swiat.swiat.rozdzielczoscSym']);
         ui.row('swiat.swiat.rozdzielczoscDna', REG.params['swiat.swiat.rozdzielczoscDna']);
       }
@@ -19364,6 +19364,7 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
 
     function onViewportResize() {
       if (!device) return;
+      resize();
       const rect = cvWrap.getBoundingClientRect();
       const cssW = Math.floor(rect.width), cssH = Math.floor(rect.height);
       UI_DPR = Math.min(devicePixelRatio || 1, 2);   // iter211 HiDPI
@@ -19378,41 +19379,8 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
     }
     // applyProjectionViewport: wywołaj gdy projW/projH się zmieni
     function applyProjectionViewport() {
-      const dpr = Math.min(devicePixelRatio || 1, 2);
-      const projW = simState.projW || 1280;
-      const projH = simState.projH || 720;
-      const w = Math.max(1, Math.floor(projW * dpr));
-      const h = Math.max(1, Math.floor(projH * dpr));
-
-      if (canvas.width !== w || canvas.height !== h) {
-        canvas.width = w; canvas.height = h;
-        overlayCanvas.width = w; overlayCanvas.height = h;
-        if (device && context && format) context.configure({ device, format, alphaMode: 'premultiplied' });
-
-        simState.worldW = null;
-        simState.worldH = null;
-
-        createTrailTargets();
-        
-        rebuildTrailBindGroups();
-
-        clearTimeout(_resizeRebuildTimer);
-        _resizeRebuildTimer = setTimeout(() => {
-          if (device) rebuild();
-        }, 100);
-      }
-
-      canvas.style.width = overlayCanvas.style.width = projW + 'px';
-      canvas.style.height = overlayCanvas.style.height = projH + 'px';
-
-      // TWARDE TRZYMANIE POZYCJI I ORIGINU
-      canvas.style.position = overlayCanvas.style.position = 'absolute';
-      canvas.style.left = overlayCanvas.style.left = '0px';
-      canvas.style.top = overlayCanvas.style.top = '0px';
-      canvas.style.transformOrigin = overlayCanvas.style.transformOrigin = '0 0';
-
-      applyTransform();
-      renderOverlay();
+      // Presentation only: no trail recreation, no world mutation, no rebuild timer.
+      resize(); writeSimData(); renderOverlay();
     }
     window.addEventListener('resize', onViewportResize);
     new ResizeObserver(onViewportResize).observe(cvWrap);
@@ -19483,6 +19451,7 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
           { binding: 0, resource: { buffer: mapyGridBuffer } }, { binding: 1, resource: { buffer: simMapBuffers[r] } },
         ]
       }));
+      if(mapyViewPipeline){ensureViewportResources();viewportMapGroup=device.createBindGroup({layout:mapyViewPipeline.getBindGroupLayout(1),entries:[{binding:0,resource:{buffer:viewportBuffer}}]});}
       if (mapyViewPipeline) mapyViewBindGroups = [0, 1].map(r => device.createBindGroup({
         layout: mapyViewPipeline.getBindGroupLayout(0), entries: [
           { binding: 0, resource: { buffer: mapyGridBuffer, offset: r * _mapyResAlloc * _mapyResAlloc * 16, size: _mapyResAlloc * _mapyResAlloc * 16 } }, { binding: 1, resource: { buffer: simBuffer } },
@@ -19581,6 +19550,8 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
           { binding: 2, resource: { buffer: simBuffer } }
         ]
       }));
+      ensureViewportResources();
+      viewportDisplayGroup=device.createBindGroup({layout:viewportBGL,entries:[{binding:0,resource:{buffer:viewportBuffer}}]});
       displayBindGroups = [0, 1].map(i => device.createBindGroup({
         layout: displayPipeline.getBindGroupLayout(0), entries: [
           { binding: 0, resource: trailSampler },
@@ -19704,7 +19675,7 @@ fn splatTrail(@builtin(global_invocation_id) gid:vec3u){
   let lp = layers[layerIndex];
   let a = lp.color.a * (0.4 + 0.6 * clamp(p.energy, 0.0, 1.0));   // dokładnie fsTreeLine
   if(a <= 0.001){ return; }                                 // hidden gaz (opacity→0) / zero energii
-  let W = i32(sim.worldW); let H = i32(sim.worldH);
+  let W = i32(sim.canvasSize.x); let H = i32(sim.canvasSize.y);
   let A = sim.worldH / max(1.0, sim.worldW);                // worldA
   let Wf = f32(W); let Hf = f32(H);
   let col = lp.color.rgb;
@@ -19910,11 +19881,13 @@ fn mapyHue(h:f32) -> vec3f {   // hue → RGB (pełne nasycenie)
   let k = fract(vec3f(h, h + 1.0/3.0, h + 2.0/3.0)) * 6.0;
   return clamp(min(k, 4.0 - k), vec3f(0.0), vec3f(1.0));
 }
+${VIEWPORT_WGSL}
 @fragment
 fn fsMapy(in:MVOut) -> @location(0) vec4f {
+  let uv=viewportUV(in.uv);if(any(uv<vec2f(0.))||any(uv>vec2f(1.))){return vec4f(0.0);}
   let mode = i32(sim.mapyView + 0.5);
   // iter271: mapy oglądane TYM SAMYM okiem co świat (orbita/torus) — pełne mapy na bryle
-  let o = okoSample(in.uv);
+  let o = okoSample(uv);
   if(o.z < 0.5){ return vec4f(0.0, 0.0, 0.0, 1.0); }   // poza bryłą = czerń
   let g  = u32(sim.mapyRes + 0.5);   // iter252: rozdzielczość z uniformu
   let c  = vec2u(clamp(o.xy, vec2f(0.0), vec2f(0.99999)) * f32(g));
@@ -20091,8 +20064,9 @@ fn fsMapy(in:MVOut) -> @location(0) vec4f {
         },
         primitive: { topology: 'triangle-list' }
       });
+      ensureViewportResources();
       displayPipeline = device.createRenderPipeline({
-        layout: device.createPipelineLayout({ bindGroupLayouts: [fullscreenBGL] }),
+        layout: device.createPipelineLayout({ bindGroupLayouts: [fullscreenBGL,viewportBGL] }),
         vertex: { module: fullscreenModule, entryPoint: 'vsFullscreen' },
         fragment: {
           module: fullscreenModule, entryPoint: 'fsDisplay', targets: [{
@@ -20415,7 +20389,7 @@ fn fsMapy(in:MVOut) -> @location(0) vec4f {
     // a nie jeszcze dowodem przenośnym. Pełny raport zostaje w window._determinujLast.
     const DET_CHUNK_BYTES = 8 * 1024 * 1024;
     const DET_AUDIT_SCHEMA = 257;
-    const SNIE_ITERATION = 287;
+    const SNIE_ITERATION = 288;
     function _detModelConfig(s) {
       const c = JSON.parse(JSON.stringify(s));
       // Pauza i jednorazowe flagi sterują harmonogramem UI, nie modelem N-krokowego eksperymentu.
@@ -20895,6 +20869,13 @@ fn fsMapy(in:MVOut) -> @location(0) vec4f {
       }).join('');
     }
     // ══════════════════════════════════════════════════════════════════════
+    const viewportLab=document.createElement('div');
+    viewportLab.style='position:fixed;left:12px;bottom:90px;z-index:10000;background:#111d;color:#eee;padding:8px;font:12px monospace';
+    viewportLab.textContent='OBRAZ · ';
+    for(const [label,action] of [['Wypełnij okno',fillViewport],['Pokaż granice',fitToView]]){
+      const b=document.createElement('button');b.textContent=label;b.style='margin:2px';b.onclick=action;viewportLab.append(b);
+    }
+    const note=document.createElement('div');note.textContent='Rolka: zoom · środkowy przycisk: przesuwanie';viewportLab.append(note);document.body.append(viewportLab);
     init().catch(err => { console.error(err); setStatus(String(err && err.message || err)); });
   </script>
 </body>
