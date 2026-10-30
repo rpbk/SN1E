@@ -19500,7 +19500,8 @@ fn splatTrail(@builtin(global_invocation_id) gid:vec3u){
   let lp = layers[layerIndex];
   let a = lp.color.a * (0.4 + 0.6 * clamp(p.energy, 0.0, 1.0));   // dokładnie fsTreeLine
   if(a <= 0.001){ return; }                                 // hidden gaz (opacity→0) / zero energii
-  let W = i32(sim.worldW); let H = i32(sim.worldH);
+  // iter308: accumulation layout belongs to the trail raster, not logical world dimensions.
+  let W = i32(sim.canvasSize.x); let H = i32(sim.canvasSize.y);
   let A = sim.worldH / max(1.0, sim.worldW);                // worldA
   let Wf = f32(W); let Hf = f32(H);
   let col = lp.color.rgb;
