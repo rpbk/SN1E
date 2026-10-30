@@ -5610,7 +5610,7 @@ RPJBW1991
     // Counts completed work separately from encoded steps; never overlaps JS execution.
     const GPUFlight = {
       pending:0, submitted:0, completed:0, highWater:0, lastMs:0, error:null,
-      get full(){return this.pending>=2;},
+      get full(){return this.pending>=1 || _interactiveRebuildPending;},
       submit(encoder,steps=0){
         device.queue.submit([encoder.finish()]);
         this.pending++; this.submitted+=steps; this.highWater=Math.max(this.highWater,this.pending);
@@ -8314,13 +8314,12 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
 
     // Debounced rebuild — prevents stuttering when dragging perLayer/layers slider
     let _rebuildTimer = null;
+    let _interactiveRebuildPending = false;
     function rebuildDebounced(delay = 180) {
-      if (_bibliaReplay) {
-        rebuild();  // podczas playbacku: natychmiast, bez opóźnienia
-        return;
-      }
+      if (_bibliaReplay || _sweeping || _golden) { rebuild(); return; }
       clearTimeout(_rebuildTimer);
-      _rebuildTimer = setTimeout(() => { rebuild(); }, delay);
+      // Latest config wins. Stop feeding the old world immediately; flush before next frame.
+      _interactiveRebuildPending = true;
     }
 
     regParam({
@@ -20001,15 +20000,21 @@ fn birth(@builtin(global_invocation_id) id:vec3u) {
           const pass=encoder.beginComputePass();pass.setPipeline(pipeline);pass.setBindGroup(0,bind);pass.dispatchWorkgroups(gx,gy);pass.end();offset+=count;
         }
         device.queue.submit([encoder.finish()]);
+        GPUFlight.pending++; GPUFlight.highWater=Math.max(GPUFlight.highWater,GPUFlight.pending);
         const submitted=performance.now();
         const stats={backend:'GPU',particles:offset,descriptorBytes,cpuSubmissionMs:submitted-started,completionMs:null,kill};
         window.particleBirthLast=stats;
-        device.queue.onSubmittedWorkDone().then(()=>{stats.completionMs=performance.now()-started;temporary.forEach(b=>b.destroy());console.info('[ParticleBirthGPU]',stats);},()=>temporary.forEach(b=>b.destroy()));
+        device.queue.onSubmittedWorkDone().then(()=>{GPUFlight.pending--;stats.completionMs=performance.now()-started;temporary.forEach(b=>b.destroy());console.info('[ParticleBirthGPU]',stats);},e=>{GPUFlight.pending--;GPUFlight.error=String(e);temporary.forEach(b=>b.destroy());});
       }
       return {initialize};
     })();
 
     function rebuild() {
+      if (GPUFlight.pending > 0 && !_golden && !_sweeping) {
+        _interactiveRebuildPending = true;
+        return;
+      }
+      _interactiveRebuildPending = false;
       resize();
       sanitizeParticleConfig();
       particleCount = Math.min(sanitizeGasParticleCounts(), getParticleCeiling());   // iter243: sufit obserwatora (alokowalny), nie surowy binding-limit
@@ -20531,6 +20536,8 @@ fn birth(@builtin(global_invocation_id) id:vec3u) {
       _frameRunning = true;
       _lastFrameWall = performance.now();
       try {
+      // iter309: apply the newest requested configuration before submitting any more frames.
+      if (_interactiveRebuildPending && GPUFlight.pending === 0) rebuild();
       // ── GPU frame counter — zawsze rośnie, nie zależy od pauzy ───────────
       _gpuFrameCount++;
       if ((_gpuFrameCount & 15) === 0) {
