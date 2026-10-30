@@ -19633,6 +19633,7 @@ fn resolveTrail(@builtin(global_invocation_id) gid:vec3u){
         // iter312: startup and example 0 share exactly the same scene recipe.
         const startupScene = await readLibraryScene(GALLERY_ENTRIES[0].file);
         Object.assign(simState, startupScene.simState);
+        simState.paused = false; // startup runs even when the exported scene was paused
         setSessionSeed(String(startupScene.seed));
       }
       // iter251: FABRYCZNY stan świata (po initDefaultScene, przed Biblią) — baza pakietów Przykładów.
@@ -20830,4 +20831,5 @@ window.sceneGalleryReady=init().then(async()=>{galleryDefaults=JSON.parse(JSON.s
 </body>
 
 </html>
+
 
