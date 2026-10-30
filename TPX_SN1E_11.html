@@ -20554,15 +20554,24 @@ fn birth(@builtin(global_invocation_id) id:vec3u) {
       // (zegar dałby różny podział). Przed blokiem, żeby gałąź pauzy dała simSteps=1.
       if (_golden && _golden.phase === 'step') { simState.paused = true; simState._stepOnce = true; }
       let simSteps = 0;
+      // iter307: normal playback never catches up missed wall-clock steps.
+      // Busy GPU drops elapsed time. Available GPU executes at most one due step.
+      // GOLDEN and explicit SWEEP retain their controlled measurement contracts.
       if (GPUFlight.full) {
-        _simAccum = Math.min((_simAccum || 0) + (simState.paused ? 0 : dt), stepInterval * _stepCapPerFrame);
-      } else if (simState.paused) {
-        simSteps = simState._stepOnce ? 1 : 0;     // pauza: tylko ręczny krok (.)
         _simAccum = 0;
+      } else if (simState.paused) {
+        simSteps = simState._stepOnce ? 1 : 0;
+        _simAccum = 0;
+      } else if (_sweeping) {
+        _simAccum = (_simAccum || 0) + dt;
+        while (_simAccum >= stepInterval && simSteps < _stepCapPerFrame) { _simAccum -= stepInterval; simSteps++; }
+        if (simSteps >= _stepCapPerFrame) _simAccum %= stepInterval;
       } else {
         _simAccum = (_simAccum || 0) + dt;
-        while (_simAccum >= stepInterval && simSteps < _stepCapPerFrame) { _simAccum -= stepInterval; simSteps++; }   // iter240: cap = zmienna (SWEEP podnosi)
-        if (simSteps >= _stepCapPerFrame) _simAccum %= stepInterval;           // anty-spirala: obetnij zaległość
+        if (_simAccum >= stepInterval) {
+          simSteps = 1;
+          _simAccum %= stepInterval; // retain fractional phase only, discard whole missed steps
+        }
       }
       const wasZeroFrames = (_frameCount === 0);
       _frameCount += simSteps;
