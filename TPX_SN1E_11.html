@@ -11600,11 +11600,13 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
       kulki(spec) {
         const ctx = this.ctx;
         const items = spec.items || [];
-        const G = spec.gap ?? 8, baseSize = spec.size ?? 44, PAD = spec.pad ?? 6;
+        // iter313: transient narrow layouts must never produce negative button geometry.
+        const validSize = value => Number.isFinite(Number(value)) ? Math.max(2, Number(value)) : 44;
+        const G = spec.gap ?? 8, baseSize = validSize(spec.size ?? 44), PAD = spec.pad ?? 6;
         const x0 = (spec.area && spec.area.x != null) ? spec.area.x : PAD;
         const y0 = (spec.area && spec.area.y != null) ? spec.area.y : PAD;
         const availW = ((spec.area && spec.area.w != null) ? spec.area.w : (this.W || 9999));
-        const sizeOf = it => (it && it.size) ?? baseSize;    // per-kulka rozmiar → mikroanimacje; null=spacer (pełny slot)
+        const sizeOf = it => validSize((it && it.size) ?? baseSize);    // per-kulka rozmiar → mikroanimacje; null=spacer (pełny slot)
         // PAGINACJA (iter130): layout='col' + maxH a kulki się nie mieszczą → strona + strzałki ↑↓.
         // Stan strony per id w _kulkiPage; 2 sloty na strzałki. (Zamiast 2 kolumn — decyzja Rafała.)
         let view = items;
