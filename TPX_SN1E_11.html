@@ -11,7 +11,21 @@
       --safe-top: env(safe-area-inset-top, 0px);
       --safe-bottom: env(safe-area-inset-bottom, 0px);
     }
-  </style>
+  
+/* iter304: accessible full-page startup failure. */
+#splash.gpu-unavailable{opacity:1;pointer-events:auto;background:radial-gradient(ellipse at 50% 30%,#22251f 0%,#111310 45%,#0c0e0c 100%);overflow:auto;padding:32px 22px;box-sizing:border-box;color:#f1f0e7;font-family:Arial,Helvetica,sans-serif;}
+.gpu-page{width:100%;max-width:640px;margin:auto;text-align:center;}
+.gpu-brand{font-size:12px;letter-spacing:.28em;color:#b8bdab;margin:0 0 48px;}
+.gpu-symbol{width:76px;height:76px;border:1px solid #737d61;border-radius:50%;display:grid;place-items:center;margin:0 auto 28px;color:#d3dfb7;font-size:32px;box-shadow:0 0 64px #b5cf8920;}
+.gpu-page h1{font-size:clamp(30px,6vw,48px);line-height:1.12;letter-spacing:-.04em;font-weight:500;margin:0 0 22px;}
+.gpu-copy{max-width:500px;margin:0 auto;color:#b9bdb3;font-size:16px;line-height:1.75;}
+.gpu-hint{margin:28px auto 32px;padding:20px 22px;border:1px solid #ffffff16;border-radius:16px;background:#ffffff04;max-width:460px;color:#b9bdb3;font-size:14px;line-height:1.7;}
+.gpu-home{display:inline-flex;align-items:center;justify-content:center;gap:18px;background:#dce8c5;color:#172011;border-radius:99px;padding:17px 26px;text-decoration:none;font-size:15px;font-weight:600;transition:background .2s,transform .2s;}
+.gpu-home:hover{background:#edf5dd;transform:translateY(-2px);}.gpu-home:focus-visible{outline:3px solid #fff;outline-offset:6px;}
+.gpu-foot{margin:36px 0 0;font-size:12px;letter-spacing:.06em;color:#777e70;}
+@media(max-height:650px){.gpu-brand{margin-bottom:24px;}.gpu-symbol{width:54px;height:54px;margin-bottom:20px;}.gpu-foot{margin-top:24px;}}
+
+</style>
   <title>ŚN1E: Światło NOTREAL 1 ENGINE</title>
   <!--
 MIT License
@@ -19395,9 +19409,21 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
     }
 
     function splashFail(msg) {
-      const c = document.getElementById('splash-msg'); if (c) c.textContent = msg;
-      const b = document.getElementById('splash-bar'); if (b) b.style.display = 'none';
+      const splash=document.getElementById('splash');if(!splash)return;
+      splash.classList.remove('gone');splash.classList.add('gpu-unavailable');
+      splash.setAttribute('role','main');
+      splash.innerHTML=`<main class="gpu-page" aria-labelledby="gpu-failure-title">
+        <p class="gpu-brand">TEMPOLUX LIFE / ŚN1E 1.1</p>
+        <div class="gpu-symbol" aria-hidden="true">⊙</div>
+        <h1 id="gpu-failure-title">Nie wykryliśmy dostępnej<br>karty graficznej</h1>
+        <p class="gpu-copy">Ten świat powstaje na Twojej karcie graficznej. Przeglądarka nie udostępniła nam dostępu do niej, więc nie możemy uruchomić symulacji.</p>
+        <div class="gpu-hint">Karta może być obecna, ale niedostępna dla przeglądarki. Spróbuj otworzyć tę stronę w aktualnej wersji Chrome lub Edge i sprawdź, czy akceleracja graficzna jest włączona.</div>
+        <a class="gpu-home" href="https://www.tempolux.life/">Wróć do Tempolux Life <span aria-hidden="true">↗</span></a>
+        <p class="gpu-foot">ŚWIAT POCZEKA NA CIEBIE.</p>
+      </main>`;
+      console.warn('[ŚN1E startup]',msg);
     }
+
     // ══════════════════════════════════════════════════════════════════════════════
     // ŚLAD ATOMIKI (iter253) — deterministyczny zapis śladu: splat + resolve.
     //
