@@ -7293,7 +7293,7 @@ fn vsTreeLine(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) -
   let localV = v % perCopy;
   let edge = localV / 2u;
   let segEnd = localV % 2u;
-  let _A = sim.canvasSize.y / max(1.0, sim.canvasSize.x);   // [0,A] świat wypełnia canvas izotropowo (zamiast contain)
+  let _A = sim.worldH / max(1.0, sim.worldW); // iter310: world coordinates are independent of raster aspect
   if(rDepth == 0u){
     if(nodeCount==0u){ out.pos=vec4f(2.0,2.0,0.0,1.0); out.color=vec4f(0.0); out.energy=0.0; return out; }
     // Kropka tylko dla copy_idx==0; inne kopie nie rysują nic (jedna kropka wystarczy)
@@ -7361,7 +7361,7 @@ fn vsTreePoint(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) 
   if(localV >= min(pm.count, ${MAX_SAMPLES}u)){ out.pos=vec4f(2.0,2.0,0.0,1.0); out.color=vec4f(0.0); out.energy=0.0; return out; }
   let tn = treeRead(pm.offset, treeActiveIndex(pm.offset,localV), hd, treeCopyPhi(copy_idx, copies));
   let world = p.pos + tn.off;
-  let _A = sim.canvasSize.y / max(1.0, sim.canvasSize.x);   // [0,A] świat wypełnia canvas izotropowo (zamiast contain)
+  let _A = sim.worldH / max(1.0, sim.worldW); // iter310: world coordinates are independent of raster aspect
   out.pos = vec4f((world.x*2.0-1.0), (1.0-(world.y/_A)*2.0), 0.0, 1.0);
   out.color = lp.color; out.energy = clamp(p.energy,0.0,1.0);
   return out;
@@ -7395,7 +7395,7 @@ fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) 
     // Trail texture via textureLoad (integer coords, no sampler needed)
     let dim = textureDimensions(trailTex);
     let tx  = i32(clamp(p.pos.x, 0.0, 0.9999) * f32(dim.x));
-    let ty  = i32(clamp(p.pos.y / (f32(dim.y) / max(1.0, f32(dim.x))), 0.0, 0.9999) * f32(dim.y));
+    let ty  = i32(clamp(p.pos.y / (sim.worldH / max(1.0, sim.worldW)), 0.0, 0.9999) * f32(dim.y));
     let tv  = textureLoad(trailTex, vec2i(tx, ty), 0);
     if (hMode == 1) {
       zRaw = (tv.r * 0.299 + tv.g * 0.587 + tv.b * 0.114) - 0.5;
@@ -7415,7 +7415,7 @@ fn vsParticles(@builtin(vertex_index) v:u32, @builtin(instance_index) inst:u32) 
   let lift = zRaw * sim.isoZ * sim.isoScale * 0.8;
 
   let flatX = p.pos.x * 2.0 - 1.0;
-  let _waR = f32(textureDimensions(trailTex).y) / max(1.0, f32(textureDimensions(trailTex).x));
+  let _waR = sim.worldH / max(1.0, sim.worldW); // iter310: same projection as trees, atomics and overlay
   let flatY = 1.0 - (p.pos.y / _waR) * 2.0 + lift;
 
   let ndcX = select(flatX, -4.0, dead);
