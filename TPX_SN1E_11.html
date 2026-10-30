@@ -5271,7 +5271,7 @@ RPJBW1991
       }
     }
 
-    function buildParticles(count, layers) {
+    function buildParticlesCPUReference(count, layers) {
       // Determinizm: każdy gaz dostaje WŁASNY strumień RNG zależny tylko od (seed, indeks gazu).
       // → pozycja cząstki (gaz li, k) = f(seed, li, k), niezależnie od liczby cząstek innych gazów.
       //   "Obsada pod salę": ten sam seed → ta sama k-ta cząstka gazu li, jakkolwiek liczna reszta.
@@ -5601,6 +5601,7 @@ RPJBW1991
         device.queue.submit([encoder.finish()]);
         this.pending++; this.submitted+=steps; this.highWater=Math.max(this.highWater,this.pending);
         const started=performance.now();
+        if(!window.particleBirthErrors){window.particleBirthErrors=[];device.addEventListener('uncapturederror',e=>window.particleBirthErrors.push(e.error.message));}
         device.queue.onSubmittedWorkDone().then(()=>{this.pending--;this.completed+=steps;this.lastMs=performance.now()-started;},e=>{this.pending--;this.error=String(e);});
       },
       stats(){return {pending:this.pending,submittedSteps:this.submitted,completedSteps:this.completed,highWater:this.highWater,lastCompletionMs:this.lastMs,error:this.error};}
@@ -19898,6 +19899,88 @@ fn fsMapy(in:MVOut) -> @location(0) vec4f {
       _scheduleAnimationFrame();
     }
 
+
+    // iter303: one GPU birth system owns rebuild, reset and kill initialization.
+    // CPU prepares gas/sensor descriptors only, never a per-particle array.
+    const ParticleBirthGPU = (() => {
+      let pipeline;
+      const shader = `
+@group(0) @binding(0) var<storage,read_write> particles:array<f32>;
+@group(0) @binding(1) var<storage,read> cfg:array<f32>;
+@group(0) @binding(2) var<storage,read> sensors:array<vec4f>;
+fn hash(x0:u32)->u32 { var x=x0; x=(x^(x>>16u))*0x7feb352du; x=(x^(x>>15u))*0x846ca68bu; return x^(x>>16u); }
+fn rand(state:ptr<function,u32>)->f32 { *state=hash(*state+0x9e3779b9u); return f32(*state>>8u)/16777216.0; }
+@compute @workgroup_size(128)
+fn birth(@builtin(global_invocation_id) id:vec3u) {
+ let k=id.x+id.y*u32(cfg[24]); if(k>=u32(cfg[1])) {return;}
+ let b=(u32(cfg[0])+k)*16u;
+ var rng=hash(bitcast<u32>(cfg[2])^k^(u32(cfg[3])*0x9e3779b9u));
+ var angle=rand(&rng)*6.28318530718;
+ var pos=vec2f(cfg[6],cfg[7]);
+ if(cfg[4]==1.0){
+   if(cfg[8]>0.0){let r=sqrt(rand(&rng))*cfg[9]*0.98;pos=vec2f(0.5)+vec2f(cos(angle),sin(angle))*r;}
+   else {pos=vec2f(rand(&rng)*0.9999,rand(&rng)*cfg[5]*0.9999);}
+ } else if(cfg[4]==2.0){
+   let n=u32(cfg[10]);let j=min(u32(rand(&rng)*f32(n+1u)),n);
+   if(j<n){pos=sensors[j].xy;if(cfg[11]>0.0){angle=sensors[j].z;}}
+   if(cfg[11]>0.0){angle=angle+(rand(&rng)-0.5)*0.1;}
+ }
+ let alive=select(1.0,0.0,cfg[13]>0.0 && k>0u);
+ particles[b]=pos.x;particles[b+1u]=pos.y;
+ particles[b+2u]=cos(angle)*cfg[12];particles[b+3u]=sin(angle)*cfg[12];
+ particles[b+4u]=select(alive,-1.0,cfg[23]>0.0);
+ particles[b+5u]=rand(&rng)*1000.0;particles[b+6u]=cfg[3];particles[b+7u]=cfg[14];
+ particles[b+8u]=mix(cfg[15],cfg[16],rand(&rng));particles[b+9u]=cfg[17];
+ particles[b+10u]=mix(cfg[18],cfg[19],rand(&rng));particles[b+11u]=cfg[20];
+ particles[b+12u]=cfg[21];particles[b+13u]=cfg[22];particles[b+14u]=alive;particles[b+15u]=0.0;
+}`;
+      function initialize({kill=false}={}) {
+        const started=performance.now();
+        if(!window.particleBirthErrors){window.particleBirthErrors=[];device.addEventListener('uncapturederror',e=>window.particleBirthErrors.push(e.error.message));}
+        if(!pipeline) pipeline=device.createComputePipeline({layout:'auto',compute:{module:device.createShaderModule({code:shader}),entryPoint:'birth'}});
+        const encoder=device.createCommandEncoder(),temporary=[];
+        let offset=0,descriptorBytes=0;
+        const maxGroups=device.limits.maxComputeWorkgroupsPerDimension;
+        for(let li=0;li<simState.layerCount && offset<particleCount;li++){
+          const g=simState.gases[li],bd=g.birthDefaults||{},life=gasLife(g);
+          const count=Math.min(getGasParticleCount(li),particleCount-offset);if(!count)continue;
+          const aspect=_worldAspectY(),mode=g.lc.mode;
+          const useTree=gasUsesTree(g),branch=useTree&&g.sampler.tree.spawnHeading==='branch';
+          const samples=mode==='sensors'?getActiveSensorSamples(g).filter(s=>s[2]>0.5):[];
+          const points=new Float32Array(Math.max(1,samples.length)*4);
+          const hx=g.emitter.vx||0.001,hy=g.emitter.vy||0,hlen=snHypot(hx,hy)||1;
+          samples.forEach((s,j)=>{
+            const ca=snCos(s[1]),sa=snSin(s[1]),rel=s[2]>0.5;
+            const dx=rel?hx/hlen*ca-hy/hlen*sa:ca,dy=rel?hx/hlen*sa+hy/hlen*ca:sa;
+            const dist=s[0]*Math.max(0.05,g.sampler.sensorScale||1);
+            points[j*4]=clamp(g.emitter.x+dx*dist,0,0.9999);
+            points[j*4+1]=clamp(g.emitter.y+dy*dist,0,aspect*0.9999);
+            points[j*4+2]=snAtan2(dy,dx);
+          });
+          const c=new Float32Array(32);
+          c[0]=offset;c[1]=count;new Uint32Array(c.buffer)[2]=SESSION_SEED>>>0;c[3]=li;
+          c[4]=(mode==='chaos'||mode==='inplace')?1:mode==='sensors'?2:0;c[5]=aspect;
+          c[6]=clamp(g.emitter.x,0,0.9999);c[7]=clamp(g.emitter.y,0,aspect*0.9999);
+          c[8]=simState.worldShape||0;c[9]=simState.circleRadius??0.45;c[10]=samples.length;c[11]=branch?1:0;
+          c[12]=0.0015*Math.max(0.01,(g.motion.speed??100)/100);c[13]=life.spawnRate>0&&life.onDeath!=='vanish'?1:0;
+          c[14]=clamp(bd.anxiety??0,0,1);c[15]=clamp(bd.energyMin??0.5,0,1);c[16]=clamp(bd.energyMax??1,c[15],1);
+          c[17]=Math.max(0,bd.age??0);c[18]=clamp(bd.characterMin??-1,-1,1);c[19]=clamp(bd.characterMax??1,c[18],1);
+          c[20]=Number(bd.memory??0);c[21]=(bd.vote??0)>=0.5?1:0;c[22]=clamp(bd.marker??0,-1,1);c[23]=kill?1:0;
+          const groups=Math.ceil(count/128),gx=Math.min(groups,maxGroups),gy=Math.ceil(groups/gx);c[24]=gx*128;
+          const upload=data=>{const b=device.createBuffer({size:data.byteLength,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});device.queue.writeBuffer(b,0,data);temporary.push(b);descriptorBytes+=data.byteLength;return b;};
+          const config=upload(c),sensor=upload(points);
+          const bind=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:[{binding:0,resource:{buffer:particleBuffer}},{binding:1,resource:{buffer:config}},{binding:2,resource:{buffer:sensor}}]});
+          const pass=encoder.beginComputePass();pass.setPipeline(pipeline);pass.setBindGroup(0,bind);pass.dispatchWorkgroups(gx,gy);pass.end();offset+=count;
+        }
+        device.queue.submit([encoder.finish()]);
+        const submitted=performance.now();
+        const stats={backend:'GPU',particles:offset,descriptorBytes,cpuSubmissionMs:submitted-started,completionMs:null,kill};
+        window.particleBirthLast=stats;
+        device.queue.onSubmittedWorkDone().then(()=>{stats.completionMs=performance.now()-started;temporary.forEach(b=>b.destroy());console.info('[ParticleBirthGPU]',stats);},()=>temporary.forEach(b=>b.destroy()));
+      }
+      return {initialize};
+    })();
+
     function rebuild() {
       resize();
       sanitizeParticleConfig();
@@ -19913,7 +19996,7 @@ fn fsMapy(in:MVOut) -> @location(0) vec4f {
       writeRuleData();
       writeLayerData(false);
       writeSimData();
-      device.queue.writeBuffer(particleBuffer, 0, buildParticles(particleCount, simState.layerCount));
+      ParticleBirthGPU.initialize();
       createTrailTargets();
       rebuildTrailBindGroups();
       renderOverlay();
@@ -19925,7 +20008,7 @@ fn fsMapy(in:MVOut) -> @location(0) vec4f {
     // Szybsze niż rebuild(), nie niszczy trailów — one dotrą same.
     function resetParticles() {
       if (!device || !particleBuffer) return;
-      device.queue.writeBuffer(particleBuffer, 0, buildParticles(particleCount, simState.layerCount));
+      ParticleBirthGPU.initialize();
       setStatus('Tasuj · nowe pozycje startowe');
     }
 
@@ -19935,9 +20018,7 @@ fn fsMapy(in:MVOut) -> @location(0) vec4f {
     // respawn/ciągły wysiew=wracają z poprawnego emitera).
     function killAllParticles() {
       if (!device || !particleBuffer || particleCount === 0) return;
-      const arr = buildParticles(particleCount, simState.layerCount);
-      for (let i = 0; i < particleCount; i++) { arr[i * PARTICLE_FLOATS + 4] = -1; }   // tylko life=-1; pozycje zostają kanoniczne
-      device.queue.writeBuffer(particleBuffer, 0, arr);
+      ParticleBirthGPU.initialize({kill:true});
       setStatus('Śmierć · wszystkie cząstki zabite');
     }
 
@@ -20695,3 +20776,4 @@ window.sceneGalleryReady=init().then(async()=>{galleryDefaults=JSON.parse(JSON.s
 </body>
 
 </html>
+
