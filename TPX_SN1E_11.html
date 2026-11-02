@@ -2480,36 +2480,47 @@ RPJBW1991
     let _lastRafWall = performance.now();
     let _backgroundFrameWorker = null;
 
-    // iter321: exclusive clock ownership, stale callbacks cannot cross a handoff.
-    let _rafHandle=null,_clockEpoch=0,_frameClockSource='raf';
-    function _workerOwnsClock(){return document.visibilityState==='hidden'||document.documentElement.dataset.tpxSuspendRaf==='1';}
+    // iter322: simulation owns its deadlines; rAF owns presentation only.
+    let _rafHandle=null,_clockEpoch=0,_frameClockSource='simulation';
+    let _simulationTimer=null,_nextSimulationAt=0,_presentationPending=false;
+    function _runSimulationTick(){
+      if(GPUFlight.pending>0||_frameRunning)return;
+      const now=performance.now();
+      if(now+0.1<_nextSimulationAt){_scheduleSimulationTick();return;}
+      _nextSimulationAt=now+1000/Math.max(1,Math.min(600,simState.simFps||60));
+      _frameClockSource='simulation';frame(now);
+    }
+    function _scheduleSimulationTick(){
+      if(document.visibilityState==='hidden'||_simulationTimer!==null)return;
+      _simulationTimer=setTimeout(()=>{_simulationTimer=null;_runSimulationTick();},Math.max(0,_nextSimulationAt-performance.now()));
+    }
     function _scheduleAnimationFrame(){
-      if(_workerOwnsClock()||_rafPending)return;
-      const epoch=_clockEpoch;_rafPending=true;
-      _rafHandle=requestAnimationFrame(t=>{
-        if(epoch!==_clockEpoch)return;
-        _rafPending=false;_rafHandle=null;
-        if(_workerOwnsClock())return;
-        _lastRafWall=performance.now();_frameClockSource='raf';frame(t);
+      if(document.visibilityState==='hidden'||_rafPending)return;
+      _rafPending=true;
+      _rafHandle=requestAnimationFrame(()=>{
+        _rafPending=false;_rafHandle=null;_lastRafWall=performance.now();
+        try{
+          // At most one presentation in flight; display never advances world or trail.
+          if(device&&displayPipeline&&trailTextures.length&&!_presentationPending){
+            writeSimData(1/60,null,false);
+            if(PresentationState.changed()){
+              SimUniformStream.write(simData);
+              const encoder=device.createCommandEncoder();encodePresentation(encoder,readTrailIndex,mapyReadIndex);
+              device.queue.submit([encoder.finish()]);_presentationPending=true;
+              device.queue.onSubmittedWorkDone().then(()=>{_presentationPending=false;},()=>{_presentationPending=false;});
+            }
+          }
+          renderOverlay();
+        }finally{_scheduleAnimationFrame();}
       });
     }
-    function _handoffFrameClock(){
-      _clockEpoch++;
-      if(_rafHandle!==null)cancelAnimationFrame(_rafHandle);
-      _rafHandle=null;_rafPending=false;
-      lastTime=0;_simAccum=0;
-      _frameClockSource=_workerOwnsClock()?'worker':'raf';
-      _scheduleAnimationFrame();
-    }
-    document.addEventListener('visibilitychange',_handoffFrameClock);
+    document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'){if(_rafHandle!==null)cancelAnimationFrame(_rafHandle);_rafPending=false;_rafHandle=null;}else{_scheduleAnimationFrame();_scheduleSimulationTick();}});
     function _installBackgroundFramePump(){
-      if(_backgroundFrameWorker)return;
-      const tick=()=>{if(!_workerOwnsClock()||_frameRunning)return;_frameClockSource='worker';frame(performance.now());};
-      try{
-        const url=URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),1000/60)'],{type:'text/javascript'}));
-        _backgroundFrameWorker=new Worker(url);URL.revokeObjectURL(url);
-        _backgroundFrameWorker.onmessage=tick;
-      }catch(err){console.warn('[frame clock] Worker unavailable',err);setInterval(tick,1000/60);}
+      if(!_backgroundFrameWorker){
+        const url=URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),4)'],{type:'text/javascript'}));
+        try{_backgroundFrameWorker=new Worker(url);_backgroundFrameWorker.onmessage=()=>{if(document.visibilityState==='hidden')_runSimulationTick();};}catch(e){console.warn('[simulation timer]',e);}finally{URL.revokeObjectURL(url);}
+      }
+      _scheduleSimulationTick();
     }
     // Lekki punkt diagnostyczny dla OBS/testów; nie zmienia stanu symulacji.
     window.__tpxIter274Diagnostics = () => ({
@@ -5620,7 +5631,7 @@ RPJBW1991
         this.pending++; this.submitted+=steps; this.highWater=Math.max(this.highWater,this.pending);
         const started=performance.now();
         if(!window.particleBirthErrors){window.particleBirthErrors=[];device.addEventListener('uncapturederror',e=>window.particleBirthErrors.push(e.error.message));}
-        device.queue.onSubmittedWorkDone().then(()=>{this.pending--;this.completed+=steps;this.lastMs=performance.now()-started;},e=>{this.pending--;this.error=String(e);});
+        device.queue.onSubmittedWorkDone().then(()=>{this.pending--;this.completed+=steps;this.lastMs=performance.now()-started;_scheduleSimulationTick();},e=>{this.pending--;this.error=String(e);});
       },
       stats(){return {pending:this.pending,submittedSteps:this.submitted,completedSteps:this.completed,highWater:this.highWater,lastCompletionMs:this.lastMs,error:this.error};}
     };
@@ -20022,7 +20033,7 @@ fn birth(@builtin(global_invocation_id) id:vec3u) {
         const submitted=performance.now();
         const stats={backend:'GPU',particles:offset,descriptorBytes,cpuSubmissionMs:submitted-started,completionMs:null,kill};
         window.particleBirthLast=stats;
-        device.queue.onSubmittedWorkDone().then(()=>{GPUFlight.pending--;stats.completionMs=performance.now()-started;temporary.forEach(b=>b.destroy());console.info('[ParticleBirthGPU]',stats);},e=>{GPUFlight.pending--;GPUFlight.error=String(e);temporary.forEach(b=>b.destroy());});
+        device.queue.onSubmittedWorkDone().then(()=>{GPUFlight.pending--;_scheduleSimulationTick();stats.completionMs=performance.now()-started;temporary.forEach(b=>b.destroy());console.info('[ParticleBirthGPU]',stats);},e=>{GPUFlight.pending--;GPUFlight.error=String(e);temporary.forEach(b=>b.destroy());});
       }
       return {initialize};
     })();
@@ -20553,12 +20564,12 @@ fn birth(@builtin(global_invocation_id) id:vec3u) {
     const RealtimeHealth={rows:[],last:0,cpuTotal:0,cpuMax:0,frames:0,longCount:0,longMax:0,
       record(start){const now=performance.now(),ms=now-start;this.cpuTotal+=ms;this.cpuMax=Math.max(this.cpuMax,ms);this.frames++;
         if(now-this.last<1000)return;
-        this.rows.push({t:Math.round(now),clock:_frameClockSource,visibility:document.visibilityState,focused:document.hasFocus(),rafAgeMs:now-_lastRafWall,cpuAvgMs:this.cpuTotal/this.frames,cpuMaxMs:this.cpuMax,rafFps:fpsSmooth,simStepsPerSec:_simFpsActual,particles:particleCount,gpu:GPUFlight.stats(),heapBytes:performance.memory?.usedJSHeapSize??null,sessionEvents:sessionLog.events.length,bibliaEntries:bibliaLog._entries().length,observedTrailPoints:observed.particles.reduce((n,p)=>n+(p.trail?.length||0),0),longTasks:this.longCount,longTaskMaxMs:this.longMax});
+        this.rows.push({t:Math.round(now),clock:_frameClockSource,visibility:document.visibilityState,focused:document.hasFocus(),rafAgeMs:now-_lastRafWall,cpuAvgMs:this.cpuTotal/this.frames,cpuMaxMs:this.cpuMax,simulationCallbackRate:fpsSmooth,presentationPending:_presentationPending,simulationTimeSeconds:_simStep/60,simStepsPerSec:_simFpsActual,particles:particleCount,gpu:GPUFlight.stats(),heapBytes:performance.memory?.usedJSHeapSize??null,sessionEvents:sessionLog.events.length,bibliaEntries:bibliaLog._entries().length,observedTrailPoints:observed.particles.reduce((n,p)=>n+(p.trail?.length||0),0),longTasks:this.longCount,longTaskMaxMs:this.longMax});
         if(this.rows.length>600)this.rows.shift();this.last=now;this.cpuTotal=0;this.cpuMax=0;this.frames=0;this.longCount=0;this.longMax=0;
       }
     };
     try{new PerformanceObserver(list=>{for(const e of list.getEntries()){RealtimeHealth.longCount++;RealtimeHealth.longMax=Math.max(RealtimeHealth.longMax,e.duration);}}).observe({type:'longtask',buffered:false});}catch(_){}
-    window.sn1eRealtimeReport=()=>({version:'iter321',samples:RealtimeHealth.rows.slice(),windowEvents:RealtimeWindowEvents.slice()});
+    window.sn1eRealtimeReport=()=>({version:'iter322',samples:RealtimeHealth.rows.slice(),windowEvents:RealtimeWindowEvents.slice()});
     window.sn1eSaveRealtimeReport=()=>exportFile(JSON.stringify(window.sn1eRealtimeReport(),null,2),'sn1e-realtime-report.json','application/json');
     const RealtimeWindowEvents=[];
     const recordWindowEvent=type=>{RealtimeWindowEvents.push({t:Math.round(performance.now()),type,visibility:document.visibilityState,focused:document.hasFocus()});if(RealtimeWindowEvents.length>200)RealtimeWindowEvents.shift();};
@@ -20611,11 +20622,8 @@ fn birth(@builtin(global_invocation_id) id:vec3u) {
         while (_simAccum >= stepInterval && simSteps < _stepCapPerFrame) { _simAccum -= stepInterval; simSteps++; }
         if (simSteps >= _stepCapPerFrame) _simAccum %= stepInterval;
       } else {
-        _simAccum = (_simAccum || 0) + dt;
-        if (_simAccum >= stepInterval) {
-          simSteps = 1;
-          _simAccum %= stepInterval; // retain fractional phase only, discard whole missed steps
-        }
+        simSteps = 1; // this callback is already admitted by the simulation deadline
+        _simAccum = 0;
       }
       const wasZeroFrames = (_frameCount === 0);
       _frameCount += simSteps;
@@ -20659,7 +20667,7 @@ fn birth(@builtin(global_invocation_id) id:vec3u) {
 
       // ── Simulation step — tylko gdy powinniśmy i nie jesteśmy na pauzie ──
       // Krok (.) rusza CAŁĄ maszynę: złap flagę kroku ZANIM się skonsumuje (czytają ją audio + więzi niżej).
-      simState._stepFrameActive = (!simState.paused || simSteps > 0);
+      simState._stepFrameActive = (simSteps > 0);
       if (simSteps > 0) {
         simState._stepOnce = false;
         const encoder = device.createCommandEncoder();
@@ -20749,7 +20757,7 @@ fn birth(@builtin(global_invocation_id) id:vec3u) {
           }
           currentRead = writeTrailIndex;
         }
-        encodePresentation(encoder,currentRead,currentMapRead);
+        // Presentation is scheduled independently by rAF.
         if (!_golden) {
           if (amandaOutBuffer && simState.layerCount > 0) amandaScheduleReadback(encoder);
           observeScheduleReadback(encoder); layerSampleSchedule(encoder);
@@ -20767,26 +20775,15 @@ fn birth(@builtin(global_invocation_id) id:vec3u) {
         }
       }
 
-      if (simSteps === 0 && !GPUFlight.full) {
-        writeSimData(SIM_DT,null,false);
-        if(PresentationState.changed()){
-          SimUniformStream.write(simData);
-          const encoder=device.createCommandEncoder();
-          encodePresentation(encoder,readTrailIndex,mapyReadIndex);
-          GPUFlight.submit(encoder);
-        }
-        if(!_golden)recCopyFrame(t);
-      }
-
       if (!_golden && simState.amandaMode) updateDnaDots();
       if (!_golden) inputTick();
       if (!_golden) { gamepadTick(); gamepadCommandTick(); }
-      renderOverlay();
+      // UI rendering belongs to the presentation clock.
       if (!_golden) audioRuntimeTick();
       if (!_golden) micRuntimeTick();
       // Pauza zamraża maszynę; krok (.) rusza całość raz. Flaga złapana wyżej, zanim _stepOnce się skonsumował.
       if (!_golden && simState._stepFrameActive) {
-        racTick(dt * 1000);   // bije maszynę B-W (produkuje fale amanda.*)
+        racTick(simSteps * SIM_DT * 1000);   // bije maszynę B-W (produkuje fale amanda.*)
         applyBindings();      // jeden driver: audio/mic/rac/gamepad/general przez BINDING_CTX
       }
       // Uruchom playback po jednej klatce od rebuild (GPU ready)
@@ -20810,6 +20807,7 @@ fn birth(@builtin(global_invocation_id) id:vec3u) {
         try { RealtimeHealth.record(_healthStarted); } catch (_) {}
         _frameRunning = false;
         _scheduleAnimationFrame();
+        _scheduleSimulationTick();
       }
     }
 
