@@ -2480,38 +2480,37 @@ RPJBW1991
     let _lastRafWall = performance.now();
     let _backgroundFrameWorker = null;
 
-    function _scheduleAnimationFrame() {
-      // Hook diagnostyczny: ustaw data-tpx-suspend-raf="1", aby sprawdzić sam Worker.
-      if (document.documentElement.dataset.tpxSuspendRaf === '1') return;
-      if (_rafPending) return;
-      _rafPending = true;
-      requestAnimationFrame(t => {
-        _rafPending = false;
-        _lastRafWall = performance.now();
-        frame(t);
+    // iter321: exclusive clock ownership, stale callbacks cannot cross a handoff.
+    let _rafHandle=null,_clockEpoch=0,_frameClockSource='raf';
+    function _workerOwnsClock(){return document.visibilityState==='hidden'||document.documentElement.dataset.tpxSuspendRaf==='1';}
+    function _scheduleAnimationFrame(){
+      if(_workerOwnsClock()||_rafPending)return;
+      const epoch=_clockEpoch;_rafPending=true;
+      _rafHandle=requestAnimationFrame(t=>{
+        if(epoch!==_clockEpoch)return;
+        _rafPending=false;_rafHandle=null;
+        if(_workerOwnsClock())return;
+        _lastRafWall=performance.now();_frameClockSource='raf';frame(t);
       });
     }
-
-    function _installBackgroundFramePump() {
-      if (_backgroundFrameWorker) return;
-      const tick = () => {
-        const now = performance.now();
-        // 100 ms daje pierwszeństwo rAF i uruchamia fallback dopiero po jego realnym zastoju.
-        if (!_frameRunning && now - _lastRafWall > 100) frame(now);
-      };
-      try {
-        const workerCode = 'setInterval(() => postMessage(0), 1000 / 60)';
-        const workerUrl = URL.createObjectURL(new Blob([workerCode], { type: 'text/javascript' }));
-        _backgroundFrameWorker = new Worker(workerUrl);
-        URL.revokeObjectURL(workerUrl);
-        _backgroundFrameWorker.onmessage = tick;
-        _backgroundFrameWorker.onerror = err => console.warn('[iter274] background frame worker', err);
-      } catch (err) {
-        console.warn('[iter274] Worker niedostępny, fallback do timera głównego wątku', err);
-        setInterval(tick, 1000 / 60);
-      }
+    function _handoffFrameClock(){
+      _clockEpoch++;
+      if(_rafHandle!==null)cancelAnimationFrame(_rafHandle);
+      _rafHandle=null;_rafPending=false;
+      lastTime=0;_simAccum=0;
+      _frameClockSource=_workerOwnsClock()?'worker':'raf';
+      _scheduleAnimationFrame();
     }
-
+    document.addEventListener('visibilitychange',_handoffFrameClock);
+    function _installBackgroundFramePump(){
+      if(_backgroundFrameWorker)return;
+      const tick=()=>{if(!_workerOwnsClock()||_frameRunning)return;_frameClockSource='worker';frame(performance.now());};
+      try{
+        const url=URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),1000/60)'],{type:'text/javascript'}));
+        _backgroundFrameWorker=new Worker(url);URL.revokeObjectURL(url);
+        _backgroundFrameWorker.onmessage=tick;
+      }catch(err){console.warn('[frame clock] Worker unavailable',err);setInterval(tick,1000/60);}
+    }
     // Lekki punkt diagnostyczny dla OBS/testów; nie zmienia stanu symulacji.
     window.__tpxIter274Diagnostics = () => ({
       visibility: document.visibilityState,
@@ -20554,12 +20553,12 @@ fn birth(@builtin(global_invocation_id) id:vec3u) {
     const RealtimeHealth={rows:[],last:0,cpuTotal:0,cpuMax:0,frames:0,longCount:0,longMax:0,
       record(start){const now=performance.now(),ms=now-start;this.cpuTotal+=ms;this.cpuMax=Math.max(this.cpuMax,ms);this.frames++;
         if(now-this.last<1000)return;
-        this.rows.push({t:Math.round(now),visibility:document.visibilityState,focused:document.hasFocus(),rafAgeMs:now-_lastRafWall,cpuAvgMs:this.cpuTotal/this.frames,cpuMaxMs:this.cpuMax,rafFps:fpsSmooth,simStepsPerSec:_simFpsActual,particles:particleCount,gpu:GPUFlight.stats(),heapBytes:performance.memory?.usedJSHeapSize??null,sessionEvents:sessionLog.events.length,bibliaEntries:bibliaLog._entries().length,observedTrailPoints:observed.particles.reduce((n,p)=>n+(p.trail?.length||0),0),longTasks:this.longCount,longTaskMaxMs:this.longMax});
+        this.rows.push({t:Math.round(now),clock:_frameClockSource,visibility:document.visibilityState,focused:document.hasFocus(),rafAgeMs:now-_lastRafWall,cpuAvgMs:this.cpuTotal/this.frames,cpuMaxMs:this.cpuMax,rafFps:fpsSmooth,simStepsPerSec:_simFpsActual,particles:particleCount,gpu:GPUFlight.stats(),heapBytes:performance.memory?.usedJSHeapSize??null,sessionEvents:sessionLog.events.length,bibliaEntries:bibliaLog._entries().length,observedTrailPoints:observed.particles.reduce((n,p)=>n+(p.trail?.length||0),0),longTasks:this.longCount,longTaskMaxMs:this.longMax});
         if(this.rows.length>600)this.rows.shift();this.last=now;this.cpuTotal=0;this.cpuMax=0;this.frames=0;this.longCount=0;this.longMax=0;
       }
     };
     try{new PerformanceObserver(list=>{for(const e of list.getEntries()){RealtimeHealth.longCount++;RealtimeHealth.longMax=Math.max(RealtimeHealth.longMax,e.duration);}}).observe({type:'longtask',buffered:false});}catch(_){}
-    window.sn1eRealtimeReport=()=>({version:'iter320',samples:RealtimeHealth.rows.slice(),windowEvents:RealtimeWindowEvents.slice()});
+    window.sn1eRealtimeReport=()=>({version:'iter321',samples:RealtimeHealth.rows.slice(),windowEvents:RealtimeWindowEvents.slice()});
     window.sn1eSaveRealtimeReport=()=>exportFile(JSON.stringify(window.sn1eRealtimeReport(),null,2),'sn1e-realtime-report.json','application/json');
     const RealtimeWindowEvents=[];
     const recordWindowEvent=type=>{RealtimeWindowEvents.push({t:Math.round(performance.now()),type,visibility:document.visibilityState,focused:document.hasFocus()});if(RealtimeWindowEvents.length>200)RealtimeWindowEvents.shift();};
