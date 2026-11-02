@@ -20547,9 +20547,21 @@ fn birth(@builtin(global_invocation_id) id:vec3u) {
     }
     // ══ koniec BENCH/GOLDEN/SWEEP (ad hoc) ════════════════════════════════════════
 
+    // iter319: bounded runtime telemetry, no per-frame stringify or GPU readback.
+    const RealtimeHealth={rows:[],last:0,cpuTotal:0,cpuMax:0,frames:0,longCount:0,longMax:0,
+      record(start){const now=performance.now(),ms=now-start;this.cpuTotal+=ms;this.cpuMax=Math.max(this.cpuMax,ms);this.frames++;
+        if(now-this.last<1000)return;
+        this.rows.push({t:Math.round(now),cpuAvgMs:this.cpuTotal/this.frames,cpuMaxMs:this.cpuMax,rafFps:fpsSmooth,simStepsPerSec:_simFpsActual,particles:particleCount,gpu:GPUFlight.stats(),heapBytes:performance.memory?.usedJSHeapSize??null,sessionEvents:sessionLog.events.length,bibliaEntries:bibliaLog._entries().length,observedTrailPoints:observed.particles.reduce((n,p)=>n+(p.trail?.length||0),0),longTasks:this.longCount,longTaskMaxMs:this.longMax});
+        if(this.rows.length>600)this.rows.shift();this.last=now;this.cpuTotal=0;this.cpuMax=0;this.frames=0;this.longCount=0;this.longMax=0;
+      }
+    };
+    try{new PerformanceObserver(list=>{for(const e of list.getEntries()){RealtimeHealth.longCount++;RealtimeHealth.longMax=Math.max(RealtimeHealth.longMax,e.duration);}}).observe({type:'longtask',buffered:false});}catch(_){}
+    window.sn1eRealtimeReport=()=>({version:'iter319',samples:RealtimeHealth.rows.slice()});
+    window.sn1eSaveRealtimeReport=()=>{const blob=new Blob([JSON.stringify(window.sn1eRealtimeReport(),null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download='sn1e-realtime-report.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
     function frame(t) {
       if (_frameRunning) return;
       _frameRunning = true;
+      const _healthStarted=performance.now();
       _lastFrameWall = performance.now();
       try {
       // iter309: apply the newest requested configuration before submitting any more frames.
@@ -20787,6 +20799,7 @@ fn birth(@builtin(global_invocation_id) id:vec3u) {
       // GOLDEN readback PO bloku compute (kopia ląduje w kolejce ZA krokiem = stan po-N-krokach)
       if (_golden && _golden.phase === 'readpending') { _golden.phase = 'reading'; goldenReadback(); }
       } finally {
+        try { RealtimeHealth.record(_healthStarted); } catch (_) {}
         _frameRunning = false;
         _scheduleAnimationFrame();
       }
@@ -20836,5 +20849,6 @@ window.sceneGalleryReady=init().then(async()=>{galleryDefaults=JSON.parse(JSON.s
 </body>
 
 </html>
+
 
 
