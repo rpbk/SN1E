@@ -3,7 +3,7 @@
   "importedAt": "2026-11-26T15:36:11.890230+00:00",
   "originalReleaseCommit": "391ae21ab1ac3bd245625b03b3967d8438f5a2cc",
   "originalReleaseSha256": "de7713b2319ac007e2f93f4dd2cfd12ada41e03990b54db7f6d2b9fdf0bd5a82",
-  "releaseMatches": "iter246_ui_glif after CRLF/LF normalization; original release bytes preserved on main",
+  "releaseMatches": "Original Git release 1.1 is byte-identical to preserved iter246_ui_glif; Windows checkout CRLF conversion initially obscured the match.",
   "authorEmailConfirmedByOwner": "r.p.borkowski@gmail.com",
   "datePolicy": "Historical AuthorDate uses archived mtime as proxy, not verified creation. CommitDate is actual import time.",
   "sequencePolicy": "Early files by source modification time, then explicit TPX iteration numbers; same-number variants by time/name. Late unnumbered copies compared as side edges. This is a reading order, not verified ancestry.",
@@ -7024,5 +7024,13 @@
       "file": "TPX_SN1E_11_iter322_pipeline.html",
       "kind": "local-path"
     }
-  ]
+  ],
+  "currentRelease": {
+    "version": "1.2",
+    "sourceFile": "TPX_SN1E_11_iter322_pipeline.html",
+    "sha256": "59703658f48d4c6db61ee942207cac61bffb3c50aa5baf4e6f0ff172f35efc38",
+    "selectedByOwner": "2026-11-26",
+    "changesToSource": "none; release designation via Git tag"
+  },
+  "scanReview": "Reported file:/// matches are generic microphone compatibility comments (file:///HTTP), not local user paths. No credentials detected by targeted patterns."
 }

@@ -1,35 +1,45 @@
-# ŚN1E
+# ŚN1E 1.2
 
 A single-file, browser-based GPU particle simulator from [Tempolux](https://www.tempolux.life).
-By Rafał Borkowski. HTML, JavaScript, WebGPU and WGSL. See `LICENSE` for the existing MIT license.
+By Rafał Borkowski. HTML, JavaScript, WebGPU and WGSL. MIT licensed; see `LICENSE`.
 
 ## Run
 
-Serve this folder with a local HTTP server and open `TPX_SN1E_11.html` in a WebGPU-capable browser.
-The published applications are available in [Programs](https://www.tempolux.life/?scene=CARTRIDGES&lang=en).
+Serve this folder on localhost and open **`TPX_SN1E_11.html`** in a WebGPU-capable browser.
+The historical filename stays unchanged so versions remain comparable as one file.
+It does not determine the release number. Version **1.2** uses the latest preserved
+snapshot, `iter322_pipeline`, without modifying its source.
 
-## Official release and development history
+The website's [Programs section](https://www.tempolux.life/?scene=CARTRIDGES&lang=en)
+also provides runnable Tempolux applications; its deployed snapshot may differ from this repository.
 
-`main` keeps the exact HTML from the existing **ŚN1E 1.1 official release**, commit
-`391ae21ab1ac3bd245625b03b3967d8438f5a2cc`. The original two commits were not rewritten.
-The tag `release/1.1-original` points to that original release commit.
+## Releases and history
 
-Archived snapshots change the **same HTML filename**, so each step has an ordinary Git diff:
+- **1.2:** `v1.2`, the latest preserved iteration, selected by the author on 2026-11-26.
+- **1.1:** `v1.1` and `release/1.1-original`, preserving the original official release
+  commit `391ae21ab1ac3bd245625b03b3967d8438f5a2cc` and its exact source.
+- [File history and diffs](https://github.com/rpbk/SN1E/commits/main/TPX_SN1E_11.html)
+- [Archive through 1.1](https://github.com/rpbk/SN1E/tree/archive/pre-1.1)
+- [Complete archive through iter322](https://github.com/rpbk/SN1E/tree/archive/post-1.1)
 
-- [History up to 1.1](https://github.com/rpbk/SN1E/commits/archive/pre-1.1/TPX_SN1E_11.html)
-- [Later experimental history](https://github.com/rpbk/SN1E/commits/archive/post-1.1/TPX_SN1E_11.html)
+The existing two GitHub commits were preserved without rewriting. Archived snapshots
+change the same HTML file; duplicate source copies are recorded as aliases, not extra edits.
+The 1.1 source is byte-identical to the archived `iter246_ui_glif`.
 
-The release corresponds to archived `iter246_ui_glif` after normalizing line endings.
-Later experiments through iter322 are kept separately; they do not replace the official release.
-The pre-release archive is connected to `main` with a provenance merge that leaves official source bytes unchanged.
+## Retrospective reconstruction
 
-## Reconstruction provenance
+The archived development history was imported on 2026-11-26. The sequence is a
+**provisional reading order, not recovered original Git ancestry**. Author dates
+use archived filesystem modification times as proxies, not independently verified
+creation dates. Committer dates record the real import. Missing iterations were not invented.
 
-This history was imported retrospectively on 2026-11-26 from preserved snapshots.
-The sequence is a **provisional reading order, not recovered original Git parentage**.
-Historical author dates use file modification timestamps as proxies; they are not
-independently verified creation dates. Committer dates record the actual import.
-Identical source copies are aliases, not extra edits. No missing versions were invented.
-`history.json` records original filenames, hashes, dates, aliases and exclusions without local source paths.
-Formatting changes can contribute to large diffs; use `git diff --ignore-space-at-eol` when useful.
-Every unique imported snapshot was verified byte-for-byte from its Git object against the preserved source.
+`history.json` records source filenames, hashes, dates, aliases and exclusions.
+Every unique imported snapshot was verified against its preserved source after
+reading the corresponding Git object. Formatting changes can contribute to large
+diffs; `git diff --ignore-space-at-eol` can help distinguish line-ending changes.
+
+```sh
+git log --all --graph --oneline
+git log --format=fuller -- TPX_SN1E_11.html
+git diff v1.1 v1.2 -- TPX_SN1E_11.html
+```
