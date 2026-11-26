@@ -1,5 +1,7 @@
 # ŚN1E 1.2
 
+![ŚN1E particle simulator: red particle trails and simulation controls.](docs/screenshot.png)
+
 A single-file, browser-based GPU particle simulator from [Tempolux](https://www.tempolux.life).
 By Rafał Borkowski. HTML, JavaScript, WebGPU and WGSL. MIT licensed; see `LICENSE`.
 
