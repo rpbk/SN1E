@@ -2499,26 +2499,31 @@ RPJBW1991
       _rafPending=true;
       _rafHandle=requestAnimationFrame(()=>{
         _rafPending=false;_rafHandle=null;_lastRafWall=performance.now();
-        try{
+        try{ presentFrame(performance.now());
+        }finally{_scheduleAnimationFrame();}
+      });
+    }
+    function presentFrame(now) {
           // At most one presentation in flight; display never advances world or trail.
+          let presented = false;
           if(device&&displayPipeline&&trailTextures.length&&!_presentationPending){
             writeSimData(1/60,null,false);
-            if(PresentationState.changed()){
+            const changed=PresentationState.changed();
+            if(changed || recState.mode === 'recording'){
               SimUniformStream.write(simData);
               const encoder=device.createCommandEncoder();encodePresentation(encoder,readTrailIndex,mapyReadIndex);
-              device.queue.submit([encoder.finish()]);_presentationPending=true;
+              device.queue.submit([encoder.finish()]);_presentationPending=true;presented=true;
               device.queue.onSubmittedWorkDone().then(()=>{_presentationPending=false;},()=>{_presentationPending=false;});
             }
           }
           renderOverlay();
-        }finally{_scheduleAnimationFrame();}
-      });
+          if (!_golden && presented) recCopyFrame(now);
     }
     document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'){if(_rafHandle!==null)cancelAnimationFrame(_rafHandle);_rafPending=false;_rafHandle=null;}else{_scheduleAnimationFrame();_scheduleSimulationTick();}});
     function _installBackgroundFramePump(){
       if(!_backgroundFrameWorker){
         const url=URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),4)'],{type:'text/javascript'}));
-        try{_backgroundFrameWorker=new Worker(url);_backgroundFrameWorker.onmessage=()=>{if(document.visibilityState==='hidden')_runSimulationTick();};}catch(e){console.warn('[simulation timer]',e);}finally{URL.revokeObjectURL(url);}
+        try{_backgroundFrameWorker=new Worker(url);_backgroundFrameWorker.onmessage=()=>{if(document.visibilityState==='hidden'){_runSimulationTick();if(recState.mode==='recording' && performance.now()>=recState._nextFrameAt)presentFrame(performance.now());}};}catch(e){console.warn('[simulation timer]',e);}finally{URL.revokeObjectURL(url);}
       }
       _scheduleSimulationTick();
     }
@@ -3462,7 +3467,7 @@ RPJBW1991
         mixer.channelCount = 2;
         mixer.channelCountMode = 'explicit';
         mixer.channelInterpretation = 'speakers';
-        mixer.connect(ctx.destination);
+        // Recording bus: microphone monitoring is explicit per source.
         audioState._mixer = mixer;
       }
       return audioState._mixer;
@@ -3478,6 +3483,7 @@ RPJBW1991
         audioState._fileGain = ctx.createGain();
         audioState._audioSrc.connect(audioState._fileGain);
         audioState._fileGain.connect(mixer);
+        audioState._fileGain.connect(ctx.destination);
       }
       audioState._fileGain.gain.value = clamp((audioState.master ?? 100) / 100, 0, 1);
     }
@@ -3496,8 +3502,12 @@ RPJBW1991
         merger.connect(micState._recGain);
         micState._recGain.connect(mixer);
         micState._merger = merger;
+        micState._monitorGain = ctx.createGain();
+        micState._recGain.connect(micState._monitorGain);
+        micState._monitorGain.connect(ctx.destination);
       }
       micState._recGain.gain.value = clamp((micState.master ?? 100) / 100, 0, 1);
+      micState._monitorGain.gain.value = micState.monitorOut ? 1 : 0;
     }
 
     function audioPlay() {
@@ -3624,6 +3634,10 @@ RPJBW1991
     function micStop() {
       if (micState.source) try { micState.source.disconnect(); } catch (_) { }
       if (micState.stream) try { micState.stream.getTracks().forEach(t => t.stop()); } catch (_) { }
+      for (const key of ['_merger', '_recGain', '_monitorGain']) {
+        try { micState[key]?.disconnect(); } catch (_) {}
+        micState[key] = null;
+      }
       micState.active = false;
       micState.stream = micState.source = micState.analyser = null;
       micState.sample = { rms: 0, bass: 0, mid: 0, treble: 0, centroid: 0, onset: 0 };
@@ -14283,14 +14297,12 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
     // First-class export path: jedna ścieżka compositingu dla WebM i PNG.
     // Kluczowe zasady:
     // 1) nagrywamy TYLKO po submit GPU (gotowa klatka),
-    // 2) duration liczymy z rzeczywiście zapisanych klatek, nie z wall-clocka,
-    // 3) gdy renderer nie nadąża, możemy dopisać duplikaty ostatniej klatki,
-    //    żeby zachować stały timeline filmu zamiast psuć metadata/scrubbing.
+    // 2) MediaRecorder używa czasu rzeczywistego; licznik klatek jest diagnostyką,
+    // 3) przechwytujemy po prezentacji, również przy zatrzymanej symulacji.
     const EXPORT_VIDEO_FPS = 30;
-    const EXPORT_DUPLICATE_CAP = 3;
     const REC_AUTOSAVE_BYTES = 1_500_000_000;   // ~1.5GB — auto-stop+zapis przed limitem RAM przeglądarki
     const recState = {
-      mode: 'idle',   // 'idle' | 'recording' | 'paused'
+      mode: 'idle',   // idle | starting | recording | stopping; one session owns all resources
       recorder: null,
       chunks: [],
       _blink: false,
@@ -14308,15 +14320,10 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
       _lastFrameTs: 0,
       _dupFrames: 0,
     };
-    function recElapsedMs() {
-      if (recState.mode === 'idle') return 0;
-      return Math.round((recState._frameCount / Math.max(1, recState._fps)) * 1000);
-    }
+    function recElapsedMs() { return recWallClockMs(); }
     function recWallClockMs() {
-      if (recState.mode === 'idle') return 0;
-      const total = performance.now() - recState._startMs;
-      const paused = recState._pausedMs + (recState.mode === 'paused' ? performance.now() - recState._pausedAt : 0);
-      return Math.max(0, total - paused);
+      if (recState.mode === 'idle' || recState.mode === 'starting') return 0;
+      return Math.max(0, (recState._session?.stopMs ?? performance.now()) - recState._startMs);
     }
     function recElapsedStr() {
       const ms = recElapsedMs();
@@ -14344,150 +14351,152 @@ fn fsDisplay(in:FSOut) -> @location(0) vec4f {
       ctx.restore();
     }
 
+    // Recorder session owns its stream, audio destination, chunks and finalization.
+    function recRelease(session) {
+      if (session.released) return;
+      session.released = true;
+      try { if (session.mixer && session.dest) session.mixer.disconnect(session.dest); } catch (_) {}
+      session.stream?.getTracks().forEach(t => t.stop());
+      if (audioState._audioDest === session.dest) audioState._audioDest = null;
+      if (recState._session !== session) return;
+      recState.mode = 'idle'; recState.recorder = null; recState.chunks = [];
+      recState._canvas = recState._ctx = recState._stream = recState._track = null;
+      recState._session = null;
+    }
+    async function recFinish(session) {
+      if (session.finishing || session.released) return;
+      session.finishing = true;
+      session.stopMs ??= performance.now();
+      recState.mode = 'stopping';
+      try {
+        if (session.cancelled) return;
+        if (session.error) throw session.error;
+        if (!recState._frameCount || !session.chunks.length) throw new Error('Brak klatek w nagraniu. Spróbuj ponownie.');
+        const mime = session.recorder.mimeType || session.mime;
+        const raw = new Blob(session.chunks, { type: mime });
+        if (!raw.size) throw new Error('Nagranie jest puste.');
+        const duration = Math.max(1, session.stopMs - recState._startMs);
+        let blob = raw;
+        try { blob = mime.startsWith('video/mp4') ? await fixMp4Duration(raw, duration) : await fixWebmDuration(raw, duration); }
+        catch (err) { console.warn('[rec] metadata repair failed; preserving original recording', err); }
+        if (session.cancelled) return;
+        const name = `sn1e_${SESSION_SEED.toString(16).toUpperCase()}_${Date.now()}.${mime.startsWith('video/mp4') ? 'mp4' : 'webm'}`;
+        const result = exportFile(blob, name, mime);
+        if (!result.ok) throw result.error || new Error('Nie udało się zapisać filmu.');
+      } catch (err) {
+        console.error('[rec]', err);
+        setStatus('Błąd nagrywania: ' + (err.message || err));
+      } finally { recRelease(session); }
+    }
     function recStart() {
       if (recState.mode !== 'idle') return;
-      if (!('MediaRecorder' in window)) { alert('Brak MediaRecorder — użyj Chrome/Edge.'); return; }
-
-      const W = canvas.width, H = canvas.height;
-      // bitrate: videoMbps przy 1080p, skalowany proporcjonalnie do liczby pikseli
-      const mbps = clamp(simState.videoMbps ?? 24, 1, 200);
-      const bitrate = Math.round((W * H) / (1920 * 1080) * mbps * 1_000_000);
-
-      recState._canvas = Object.assign(document.createElement('canvas'), { width: W, height: H });
-      recState._ctx = recState._canvas.getContext('2d', { alpha: false, desynchronized: false });
-      recState._stream = recState._canvas.captureStream(0);
-      recState._track = recState._stream.getVideoTracks()[0];
-      recState.chunks = [];
-      recState._bytes = 0;
-      recState._fps = clamp(simState.videoFps ?? EXPORT_VIDEO_FPS, 1, 120);
-      recState._frameMs = 1000 / recState._fps;
-      recState._frameCount = 0;
-      recState._dupFrames = 0;
-      recState._nextFrameAt = 0;
-      recState._lastFrameTs = 0;
-
-      // A MediaRecorder session owns a fixed audio track from its first frame.
-      // Sources may join/leave the shared mixer later without changing the track set.
-      recState._hasAudio = false;
-      const recordingStream = recState._stream;
-      let recordingAudioDest = null, recordingMixer = null;
-      const wantFile = !!audioState.audioEl;
-      const wantMic = micState.active && micState.source;
-      { // Always reserve audio, including when the session starts in silence.
-        try {
-          const ctx = ensureAudioCtx();
-          if (wantFile) ensureFileGraph();
-          if (wantMic) ensureMicGraph();
-          const mixer = ensureAudioGraph();
-          // świeży recDest na każde nagranie; mixer pozostaje stały
-          recordingMixer = mixer;
-          recordingAudioDest = ctx.createMediaStreamDestination();
-          audioState._audioDest = recordingAudioDest;
-          mixer.connect(recordingAudioDest);
-          const audioTrack = audioState._audioDest.stream.getAudioTracks()[0];
-          if (audioTrack) {
-            recState._stream.addTrack(audioTrack);
-            recState._hasAudio = true;
-            console.log('[rec] Audio track added (plik:' + wantFile + ' mic:' + wantMic + ')');
+      if (!window.MediaRecorder) { setStatus('Brak MediaRecorder — użyj Chrome/Edge.'); return; }
+      const session = { chunks: [], cancelled: false, released: false };
+      recState._session = session;
+      recState.mode = 'starting';
+      try {
+        // H.264 requires even dimensions. Keep output dimensions fixed for this session.
+        const W = Math.max(2, Math.ceil(canvas.width / 2) * 2), H = Math.max(2, Math.ceil(canvas.height / 2) * 2);
+        recState._canvas = Object.assign(document.createElement('canvas'), { width: W, height: H });
+        recState._ctx = recState._canvas.getContext('2d', { alpha: false });
+        if (!recState._ctx) throw new Error('Nie można utworzyć obrazu nagrania.');
+        session.stream = recState._stream = recState._canvas.captureStream(0);
+        recState._track = session.stream.getVideoTracks()[0];
+        if (!recState._track?.requestFrame) throw new Error('Przeglądarka nie obsługuje przechwytywania klatek.');
+        recState.chunks = session.chunks;
+        recState._bytes = recState._frameCount = recState._dupFrames = 0;
+        recState._nextFrameAt = recState._lastFrameTs = 0;
+        recState._fps = clamp(simState.videoFps ?? EXPORT_VIDEO_FPS, 1, 120);
+        recState._frameMs = 1000 / recState._fps;
+        recState._hasAudio = false;
+        // Fixed audio track lets file/mic sources join and leave during recording.
+        // Fail visibly if the mixer cannot be created, rather than silently losing audio.
+        const ctx = ensureAudioCtx();
+        if (audioState.audioEl) ensureFileGraph();
+        if (micState.active && micState.source) ensureMicGraph();
+        session.mixer = ensureAudioGraph();
+        session.dest = ctx.createMediaStreamDestination();
+        audioState._audioDest = session.dest;
+        session.mixer.connect(session.dest);
+        const audioTrack = session.dest.stream.getAudioTracks()[0];
+        if (!audioTrack) throw new Error('Nie można utworzyć ścieżki audio.');
+        session.stream.addTrack(audioTrack); recState._hasAudio = true;
+        const mp4 = ['video/mp4;codecs=avc1,mp4a.40.2'];
+        const webm = ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm'];
+        const candidates = simState.videoFormat === 'webm' ? [...webm, ...mp4] : [...mp4, ...webm];
+        const bitrate = Math.max(100000, Math.round(W * H / (1920 * 1080) * clamp(simState.videoMbps ?? 24, 1, 200) * 1000000));
+        let lastError;
+        for (const mime of candidates) {
+          if (!MediaRecorder.isTypeSupported(mime)) continue;
+          let recorder;
+          try {
+            recorder = new MediaRecorder(session.stream, { mimeType: mime, videoBitsPerSecond: bitrate });
+            recorder.ondataavailable = e => {
+              if (!e.data?.size || session.cancelled) return;
+              session.chunks.push(e.data); recState._bytes += e.data.size;
+              if (recState._bytes >= REC_AUTOSAVE_BYTES && recState.mode === 'recording') recStop();
+            };
+            recorder.onstop = () => recFinish(session);
+            recorder.onerror = e => {
+              session.error = e.error || new Error('Błąd kodera wideo.');
+              session.stopMs ??= performance.now();
+              recState.mode = 'stopping';
+              // MediaRecorder dispatches dataavailable and stop after an error.
+              if (recorder.state !== 'inactive') { try { recorder.stop(); } catch (_) {} }
+            };
+            recorder.start(1000);
+            session.recorder = recState.recorder = recorder; session.mime = mime;
+            break;
+          } catch (err) {
+            lastError = err;
+            if (recorder) { recorder.onstop = recorder.onerror = recorder.ondataavailable = null; if (recorder.state !== 'inactive') recorder.stop(); }
           }
-        } catch (e) {
-          console.warn('[rec] Audio capture setup failed:', e);
         }
+        if (!session.recorder) throw lastError || new Error('Brak obsługi MP4 i WebM.');
+        recState._startMs = performance.now();
+        recState.mode = 'recording';
+        const fallback = simState.videoFormat === 'mp4' && !session.mime.startsWith('video/mp4');
+        setStatus(fallback ? 'MP4 niedostępny — nagrywam WebM' : 'Nagrywanie rozpoczęte');
+        // First frame is submitted by the same presentation path as all subsequent frames.
+        presentFrame(performance.now());
+      } catch (err) {
+        session.cancelled = true;
+        if (session.recorder?.state !== 'inactive' && session.recorder) { try { session.recorder.stop(); } catch (_) {} }
+        recRelease(session);
+        setStatus('Błąd nagrywania: ' + (err.message || err));
       }
-
-      // MIME (iter250): MP4 DOMYŚLNIE gdy wspierany — Threads/IG i telefonowe odtwarzacze
-      // łykają TYLKO mp4 (H.264+AAC); webm bez indeksu Cues dławi mobilne playery przy
-      // przewijaniu. iter245 uciekał na webm, bo fMP4 miał zepsuty duration — teraz łatamy
-      // u źródła (fixMp4Duration), więc mp4 wraca jako format pierwszego wyboru.
-      // WebM zostaje wyborem/fallbackiem (YouTube łyka oba). Duration łatane w OBU ścieżkach.
-      const fmtPref = simState.videoFormat || 'auto';   // 'auto' | 'mp4' | 'webm' (EKSPORTY→Film→Format)
-      const mp4Mime = recState._hasAudio ? 'video/mp4;codecs=avc1,mp4a.40.2' : 'video/mp4;codecs=avc1';
-      const webmList = recState._hasAudio
-        ? ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm']
-        : ['video/webm;codecs=vp8', 'video/webm;codecs=vp9', 'video/webm'];
-      const mp4Ok = MediaRecorder.isTypeSupported(mp4Mime);
-      let mime = '';
-      if (fmtPref !== 'webm' && mp4Ok) mime = mp4Mime;
-      if (!mime) { for (const m of webmList) { if (MediaRecorder.isTypeSupported(m)) { mime = m; break; } } }
-      if (!mime && mp4Ok) mime = mp4Mime;
-      if (!mime) { alert('Przeglądarka nie wspiera nagrywania wideo.'); return; }
-      if (fmtPref === 'mp4' && !mp4Ok) setStatus('MP4 niewspierany w tej przeglądarce — nagrywam WebM');
-
-      recState.recorder = new MediaRecorder(recState._stream, { mimeType: mime, videoBitsPerSecond: bitrate });
-      recState.recorder.ondataavailable = e => {
-        if (e.data?.size > 0) {
-          recState.chunks.push(e.data);
-          recState._bytes = (recState._bytes || 0) + e.data.size;
-          // Auto-save przed przebiciem limitu pamięci przeglądarki (~1.5GB bezpiecznie)
-          if (recState._bytes >= REC_AUTOSAVE_BYTES && recState.mode === 'recording') {
-            setStatus('Auto-zapis: limit pamięci — zatrzymuję i zapisuję nagranie');
-            recStop();
-          }
-        }
-      };
-      recState.recorder.onstop = async () => {
-        // odłącz recDest od mixera — mixer zostaje (głośniki grają), dest świeży na kolejne nagranie
-        if (recordingMixer && recordingAudioDest) {
-          try { recordingMixer.disconnect(recordingAudioDest); } catch (_) { }
-        }
-        if (audioState._audioDest === recordingAudioDest) audioState._audioDest = null;
-        if (recState._cancelled) { recordingStream.getTracks().forEach(t=>t.stop()); recState._cancelled = false; return; }   // anulowane — nie zapisuj
-        const ts = Date.now();
-        const wallMs = recWallClockMs();
-        const durationMs = wallMs > 0 ? wallMs : recElapsedMs();
-        const seed = SESSION_SEED.toString(16).toUpperCase();
-        const name = `sn1e_${seed}_${ts}`;
-        const isMP4 = mime.startsWith('video/mp4');
-        const ext = isMP4 ? 'mp4' : 'webm';
-        const rawBlob = new Blob(recState.chunks, { type: mime });
-        const blob = isMP4 ? await fixMp4Duration(rawBlob, durationMs) : await fixWebmDuration(rawBlob, durationMs);   // iter250: OBA kontenery łatane
-        exportFile(blob, `${name}.${ext}`, mime);
-        // iter231: meta JSON ODCZEPIONY od wideo (Rafał) — pełny snapshot sceny to samodzielny
-        // eksport „Scena JSON" w panelu EKSPORTY→Dane (exportSceneJson), nie przyczepka do filmu.
-        recState._stream.getTracks().forEach(t => t.stop());
-        recState.mode = 'idle'; recState.recorder = null; recState.chunks = [];
-        recState._canvas = null; recState._ctx = null; recState._stream = null; recState._track = null;
-      };
-      recState._startMs = performance.now();
-      recState._pausedMs = 0;
-      recState._pausedAt = 0;
-      recState.recorder.start(1000);
-      recState.mode = 'recording';
     }
-
     function recCopyFrame(now = performance.now()) {
-      if (recState.mode !== 'recording' || !recState._ctx || !recState._track) return;
-      if (recState._nextFrameAt === 0) recState._nextFrameAt = now;
-      if (now + 0.25 < recState._nextFrameAt) return;
-
-      let loops = 0;
-      while (now + 0.25 >= recState._nextFrameAt && loops < EXPORT_DUPLICATE_CAP) {
+      if (recState.mode !== 'recording' || now + 0.25 < recState._nextFrameAt) return;
+      try {
         exportDrawComposite(recState._ctx, recState._canvas.width, recState._canvas.height);
         recState._track.requestFrame();
         recState._frameCount++;
-        if (loops > 0) recState._dupFrames++;
         recState._lastFrameTs = now;
-        recState._nextFrameAt += recState._frameMs;
-        loops++;
-      }
-      if (loops === EXPORT_DUPLICATE_CAP && now > recState._nextFrameAt) {
+        // requestFrame does not assign timestamps. Several requests in one task do not
+        // create missing historical frames; MediaRecorder uses real elapsed time.
         recState._nextFrameAt = now + recState._frameMs;
+      } catch (err) {
+        recState._session.error = err;
+        recStop();
       }
     }
     function recStop() {
-      if (recState.mode === 'idle') return;
-      recState.recorder.stop();
+      const session = recState._session;
+      if (!session || recState.mode !== 'recording') return;
+      session.stopMs = performance.now();
+      recState.mode = 'stopping';
+      setStatus('Zapisywanie filmu…');
+      try { session.recorder.stop(); }
+      catch (err) { session.error = err; recFinish(session); }
     }
-
-    // Anuluj nagrywanie — zatrzymaj BEZ zapisu (porzuć chunki).
     function recCancel() {
-      if (recState.mode === 'idle') return;
-      recState._cancelled = true;
-      try { recState.recorder.stop(); } catch (_) { }
-      recState.chunks = [];
-      recState._bytes = 0;
-      recState.mode = 'idle';
+      const session = recState._session;
+      if (!session) return;
+      session.cancelled = true;
+      if (recState.mode === 'recording') recStop();
       setStatus('Nagrywanie anulowane');
+      // Keep session ownership until its stop handler has finished cleaning up.
     }
 
     // Rozmiar dotychczas nagranego materiału (MB) i % limitu.
@@ -20765,7 +20774,6 @@ fn birth(@builtin(global_invocation_id) id:vec3u) {
         }
         SimUniformStream.flush();
         GPUFlight.submit(encoder,simSteps);
-        if (!_golden) recCopyFrame(t); // iter257: nagrywanie nie należy do audytu
         readTrailIndex = currentRead;
         mapyReadIndex = currentMapRead;
         if (!_golden) {
