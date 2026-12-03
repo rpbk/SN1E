@@ -2,13 +2,19 @@
 
 Symulator cząstek i drzewociągów. Działa w przeglądarce, obliczenia wykonuje na GPU.
 
-Można zmieniać reguły ruchu, formę i zachowanie cząstek, sterować parametrami przez audio i nagrywać wynik do MP4 lub WebM.
+Można zmieniać reguły ruchu, formę i zachowanie cząstek. Program ma też:
+
+- Własny język skryptowy z konsolą, komendami po polsku i angielsku oraz dostępem do parametrów symulacji.
+- Oscylator bitowy RAC oparty na maszynie B-W. Jej taśmy generują sygnały, którymi można sterować parametrami.
+- Więzi między parametrami i źródłami sterowania: audio, mikrofonem, oscylatorem i kontrolerem.
+- Pola OPMAP oraz POLSKIHEX do zapisu i wymiany ustawień gazów.
+- Zapis scen i nagrywanie obrazu z dźwiękiem do MP4 lub WebM.
 
 ![ŚN1E](docs/screenshot.png)
 
 ## Techstack
 
-HTML, CSS, JavaScript, WebGPU i shadery WGSL. Canvas 2D do interfejsu, Web Audio API do dźwięku, MediaRecorder do nagrywania.
+HTML, CSS, JavaScript, WebGPU i shadery WGSL. Własny interfejs immediate-mode (IMGUI / LabUI) na Canvas 2D. Web Audio API do dźwięku, MediaRecorder do nagrywania.
 
 Cała aplikacja mieści się w pliku [SN1E.html](SN1E.html). Bez frameworka i bez budowania projektu.
 
